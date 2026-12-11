@@ -1054,3 +1054,44 @@ fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
         "{losses:#?}"
     );
 }
+
+#[test]
+fn defective_flash_display_keeps_reference_points_and_native_values() {
+    for (form, parameters) in [
+        (0, "125,1,2,0,0,0,2;"),
+        (0, "125,1,2,0,0,0,99;"),
+        (0, "125,1,2,0,0,0,-1;"),
+        (1, "125,1,2,4,1,0,0;"),
+        (2, "125,1,2,4,-2,0,0;"),
+        (3, "125,1,2,2,4,0,0;"),
+        (4, "125,1,2,2,4,0,0;"),
+    ] {
+        let input = crate::test_support::test_owned::owned_test_file(&[OwnedTestEntity {
+            entity_type: 125,
+            form,
+            label: "FLASH".into(),
+            status: "00000000",
+            parameters: parameters.into(),
+        }]);
+        let result = EditableDecodeResult::from(
+            IgesCodec
+                .decode(&mut Cursor::new(input), &DecodeOptions::default())
+                .unwrap(),
+        );
+        assert_eq!(result.ir().geometry.points.len(), 1);
+        assert_eq!(
+            result.ir().geometry.points[0].position().get(),
+            cadmpeg_ir::math::Point3::new(1.0, 2.0, 0.0)
+        );
+        assert_eq!(
+            result.ir().native.namespace("iges").unwrap().arenas()["flashes"].len(),
+            1
+        );
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
+        assert_valid(&result);
+    }
+}

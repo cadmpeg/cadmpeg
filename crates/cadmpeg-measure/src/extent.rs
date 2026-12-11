@@ -136,17 +136,20 @@ fn piece_ranges(
         piece.t0,
         piece.t1,
         &piece.breaks(),
-        parameter_precision(chart),
+        parameter_precision(chart)?,
     )?;
     Ok(found.map(|found| ([found.min, found.max], found.error)))
 }
 
 /// The precision of a piece's lifted parameters: the inversion resolution
-/// on a NURBS chart, zero on an analytic one.
-fn parameter_precision(chart: &Chart<'_>) -> [f64; 2] {
-    chart.domain().map_or([0.0; 2], |domain| {
+/// on a NURBS or canal chart, zero on an analytic one.
+fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
+    if let Chart::Canal(canal) = chart {
+        return canal.parameter_resolution();
+    }
+    Ok(chart.domain().map_or([0.0; 2], |domain| {
         domain.map(|[low, high]| INVERSION_PARAMETER_RESOLUTION * (high - low))
-    })
+    }))
 }
 
 /// The parameter ranges of a face on a NURBS carrier: the domain when the

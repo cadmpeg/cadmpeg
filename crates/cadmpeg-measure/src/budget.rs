@@ -12,6 +12,8 @@
 //! whose slice runs out is not checked.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -65,8 +67,8 @@ const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
 
-/// Canal columns one item slice keeps. A column past the cap is computed
-/// again each time, with the same value and charge.
+/// Canal columns one item slice keeps. At the cap the slice forgets the
+/// columns it kept and keeps those it computes next.
 // resource-cap: MAX_REUSED_CANAL_COLUMNS = N
 const MAX_REUSED_CANAL_COLUMNS: usize = 1 << 15;
 
@@ -126,6 +128,14 @@ pub(crate) struct PassAllowance {
     starved: Cell<bool>,
     face_limit: usize,
     edge_limit: usize,
+    wanted: Option<Wanted>,
+}
+
+/// The item a pass measures ahead of a decision, and the last position
+/// that decision needs: every position while it is unknown.
+struct Wanted {
+    position: usize,
+    last: Arc<AtomicUsize>,
 }
 
 impl PassAllowance {
@@ -137,6 +147,7 @@ impl PassAllowance {
             starved: Cell::new(false),
             face_limit: MAX_FACE_MEASURE_WORK,
             edge_limit: MAX_EDGE_MEASURE_WORK,
+            wanted: None,
         }
     }
 
@@ -174,7 +185,24 @@ impl PassAllowance {
             starved: Cell::new(false),
             face_limit,
             edge_limit,
+            wanted: None,
         }
+    }
+
+    /// The pass, measuring the item at `position`, with its charges
+    /// refused once `position` lies past `last`, the last position a
+    /// decision over the items needs.
+    pub(crate) fn wanted_up_to(mut self, position: usize, last: Arc<AtomicUsize>) -> Self {
+        self.wanted = Some(Wanted { position, last });
+        self
+    }
+
+    /// Whether the decision that the pass measures ahead of no longer
+    /// needs its item.
+    fn unwanted(&self) -> bool {
+        self.wanted
+            .as_ref()
+            .is_some_and(|wanted| wanted.position > wanted.last.load(Ordering::Relaxed))
     }
 
     /// Charge work already executed by a parallel chunk against this pass.
@@ -317,9 +345,10 @@ impl ItemBudget<'_> {
         self.work.exhausted()
     }
 
-    /// Charge `units` of work, or report the item's slice exhausted.
+    /// Charge `units` of work, or report the item's slice exhausted. A pass
+    /// whose item is no longer needed refuses every charge.
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
-        if self.work.charge_by(units) {
+        if !self.pass.unwanted() && self.work.charge_by(units) {
             Ok(())
         } else {
             Err(self.exhaustion())
@@ -370,51 +399,52 @@ impl ItemBudget<'_> {
     }
 
     /// The column of the canal of blend `blend` under `placement` at spine
-    /// parameter `t`. A column this slice computed before is returned again
-    /// and charges the work it charged, when the slice can pay that work;
-    /// otherwise `compute` runs again.
-    pub(crate) fn canal_column(
+    /// parameter `t` that this slice kept, charging the work it charged.
+    /// `None`, charging nothing, when the slice kept no such column or
+    /// cannot pay that work: the column is then computed again.
+    pub(crate) fn known_canal_column(
         &self,
         ctx: &DecodeContext<'_>,
         (blend, placement): (usize, Placement),
         t: f64,
-        compute: impl FnOnce() -> Measure<CanalColumn>,
-    ) -> Measure<CanalColumn> {
-        let canal = self
-            .columns
-            .borrow()
+    ) -> Option<CanalColumn> {
+        let reused = self.columns.borrow();
+        let canal = reused
+            .canals
+            .iter()
+            .position(|known| *known == (blend, placement))?;
+        let (column, units) = reused.columns.get(&(canal, t.to_bits())).copied()?;
+        drop(reused);
+        self.repay(ctx, units).then_some(column)
+    }
+
+    /// Keep `column`, the column of the canal of blend `blend` under
+    /// `placement` at spine parameter `t`, whose computation charged
+    /// `units` as [`Self::charged`] records them.
+    pub(crate) fn keep_canal_column(
+        &self,
+        (blend, placement): (usize, Placement),
+        t: f64,
+        column: CanalColumn,
+        units: usize,
+    ) {
+        let mut reused = self.columns.borrow_mut();
+        let known = reused
             .canals
             .iter()
             .position(|known| *known == (blend, placement));
+        let canal = known.or_else(|| {
+            (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
+                reused.canals.push((blend, placement));
+                reused.canals.len() - 1
+            })
+        });
         if let Some(canal) = canal {
-            let known = self
-                .columns
-                .borrow()
-                .columns
-                .get(&(canal, t.to_bits()))
-                .copied();
-            if let Some((column, units)) = known {
-                if self.repay(ctx, units) {
-                    return Ok(column);
-                }
+            if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                reused.columns.clear();
             }
+            reused.columns.insert((canal, t.to_bits()), (column, units));
         }
-        let (result, units) = self.charged(ctx, compute);
-        if let (Ok(column), Some(units)) = (&result, units) {
-            let mut reused = self.columns.borrow_mut();
-            let canal = canal.or_else(|| {
-                (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
-                    reused.canals.push((blend, placement));
-                    reused.canals.len() - 1
-                })
-            });
-            if let Some(canal) = canal.filter(|_| reused.columns.len() < MAX_REUSED_CANAL_COLUMNS) {
-                reused
-                    .columns
-                    .insert((canal, t.to_bits()), (*column, units));
-            }
-        }
-        result
     }
 
     /// Run `compute` under this slice, with the work units it charged when

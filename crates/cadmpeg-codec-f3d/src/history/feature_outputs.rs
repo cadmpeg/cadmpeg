@@ -35,7 +35,7 @@ pub(crate) fn combine_deletes_solid(
     if deleted.iter().any(|body| !before.bodies.contains(body)) {
         return None;
     }
-    let bodies = HistoricalBodyIndex::new(before);
+    let bodies = HistoricalBodyIndex::new(&before);
     if deleted
         .iter()
         .any(|body| bodies.has_complete_solid_topology(*body) && bodies.is_solid(*body))
@@ -169,7 +169,7 @@ pub(crate) fn bind_source_outputs(
                             .as_ref()
                             .and_then(|transition| {
                                 bodies_touching(
-                                    history.topology(&history.states()[previous])?,
+                                    &*history.topology(&history.states()[previous])?,
                                     &[&changed_topology_family_refs(&transition.topology, true)],
                                 )
                             })
@@ -206,7 +206,7 @@ pub(crate) fn bind_source_outputs(
                     .map(|next| changed_topology_family_refs(&next.topology, true))
                     .unwrap_or_default();
                 let Some([mut affected, successor_bodies]) = bodies_touching(
-                    topology,
+                    &topology,
                     &[
                         &changed_topology_family_refs(&transition.topology, false),
                         &successor_deleted,

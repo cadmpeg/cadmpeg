@@ -35,6 +35,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
+    SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::{
@@ -48,9 +49,10 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::autograph::Autograph;
@@ -306,6 +308,24 @@ impl Projection<'_> {
                     radius: PositiveLength::new(radius)
                         .ok_or_else(|| invalid("a circle radius is not positive"))?,
                 },
+                Curve::Arc {
+                    center,
+                    radius,
+                    start,
+                    end,
+                } => {
+                    let angle = |at: [f64; 2]| {
+                        Angle::new((at[1] - center[1]).portable_atan2(at[0] - center[0]))
+                            .ok_or_else(|| invalid("an arc angle is not finite"))
+                    };
+                    PlanarCurve::Arc {
+                        center: point2(center)?,
+                        radius: PositiveLength::new(radius)
+                            .ok_or_else(|| invalid("an arc radius is not positive"))?,
+                        start: angle(start)?,
+                        end: angle(end)?,
+                    }
+                }
             };
             entities.push(entity(
                 primitive.record,
@@ -600,6 +620,38 @@ impl Projection<'_> {
                     smoothing: None,
                     section_law: None,
                 },
+                output: output(),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+            Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(Sweep {
+                section: SweepSection::Profile(self.sketch_pick(*profile)?),
+                path: named(
+                    path.iter()
+                        .map(|sketch| {
+                            self.sketches
+                                .get(sketch)
+                                .cloned()
+                                .map(PickTarget::Sketch)
+                                .ok_or_else(|| {
+                                    invalid("an operation names a state that holds no sketch")
+                                })
+                        })
+                        .collect::<Result<Vec<_>, CodecError>>()?,
+                )?,
+                controls: SweepControls {
+                    orientation: None,
+                    twist: None,
+                    scaling: None,
+                },
+                guides: Vec::new(),
+                extent: None,
+                placement: None,
+                limits: SpineLimits {
+                    start: None,
+                    end: None,
+                },
+                transition: None,
                 output: output(),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),

@@ -1017,7 +1017,7 @@ pub(crate) fn bind_entity_selection_history(
         let selections =
             std::iter::once((0, primary)).chain(secondary.map(|secondary| (1, secondary)));
         operand.historical_edge_candidates =
-            entity_selection_edge_candidates(selections, previous_state_id, &identities, topology);
+            entity_selection_edge_candidates(selections, previous_state_id, &identities, &topology);
         operand.resolved_edge_slot =
             unique_entity_selection_edge(&operand.historical_edge_candidates);
     }
@@ -1194,7 +1194,7 @@ pub(super) fn historical_pattern_identity_axes_for_selection(
             return Vec::new();
         };
         let state_axes =
-            historical_pattern_identity_axis_candidates(Some((kind, entity_ref)), topology)
+            historical_pattern_identity_axis_candidates(Some((kind, entity_ref)), &topology)
                 .into_iter()
                 .filter_map(|(origin, direction)| design_axis(origin, direction))
                 .collect::<Vec<_>>();
@@ -1752,12 +1752,12 @@ fn historical_mirror_plane_in_state(
     let topology = history.topology(state)?;
     match candidate.historical.kind {
         AsmHistoricalEntityKind::Coedge => {
-            historical_mirror_coedge_plane(candidate.historical.entity_ref, topology)
+            historical_mirror_coedge_plane(candidate.historical.entity_ref, &topology)
         }
         AsmHistoricalEntityKind::Loop => {
-            historical_loop_plane(candidate.historical.entity_ref, topology)
+            historical_loop_plane(candidate.historical.entity_ref, &topology)
         }
-        _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, topology),
+        _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, &topology),
     }
 }
 
@@ -1775,7 +1775,7 @@ fn historical_mirror_plane_for_face_slot(
         return None;
     }
     let topology = history.topology(state)?;
-    historical_mirror_plane_for_face_slot_in_topology(face_slot, topology)
+    historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
 fn historical_mirror_plane_for_face_slot_in_topology(
@@ -2009,7 +2009,7 @@ pub(super) fn entity_selection_face_candidates(
         .collect::<Vec<_>>();
     entity_selection_face_candidates_from_refs(local_id, &refs, |_, history, index, identity| {
         let topology = history.topology(history.states().get(index)?)?;
-        unique_identity_face(identity, topology)
+        unique_identity_face(identity, &topology)
     })
 }
 
@@ -2334,7 +2334,8 @@ pub(crate) fn bind_edge_identity_history(
             let Some(previous_state) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous_state) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous_state) else {
                 return;
             };
             let previous_state_id = previous_state.state_id;
@@ -2363,7 +2364,7 @@ pub(crate) fn bind_edge_identity_history(
                         let key = (history.id.clone(), current_state_id, previous_state_id);
                         if !treatment_candidates_by_transition.contains_key(&key) {
                             if let Some(result) =
-                                current_state.and_then(|state| history.topology(state))
+                                current_state.and_then(|state| held.topology(history, state))
                             {
                                 let mut preceding_faces = HashSet::new();
                                 for face in &topology.faces {

@@ -706,6 +706,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     };
     let source_curve = curve(source_curve_id.clone(), 10, 20, 0);
     let result_curve = curve(result_curve_id.clone(), 11, 21, 7);
@@ -1218,6 +1219,7 @@ fn counted_group(
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         }
     };
     let explicit = curve(41, Point2::new(0.0, 0.0), Point2::new(2.0, 0.0));

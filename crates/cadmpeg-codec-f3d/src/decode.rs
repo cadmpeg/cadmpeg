@@ -2791,6 +2791,7 @@ pub(crate) fn decode_scanned(
                             document: Some(&sources),
                             walk: Some(&walk),
                             retain_member_scopes: false,
+                            member_scope_histories: None,
                         },
                         losses,
                     )?;
@@ -3752,6 +3753,18 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    for source in table
+        .references
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+    {
+        for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            report.losses.push(code.note(format!(
+                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                source.carrier_record_index
+            )));
+        }
+    }
     let native_metadata = table
         .references
         .iter()
@@ -4549,6 +4562,9 @@ fn populate_annotations(
                         annotations.derived(*projected, field)?;
                     }
                 }
+            }
+            if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.sketch_surfaces {

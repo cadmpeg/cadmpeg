@@ -592,13 +592,55 @@ fn unreadable_partition_preserves_another_partition() {
 }
 
 #[test]
-fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists() {
     let mut partition = test_support::sphere_partition();
     let schema = partition
         .windows(13)
         .position(|window| window == b"SCH_999_13006")
         .unwrap();
     partition[schema + 8..schema + 13].copy_from_slice(b"12006");
+    let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_geometry_valid(result.ir());
+    let losses = &result.report().losses;
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()),
+        "{losses:?}"
+    );
+    let assumed: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code
+                == crate::loss::SolidEdgeLossCode::KernelSchemaFieldsAssumed
+                    .note("")
+                    .code
+        })
+        .collect();
+    let [assumed] = assumed.as_slice() else {
+        panic!("one loss states the assumed field lists: {losses:?}");
+    };
+    assert!(assumed.message.contains("12006"), "{}", assumed.message);
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let pinned = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("a pinned decode admits assumed field lists");
+    assert_eq!(pinned.ir().geometry.bodies.len(), 2);
+}
+
+#[test]
+fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+    let mut partition = test_support::sphere_partition();
+    let schema = partition
+        .windows(13)
+        .position(|window| window == b"SCH_999_13006")
+        .unwrap();
+    partition[schema + 8..schema + 13].copy_from_slice(b"14006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
     let result = SolidEdgeCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())

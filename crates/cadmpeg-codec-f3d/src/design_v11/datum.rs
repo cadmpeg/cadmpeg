@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coordinate frames and the source construction data that defines them.
 
-use crate::design::decode::placement_construction::work_planes::ANGLE_REF_TYPE;
+use crate::design::decode::placement_construction::work_planes::{
+    ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+};
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -206,13 +208,15 @@ const MIDPLANE_REF_TYPE: u32 = 5;
 const TWO_EDGES_REF_TYPE: u32 = 8;
 
 /// The two recipe-selection inputs of a work plane in a Design stream whose
-/// placement has `refType` 5 or 8: the placement in its checked solved form
-/// with plane-reference count, edge-reference count, and value count zero, a
-/// scope frame with no reference record, a reference table of the placement
-/// and two distinct inputs that each have one registered type, the
-/// recipe-selection type, followed for `refType` 8 by one `ExtraOffset` owner,
-/// every `ExtraOffset` parameter an evaluated zero, and a placement
-/// `extraOffset` that is absent or null, or for `refType` 8 names that owner.
+/// placement has `refType` 5, 8, or 11: the placement in its checked solved
+/// form with plane-reference count, edge-reference count, and value count
+/// zero, a scope frame with no reference record, a reference table of the
+/// placement and two distinct inputs that each have one registered type, the
+/// recipe-selection type, followed for `refType` 8 and 11 by one
+/// `ExtraOffset` owner, every `ExtraOffset` parameter an evaluated zero, and a
+/// placement `extraOffset` that is absent or null, or for `refType` 8 and 11
+/// names that owner. For `refType` 11 the frame records one face recipe input
+/// and one vertex recipe input, and the face input comes first.
 /// `None` for another `refType` or no unique placement; otherwise why the
 /// inputs are not read.
 fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'static str>)> {
@@ -221,7 +225,7 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
         source.read.index.placements,
     )?;
     let ref_type = placement.fields.ref_type.value;
-    if ![MIDPLANE_REF_TYPE, TWO_EDGES_REF_TYPE].contains(&ref_type) {
+    if ![MIDPLANE_REF_TYPE, TWO_EDGES_REF_TYPE, TANGENT_REF_TYPE].contains(&ref_type) {
         return None;
     }
     Some((
@@ -264,14 +268,14 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
                 {
                     [*first, *second]
                 }
-                (TWO_EDGES_REF_TYPE, [lead, first, second, owner])
+                (TWO_EDGES_REF_TYPE | TANGENT_REF_TYPE, [lead, first, second, owner])
                     if u64::from(*lead) == placement.record_index && owned_extra(owner) =>
                 {
                     [*first, *second]
                 }
                 _ => {
                     return Err(
-                        "its reference table is not the placement and two inputs, followed for refType 8 by the ExtraOffset owner",
+                        "its reference table is not the placement and two inputs, followed for refType 8 and 11 by the ExtraOffset owner",
                     )
                 }
             };
@@ -295,18 +299,63 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             if !(recipe(first) && recipe(second)) {
                 return Err("an input is not a recipe selection with one registered type");
             }
+            if ref_type == TANGENT_REF_TYPE {
+                return tangent_order(source, [first, second]);
+            }
             Ok([first, second])
         })(),
     ))
+}
+
+/// The kind of the one recipe that the frame of `source` records for
+/// `input`, when it records exactly one selection for it and that selection
+/// is a recipe.
+fn recorded_recipe_kind(
+    source: &Source<'_>,
+    input: u32,
+) -> Option<crate::records::recipes::ConstructionRecipeKind> {
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    let recorded = source
+        .scope
+        .work_plane_frame()
+        .and_then(|frame| frame.input_selections.as_deref())
+        .unwrap_or_default();
+    let mut named = recorded
+        .iter()
+        .filter(|recorded| recorded.record_index() == input);
+    match (named.next(), named.next()) {
+        (Some(DesignWorkPlaneInput::Recipe(recipe)), None) => Some(recipe.recipe_kind),
+        _ => None,
+    }
+}
+
+/// The face input and the vertex input of a `refType` 11 plane, in that
+/// order, where the frame records a face recipe for one of `inputs` and a
+/// vertex recipe for the other.
+fn tangent_order(source: &Source<'_>, inputs: [u32; 2]) -> Result<[u32; 2], &'static str> {
+    use crate::records::recipes::ConstructionRecipeKind::{Face, Vertex};
+    match (
+        recorded_recipe_kind(source, inputs[0]),
+        recorded_recipe_kind(source, inputs[1]),
+    ) {
+        (Some(Face), Some(Vertex)) => Ok(inputs),
+        (Some(Vertex), Some(Face)) => Ok([inputs[1], inputs[0]]),
+        (Some(Face), Some(Face)) => Err("both of its inputs hold a face recipe"),
+        (Some(Face), _) | (_, Some(Face)) => {
+            Err("its input other than the face holds no vertex recipe that the reader reads")
+        }
+        _ => Err("neither of its inputs holds a face recipe that the reader reads"),
+    }
 }
 
 /// The `refType` of a work plane's placement rule, its inputs with their
 /// roles, and, where the solved frame does not prove the roles, why.
 type RuleReading = (u32, Vec<ConstructionInput>, Option<String>);
 
-/// The inputs of a work plane whose placement has `refType` 5 or 8, with the
-/// roles of that rule: the two inputs of `refType` 5 are one `Midway`
-/// reference, and both edges of `refType` 8 are `Coincident`. `None` for
+/// The inputs of a work plane whose placement has `refType` 5, 8, or 11, with
+/// the roles of that rule: the two inputs of `refType` 5 are one `Midway`
+/// reference, both edges of `refType` 8 are `Coincident`, and the face of
+/// `refType` 11 is `Tangent` and its point `Coincident`. `None` for
 /// another `refType` or no unique placement; otherwise why the roles are not
 /// stated.
 fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
@@ -320,6 +369,17 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
             source.records([first, second], "the planes of the plane"),
             Some((Subject::Whole, Relation::Midway)),
         )]
+    } else if ref_type == TANGENT_REF_TYPE {
+        vec![
+            body::input(
+                source.records([first], "the face of the plane"),
+                Some((Subject::Whole, Relation::Tangent)),
+            ),
+            body::input(
+                source.records([second], "the point of the plane"),
+                Some((Subject::Whole, Relation::Coincident)),
+            ),
+        ]
     } else {
         [first, second]
             .into_iter()
@@ -436,10 +496,14 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
                 .is_some_and(crate::records::feature::path_features::pipe::is_persistent);
             let mut named = selections
                 .iter()
-                .filter(|selection| selection.record_index == input);
+                .filter(|selection| selection.record_index() == input);
             let selection = named
                 .next()
                 .filter(|_| named.next().is_none() && selection_type)?;
+            let crate::records::feature::scope::DesignWorkPlaneInput::Entity(selection) = selection
+            else {
+                return None;
+            };
             source
                 .read
                 .origin_entity(source.scope, selection.primary_identity)

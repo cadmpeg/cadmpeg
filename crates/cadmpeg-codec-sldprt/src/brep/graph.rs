@@ -41,7 +41,6 @@ use cadmpeg_ir::Exactness;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::attrib;
-use super::blend::BlendSupportRef;
 use super::blend_surface;
 use super::entity;
 use super::evaluation::{
@@ -59,19 +58,25 @@ use super::typed;
 use super::typed::RegionKind;
 use super::{CurveCarrier, LEN_TO_MM};
 use crate::parasolid::StreamHeader;
+use blend_faces::{BlendFaceCache, BlendFaces};
 
+mod blend_faces;
+mod fin_link;
 mod grouping;
 mod prune;
+mod ring_admission;
 mod sampled_minima;
 mod seams;
 mod wrapper_range;
 
+use fin_link::{ring_forward_linked, ring_forward_reciprocal, tolerant_fin_curve};
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
     note_body_precision, region_of, shell_face_components, state_unbuilt_records, stated_face_ids,
     unclassified_body_kind, withheld_counts,
 };
 use prune::{prune_rejected_topology, RingLoss};
+use ring_admission::{admit_vertexless_ring_edge, recover_dummy_partner_edge, DummyRecovery};
 use seams::{synthesize_cylinder_seams, synthesize_sphere_seams};
 use wrapper_range::wrapper_contained_range;
 
@@ -572,6 +577,9 @@ pub(crate) struct Stats {
     /// contradicts the ring order or an unwalked boundary-dummy canonical
     /// lacks partner corroboration.
     pub(crate) withheld_fin_partners: usize,
+    /// Emitted loops in which a FIN forward link names no reciprocal
+    /// same-loop backward link. Their rings follow the closed backward links.
+    pub(crate) unpaired_fin_link_loops: usize,
     /// Edges on a bounded-curve wrapper whose range ends match the edge
     /// vertices in neither order, ranged on the part of the curve between
     /// their vertices that the wrapper range holds.
@@ -823,6 +831,9 @@ struct WalkedFace {
     unresolved_fins: Vec<u32>,
     /// Walked loops that are not forward linked.
     unlinked_loops: HashSet<u32>,
+    /// Walked loops in which a FIN forward link names no reciprocal
+    /// same-loop backward link.
+    unpaired_link_loops: HashSet<u32>,
     /// The loop records of the face whose FIN ring does not close, by cause,
     /// in sibling order.
     lost_loops: Vec<(u32, RingLoss)>,
@@ -1465,6 +1476,7 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
     let mut unresolved_loop = None;
     let mut unresolved_fins = Vec::new();
     let mut unlinked_loops = HashSet::new();
+    let mut unpaired_link_loops = HashSet::new();
     let mut lost_loops = Vec::new();
     let mut chain_cut = None;
     let mut loop_guard = HashSet::new();
@@ -1520,7 +1532,10 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
                 break;
             }
         }
-        if ring_closed && ring_forward_reciprocal(&ring, loop_ref, t) {
+        if ring_closed {
+            if !ring_forward_reciprocal(&ring, loop_ref, t) {
+                unpaired_link_loops.insert(loop_ref);
+            }
             if ring_forward_linked(&ring, t) {
                 if let Some(rest) = ring.get_mut(1..) {
                     rest.reverse();
@@ -1529,8 +1544,6 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
                 unlinked_loops.insert(loop_ref);
             }
             loops.push((loop_ref, ring));
-        } else if ring_closed {
-            lost_loops.push((loop_ref, RingLoss::NonReciprocal));
         } else if ambiguous_fin {
             lost_loops.push((loop_ref, RingLoss::AmbiguousFin));
         } else {
@@ -1547,15 +1560,10 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
         unresolved_loop,
         unresolved_fins,
         unlinked_loops,
+        unpaired_link_loops,
         lost_loops,
         chain_cut,
     }
-}
-
-/// Whether every FIN of a ring carries a forward link.
-fn ring_forward_linked(ring: &[u32], t: &topology::Tables) -> bool {
-    ring.iter()
-        .all(|ce_attr| t.coedges().get(ce_attr).is_some_and(|ce| ce.refs[2] > 1))
 }
 
 fn closed_edge_start(
@@ -1859,25 +1867,6 @@ pub(super) fn chart_edge_range(
     })
 }
 
-/// Whether every walked FIN's forward link is reciprocal when present.
-///
-/// A null forward link carries no claim. A present one must name a FIN of
-/// the same loop whose backward link returns. A contradiction drops the ring
-/// on the existing unclosed-ring path.
-fn ring_forward_reciprocal(ring: &[u32], loop_ref: u32, t: &topology::Tables) -> bool {
-    ring.iter().all(|ce_attr| {
-        let Some(forward) = t.coedges().get(ce_attr).map(|ce| ce.refs[2]) else {
-            return false;
-        };
-        if forward <= 1 {
-            return true;
-        }
-        t.coedges()
-            .get(&forward)
-            .is_some_and(|next| next.refs[1] == loop_ref && next.refs[3] == *ce_attr)
-    })
-}
-
 fn edge_parameter_range(
     ctx: &DecodeContext<'_>,
     carrier: &CurveCarrier,
@@ -1953,42 +1942,6 @@ fn edge_parameter_range(
         (false, true) => Ok(Some((range, true))),
         (false, false) => Ok(None),
     }
-}
-
-/// The fin curve (`refs[7]`) a tolerant edge reads its geometry from (spec
-/// §7.6): the canonical fin's, else its partner's, a `decoded` one first.
-fn tolerant_edge_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    decoded: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    let fin = coedges.get(&canonical)?;
-    let partner = coedges
-        .get(&fin.refs[5])
-        .filter(|partner| partner.refs[6] == fin.refs[6]);
-    let curves = [Some(fin), partner]
-        .into_iter()
-        .flatten()
-        .map(|fin| fin.refs[7])
-        .filter(|curve| *curve > 1)
-        .collect::<Vec<_>>();
-    curves
-        .iter()
-        .copied()
-        .find(|curve| decoded(*curve))
-        .or_else(|| curves.first().copied())
-}
-
-/// [`tolerant_edge_curve`], taking a curve on a surface carrier first.
-fn tolerant_fin_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    stated: impl Fn(u32) -> bool,
-    decodes: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    tolerant_edge_curve(canonical, coedges, &stated)
-        .filter(|curve| stated(*curve))
-        .or_else(|| tolerant_edge_curve(canonical, coedges, decodes))
 }
 
 /// Bare `SP_CURVE`s named by edge curve slots and admitted by their vertices
@@ -2493,122 +2446,6 @@ impl EdgeIncidence {
     }
 }
 
-/// Whether one FIN record is a sheet-boundary dummy: its loop and sibling
-/// links are all null sentinels, so it never walks in a face loop.
-fn is_boundary_dummy(fin: &topology::Coedge) -> bool {
-    fin.refs[1] <= 1 && fin.refs[2] <= 1 && fin.refs[3] <= 1
-}
-
-/// The outcome of sheet-boundary dummy-partner recovery for one edge whose
-/// canonical FIN has no walked incidence.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DummyRecovery {
-    /// The partner corroborates both endpoints in ring order: start, end,
-    /// and the walked partner incidence.
-    Admitted(u32, u32, EdgeIncidence),
-    /// A dummy-partner candidate fails corroboration and is withheld.
-    Withheld,
-    /// No dummy-partner candidate exists; the edge stays silently dropped.
-    Absent,
-}
-
-fn recover_dummy_partner_edge(
-    edge_attr: u32,
-    canonical: u32,
-    incidences: &[EdgeIncidence],
-    t: &topology::Tables,
-) -> DummyRecovery {
-    let Some(fin) = t.coedges().get(&canonical) else {
-        return DummyRecovery::Absent;
-    };
-    if !is_boundary_dummy(fin) || fin.refs[6] != edge_attr {
-        return DummyRecovery::Absent;
-    }
-    let partner_attr = fin.refs[5];
-    if partner_attr <= 1 || partner_attr == canonical {
-        return DummyRecovery::Absent;
-    }
-    let Some(partner) = t.coedges().get(&partner_attr) else {
-        return DummyRecovery::Absent;
-    };
-    if partner.refs[5] != canonical || partner.refs[6] != edge_attr {
-        return DummyRecovery::Absent;
-    }
-    let Some(incidence) = incidences
-        .iter()
-        .find(|incidence| incidence.fin == partner_attr)
-    else {
-        return DummyRecovery::Absent;
-    };
-    let vertexless = fin.refs[4] <= 1 && partner.refs[4] <= 1 && incidence.ring_vuse <= 1;
-    if !vertexless
-        && (fin.refs[4] <= 1 || partner.refs[4] <= 1 || fin.refs[4] != incidence.ring_vuse)
-    {
-        return DummyRecovery::Withheld;
-    }
-    let (start, end) = incidence.ends(fin.refs[4], partner.refs[4]);
-    DummyRecovery::Admitted(start, end, *incidence)
-}
-
-fn admit_vertexless_ring_edge(
-    [edge_attr, fin_attr, curve_attr]: [u32; 3],
-    closes: bool,
-    faces: &[WalkedFace],
-    t: &topology::Tables,
-) -> bool {
-    let Some(fin) = t.coedges().get(&fin_attr) else {
-        return false;
-    };
-    if fin.refs[6] != edge_attr || fin.refs[4] > 1 {
-        return false;
-    }
-    let partner_attr = fin.refs[5];
-    if partner_attr <= 1 || partner_attr == fin_attr {
-        return false;
-    }
-    let Some(partner) = t.coedges().get(&partner_attr) else {
-        return false;
-    };
-    if partner.refs[5] != fin_attr
-        || partner.refs[6] != edge_attr
-        || partner.refs[4] > 1
-        || partner.sense == fin.sense
-    {
-        return false;
-    }
-    if !closes || curve_attr <= 1 {
-        return false;
-    }
-    let mut single = false;
-    for face in faces {
-        for (loop_attr, ring) in &face.loops {
-            if ring.len() == 1 && ring[0] == fin_attr {
-                single = t
-                    .loops()
-                    .get(loop_attr)
-                    .is_some_and(|lp| t.bridges().contains_key(&lp.refs[2]));
-            }
-        }
-    }
-    if !single {
-        return false;
-    }
-    let partner_single_or_dummy = is_boundary_dummy(partner)
-        || faces
-            .iter()
-            .flat_map(|face| &face.loops)
-            .any(|(_, ring)| ring.len() == 1 && ring[0] == partner_attr);
-    if !partner_single_or_dummy {
-        return false;
-    }
-    let dummies = t
-        .coedges()
-        .values()
-        .filter(|ce| ce.refs[6] == edge_attr && is_boundary_dummy(ce))
-        .count();
-    dummies <= 1
-}
-
 /// Record one edge's endpoints and keep its chain-reachable vertices.
 struct KeptTopology<'a> {
     vertices: &'a mut HashSet<u32>,
@@ -2772,6 +2609,11 @@ fn decode_site(
         stream,
         solves,
     )?;
+    decoded.losses.extend(
+        site.assumed_schemas
+            .into_iter()
+            .map(topology::nodes::assumed_schema_loss),
+    );
     if !site.mesh_bodies.is_empty() {
         decoded.losses.push(crate::loss::SldprtLossCode::GeometryMeshBodyNotTransferred.note(
             format!(
@@ -2791,6 +2633,7 @@ struct SiteState {
     tables: topology::Tables,
     facts: entity::Facts,
     typed_facts: typed::Facts,
+    assumed_schemas: Vec<cadmpeg_parasolid::records::AssumedSchema>,
 }
 
 /// Read the streams of one site into one record state. `sequence` is the
@@ -2843,6 +2686,7 @@ fn scan_site(
     let mut deltas_typed = Vec::new();
     let mut deltas_blends = Vec::new();
     let mut mesh_bodies = HashSet::new();
+    let mut assumed_schemas = Vec::new();
     for (((payload, header), stream), deltas) in
         ordered.iter().zip(&entity_streams).zip(&deltas_records)
     {
@@ -2855,6 +2699,7 @@ fn scan_site(
             parsed = topology::nodes::sequence(payload);
             parsed.as_ref()
         };
+        assumed_schemas.extend(primary.and_then(PrimaryRecords::assumed_schema));
         if primary.is_some_and(|records| records.is_terminated() && records.records().is_empty())
             && empty_backward_partition(&entity_streams, &deltas_records)
         {
@@ -3110,6 +2955,7 @@ fn scan_site(
         tables,
         facts,
         typed_facts: evidence.typed,
+        assumed_schemas,
     })
 }
 
@@ -3768,7 +3614,7 @@ fn decode_graph_inner(
     let duplicates = carriers.duplicate_identity_count();
     if duplicates > 0 {
         out.losses.push(crate::loss::SldprtLossCode::GeometryCarrierDuplicateAssumed.note(format!(
-            "{duplicates} curve or surface identity(ies) have records of differing geometry in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
+            "{duplicates} curve or surface identity(ies) have records of differing geometry or sense in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
         )));
     }
     let mut annotations = AnnotationBuilder::new();
@@ -4637,6 +4483,11 @@ fn decode_graph_inner(
     }
     kept_loops.retain(|loop_attr| !broken_rings.contains(loop_attr));
     let loop_set = kept_loops;
+    out.stats.unpaired_fin_link_loops = faces
+        .iter()
+        .flat_map(|face| face.unpaired_link_loops.iter())
+        .filter(|loop_attr| loop_set.contains(loop_attr))
+        .count();
     let kept_coedges: HashSet<u32> = faces
         .iter()
         .flat_map(|f| f.loops.iter())
@@ -4750,6 +4601,20 @@ fn decode_graph_inner(
                 .and_modify(|bridge| *bridge = (*bridge).min(face.bridge_attr))
                 .or_insert(face.bridge_attr);
         }
+    }
+    let blend_faces = BlendFaces {
+        t,
+        carriers,
+        faces: &faces,
+        emitted_face_surface_by_carrier: &emitted_face_surface_by_carrier,
+        face_edges_by_surface_carrier: &face_edges_by_surface_carrier,
+        edge_curve_spans: &edge_curve_spans,
+        edge_endpoint_positions: &edge_endpoint_positions,
+        closed_edge_starts: &closed_edge_starts,
+        edge_tolerances: &edge_tolerances,
+    };
+    if let Some(solves) = solves {
+        blend_faces.prefit(ctx, solves);
     }
     for f in &faces {
         if !face_admitted(f, t, carriers) {
@@ -4873,79 +4738,7 @@ fn decode_graph_inner(
                     } else {
                         None
                     };
-                let blend_attrs = (|| -> Result<_, cadmpeg_core::CodecError> {
-                    let Some(blend) = carriers.blend(f.surface_attr) else {
-                        return Ok(None);
-                    };
-                    let mut face_edges = HashSet::new();
-                    for (_, ring) in &f.loops {
-                        for coedge in ring {
-                            if let Some(edge) = t.coedges().get(coedge).map(|coedge| coedge.refs[6])
-                            {
-                                if edge != 0 {
-                                    face_edges.insert(edge);
-                                }
-                            }
-                        }
-                    }
-                    let vertices = face_vertex_positions(t, f);
-                    let spine = carriers
-                        .curve(blend.spine)
-                        .map(|spine| &spine.carrier().geometry);
-                    let mut resolved = [None, None];
-                    for (slot, support) in blend.supports.iter().enumerate() {
-                        let attr = match support {
-                            BlendSupportRef::Surface(attr) | BlendSupportRef::Pair(attr) => *attr,
-                        };
-                        resolved[slot] = if let Some(pair) = carriers.blend_support_pair(attr) {
-                            if carriers.curve(pair.intersection).is_none() {
-                                None
-                            } else {
-                                let members = pair.supports.map(|member| carriers.surface(member));
-                                let chosen = match (spine, members) {
-                                    (Some(spine), [Some(first), Some(second)]) => {
-                                        super::blend_fit::pair_member(
-                                            ctx,
-                                            spine,
-                                            [&first.geometry, &second.geometry],
-                                            blend.signed_radius,
-                                            &vertices,
-                                        )?
-                                    }
-                                    _ => None,
-                                };
-                                match chosen {
-                                    Some(member) => Some(pair.supports[member]),
-                                    None => {
-                                        let mut adjacent =
-                                            pair.supports.iter().filter_map(|candidate| {
-                                                face_edges_by_surface_carrier
-                                                    .get(candidate)?
-                                                    .iter()
-                                                    .any(|edges| !face_edges.is_disjoint(edges))
-                                                    .then_some(*candidate)
-                                            });
-                                        match (adjacent.next(), adjacent.next()) {
-                                            (Some(member), None) => Some(member),
-                                            _ => None,
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Some(attr)
-                        };
-                    }
-                    let [Some(first_attr), Some(second_attr)] = resolved else {
-                        return Ok(None);
-                    };
-                    for attr in [first_attr, second_attr] {
-                        if !support_is_acyclic(ctx, attr, carriers, &mut HashSet::new())? {
-                            return Ok(None);
-                        }
-                    }
-                    Ok(Some((blend, first_attr, second_attr)))
-                })()?;
+                let blend_attrs = blend_faces.supports(ctx, f)?;
                 let resolved_blend = if let Some((blend, first_attr, second_attr)) = blend_attrs {
                     if let Some(first) = ensure_surface_support(
                         &mut BrepSink {
@@ -5019,210 +4812,9 @@ fn decode_graph_inner(
                         &cadmpeg_ir::identity_namespace!("sldprt", "brep", "blend-construction"),
                         f.bridge_attr,
                     );
-                    let (vertices, boundary) = blend_boundary(
-                        ctx,
-                        t,
-                        &f.loops,
-                        carriers,
-                        &edge_curve_spans,
-                        &edge_endpoint_positions,
-                        &closed_edge_starts,
-                    )?;
-                    let support_geometry = |attr: u32| {
-                        blend_support_geometry(
-                            ctx,
-                            carriers,
-                            t,
-                            &faces,
-                            &emitted_face_surface_by_carrier,
-                            attr,
-                        )
-                    };
-                    let mut sections = BlendStep::NotRun("the spine curve does not resolve");
-                    let solved = match (
-                        carriers.curve(blend.spine),
-                        support_geometry(support_attrs[0])?,
-                        support_geometry(support_attrs[1])?,
-                    ) {
-                        (Some(spine_carrier), Some(first_geometry), Some(second_geometry)) => {
-                            sections = BlendStep::NoCache(
-                                "no sections fit over the face's spine stretch".into(),
-                            );
-                            ReplaySolves::fit_sections(
-                                solves,
-                                ctx,
-                                &blend_surface::BlendInputs {
-                                    spine: &spine_carrier.carrier().geometry,
-                                    supports: [first_geometry.as_ref(), second_geometry.as_ref()],
-                                    radius: blend.signed_radius.abs(),
-                                    boundary: &boundary,
-                                    vertices: &vertices,
-                                    tolerance: cadmpeg_ir::units::Tolerances::default()
-                                        .linear
-                                        .get(),
-                                },
-                            )?
-                        }
-                        (Some(_), None, _) => {
-                            sections = BlendStep::NotRun("support 0 states no solved surface");
-                            None
-                        }
-                        (Some(_), _, None) => {
-                            sections = BlendStep::NotRun("support 1 states no solved surface");
-                            None
-                        }
-                        (None, _, _) => None,
-                    };
-                    let (cache, off_vertex) = match solved {
-                        Some(solved) if solved.holds => (Some(solved.cache), None),
-                        Some(solved) => {
-                            sections = BlendStep::NoCache(
-                                "its cache does not pass through every face vertex within its fit tolerance"
-                                    .into(),
-                            );
-                            (None, Some(solved.cache))
-                        }
-                        None => (None, None),
-                    };
-                    let mut rolling = BlendStep::NotRun("the spine curve does not resolve");
-                    // The kept cache and the fit tolerance it was fitted to,
-                    // with a fallback for blends `blend_surface::solve` leaves
-                    // without a cache.
-                    let cache = match (cache, carriers.curve(blend.spine)) {
-                        (Some(cache), _) => Some((cache.fit_tolerance, cache)),
-                        (None, Some(spine)) => {
-                            let blend_memo: super::index::BlendMemo<'_, '_> =
-                                std::cell::RefCell::new(HashMap::new());
-                            let mut sides = [None, None];
-                            for (slot, resolved) in support_attrs.into_iter().enumerate() {
-                                let (BlendSupportRef::Surface(reference)
-                                | BlendSupportRef::Pair(reference)) = blend.supports[slot];
-                                sides[slot] = match carriers.support_pair_wedge(
-                                    ctx,
-                                    reference,
-                                    &spine.carrier().geometry,
-                                    &vertices,
-                                )? {
-                                    Some(wedge) => Some(super::blend_fit::Side::Wedge(wedge)),
-                                    None => carriers.blend_side(
-                                        ctx,
-                                        resolved,
-                                        &vertices,
-                                        &blend_memo,
-                                    )?,
-                                };
-                            }
-                            let fitted = match sides {
-                                [Some(first), Some(second)] => match ReplaySolves::fit_rolling(
-                                    solves,
-                                    ctx,
-                                    &spine.carrier().geometry,
-                                    [first, second],
-                                    blend.signed_radius,
-                                    &vertices,
-                                    &carriers.solved_spines,
-                                )? {
-                                    Ok(fit) => Some(blend_surface::BlendCache {
-                                        surface: fit.surface,
-                                        fit_tolerance: fit.fit_tolerance,
-                                    }),
-                                    Err(failure) => {
-                                        rolling = BlendStep::NoCache(failure.to_string());
-                                        None
-                                    }
-                                },
-                                [None, _] => {
-                                    rolling = BlendStep::NotRun(BLEND_SIDE_UNRESOLVED[0]);
-                                    None
-                                }
-                                [_, None] => {
-                                    rolling = BlendStep::NotRun(BLEND_SIDE_UNRESOLVED[1]);
-                                    None
-                                }
-                            };
-                            // The cache states its largest vertex miss; a miss of
-                            // a sizeable share of the radius is another branch.
-                            let step = if fitted.is_some() {
-                                &mut rolling
-                            } else {
-                                &mut sections
-                            };
-                            match fitted.or(off_vertex) {
-                                Some(mut cache) => {
-                                    let branch = blend.signed_radius.abs()
-                                        * BLEND_VERTEX_MISS_RADIUS_FRACTION;
-                                    match ReplaySolves::vertex_miss(
-                                        solves,
-                                        ctx,
-                                        &cache,
-                                        &spine.carrier().geometry,
-                                        &vertices,
-                                    )? {
-                                        Some(miss) if miss <= branch => {
-                                            let fitted = cache.fit_tolerance;
-                                            cache.fit_tolerance = fitted.max(miss);
-                                            Some((fitted, cache))
-                                        }
-                                        Some(miss) => {
-                                            *step = BlendStep::Missed {
-                                                miss,
-                                                allowed: branch,
-                                            };
-                                            None
-                                        }
-                                        None => {
-                                            *step = BlendStep::NoCache(
-                                                "the face's vertices do not invert onto the spine"
-                                                    .into(),
-                                            );
-                                            None
-                                        }
-                                    }
-                                }
-                                None => None,
-                            }
-                        }
-                        (None, None) => None,
-                    };
-                    match (&cache, carriers.curve(blend.spine)) {
-                        (Some((fitted, cache)), Some(spine)) => {
-                            let spine = &spine.carrier().geometry;
-                            let allowed = (blend.signed_radius.abs()
-                                * BLEND_VERTEX_MISS_RADIUS_FRACTION)
-                                .min(blend_vertex_allowance(t, f, &edge_tolerances) + fitted);
-                            if ReplaySolves::covers(solves, ctx, cache, spine, &boundary, allowed)?
-                                == Some(false)
-                            {
-                                let vertex =
-                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &vertices)?
-                                        .unwrap_or(0.0);
-                                let edge =
-                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &boundary)?
-                                        .unwrap_or(0.0);
-                                let (miss, at) = if vertex >= edge {
-                                    (vertex, "a face vertex")
-                                } else {
-                                    (edge, "a point sampled on the face's edges")
-                                };
-                                out.losses.push(
-                                    crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                                        "{}: the cache of the rolling-ball blend of radius {} mm misses {at} by {miss} mm, more than the {allowed} mm allowed (its edges' tolerance plus its fit tolerance, at most a quarter of the radius); the face keeps the cache.",
-                                        id_face(f.bridge_attr).as_str(),
-                                        blend.signed_radius.abs(),
-                                    )),
-                                );
-                            }
-                        }
-                        (Some(_), None) => {}
-                        (None, _) => out.losses.push(
-                            crate::loss::SldprtLossCode::GeometryBlendCacheUnsolved.note(format!(
-                                "{}: the rolling-ball blend of radius {} mm has no solved cache and keeps its construction alone; section solve: {sections}; rolling-ball fit: {rolling}",
-                                id_face(f.bridge_attr).as_str(),
-                                blend.signed_radius.abs(),
-                            )),
-                        ),
-                    }
-                    let cache = cache.map(|(_, cache)| cache);
+                    let BlendFaceCache { cache, note } =
+                        blend_faces.cache(ctx, solves, f, blend, support_attrs)?;
+                    out.losses.extend(note);
                     let admitted_payload = BlendRadiusLaw::constant(blend.signed_radius)
                         .and_then(|radius| {
                             cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
@@ -6587,10 +6179,12 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    let key = super::inverse_cache::key(&(
-        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
-        nurbs,
-    ));
+    let key = || {
+        super::inverse_cache::key(&(
+            [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+            nurbs,
+        ))
+    };
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
     })
@@ -10030,38 +9624,9 @@ mod tests {
         );
     }
 
-    /// The FIN slot proof: `refs[2]` is the forward link and `refs[4]` the
-    /// coedge's end. Every FIN carries both links. The plane faces +z and the
-    /// bridge is forward, so the ring runs counter-clockwise and each edge
-    /// ends at its own vertex-use. A slot swap reverses the ring or shifts
-    /// every edge by one.
-    fn doubly_linked_triangle_body() -> Vec<u8> {
-        let mut body = crate::test_support::parasolid::triangle_body();
-        for (attr, forward, backward, end) in [
-            (30u16, 31u16, 32u16, 51u16),
-            (31, 32, 30, 52),
-            (32, 30, 31, 50),
-        ] {
-            let id = attr.to_be_bytes();
-            let at = body
-                .windows(4)
-                .position(|window| {
-                    window[0] == 0x00
-                        && window[1] == 0x11
-                        && window[2] == id[0]
-                        && window[3] == id[1]
-                })
-                .expect("synthetic triangle FIN");
-            body[at + 8..at + 10].copy_from_slice(&forward.to_be_bytes());
-            body[at + 10..at + 12].copy_from_slice(&backward.to_be_bytes());
-            body[at + 12..at + 14].copy_from_slice(&end.to_be_bytes());
-        }
-        body
-    }
-
     #[test]
     fn forward_fin_chain_walks_the_face_on_left_ring() {
-        let body = doubly_linked_triangle_body();
+        let body = crate::test_support::parasolid::doubly_linked_triangle_body();
         with_test_context(|ctx| {
             let decoded = super::decode_body(
                 ctx,
@@ -10181,17 +9746,17 @@ mod tests {
         });
     }
 
-    /// FIN 30 names FIN 31 as its forward link, and FIN 31 does not name it
-    /// back, so the only loop of the face is given up and the face keeps a
+    /// FIN 32 has a null backward link, so the ring of the only loop of the
+    /// face does not close. The loop is given up and the face keeps a
     /// partial loop list.
     #[test]
     fn a_face_whose_only_loop_is_given_up_keeps_a_partial_loop_list() {
         let mut body = crate::test_support::parasolid::triangle_body();
         let at = body
             .windows(4)
-            .position(|window| window == [0x00, 0x11, 0x00, 30])
+            .position(|window| window == [0x00, 0x11, 0x00, 32])
             .expect("synthetic triangle FIN");
-        body[at + 8..at + 10].copy_from_slice(&31u16.to_be_bytes());
+        body[at + 10..at + 12].copy_from_slice(&0u16.to_be_bytes());
         with_test_context(|ctx| {
             let decoded = super::decode_body(
                 ctx,
@@ -11171,3 +10736,6 @@ mod spherical_meridian_tests;
 
 #[cfg(test)]
 mod ring_admission_tests;
+
+#[cfg(test)]
+mod fin_link_tests;

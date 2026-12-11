@@ -11,6 +11,10 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 
 /// Placement `refType` of a plane at an angle to a plane about a line.
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
+/// Placement `refType` of a plane tangent to a face at a point.
+pub(crate) const TANGENT_REF_TYPE: u32 = 11;
+/// Placement `refType` of a plane through three points.
+pub(crate) const THREE_POINT_REF_TYPE: u32 = 12;
 
 pub(crate) fn has_operand(
     scope: &DesignParameterScope,
@@ -103,6 +107,14 @@ pub(crate) fn solved_frame(
     })
 }
 
+/// Whether `bound` is `frame` with only a three-point construction added.
+fn same_frame(bound: &DesignWorkPlaneTransform, frame: &DesignWorkPlaneTransform) -> bool {
+    &DesignWorkPlaneTransform {
+        work_plane_construction: None,
+        ..bound.clone()
+    } == frame
+}
+
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     placements: &[DesignPlacementConstruction],
@@ -127,8 +139,26 @@ pub(crate) fn bind(
                     placement.fields.inferred_z_axis.value
                 )));
             }
+            let mut withheld = false;
             if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-                *slot = frame;
+                let bound = slot
+                    .as_mut()
+                    .filter(|bound| bound.work_plane_construction.is_some());
+                let carried = bound.is_some();
+                let construction = bound
+                    .filter(|bound| frame.as_ref().is_some_and(|frame| same_frame(bound, frame)))
+                    .and_then(|bound| bound.work_plane_construction.take());
+                withheld = carried && construction.is_none();
+                *slot = frame.map(|frame| DesignWorkPlaneTransform {
+                    work_plane_construction: construction,
+                    ..frame
+                });
+            }
+            if withheld {
+                losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+                    "WorkPlane {} withholds the three-point construction of its placement because the frame it was bound with is not the solved frame of that placement.",
+                    scope.id
+                )));
             }
         }
         if scope.work_plane_frame().is_none() {

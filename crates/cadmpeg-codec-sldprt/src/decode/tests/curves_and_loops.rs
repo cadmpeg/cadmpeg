@@ -532,36 +532,175 @@ fn dummy_partner_null_nose_withholds_the_edge() {
     );
 }
 
-#[test]
-fn nonreciprocal_backward_link_withholds_the_ring() {
+fn patch_vertex_ref(body: &mut [u8], attr: u16, slot: usize, value: u16) {
+    let id = attr.to_be_bytes();
+    let at = body
+        .windows(4)
+        .position(|window| {
+            window[0] == 0x00 && window[1] == 0x12 && window[2] == id[0] && window[3] == id[1]
+        })
+        .expect("synthetic VERTEX record");
+    let start = at + 8 + 2 * slot;
+    body[start..start + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+fn null_nose_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
     let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 2, 31);
-    let result = SldprtCodec
+    patch_fin_ref(&mut body, 30, 5, 33);
+    patch_edge_use_canonical(&mut body, 40, 33);
+    body.extend(boundary_dummy_fin(33, 1, 30, 40));
+    for &(vertex, first_fin) in ring {
+        patch_vertex_ref(&mut body, vertex, 1, first_fin);
+    }
+    body
+}
+
+fn decode_body(body: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(sldprt_with_body(body)),
             &DecodeOptions::default(),
         )
-        .unwrap();
+        .unwrap()
+}
+
+fn uncorroborated(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
+    super::given_up(
+        result,
+        &[
+            crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
+            crate::brep::graph::LOOP_FIN_UNREAD,
+        ],
+    )
+}
+
+/// The loop of fins 30, 31 and 32 linked forward: each `refs[2]` is the
+/// FIN whose `refs[3]` names it back, so every FIN's `refs[4]` is its end.
+fn forward_linked_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
+    let mut body = null_nose_dummy_body(ring);
+    for (fin, forward) in [(30, 32), (31, 30), (32, 31)] {
+        patch_fin_ref(&mut body, fin, 2, forward);
+    }
+    body
+}
+
+#[test]
+fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
+    // The loop is not forward linked: FIN 30 runs from vertex-use 50 to 51,
+    // so the dummy runs from 51 to 50 and ends at 50, the partner's own
+    // pointer. Naming the dummy at 50 corroborates it.
+    for links in [&[][..], &[(31, 8, 33)][..]] {
+        let first = if links.is_empty() { 33 } else { 31 };
+        let mut body = null_nose_dummy_body(&[(50, first)]);
+        for &(fin, slot, value) in links {
+            patch_fin_ref(&mut body, fin, slot, value);
+        }
+        let result = decode_body(&body);
+
+        let [face] = &result.ir().geometry.faces[..] else {
+            panic!("the face is kept");
+        };
+        assert!(!face.loops.is_partial());
+        assert_eq!(result.ir().geometry.edges.len(), 3);
+        assert_eq!(uncorroborated(&result), 0);
+        assert!(cadmpeg_ir::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
+    }
+}
+
+#[test]
+fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
+    // Naming the dummy at 51, the partner's end, would make both FINs end
+    // at one vertex-use. Two vertex fin rings naming it is ambiguous.
+    for ring in [&[(51, 33)][..], &[(50, 33), (51, 33)][..]] {
+        let result = decode_body(&null_nose_dummy_body(ring));
+
+        let [face] = &result.ir().geometry.faces[..] else {
+            panic!("the face is kept");
+        };
+        assert!(face.loops.is_partial());
+        assert_eq!(uncorroborated(&result), 1);
+    }
+}
+
+#[test]
+fn stored_dummy_pointer_outside_a_forward_linked_loop_ignores_the_vertex_fin_ring() {
+    // The loop is not forward linked, so the dummy's stored pointer 51 is
+    // its start, and the fin ring of VERTEX 51 names the FINs that end there.
+    // With the partner's ring order supplying no vertex-use, the ring cannot
+    // corroborate the pointer.
+    let mut body = triangle_body();
+    patch_fin_ref(&mut body, 30, 5, 33);
+    patch_edge_use_canonical(&mut body, 40, 33);
+    body.extend(boundary_dummy_fin(33, 51, 30, 40));
+    patch_fin_ref(&mut body, 31, 4, 1);
+    patch_vertex_ref(&mut body, 51, 1, 33);
+    let result = decode_body(&body);
 
     let [face] = &result.ir().geometry.faces[..] else {
         panic!("the face is kept");
     };
     assert!(face.loops.is_partial());
-    assert_eq!(face.loops.stated().count(), 0);
-    // The give-up of the loop is the one loss of the ring.
-    let ring_losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("reciprocal backward link"))
-        .collect::<Vec<_>>();
-    let [loss] = ring_losses[..] else {
-        panic!("one loss states the ring: {ring_losses:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::unknown::part::record_undecoded_kind()
-    );
+    assert_eq!(uncorroborated(&result), 1);
+}
+
+#[test]
+fn forward_linked_dummy_partner_takes_the_vertex_fin_ring_at_the_partner_start() {
+    // The forward-linked ring runs 30, 32, 31. FIN 30 ends at 50 and starts
+    // at the end of the previous FIN, 51, so the dummy ends at 51. Naming it
+    // at 50 would end both FINs together.
+    let admitted = decode_body(&forward_linked_dummy_body(&[(51, 33)]));
+    assert_eq!(uncorroborated(&admitted), 0);
+    let withheld = decode_body(&forward_linked_dummy_body(&[(50, 33)]));
+    assert_eq!(uncorroborated(&withheld), 1);
+}
+
+#[test]
+fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
+    // FIN 30 names FIN 31, a FIN of the loop that does not name it back, or
+    // FIN 99, which no record states.
+    for forward in [31, 99] {
+        let mut body = triangle_body();
+        patch_fin_ref(&mut body, 30, 2, forward);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&body)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+
+        let [face] = &result.ir().geometry.faces[..] else {
+            panic!("the face is kept");
+        };
+        assert!(!face.loops.is_partial(), "forward link {forward}");
+        assert_eq!(face.loops.stated().count(), 1, "forward link {forward}");
+        assert_eq!(
+            result.ir().geometry.edges.len(),
+            3,
+            "forward link {forward}"
+        );
+        let charges = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == SldprtLossCode::TopologyFinLinkUnpairedAssumed.kind())
+            .collect::<Vec<_>>();
+        let [charge] = charges[..] else {
+            panic!("one loss states the assumption: {charges:#?}");
+        };
+        assert!(
+            charge.message.starts_with("1 loop(s) "),
+            "{}",
+            charge.message
+        );
+        assert!(
+            !result.report().losses.iter().any(|loss| loss.code
+                == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.message.contains("loop#20")),
+            "forward link {forward}"
+        );
+    }
 }
 
 #[test]
@@ -595,14 +734,12 @@ fn vertexless_ring_edge_without_reciprocal_partner_is_withheld() {
     );
 }
 
+/// FIN 32 has a null backward link, so the ring of the only loop does not
+/// close.
 #[test]
 fn a_face_whose_loop_ring_breaks_keeps_a_partial_loop_list() {
     let mut body = triangle_body();
-    let at = body
-        .windows(4)
-        .position(|window| window == [0x00, 0x11, 0x00, 30])
-        .unwrap();
-    body[at + 8..at + 10].copy_from_slice(&31u16.to_be_bytes());
+    patch_fin_ref(&mut body, 32, 3, 0);
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),

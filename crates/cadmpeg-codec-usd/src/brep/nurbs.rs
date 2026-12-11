@@ -5,6 +5,11 @@ use cadmpeg_ir::math::portable::Portable;
 
 /// Ternary-search steps that refine a nearest-point parameter.
 const NEAREST_ITERATIONS: usize = 80;
+/// Golden-section steps that refine a distance bound: they shrink the
+/// bracket about the nearest seed below 1e-9 of its width.
+const DISTANCE_ITERATIONS: usize = 44;
+/// `(√5 - 1) / 2`, the share of a golden-section bracket each probe keeps.
+const INVERSE_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_8;
 /// Samples of each knot span that compare a curve with its knots removed
 /// against the original.
 const REMOVAL_CHECKS: usize = 8;
@@ -19,26 +24,29 @@ pub(crate) struct Seeds<'c, const N: usize> {
 }
 
 impl<const N: usize> Seeds<'_, N> {
-    /// The parameter of the curve's domain whose point is nearest `target`.
-    pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
-        let squared = |point: [f64; N]| {
-            point
-                .iter()
-                .zip(target)
-                .map(|(a, b)| (a - b) * (a - b))
-                .sum::<f64>()
-        };
-        let distance = |t: f64| self.curve.point_at(t).map(squared);
+    /// The parameter and squared distance of the seed nearest `target`, and
+    /// the bracket of the domain one seed step either side of it.
+    fn bracket(&self, target: [f64; N]) -> ((f64, f64), [f64; 2]) {
         let [low, high] = self.domain;
-        let step = self.step;
         let mut best = (low, f64::INFINITY);
         for (at, (t, point)) in self.points.iter().enumerate() {
-            let value = squared(*point);
+            let value = squared_distance(*point, target);
             if at == 0 || value < best.1 {
                 best = (*t, value);
             }
         }
-        let (mut left, mut right) = ((best.0 - step).max(low), (best.0 + step).min(high));
+        let step = self.step;
+        (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
+    }
+
+    /// The parameter of the curve's domain whose point is nearest `target`.
+    pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
+        let distance = |t: f64| {
+            self.curve
+                .point_at(t)
+                .map(|point| squared_distance(point, target))
+        };
+        let (_, [mut left, mut right]) = self.bracket(target);
         for _ in 0..NEAREST_ITERATIONS {
             let first = left + (right - left) / 3.0;
             let second = right - (right - left) / 3.0;
@@ -50,6 +58,114 @@ impl<const N: usize> Seeds<'_, N> {
         }
         Some(f64::midpoint(left, right))
     }
+
+    /// An upper bound on the distance from `target` to the curve: the least
+    /// distance from `target` to a curve point evaluated by a golden-section
+    /// search about the nearest seed. Each evaluated point lies on the
+    /// curve, so the bound holds wherever the search ends. Where the
+    /// distance has one minimum in the bracket, the bound exceeds it by at
+    /// most the curve's movement over 1e-9 of the bracket.
+    pub(crate) fn distance(&self, target: [f64; N]) -> Option<f64> {
+        let distance = |t: f64| {
+            self.curve
+                .point_at(t)
+                .map(|point| squared_distance(point, target))
+        };
+        let ((_, mut least), [mut left, mut right]) = self.bracket(target);
+        let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
+        let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
+        let (mut at_first, mut at_second) = (distance(first)?, distance(second)?);
+        for _ in 0..DISTANCE_ITERATIONS {
+            least = least.min(at_first).min(at_second);
+            if at_first <= at_second {
+                (right, second, at_second) = (second, first, at_first);
+                first = right - INVERSE_GOLDEN_RATIO * (right - left);
+                at_first = distance(first)?;
+            } else {
+                (left, first, at_first) = (first, second, at_second);
+                second = left + INVERSE_GOLDEN_RATIO * (right - left);
+                at_second = distance(second)?;
+            }
+        }
+        Some(least.min(at_first).min(at_second).sqrt())
+    }
+}
+
+/// The squared distance between two points.
+fn squared_distance<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f64>()
+}
+
+/// Homogeneous values that [`point_at`] holds on the stack.
+const STACK_VALUES: usize = 64;
+
+/// The point at parameter `t` of the domain `[knots[degree],
+/// knots[points.len()]]` of a NURBS curve, by de Boor's algorithm.
+pub(crate) fn point_at<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    points: &[[f64; N]],
+    weights: &[f64],
+    t: f64,
+) -> Option<[f64; N]> {
+    let (low, high) = (*knots.get(degree)?, *knots.get(points.len())?);
+    let t = t.clamp(low, high);
+    let last = points.len().checked_sub(1)?;
+    let span = if t >= high {
+        last
+    } else {
+        knots
+            .partition_point(|knot| *knot <= t)
+            .checked_sub(1)?
+            .clamp(degree, last)
+    };
+    // Homogeneous rows of the `degree + 1` control points of the span,
+    // one after another.
+    let width = N + 1;
+    let first = span.checked_sub(degree)?;
+    let len = (degree + 1) * width;
+    let mut stack = [0.0; STACK_VALUES];
+    let mut heap = Vec::new();
+    let work = if len <= STACK_VALUES {
+        &mut stack[..len]
+    } else {
+        heap.resize(len, 0.0);
+        heap.as_mut_slice()
+    };
+    for (row, index) in (first..=span).enumerate() {
+        let weight = *weights.get(index)?;
+        let values = &mut work[row * width..(row + 1) * width];
+        for (value, coordinate) in values.iter_mut().zip(points.get(index)?) {
+            *value = coordinate * weight;
+        }
+        values[N] = weight;
+    }
+    for level in 1..=degree {
+        for j in (level..=degree).rev() {
+            let index = first + j;
+            let denominator = knots[index + degree + 1 - level] - knots[index];
+            let alpha = if denominator == 0.0 {
+                0.0
+            } else {
+                (t - knots[index]) / denominator
+            };
+            for axis in 0..width {
+                let before = work[(j - 1) * width + axis];
+                let value = &mut work[j * width + axis];
+                *value = alpha * *value + (1.0 - alpha) * before;
+            }
+        }
+    }
+    let row = work.get(degree * width..)?;
+    let weight = *row.get(N)?;
+    if weight == 0.0 {
+        return None;
+    }
+    let mut point = [0.0; N];
+    for (axis, value) in point.iter_mut().enumerate() {
+        *value = row[axis] / weight;
+    }
+    Some(point)
 }
 
 /// The distance between two homogeneous rows.
@@ -237,15 +353,18 @@ impl<const N: usize> Nurbs<N> {
         })
     }
 
-    /// Inserts knot `value` until its multiplicity is the degree.
+    /// Inserts knot `value` until its multiplicity is the degree, each time
+    /// in the last span `[knots[s], knots[s + 1]]` with a control point `s`
+    /// that holds `value`.
     fn saturate(degree: usize, knots: &mut Vec<f64>, rows: &mut Vec<Vec<f64>>, value: f64) {
         let multiplicity = knots.iter().filter(|knot| **knot == value).count();
         for _ in multiplicity..degree {
             let Some(span) = knots
                 .windows(2)
                 .enumerate()
+                .take(rows.len())
                 .rev()
-                .find(|(_, pair)| pair[0] <= value && value < pair[1])
+                .find(|(_, pair)| pair[0] <= value && value <= pair[1])
                 .map(|(index, _)| index)
             else {
                 return;
@@ -375,54 +494,7 @@ impl<const N: usize> Nurbs<N> {
 
     /// The point at parameter `t` of the domain, by de Boor's algorithm.
     pub(crate) fn point_at(&self, t: f64) -> Option<[f64; N]> {
-        let [low, high] = self.domain()?;
-        let t = t.clamp(low, high);
-        let degree = self.degree;
-        let last = self.points.len().checked_sub(1)?;
-        let span = if t >= high {
-            last
-        } else {
-            self.knots
-                .partition_point(|knot| *knot <= t)
-                .checked_sub(1)?
-                .clamp(degree, last)
-        };
-        // Homogeneous rows of the `degree + 1` control points of the span,
-        // one after another.
-        let width = N + 1;
-        let first = span.checked_sub(degree)?;
-        let mut work = Vec::with_capacity((degree + 1) * width);
-        for index in first..=span {
-            let weight = *self.weights.get(index)?;
-            work.extend(self.points.get(index)?.iter().map(|value| value * weight));
-            work.push(weight);
-        }
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let index = first + j;
-                let denominator = self.knots[index + degree + 1 - level] - self.knots[index];
-                let alpha = if denominator == 0.0 {
-                    0.0
-                } else {
-                    (t - self.knots[index]) / denominator
-                };
-                for axis in 0..width {
-                    let before = work[(j - 1) * width + axis];
-                    let value = &mut work[j * width + axis];
-                    *value = alpha * *value + (1.0 - alpha) * before;
-                }
-            }
-        }
-        let row = work.get(degree * width..)?;
-        let weight = *row.get(N)?;
-        if weight == 0.0 {
-            return None;
-        }
-        let mut point = [0.0; N];
-        for (axis, value) in point.iter_mut().enumerate() {
-            *value = row[axis] / weight;
-        }
-        Some(point)
+        point_at(self.degree, &self.knots, &self.points, &self.weights, t)
     }
 
     /// The parameter of the domain whose point is nearest `target`.
