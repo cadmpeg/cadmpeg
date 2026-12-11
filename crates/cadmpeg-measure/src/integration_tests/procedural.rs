@@ -636,17 +636,6 @@ fn the_area_of_a_round_between_crossed_rods_is_its_closed_form_quadrature() {
 }
 
 #[test]
-fn a_round_whose_section_degenerates_on_its_boundary_reports_no_section_range() {
-    let ir = crossed_rod_round(0.0);
-    let report = measure(&ir, &faces());
-    let measures = only_face(&report).measures();
-    let Some(Quantity::Unavailable(range)) = measures.v_range() else {
-        panic!("the section parameter is not determined where the section degenerates");
-    };
-    assert_eq!(range.reason(), UnavailableReason::EvaluationNoValue);
-}
-
-#[test]
 fn a_round_whose_spine_lies_off_its_ball_centres_where_its_contacts_turn_parallel_measures_its_closed_form_area(
 ) {
     // The ball centres, and so the surface and the edges, do not depend on
@@ -822,4 +811,15 @@ fn the_spine_partial_of_a_fillet_between_planes_is_the_spine_speed() {
             }
         }
     });
+}
+
+#[test]
+fn a_round_whose_section_degenerates_on_its_boundary_reports_no_section_range() {
+    let ir = crossed_rod_round(0.0);
+    let report = measure(&ir, &faces());
+    let measures = only_face(&report).measures();
+    let Some(Quantity::Unavailable(range)) = measures.v_range() else {
+        panic!("the section parameter is not determined where the section degenerates");
+    };
+    assert_eq!(range.reason(), UnavailableReason::EvaluationNoValue);
 }
