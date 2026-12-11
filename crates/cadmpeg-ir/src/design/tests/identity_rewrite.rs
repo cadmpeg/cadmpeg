@@ -187,3 +187,36 @@ fn construction_graph_walks_nested_selections_bindings_and_configuration_keys() 
     };
     assert_eq!(selection.native.as_ref().unwrap().as_slice(), [literal]);
 }
+
+#[test]
+fn rewriting_identities_keeps_a_split_side_and_its_piece() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let name: crate::design::names::TopoName = json::from_value(cadmpeg_core::json!({
+        "kind": "split",
+        "value": {
+            "feature": "test:model:feature#cut",
+            "from": {
+                "kind": "generated",
+                "value": {
+                    "kind": "face",
+                    "feature": "test:model:feature#boss",
+                    "index": 1
+                }
+            },
+            "piece": 2,
+            "side": "negative"
+        }
+    }))
+    .unwrap();
+    let mut map = IdentityMap::new(|id: &str| Ok(id.replace("test:model:", "test:placed:")));
+    let rewritten = name.rewrite_identities(&ctx, &mut map).unwrap();
+    map.finish().unwrap();
+    let value = json::to_value(&rewritten).unwrap();
+    assert_eq!(value["value"]["side"], "negative");
+    assert_eq!(value["value"]["piece"], 2);
+    assert_eq!(value["value"]["feature"], "test:placed:feature#cut");
+    assert_eq!(
+        value["value"]["from"]["value"]["feature"],
+        "test:placed:feature#boss"
+    );
+}
