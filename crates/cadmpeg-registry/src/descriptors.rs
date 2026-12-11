@@ -441,7 +441,7 @@ writable!(
 reader!(
     SOLIDEDGE,
     FormatId::new("solidedge"),
-    &["par", "psm", "asm"],
+    &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
 #[cfg(feature = "ironcad")]
