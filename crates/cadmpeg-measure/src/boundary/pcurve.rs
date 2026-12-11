@@ -343,9 +343,20 @@ impl<'ir> UseFrame<'_, 'ir> {
         let backward = near(b, self.start) && near(a, self.end);
         Ok(match (forward, backward) {
             (true, true) if self.closed => Some(Fit::Either),
-            (true, _) => Some(Fit::Forward),
-            (_, true) => Some(Fit::Backward),
-            _ => None,
+            // A side shorter than the allowance fits both ways round; the
+            // reading whose ends lie nearer the vertices is the side's.
+            (true, true) => {
+                let forward = a.distance(self.start) + b.distance(self.end);
+                let backward = b.distance(self.start) + a.distance(self.end);
+                Some(if forward <= backward {
+                    Fit::Forward
+                } else {
+                    Fit::Backward
+                })
+            }
+            (true, false) => Some(Fit::Forward),
+            (false, true) => Some(Fit::Backward),
+            (false, false) => None,
         })
     }
 
