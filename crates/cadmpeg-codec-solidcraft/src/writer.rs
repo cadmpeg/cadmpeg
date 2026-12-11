@@ -6,7 +6,7 @@
 //! document still digests to it, nothing outside the image changed and the
 //! image is the whole answer. Parameter-expression edits are patched into the
 //! retained document by [`semantic`], and a source-less model or an explicit
-//! target dialect is generated as `solidcraft/57` by [`builder`]; unsupported
+//! target dialect is generated as `solidcraft/87` by [`builder`]; unsupported
 //! edits and features are refused by name instead of written wrong.
 
 use cadmpeg_core::decode::DecodeContext;
@@ -189,7 +189,7 @@ pub(crate) fn plan(
             None => {}
         }
     }
-    let encoding = if *target.target_id() == crate::dialect::SOLIDCRAFT_JSON_V57 {
+    let encoding = if *target.target_id() == crate::dialect::SOLIDCRAFT_JSON_V87 {
         builder::Encoding::Json
     } else {
         builder::Encoding::Container

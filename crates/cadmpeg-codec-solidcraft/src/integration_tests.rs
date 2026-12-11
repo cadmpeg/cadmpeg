@@ -46,6 +46,12 @@ fn dialect(bytes: &[u8]) -> String {
 
 #[test]
 fn plain_json_and_container_designs_classify_by_encoding_and_format() {
+    let json87 = serde_json::to_vec(&box_document("solidcraft/87")).unwrap();
+    assert_eq!(dialect(&json87), "solidcraft:json-v87");
+    assert_eq!(
+        dialect(&container(&box_document("solidcraft/87"), &[])),
+        "solidcraft:container-1-v87"
+    );
     let json57 = serde_json::to_vec(&box_document("solidcraft/57")).unwrap();
     let json13 = serde_json::to_vec(&box_document("solvecraft/13")).unwrap();
     assert_eq!(dialect(&json57), "solidcraft:json-v57");
@@ -60,8 +66,18 @@ fn plain_json_and_container_designs_classify_by_encoding_and_format() {
     );
     assert_eq!(
         dialect(&container(&box_document("solidcraft/58"), &[])),
-        "solidcraft:unknown"
+        "solidcraft:container-1-v58-86"
     );
+}
+
+#[test]
+fn cli_saved_cache_transfers_a_body() {
+    let bytes = include_bytes!("../tests/fixtures/cli-saved.sc");
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(result.report().geometry_transferred());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
 }
 
 #[test]
@@ -960,6 +976,38 @@ fn a_current_two_sided_extrude_keeps_the_side_of_each_distance() {
 }
 
 #[test]
+fn through_all_extrude_direction_follows_the_saved_format() {
+    for (format, by_direction, expected) in [
+        ("solidcraft/51", false, false),
+        ("solidcraft/52", false, true),
+        ("solidcraft/87", true, false),
+    ] {
+        let document = json!({
+            "format": format, "name": "T", "units": "mm", "params": [],
+            "features": [
+                {"id": 1, "name": "S", "suppressed": false, "type": "sketch",
+                 "plane": {"type": "origin", "name": "XY"},
+                 "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                                       {"id": "c", "pos": [0.0, 0.0]}],
+                            "curves": [{"id": "c1", "type": "circle", "c": 1, "r": 2.0}],
+                            "constraints": []}},
+                {"id": 2, "name": "E", "suppressed": false, "type": "extrude", "sketch": 1,
+                 "profiles": {"type": "all"}, "operation": "new_body",
+                 "extent": {"distance": "-10 mm", "direction": "positive", "through_all": true,
+                            "through_all_by_direction": by_direction}}
+            ]
+        });
+        let decoded = features(&serde_json::to_vec(&document).unwrap());
+        let operation = &decoded[1]["definition"]["operation"]["value"];
+        assert_eq!(
+            operation["direction"]["reversed"],
+            literal(expected),
+            "{format}"
+        );
+    }
+}
+
+#[test]
 fn values_the_document_does_not_state_are_not_byte_exact() {
     let document = json!({
         "format": "solidcraft/57",
@@ -1186,8 +1234,13 @@ mod replay {
                     .with_target(request),
             )
             .unwrap();
+        let TargetRequest::Explicit(expected) = request else {
+            panic!("expected an explicit target");
+        };
+        assert_eq!(plan.report().target().unwrap().as_str(), expected);
         let mut out = Vec::new();
         plan.write_to(&mut out).unwrap();
+        assert_eq!(super::dialect(&out), expected);
         out
     }
 
@@ -1221,7 +1274,7 @@ mod replay {
         );
         let packed = plan_bytes(
             &decoded,
-            TargetRequest::Explicit("solidcraft:container-1-v57"),
+            TargetRequest::Explicit("solidcraft:container-1-v87"),
         );
         assert!(packed.starts_with(b"PK"));
         assert_eq!(features(&packed), features(&json));
@@ -1231,7 +1284,7 @@ mod replay {
                 .decode(&mut Cursor::new(&packed), &full())
                 .unwrap(),
         );
-        let plain = plan_bytes(&again, TargetRequest::Explicit("solidcraft:json-v57"));
+        let plain = plan_bytes(&again, TargetRequest::Explicit("solidcraft:json-v87"));
         assert_eq!(features(&plain), features(&json));
     }
 
@@ -1269,7 +1322,7 @@ mod replay {
             )
             .unwrap_err();
         assert!(
-            error.to_string().contains("solidcraft:container-1-v57"),
+            error.to_string().contains("solidcraft:container-1-v87"),
             "{error}"
         );
     }
@@ -1458,11 +1511,11 @@ mod replay {
         for (name, request) in [
             (
                 "generated.sc",
-                TargetRequest::Explicit("solidcraft:container-1-v57"),
+                TargetRequest::Explicit("solidcraft:container-1-v87"),
             ),
             (
                 "generated.json.sc",
-                TargetRequest::Explicit("solidcraft:json-v57"),
+                TargetRequest::Explicit("solidcraft:json-v87"),
             ),
         ] {
             let plan = SolidcraftCodec
@@ -1807,7 +1860,7 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
     let plan = SolidcraftCodec
         .plan(
             EncodeInput::new(&source_less, None)
-                .with_target(TargetRequest::Explicit("solidcraft:json-v57")),
+                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
         .unwrap();
     let mut generated = Vec::new();

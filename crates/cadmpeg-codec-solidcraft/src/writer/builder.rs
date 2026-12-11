@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Source-less generation: a `solidcraft/57` design written from the neutral
+//! Source-less generation: a `solidcraft/87` design written from the neutral
 //! model alone.
 //!
 //! The builder writes the design parameters and the primitive features (box,

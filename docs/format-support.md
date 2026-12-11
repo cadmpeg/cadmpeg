@@ -566,9 +566,13 @@ See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats
 
 | Dialect                              | Read                   | Write     |
 | ------------------------------------ | ---------------------- | --------- |
-| `solidcraft:container-1-v57`         | L5                     | verified  |
+| `solidcraft:container-1-v87`         | detected               | emitted   |
+| `solidcraft:json-v87`                | detected               | emitted   |
+| `solidcraft:container-1-v58-86`      | detected               | preserved |
+| `solidcraft:json-v58-86`             | detected               | preserved |
+| `solidcraft:container-1-v57`         | L5                     | preserved |
 | `solidcraft:container-1-v1-56`       | L5                     | preserved |
-| `solidcraft:json-v57`                | L5                     | verified  |
+| `solidcraft:json-v57`                | L5                     | preserved |
 | `solidcraft:container-1-v58-pending` | L4                     | preserved |
 | `solidcraft:json-v58-pending`        | L4                     | preserved |
 | `solidcraft:json-v1-56`              | L5                     | preserved |
