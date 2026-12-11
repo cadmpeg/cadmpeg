@@ -162,7 +162,6 @@ macro_rules! indexed_topology {
                 $(ordered_rows(&topology.$entity, $ekey))&&*
                     && $(ordered_rows(&topology.$container, $ckey))&&*
             }
-            pub(super) fn bodies(&self) -> impl Iterator<Item = &i64> { self.bodies.keys() }
             pub(super) fn materialize(&self) -> AsmHistoricalTopology {
                 let mut out = AsmHistoricalTopology::default();
                 let mut keys: Vec<i64> = self.families.keys().copied().collect();
@@ -210,7 +209,7 @@ macro_rules! indexed_topology {
                 }
                 out
             }
-            pub(super) fn replace(&mut self, part: AsmHistoricalTopology, keys: &[i64], containers: bool) {
+            pub(super) fn replace(&mut self, part: &AsmHistoricalTopology, keys: &[i64], containers: bool) {
                 let half = if containers { Self::CONTAINERS } else { Self::ENTITIES };
                 let mut edits = keys
                     .iter()
@@ -338,7 +337,7 @@ mod tests {
                 older_versions.insert(*slot, *slot + state_id * 100);
             }
             let newer_part = indexed.project(&keys, false);
-            indexed.replace(older.clone(), &keys, false);
+            indexed.replace(&older, &keys, false);
             let older_part = indexed.project(&keys, false);
             assert_eq!(indexed.materialize(), older);
             let old = AsmStateSnapshot {
@@ -380,7 +379,7 @@ mod tests {
         let keys = [20];
         assert_eq!(indexed.project(&keys, false).surfaces, vec![20]);
         indexed.replace(
-            AsmHistoricalTopology {
+            &AsmHistoricalTopology {
                 surfaces: vec![20, 20],
                 ..Default::default()
             },
@@ -398,7 +397,7 @@ mod tests {
             ..Default::default()
         });
         indexed.replace(
-            AsmHistoricalTopology {
+            &AsmHistoricalTopology {
                 surfaces: vec![20, 10, 20],
                 ..Default::default()
             },
@@ -418,7 +417,7 @@ mod tests {
         });
         let keys = [5];
         indexed.replace(
-            AsmHistoricalTopology {
+            &AsmHistoricalTopology {
                 surfaces: vec![5],
                 ..Default::default()
             },
@@ -429,7 +428,7 @@ mod tests {
         assert!(replaced.faces.is_empty());
         assert_eq!(replaced.surfaces, vec![5]);
         assert_eq!(replaced.bodies, vec![5]);
-        indexed.replace(AsmHistoricalTopology::default(), &keys, true);
+        indexed.replace(&AsmHistoricalTopology::default(), &keys, true);
         assert!(indexed.project(&keys, true).bodies.is_empty());
         assert_eq!(indexed.project(&keys, false).surfaces, vec![5]);
     }

@@ -208,8 +208,10 @@ fn compare_step(
     }
     let versions_b_fast: super::FastMap<i64, i64> =
         versions_b.iter().map(|(&k, &v)| (k, v)).collect();
+    let header = cadmpeg_asm::asm_header::parse(&bytes).map(|header| header.metadata);
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, saved_limit, &work);
+    binder.header = header.as_ref();
     let mut stats = Statistics::default();
     binder
         .update(&a.keys().copied().collect(), &versions_a_fast)
@@ -527,8 +529,102 @@ fn unreached_record_with_a_subtype_reference_falls_back() {
     assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
 }
 
+type Decoded = Result<Option<super::AsmHistoricalTopology>, cadmpeg_core::CodecError>;
+
+/// The incremental step and the full decode of the older table of a step
+/// that inserts `record`, against the fixed subtype table of every archived
+/// record, under `policy`.
+fn insertion_against_the_source_table(
+    record: Record,
+    policy: &DecodePolicy,
+) -> (Decoded, Decoded, Statistics) {
+    let mut a = fixture();
+    a.get_mut(&11).unwrap().tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("example".into()),
+        Token::SubtypeClose,
+    ]
+    .into();
+    let slot = i64::try_from(record.index).unwrap();
+    let mut archive: HistoricalRecordArchive = a
+        .iter()
+        .map(|(&slot, record)| (slot, record.clone()))
+        .collect();
+    archive.insert(slot + 1000, record);
+    let ordered: Vec<Record> = archive.values().cloned().collect();
+    let source = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&ordered);
+    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
+    let mut versions_b = versions_a.clone();
+    versions_b.insert(slot, slot + 1000);
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    binder.source_subtypes = Some(&source);
+    let mut stats = Statistics::default();
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let mut previous =
+        super::IndexedTopology::from(binder.full(&ctx, &[], &mut stats).unwrap().unwrap());
+    let actual = binder
+        .incremental(
+            &ctx,
+            &mut previous,
+            &Slots::from([slot]),
+            &versions_b,
+            &[],
+            &mut stats,
+        )
+        .map(|rows| rows.map(|_| previous.materialize()));
+    let expected = binder.full(&ctx, &[], &mut Statistics::default());
+    (actual, expected, stats)
+}
+
+fn subtype_reference(slot: i64) -> Record {
+    record(
+        slot,
+        "unused",
+        vec![
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ],
+    )
+}
+
 #[test]
-fn point_of_a_free_saved_edge_falls_back() {
+fn unreached_record_with_a_source_subtype_reference_stays_incremental() {
+    let (actual, expected, stats) =
+        insertion_against_the_source_table(subtype_reference(40), &DecodePolicy::desktop());
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert_eq!(stats.decoded_records, fixture().len() + 1);
+    let expected = expected.unwrap();
+    assert!(expected.is_some());
+    assert_eq!(actual.unwrap(), expected);
+}
+
+#[test]
+fn refused_admission_of_an_unreached_record_refuses_the_step() {
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 0;
+    let (actual, expected, stats) =
+        insertion_against_the_source_table(subtype_reference(40), &policy);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(matches!(
+        expected,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+    assert!(matches!(
+        actual,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+}
+
+#[test]
+fn point_of_a_free_saved_edge_stays_incremental() {
     let mut a = fixture();
     a.extend([
         (30, refs(30, "edge", &[(3, 31), (5, 31), (8, 17)])),
@@ -545,7 +641,7 @@ fn point_of_a_free_saved_edge_falls_back() {
     let mut b = a.clone();
     b.get_mut(&32).unwrap().tokens = vec![Token::Ref(-1), Token::Position([1.0, 0.0, 0.0])].into();
     let stats = compare_step(&a, &b, &Slots::from([32]), Some(40));
-    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
 }
 
 #[test]
@@ -771,12 +867,81 @@ fn existing_saved_container_stays_incremental_for_unrelated_container_edit() {
     assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
 }
 
-#[test]
-fn touched_saved_container_falls_back() {
+fn free_saved_edge_change(change: impl FnOnce(&mut BTreeMap<i64, Record>) -> Slots) -> Statistics {
     let mut a = fixture();
     a.insert(30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)]));
     let mut b = a.clone();
-    // Editing the saved free edge itself requires a full re-decode.
+    let changed = change(&mut b);
+    compare_step(&a, &b, &changed, Some(40))
+}
+
+#[test]
+fn touched_saved_container_stays_incremental() {
+    let stats = free_saved_edge_change(|b| {
+        set_ref(b, 30, 5, 25);
+        Slots::from([30])
+    });
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_deletion_stays_incremental() {
+    let stats = free_saved_edge_change(|b| {
+        b.remove(&30);
+        Slots::from([30])
+    });
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_insertion_stays_incremental() {
+    let stats = free_saved_edge_change(|b| {
+        b.insert(31, refs(31, "edge", &[(3, 25), (5, 25), (8, 27)]));
+        Slots::from([31])
+    });
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_change_apart_from_a_live_wire_stays_incremental() {
+    let mut a = fixture();
+    set_ref(&mut a, 3, 6, 43);
+    a.extend([
+        (30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)])),
+        (43, refs(43, "wire", &[(4, 44)])),
+        (44, refs(44, "coedge", &[(3, 44), (4, 44), (6, 45)])),
+        (45, refs(45, "edge", &[(3, 46), (5, 46), (8, 47)])),
+        (46, refs(46, "vertex", &[(3, 45)])),
+        (
+            47,
+            record(
+                47,
+                "straight-curve",
+                vec![
+                    Token::Ref(-1),
+                    Token::Position([0.0, 0.0, 0.0]),
+                    Token::Vector3([1.0, 0.0, 0.0]),
+                ],
+            ),
+        ),
+    ]);
+    let mut b = a.clone();
+    set_ref(&mut b, 30, 5, 25);
+    let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_change_with_a_live_wire_falls_back() {
+    let mut a = fixture();
+    set_ref(&mut a, 3, 6, 33);
+    a.extend([
+        (30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)])),
+        (33, refs(33, "wire", &[(4, 34)])),
+        (34, refs(34, "coedge", &[(3, 34), (4, 34), (6, 35)])),
+        (35, refs(35, "edge", &[(3, 25), (5, 25), (8, 27)])),
+    ]);
+    let mut b = a.clone();
     set_ref(&mut b, 30, 5, 25);
     let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
     assert_eq!(stats.fallbacks.get("saved-free-containers"), Some(&1));

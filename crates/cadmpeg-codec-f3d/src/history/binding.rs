@@ -1084,6 +1084,7 @@ enum ParallelStepPlan<'a> {
         container: ParallelContainerPlan<'a>,
         ordered_keys: Vec<i64>,
         ordered_container_keys: Vec<i64>,
+        ordered_free_keys: Vec<i64>,
         diff: Vec<(i64, Option<i64>)>,
     },
 }
@@ -1503,6 +1504,7 @@ fn try_bind_parallel(
                     container,
                     ordered_keys,
                     ordered_container_keys,
+                    ordered_free_keys,
                     diff,
                     ..
                 },
@@ -1531,14 +1533,16 @@ fn try_bind_parallel(
                     shown.extend(&restamped);
                     Some(sorted_slots(&shown))
                 };
-                let ordered_shown_containers = if restamped.is_empty() {
-                    None
-                } else {
-                    let mut shown_containers: FastSlots =
-                        ordered_container_keys.iter().copied().collect();
-                    shown_containers.extend(&restamped);
-                    Some(sorted_slots(&shown_containers))
-                };
+                let ordered_shown_containers =
+                    if restamped.is_empty() && ordered_free_keys.is_empty() {
+                        None
+                    } else {
+                        let mut shown_containers: FastSlots =
+                            ordered_container_keys.iter().copied().collect();
+                        shown_containers.extend(&restamped);
+                        shown_containers.extend(&ordered_free_keys);
+                        Some(sorted_slots(&shown_containers))
+                    };
                 let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
                 let shown_containers_slice = ordered_shown_containers
                     .as_deref()
@@ -1546,9 +1550,10 @@ fn try_bind_parallel(
                 let mut prior = current.project(shown_slice, false);
                 let containers = current.project(shown_containers_slice, true);
                 append_containers(&mut prior, containers);
-                current.replace(*part, &ordered_keys, false);
+                current.replace(&part, &ordered_keys, false);
+                current.replace(&part, &ordered_free_keys, true);
                 if let Some(cpart) = container_part {
-                    current.replace(*cpart, &ordered_container_keys, true);
+                    current.replace(&cpart, &ordered_container_keys, true);
                 }
                 let mut older = current.project(shown_slice, false);
                 append_containers(&mut older, current.project(shown_containers_slice, true));
@@ -1750,6 +1755,27 @@ struct Definition {
     owner: (i64, usize),
     tokens: std::sync::Arc<[Token]>,
     position: usize,
+}
+
+/// The walks of the saved-range edges that no face walk reaches.
+#[derive(Default)]
+struct FreeWalks {
+    edges: FastSlots,
+    /// Each edge, its endpoints, their points, its curve carriers and their
+    /// attributes.
+    slots: FastSlots,
+}
+
+/// The free walks that one step decodes again.
+#[derive(Default)]
+struct FreeStep {
+    /// The free edges before and after the step, which key the container
+    /// rows of their walks.
+    edges: FastSlots,
+    /// The slots of the free walks before and after the step.
+    slots: FastSlots,
+    /// The slots of the free walks after the step.
+    input: FastSlots,
 }
 
 struct Binder<'a> {
@@ -2125,25 +2151,20 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// The slots that the walks from saved-range edges without a face user
-    /// read: the edge, its endpoints, their points, its curve carriers and
-    /// their attributes. The walks of the other saved-range edges read only
-    /// slots of their face units.
-    fn free_edge_slots(&self) -> FastSlots {
+    /// The walks of the free `edges`: the saved-range edges that no face
+    /// walk reaches.
+    fn free_walks(&self, edges: FastSlots) -> FreeWalks {
         let table = &self.live.table;
-        let mut unit = FastSlots::default();
+        let mut slots = FastSlots::default();
         let mut carriers = Vec::new();
-        for &edge in &self.saved_edges {
-            let Some(record) = table
-                .get(&edge)
-                .filter(|_| !self.units.edge_users.contains_key(&edge))
-            else {
+        for &edge in &edges {
+            let Some(record) = table.get(&edge) else {
                 continue;
             };
-            unit.insert(edge);
+            slots.insert(edge);
             for vertex in [3, 5].into_iter().filter_map(|field| record.ref_at(field)) {
-                unit.insert(vertex);
-                unit.extend(
+                slots.insert(vertex);
+                slots.extend(
                     table
                         .get(&vertex)
                         .copied()
@@ -2153,14 +2174,111 @@ impl<'a> Binder<'a> {
             }
             carriers.extend(record.ref_at(8));
         }
-        close_carriers(table, &mut unit, carriers);
-        close_attributes(&self.live, &mut unit);
-        unit
+        close_carriers(table, &mut slots, carriers);
+        close_attributes(&self.live, &mut slots);
+        FreeWalks { edges, slots }
+    }
+
+    /// The free walks of the current units.
+    fn free_walks_before(&self) -> FreeWalks {
+        self.free_walks(
+            self.saved_edges
+                .iter()
+                .copied()
+                .filter(|edge| {
+                    self.live.table.contains_key(edge) && !self.units.edge_users.contains_key(edge)
+                })
+                .collect(),
+        )
+    }
+
+    /// The free walks once `next_units` replace the units of the faces in
+    /// `rebuilt`, where `before` holds the free edges before the step. Only
+    /// a changed slot or an edge that a replaced unit reaches can change.
+    fn free_walks_after(
+        &self,
+        before: &FastSlots,
+        changed: &Slots,
+        rebuilt: &FastSlots,
+        next_units: &FastMap<i64, FaceUnit>,
+    ) -> FreeWalks {
+        let next: FastSlots = next_units
+            .values()
+            .flat_map(|unit| unit.reached_edges.iter().copied())
+            .collect();
+        let mut candidates: FastSlots = changed.iter().copied().collect();
+        candidates.extend(&next);
+        candidates.extend(
+            rebuilt
+                .iter()
+                .filter_map(|face| self.units.faces.get(face))
+                .flat_map(|unit| unit.reached_edges.iter().copied()),
+        );
+        let mut edges: FastSlots = before
+            .iter()
+            .copied()
+            .filter(|edge| !candidates.contains(edge))
+            .collect();
+        edges.extend(candidates.into_iter().filter(|edge| {
+            self.saved_edges.contains(edge)
+                && self.live.table.contains_key(edge)
+                && !next.contains(edge)
+                && !self
+                    .units
+                    .edge_users
+                    .get(edge)
+                    .is_some_and(|faces| faces.iter().any(|face| !rebuilt.contains(face)))
+        }));
+        self.free_walks(edges)
+    }
+
+    /// The free walks that a step changes, where `before` holds the free
+    /// walks before the step, and `rebuilt`, `next_units` and
+    /// `container_keys` are the step's. `None` where a free edge or its
+    /// endpoint or curve is a key of a changed container unit, or where a
+    /// changed free walk reads a slot that a wire walk reads.
+    fn free_step(
+        &self,
+        before: FreeWalks,
+        rebuilt: &FastSlots,
+        next_units: &FastMap<i64, FaceUnit>,
+        changed: &Slots,
+        container_keys: &FastSlots,
+    ) -> Option<FreeStep> {
+        let after = self.free_walks_after(&before.edges, changed, rebuilt, next_units);
+        let moved = before.edges != after.edges;
+        let mut edges = before.edges;
+        edges.extend(&after.edges);
+        let in_containers = edges.iter().any(|edge| {
+            container_keys.contains(edge)
+                || self.live.table.get(edge).is_some_and(|record| {
+                    [3, 5, 8]
+                        .iter()
+                        .filter_map(|&field| record.ref_at(field))
+                        .any(|dep| container_keys.contains(&dep))
+                })
+        });
+        if in_containers {
+            return None;
+        }
+        let mut slots = before.slots;
+        slots.extend(&after.slots);
+        if !moved && !changed.iter().any(|slot| slots.contains(slot)) {
+            return Some(FreeStep::default());
+        }
+        if meets(&slots, &self.wires) {
+            return None;
+        }
+        Some(FreeStep {
+            edges,
+            slots,
+            input: after.slots,
+        })
     }
 
     /// The changed slots whose records before the change no walk reads.
-    fn old_inert(&self, changed: &Slots) -> FastSlots {
-        let free_edges = std::cell::OnceCell::new();
+    /// `free_slots` holds the slots of the free walks before the change.
+    fn old_inert(&self, changed: &Slots, free_slots: &FastSlots) -> FastSlots {
         changed
             .iter()
             .filter(|&&slot| {
@@ -2169,9 +2287,7 @@ impl<'a> Binder<'a> {
                         self.units.reverse.contains_key(&slot)
                             || self.container_reverse.contains_key(&slot)
                             || self.wires.contains(&slot)
-                            || free_edges
-                                .get_or_init(|| self.free_edge_slots())
-                                .contains(&slot)
+                            || free_slots.contains(&slot)
                     };
                     !covered(slot) && Self::inert(record, covered)
                 })
@@ -2180,27 +2296,50 @@ impl<'a> Binder<'a> {
             .collect()
     }
 
-    /// Whether no walk reads the record of `slot` after the change. Every
-    /// record's subtype references are admitted, so a record with one is
-    /// read.
-    fn new_inert(
+    /// Whether the step reproduces each slot of `changed` from the walks
+    /// that `covered` names or from no walk. A walk reads no record of an
+    /// uncovered slot that `old_inert` holds and whose new record is inert.
+    /// The decode still admits the subtype references of every record it
+    /// is given, and an admission can refuse the decode. Against the
+    /// stream's fixed subtype table, the admission depends on the record
+    /// alone, so such a record goes to `admitted` for the step's decode
+    /// input. Without that table, a definition elsewhere can change the
+    /// admission, and only a full decode reproduces it.
+    fn changes_covered(
         &self,
-        slot: i64,
+        changed: &Slots,
         versions: &FastMap<i64, i64>,
-        free_edges: &FastSlots,
-        covered: impl Fn(i64) -> bool,
+        old_inert: &FastSlots,
+        covered: impl Fn(i64) -> bool + Copy,
+        admitted: &mut FastSlots,
     ) -> bool {
-        let Some(record) = self.live.table.get(&slot) else {
-            return true;
-        };
-        let covered =
-            |slot: i64| covered(slot) || self.wires.contains(&slot) || free_edges.contains(&slot);
-        versions
-            .get(&slot)
-            .and_then(|revision| self.revision_subtypes.get(revision))
-            .is_none_or(|meta| meta.references.is_empty())
-            && !covered(slot)
-            && Self::inert(record, covered)
+        changed.iter().all(|&slot| {
+            if covered(slot) {
+                return true;
+            }
+            if !old_inert.contains(&slot) {
+                return false;
+            }
+            let Some(record) = self.live.table.get(&slot) else {
+                return true;
+            };
+            let walked = |slot: i64| covered(slot) || self.wires.contains(&slot);
+            if walked(slot) || !Self::inert(record, walked) {
+                return false;
+            }
+            let references = versions
+                .get(&slot)
+                .and_then(|revision| self.revision_subtypes.get(revision))
+                .is_some_and(|meta| !meta.references.is_empty());
+            if !references {
+                return true;
+            }
+            if self.source_subtypes.is_none() {
+                return false;
+            }
+            admitted.insert(slot);
+            true
+        })
     }
 
     /// Compute the B-rep decode plan for one incremental step, updating all
@@ -2219,20 +2358,7 @@ impl<'a> Binder<'a> {
         let revisions = &revisions;
         let expanded = self.resolution_changes(revisions, versions);
         let changed = &expanded;
-        let saved_containers: FastSlots = self
-            .saved_edges
-            .iter()
-            .copied()
-            .filter(|slot| !self.units.edge_users.contains_key(slot))
-            .collect();
-        let saved_container_ref_changed = saved_containers.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                [3, 5, 8]
-                    .iter()
-                    .filter_map(|&field| record.ref_at(field))
-                    .any(|dep| changed.contains(&dep))
-            })
-        });
+        let free_before = self.free_walks_before();
         let orphan_containers = !self.orphan_containers.is_empty();
         let mut all_targets = self.attribute_targets(changed);
         let mut touched = self.units.touching(&all_targets);
@@ -2247,7 +2373,7 @@ impl<'a> Binder<'a> {
             .copied()
             .collect();
         let mut affected_bodies = self.container_targets(changed);
-        let old_inert = self.old_inert(changed);
+        let old_inert = self.old_inert(changed, &free_before.slots);
         let old_container_covered: FastSlots = changed
             .iter()
             .filter(|slot| self.container_reverse.contains_key(slot))
@@ -2327,26 +2453,22 @@ impl<'a> Binder<'a> {
             self.wires = wire_slots(&self.live);
             wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
         }
+        let free = self.free_step(free_before, &rebuilt, &next_units, changed, &container_keys);
+        let free_fallback = free.is_none();
+        let free = free.unwrap_or_default();
         let rebuilt_slots = std::cell::OnceCell::new();
         let covered = |slot: i64| {
             self.units.reverse.contains_key(&slot)
                 || old_container_covered.contains(&slot)
                 || self.container_reverse.contains_key(&slot)
+                || free.slots.contains(&slot)
                 || rebuilt_slots
                     .get_or_init(|| FaceUnit::slots(next_units.values()))
                     .contains(&slot)
         };
-        let free_edges = std::cell::OnceCell::new();
-        let old_covered = changed.iter().all(|&slot| {
-            covered(slot)
-                || (old_inert.contains(&slot)
-                    && self.new_inert(
-                        slot,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        let mut admitted = FastSlots::default();
+        let old_covered =
+            self.changes_covered(changed, versions, &old_inert, covered, &mut admitted);
         let old_edge_ownership: FastMap<_, _> = rebuilt
             .iter()
             .filter_map(|face| self.units.faces.get(face))
@@ -2369,20 +2491,7 @@ impl<'a> Binder<'a> {
             .map(|slot| (slot, self.units.edge_users.contains_key(&slot)))
             .collect();
         let orphan_containers = orphan_containers || !self.orphan_containers.is_empty();
-        let saved_container_touched = !saved_containers.is_empty()
-            && (saved_container_ref_changed
-                || !saved_containers.is_disjoint(&container_keys)
-                || saved_containers.iter().any(|slot| changed.contains(slot))
-                || saved_containers.iter().any(|slot| {
-                    self.live.table.get(slot).is_some_and(|record| {
-                        [3, 5, 8]
-                            .iter()
-                            .filter_map(|&field| record.ref_at(field))
-                            .any(|dep| changed.contains(&dep) || container_keys.contains(&dep))
-                    })
-                }));
-        let pre_fallback =
-            orphan_containers || saved_container_touched || wire_changed || !old_covered;
+        let pre_fallback = orphan_containers || free_fallback || wire_changed || !old_covered;
         if pre_fallback {
             for &face in &rebuilt {
                 self.units.remove(face);
@@ -2399,7 +2508,7 @@ impl<'a> Binder<'a> {
             });
             let reason = if orphan_containers {
                 "orphan-container"
-            } else if saved_container_touched {
+            } else if free_fallback {
                 "saved-free-containers"
             } else if saved_ownership_changed {
                 "saved-edge-ownership"
@@ -2441,9 +2550,13 @@ impl<'a> Binder<'a> {
         keys.extend(&new_first);
         second.extend(self.units.touching(&new_first));
         second.extend(first);
+        keys.extend(&free.slots);
+        second.extend(self.units.touching(&free.slots));
         tangled |= self.units.tangled(&second);
         let mut input = self.units.slots(&second);
         input.extend(self.units.context(&second));
+        input.extend(admitted);
+        input.extend(&free.input);
         let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
             self.live
                 .table
@@ -2577,6 +2690,7 @@ impl<'a> Binder<'a> {
         };
         let ordered_keys = sorted_slots(&keys);
         let ordered_container_keys = sorted_slots(&container_keys);
+        let ordered_free_keys = sorted_slots(&free.edges);
         Some(ParallelStepPlan::Incremental {
             ordinal,
             newer_ordinal,
@@ -2586,6 +2700,7 @@ impl<'a> Binder<'a> {
             container,
             ordered_keys,
             ordered_container_keys,
+            ordered_free_keys,
             diff,
         })
     }
@@ -2608,24 +2723,7 @@ impl<'a> Binder<'a> {
         let revisions = &revisions;
         let expanded = self.resolution_changes(revisions, versions);
         let changed = &expanded;
-        let saved_containers: FastSlots = previous
-            .bodies()
-            .filter(|slot| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_none_or(|record| record.head() != "body")
-            })
-            .copied()
-            .collect();
-        let saved_container_ref_changed = saved_containers.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                [3, 5, 8]
-                    .iter()
-                    .filter_map(|&field| record.ref_at(field))
-                    .any(|dep| changed.contains(&dep))
-            })
-        });
+        let free_before = self.free_walks_before();
         let orphan_containers = !self.orphan_containers.is_empty();
         let mut all_targets = self.attribute_targets(changed);
         let mut touched = self.units.touching(&all_targets);
@@ -2640,7 +2738,7 @@ impl<'a> Binder<'a> {
             .copied()
             .collect();
         let mut affected_bodies = self.container_targets(changed);
-        let old_inert = self.old_inert(changed);
+        let old_inert = self.old_inert(changed, &free_before.slots);
         let old_container_covered: FastSlots = changed
             .iter()
             .filter(|slot| self.container_reverse.contains_key(slot))
@@ -2722,26 +2820,22 @@ impl<'a> Binder<'a> {
             self.wires = wire_slots(&self.live);
             wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
         }
+        let free = self.free_step(free_before, &rebuilt, &next_units, changed, &container_keys);
+        let free_fallback = free.is_none();
+        let free = free.unwrap_or_default();
         let rebuilt_slots = std::cell::OnceCell::new();
         let covered = |slot: i64| {
             self.units.reverse.contains_key(&slot)
                 || old_container_covered.contains(&slot)
                 || self.container_reverse.contains_key(&slot)
+                || free.slots.contains(&slot)
                 || rebuilt_slots
                     .get_or_init(|| FaceUnit::slots(next_units.values()))
                     .contains(&slot)
         };
-        let free_edges = std::cell::OnceCell::new();
-        let old_covered = changed.iter().all(|&slot| {
-            covered(slot)
-                || (old_inert.contains(&slot)
-                    && self.new_inert(
-                        slot,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        let mut admitted = FastSlots::default();
+        let old_covered =
+            self.changes_covered(changed, versions, &old_inert, covered, &mut admitted);
         // Only a rebuilt face unit can change an edge's face ownership.
         let old_edge_ownership: FastMap<_, _> = rebuilt
             .iter()
@@ -2784,9 +2878,13 @@ impl<'a> Binder<'a> {
         keys.extend(&new_first);
         second.extend(self.units.touching(&new_first));
         second.extend(first);
+        keys.extend(&free.slots);
+        second.extend(self.units.touching(&free.slots));
         tangled |= self.units.tangled(&second);
         let mut input = self.units.slots(&second);
         input.extend(self.units.context(&second));
+        input.extend(admitted);
+        input.extend(&free.input);
         let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
             self.live
                 .table
@@ -2795,21 +2893,9 @@ impl<'a> Binder<'a> {
                 && *was_reached != self.units.edge_users.contains_key(slot)
         });
         let orphan_containers = orphan_containers || !self.orphan_containers.is_empty();
-        let saved_container_touched = !saved_containers.is_empty()
-            && (saved_container_ref_changed
-                || !saved_containers.is_disjoint(&container_keys)
-                || saved_containers.iter().any(|slot| changed.contains(slot))
-                || saved_containers.iter().any(|slot| {
-                    self.live.table.get(slot).is_some_and(|record| {
-                        [3, 5, 8]
-                            .iter()
-                            .filter_map(|&field| record.ref_at(field))
-                            .any(|dep| changed.contains(&dep) || container_keys.contains(&dep))
-                    })
-                }));
         let reason = if orphan_containers {
             Some("orphan-container")
-        } else if saved_container_touched {
+        } else if free_fallback {
             Some("saved-free-containers")
         } else if saved_ownership_changed {
             Some("saved-edge-ownership")
@@ -2962,11 +3048,13 @@ impl<'a> Binder<'a> {
             shown.extend(&restamped);
             Some(sorted_slots(&shown))
         };
-        let ordered_shown_containers = if restamped.is_empty() {
+        let ordered_free_keys = sorted_slots(&free.edges);
+        let ordered_shown_containers = if restamped.is_empty() && free.edges.is_empty() {
             None
         } else {
             let mut shown_containers = container_keys;
             shown_containers.extend(&restamped);
+            shown_containers.extend(&free.edges);
             Some(sorted_slots(&shown_containers))
         };
         let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
@@ -2976,9 +3064,10 @@ impl<'a> Binder<'a> {
         let mut prior = previous.project(shown_slice, false);
         let containers = previous.project(shown_containers_slice, true);
         append_containers(&mut prior, containers);
-        previous.replace(part, &ordered_keys, false);
+        previous.replace(&part, &ordered_keys, false);
+        previous.replace(&part, &ordered_free_keys, true);
         if let Some(part) = container_part {
-            previous.replace(part, &ordered_container_keys, true);
+            previous.replace(&part, &ordered_container_keys, true);
         }
         let mut older = previous.project(shown_slice, false);
         append_containers(&mut older, previous.project(shown_containers_slice, true));
@@ -3013,12 +3102,14 @@ impl<'a> Binder<'a> {
                 .into_iter()
                 .flatten()
                 .any(|owner| {
-                    let outside = !input.contains(owner);
+                    if input.contains(owner) {
+                        return false;
+                    }
                     if attribute {
-                        return outside;
+                        return true;
                     }
                     self.live.table.get(owner).is_some_and(|candidate| {
-                        (outside && candidate.ref_at(0) == Some(*slot))
+                        candidate.ref_at(0) == Some(*slot)
                             // classify_edge_curve_senses also sees saved and wire-only edges.
                             || (matches!(candidate.head(), "edge" | "tedge")
                                 && [3, 5, 8]
