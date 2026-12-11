@@ -2,6 +2,225 @@
 
 use super::*;
 
+pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::regions::Arrangement;
+    use cadmpeg_ir::design::selection::{
+        BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
+    };
+
+    let source = json!({"format":"solidcraft/87", "name":"Half disk", "units":"mm",
+        "params":[{"name":"r","expr":"10 mm","unit":"mm","model":false}],
+        "features":[
+            {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},
+             "sketch":{"points":[{"id":"origin","pos":[0.0,0.0],"fixed":true},
+                {"id":"center","pos":[0.0,0.0],"fixed":true},
+                {"id":"bottom","pos":[0.0,-15.0],"fixed":true},
+                {"id":"top","pos":[0.0,15.0],"fixed":true}],
+                "curves":[{"id":"circle","type":"circle","c":1,"r":10.0},
+                    {"id":"line","type":"line","a":2,"b":3}],
+                "constraints":[{"id":"k1","type":"radius","c":0,"value":10.0,"param":"r"}]}},
+            {"id":2,"name":"Extrude","type":"extrude","sketch":1,"profiles":{"type":"all"},
+             "extent":{"distance":"5 mm","direction":"positive"},"operation":"new_body"}]});
+    let decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let sketch = ir.design.sketches[0].id.clone();
+    let line = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|e| {
+            matches!(
+                &e.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
+                )
+            )
+        })
+        .unwrap()
+        .id
+        .clone();
+    let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch).unwrap();
+    let face = arrangement
+        .faces()
+        .unwrap()
+        .faces()
+        .iter()
+        .find(|face| {
+            face.outer
+                .iter()
+                .any(|edge| edge.entity == line && edge.reversed)
+        })
+        .unwrap();
+    let region = SketchRegion {
+        outer: face
+            .outer
+            .iter()
+            .map(|edge| BoundaryUse {
+                entity: edge.entity.clone(),
+                fragment: edge.fragment,
+            })
+            .collect(),
+        holes: Vec::new(),
+    };
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    extrude.profile.picks = Picks::Named(
+        Members::new(vec![Picked {
+            target: PickTarget::SketchRegion { sketch, region },
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+        }])
+        .unwrap(),
+    );
+    ir
+}
+
+#[test]
+fn divided_circle_selects_the_right_region() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let ir = scenario_b_ir();
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut output = Vec::new();
+    plan.write_to(&mut output).unwrap();
+    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    assert_eq!(
+        result["features"][1]["profiles"],
+        json!({"type":"sided_curves",
+        "loops":[[{"curve":"c1","side":"inside"},{"curve":"c2","side":"right"}]]})
+    );
+}
+
+#[test]
+fn divided_circle_selects_both_regions() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::regions::Arrangement;
+    use cadmpeg_ir::design::selection::{
+        BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
+    };
+
+    let mut ir = scenario_b_ir();
+    let sketch = ir.design.sketches[0].id.clone();
+    let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch).unwrap();
+    let picks = arrangement
+        .faces()
+        .unwrap()
+        .faces()
+        .iter()
+        .map(|face| Picked {
+            target: PickTarget::SketchRegion {
+                sketch: sketch.clone(),
+                region: SketchRegion {
+                    outer: face
+                        .outer
+                        .iter()
+                        .map(|edge| BoundaryUse {
+                            entity: edge.entity.clone(),
+                            fragment: edge.fragment,
+                        })
+                        .collect(),
+                    holes: Vec::new(),
+                },
+            },
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+        })
+        .collect();
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    extrude.profile.picks = Picks::Named(Members::new(picks).unwrap());
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut output = Vec::new();
+    plan.write_to(&mut output).unwrap();
+    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    let loops = result["features"][1]["profiles"]["loops"]
+        .as_array()
+        .unwrap();
+    assert_eq!(loops.len(), 2);
+    assert!(loops.contains(&json!([{"curve":"c1","side":"inside"},{"curve":"c2","side":"left"}])));
+    assert!(loops.contains(&json!([{"curve":"c1","side":"inside"},{"curve":"c2","side":"right"}])));
+}
+
+#[test]
+fn selected_circle_curve_takes_both_faces() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks};
+    let mut ir = scenario_b_ir();
+    let circle = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|e| {
+            matches!(
+                &e.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { .. }
+                )
+            )
+        })
+        .unwrap()
+        .id
+        .clone();
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    extrude.profile.picks = Picks::Named(
+        Members::new(vec![Picked {
+            target: PickTarget::SketchEntity(circle),
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+        }])
+        .unwrap(),
+    );
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut output = Vec::new();
+    plan.write_to(&mut output).unwrap();
+    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    assert_eq!(
+        result["features"][1]["profiles"]["loops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
 #[test]
 fn generated_planar_sketch_and_whole_profile_extrude_read_back() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};

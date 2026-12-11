@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Lower simple extrusions of a whole sketch.
+//! Lower sketch extrusions.
 
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeOrigin, HoleDraft,
 };
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::lower::Lineage;
 
@@ -39,15 +42,36 @@ pub(super) fn record(
     let Picks::Named(picks) = &extrude.profile.picks else {
         return Err(refuse("has an unsupported profile"));
     };
-    let [pick] = picks.as_slice() else {
-        return Err(refuse("has multiple profile picks"));
+    let sketch = picks
+        .as_slice()
+        .first()
+        .and_then(|pick| match &pick.target {
+            PickTarget::Sketch(id) | PickTarget::SketchRegion { sketch: id, .. } => Some(id),
+            PickTarget::SketchEntity(id) => ir
+                .design
+                .sketch_entities
+                .iter()
+                .find(|e| &e.id == id)
+                .map(|e| &e.sketch),
+            _ => None,
+        })
+        .ok_or_else(|| refuse("has an unsupported profile"))?;
+    let entity_map = lineage
+        .sketches
+        .get(sketch)
+        .ok_or_else(|| refuse("sketch feature has not been written"))?;
+    let profiles = if let [pick] = picks.as_slice() {
+        if matches!(&pick.target, PickTarget::Sketch(id) if id == sketch)
+            && pick.context.is_none()
+            && pick.domain.is_none()
+        {
+            json!({"type": "all"})
+        } else {
+            profile_selection(ir, sketch, entity_map, &extrude.profile)?
+        }
+    } else {
+        profile_selection(ir, sketch, entity_map, &extrude.profile)?
     };
-    let PickTarget::Sketch(sketch) = &pick.target else {
-        return Err(refuse("has an unsupported profile"));
-    };
-    if !lineage.sketches.contains_key(sketch) {
-        return Err(refuse("sketch feature has not been written"));
-    }
     let sketch = ir
         .design
         .sketches
@@ -164,6 +188,83 @@ pub(super) fn record(
         }
     }
     Ok(
-        json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": {"type": "all"}, "extent": extent, "operation": operation}),
+        json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": profiles, "extent": extent, "operation": operation}),
     )
+}
+
+fn profile_selection(
+    ir: &CadIr,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    map: &super::sketch::SketchEntityMap,
+    profile: &cadmpeg_ir::design::options::ProfileRef,
+) -> Result<Value, CodecError> {
+    let arrangement = Arrangement::new(&ir.design.sketch_entities, sketch).map_err(refuse)?;
+    let taken = arrangement.taken(profile).map_err(refuse)?;
+    let faces = arrangement.faces().map_err(refuse)?;
+    let mut loops = Vec::new();
+    for index in taken.into_iter().flatten() {
+        let face = faces
+            .faces()
+            .get(index)
+            .ok_or_else(|| refuse("has an invalid region"))?;
+        if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+            return Err(refuse("has an unsupported region boundary"));
+        }
+        let mut sides = BTreeMap::new();
+        for usage in &face.outer {
+            let curve = map
+                .0
+                .get(&usage.entity)
+                .and_then(|entry| entry.curve_id.as_ref())
+                .ok_or_else(|| refuse("region curve has not been written"))?;
+            let entity = ir
+                .design
+                .sketch_entities
+                .iter()
+                .find(|e| e.id == usage.entity)
+                .ok_or_else(|| refuse("region entity is missing"))?;
+            let geometry = match &entity.definition {
+                EntityDefinition::Free(curve) => Some(curve),
+                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+            };
+            let side = match geometry {
+                Some(PlanarCurve::Line { .. }) => {
+                    if usage.reversed {
+                        "right"
+                    } else {
+                        "left"
+                    }
+                }
+                Some(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }) => {
+                    if usage.reversed {
+                        "outside"
+                    } else {
+                        "inside"
+                    }
+                }
+                _ => return Err(refuse("has an unsupported region curve")),
+            };
+            sides
+                .entry(curve)
+                .and_modify(|existing| {
+                    if *existing != side {
+                        *existing = "both";
+                    }
+                })
+                .or_insert(side);
+        }
+        if sides.is_empty() {
+            return Err(refuse("has an empty region"));
+        }
+        loops.push(
+            sides
+                .into_iter()
+                .map(|(curve, side)| json!({"curve": curve, "side": side}))
+                .collect::<Vec<_>>(),
+        );
+    }
+    if loops.is_empty() {
+        return Err(refuse("has no selected regions"));
+    }
+    Ok(json!({"type": "sided_curves", "loops": loops}))
 }

@@ -1511,6 +1511,16 @@ mod replay {
         let mut scenario_bytes = Vec::new();
         plan.write_to(&mut scenario_bytes).unwrap();
         std::fs::write(dir.join("scenario-a.sc"), scenario_bytes).unwrap();
+        let scenario = super::sketch_writer::scenario_b_ir();
+        let plan = SolidcraftCodec
+            .plan(
+                EncodeInput::new(&scenario, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
+            )
+            .unwrap();
+        let mut scenario_bytes = Vec::new();
+        plan.write_to(&mut scenario_bytes).unwrap();
+        std::fs::write(dir.join("scenario-b.sc"), scenario_bytes).unwrap();
         let mut formula = box_document("solidcraft/87");
         formula["params"] = cadmpeg_core::json!([
             {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},

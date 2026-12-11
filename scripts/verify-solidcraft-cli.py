@@ -9,6 +9,7 @@ optional parameter edits. Select binaries with --cli and --cadmpeg.
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -211,6 +212,38 @@ def check_scenario_a(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def check_scenario_b(cli: Path, folder: Path) -> list[str]:
+    source = folder / "scenario-b.sc"
+    saved = folder / "scenario-b-edited.sc"
+    cold = folder / "scenario-b-cold.sc"
+    original = evaluate(cli, source, folder / "scenario-b.json")
+    edited = evaluate(cli, source, folder / "scenario-b-edited.json", save=saved, edit="r=15 mm")
+    with zipfile.ZipFile(saved) as archive, zipfile.ZipFile(cold, "w") as target:
+        for entry in archive.infolist():
+            if not entry.filename.startswith("cache/"):
+                target.writestr(entry, archive.read(entry))
+    reopened = evaluate(cli, cold, folder / "scenario-b-cold.json")
+    failures = []
+    for label, result, radius in (("scenario B", original, 10),
+                                  ("scenario B edited", edited, 15),
+                                  ("scenario B cold", reopened, 15)):
+        failures += check_report(result, label)
+        bodies = result.get("bodies", [])
+        if len(bodies) != 1:
+            failures.append(f"{label}: expected one body, got {len(bodies)}")
+            continue
+        box = bodies[0]["bbox"]
+        for actual, expected in zip(box["min"] + box["max"], [0, -radius, 0, radius, radius, 5]):
+            if abs(actual - expected) > 1e-6:
+                failures.append(f"{label}: bounding box {box}")
+                break
+        expected_volume = math.pi * radius * radius * 2.5
+        if abs(volume(result) - expected_volume) > 1e-4:
+            failures.append(f"{label}: volume {volume(result)} expected {expected_volume}")
+        print(f"{label}: bbox {box['min']} to {box['max']} mm, volume {volume(result):g} mm3")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -252,6 +285,7 @@ def main() -> int:
                 + check_generated(cli, folder, ".json")
                 + check_formula(cli, folder)
                 + check_scenario_a(cli, folder)
+                + check_scenario_b(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"
