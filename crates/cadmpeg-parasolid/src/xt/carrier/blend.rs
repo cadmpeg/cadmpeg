@@ -5137,7 +5137,7 @@ pub fn state_blend_supports_in_rail_order(
                 super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
             );
             let stride = points.len().div_ceil(RAIL_ORDER_STATIONS).max(1);
-            let mut stations = Vec::with_capacity(RAIL_ORDER_STATIONS);
+            let mut stations = Vec::new();
             for point in points.iter().step_by(stride) {
                 if let Some(station) = closest_spine_parameter_with_index_and_budget(
                     &index,
