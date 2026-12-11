@@ -79,7 +79,10 @@ pub(super) fn project(
     let flanges = timeline
         .iter()
         .filter(|record| {
-            matches!(record.operation, crate::decode::operation::Operation::Flange { .. })
+            matches!(
+                record.operation,
+                crate::decode::operation::Operation::Flange { .. }
+            )
         })
         .count();
     if flanges != 0 {
