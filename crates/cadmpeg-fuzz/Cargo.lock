@@ -181,7 +181,6 @@ name = "cadmpeg-codec-ironcad"
 version = "0.7.2"
 dependencies = [
  "cadmpeg-asm",
- "cadmpeg-codec-sldprt",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -309,6 +308,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-xt"
+version = "0.7.2"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+]
+
+[[package]]
 name = "cadmpeg-container"
 version = "0.7.2"
 dependencies = [
@@ -362,6 +370,7 @@ dependencies = [
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-xt",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",

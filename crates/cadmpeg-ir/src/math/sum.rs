@@ -988,6 +988,84 @@ fn normal_ratio_products<const N: usize>(
     Some(products)
 }
 
+/// The most values [`separable_product_sum`] takes from each side: the
+/// support of a degree 15 basis.
+const SEPARABLE_VALUES: usize = 16;
+
+/// The sum of the products `left[i] · right[j] · factor` over every pair,
+/// settled as [`ExactSignedSum::finish`] rounds it; [`LaneSum::Replay`] where
+/// a side has more than [`SEPARABLE_VALUES`] values or a value or partial sum
+/// that is not finite.
+///
+/// The exact sum is `factor · (Σ left) · (Σ right)`. Each side is summed
+/// exactly into a short expansion, and only the products of the expansion
+/// components enter the accumulator, which holds the same exact value as
+/// the products of every pair would and so rounds it the same way.
+pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) -> LaneSum {
+    if !factor.is_finite() {
+        return LaneSum::Replay;
+    }
+    let mut left_terms = [0.0; SEPARABLE_VALUES];
+    let mut right_terms = [0.0; SEPARABLE_VALUES];
+    let (Some(left_len), Some(right_len)) = (
+        expansion(left, &mut left_terms),
+        expansion(right, &mut right_terms),
+    ) else {
+        return LaneSum::Replay;
+    };
+    let (left, right) = (&left_terms[..left_len], &right_terms[..right_len]);
+    if let ([left], [right], 1.0) = (left, right, factor) {
+        // One rounding of a product that stays normal is the rounding of its
+        // exact value to 53 bits.
+        let product = left * right;
+        if product.is_finite() && product.abs() >= 2.0 * f64::MIN_POSITIVE {
+            return LaneSum::Settled(scaled_finite(product));
+        }
+    }
+    let mut sum = ExactSignedSum::default();
+    for &left in left {
+        for &right in right {
+            sum.add_factors([left, right, factor]);
+        }
+    }
+    LaneSum::Settled(sum.finish())
+}
+
+/// Write the exact sum of `values` into `terms` as a nonoverlapping
+/// expansion of nonzero components (Shewchuk's grow-expansion with zero
+/// elimination), and return its length; none where a value or a partial sum
+/// is not finite, or where `values` do not fit.
+fn expansion(values: &[f64], terms: &mut [f64; SEPARABLE_VALUES]) -> Option<usize> {
+    if values.len() > SEPARABLE_VALUES {
+        return None;
+    }
+    let mut len = 0;
+    for &value in values {
+        if !value.is_finite() {
+            return None;
+        }
+        let mut carried = value;
+        let mut kept = 0;
+        for at in 0..len {
+            let (sum, error) = two_sum(carried, terms[at]);
+            if !sum.is_finite() {
+                return None;
+            }
+            carried = sum;
+            if error != 0.0 {
+                terms[kept] = error;
+                kept += 1;
+            }
+        }
+        if carried != 0.0 {
+            terms[kept] = carried;
+            kept += 1;
+        }
+        len = kept;
+    }
+    Some(len)
+}
+
 #[inline]
 fn two_sum(x: f64, y: f64) -> (f64, f64) {
     let sum = x + y;

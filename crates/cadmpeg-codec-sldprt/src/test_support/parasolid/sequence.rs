@@ -165,6 +165,25 @@ pub(crate) fn sequence_of(nodes: &[(u16, u16, Vec<F>)]) -> (Vec<u8>, usize) {
     (out, body_offset)
 }
 
+/// A partition stream of `nodes` under the direct schema token `schema`,
+/// which states no maximum and no first-use information, and the offset where
+/// its nodes start.
+pub(crate) fn direct_sequence_of(schema: &str, nodes: &[(u16, u16, Vec<F>)]) -> (Vec<u8>, usize) {
+    let description = b": TRANSMIT FILE (partition) node sequence";
+    let mut out = b"PS".to_vec();
+    out.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
+    out.extend_from_slice(description);
+    out.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    out.extend_from_slice(schema.as_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    let body_offset = out.len();
+    for (kind, index, fields) in nodes {
+        node_with_program(&mut out, *kind, &[], *index, fields);
+    }
+    out.extend_from_slice(&[0, 1, 0, 1]);
+    (out, body_offset)
+}
+
 pub(crate) fn topology_sequence_with_face(face: Option<(&[u8], &[F])>) -> (Vec<u8>, usize) {
     use F::{B, C, I, P, R, V};
     let mut out = header();

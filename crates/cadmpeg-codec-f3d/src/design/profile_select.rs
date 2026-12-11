@@ -6330,7 +6330,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                     false,
                                 )?;
                                 if selected.is_some() {
-                                    return Ok((selected, false));
+                                    return Ok((selected, None));
                                 }
                                 region_members::resolve_assumed_boundary(
                                     stream,
@@ -6339,10 +6339,17 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                     resolution.curve_identities,
                                     resolution.sketch_entities,
                                     scoped,
-                                    &mut losses,
+                                    revolutions
+                                        .iter()
+                                        .find(|revolution| {
+                                            revolution.group == group.id
+                                                && revolution.stored.turns_full()
+                                        })
+                                        .and_then(|revolution| revolution.axis.as_ref()),
                                 )
                             });
-                            let (selected, _) = resolved?;
+                            let (selected, bridge) = resolved?;
+                            losses.extend(bridge);
                             if assumed {
                                 inferred.insert(group.id.clone());
                             }
