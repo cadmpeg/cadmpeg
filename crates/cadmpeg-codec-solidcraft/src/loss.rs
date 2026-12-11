@@ -85,6 +85,8 @@ pub(crate) enum SolidcraftLossCode {
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
     PendingChangeUnread,
+    /// A split piece named a side that was read from its saved witness point.
+    SplitSideInferred,
 }
 
 impl SolidcraftLossCode {
@@ -122,6 +124,7 @@ impl SolidcraftLossCode {
         Self::AssemblyOccurrenceUnplaced,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
+        Self::SplitSideInferred,
     ];
 
     #[must_use]
@@ -159,6 +162,7 @@ impl SolidcraftLossCode {
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
+            Self::SplitSideInferred => "history.split-side-inferred",
         }
     }
 
@@ -170,7 +174,8 @@ impl SolidcraftLossCode {
             | Self::EntryRetained
             | Self::PcurveOmitted
             | Self::BlendReduced
-            | Self::SweepReduced => Severity::Info,
+            | Self::SweepReduced
+            | Self::SplitSideInferred => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -214,7 +219,8 @@ impl SolidcraftLossCode {
             | Self::ModelCacheUndecoded
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
-            | Self::SketchConstraintNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::SketchConstraintNative
+            | Self::SplitSideInferred => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -319,6 +325,7 @@ mod tests {
                 "assembly.occurrence-unplaced",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
+                "history.split-side-inferred",
             ]
         );
     }

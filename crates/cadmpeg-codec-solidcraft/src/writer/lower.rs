@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower a design scope to the records used by the `SolidCraft` writer.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
@@ -18,6 +19,14 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
 use super::expr::{self, Names};
 
+pub(super) struct SplitFaceMeta {
+    pub target_id: u64,
+    pub body: String,
+    pub plane_origin: [f64; 3],
+    pub plane_normal: [f64; 3],
+    pub faces: Vec<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Lineage {
     pub body_counter: u64,
@@ -25,6 +34,9 @@ pub(super) struct Lineage {
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
     pub datum_planes: BTreeMap<FeatureId, u64>,
+    pub datum_plane_frames: BTreeMap<FeatureId, ([f64; 3], [f64; 3])>,
+    pub splits: BTreeMap<FeatureId, SplitFaceMeta>,
+    pub losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
     pub sketch_frames: BTreeMap<SketchId, ([f64; 3], [f64; 3])>,
     pub producers: BTreeMap<FeatureId, ProducerMeta>,
     pub parameters: Names,

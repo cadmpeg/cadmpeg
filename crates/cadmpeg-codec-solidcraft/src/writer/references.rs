@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve feature lineage to `SolidCraft` face references.
 
+use std::collections::BTreeSet;
+
 use super::lower::{Lineage, ProducerMeta};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 
 const FACE_ALIGNMENT_TOLERANCE: f64 = 1e-6;
 const FRAME_DEGENERACY_TOLERANCE: f64 = 1e-12;
+const SPLIT_SIDE_SEPARATION: f64 = 1e-6;
 
 pub(super) struct ResolvedFace {
     pub body: String,
@@ -36,7 +39,7 @@ pub(super) fn resolve_edge(
     use cadmpeg_ir::design::selection::PickDomain;
     use cadmpeg_ir::geometry::InlineCurve;
     let named = resolve_edge_name(ir, lineage, pick)?;
-    let bounded = matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_name(name), TopoName::Bounded { .. }));
+    let bounded = matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_modified(name), TopoName::Bounded { .. }));
     let name = named.as_ref().map(|(_, name)| name.clone()).or_else(|| {
         (!bounded)
             .then(|| {
@@ -216,11 +219,27 @@ fn unit(a: [f64; 3]) -> Result<[f64; 3], CodecError> {
         Ok(scale(a, 1.0 / len))
     }
 }
-fn unwrap_name(mut name: &TopoName) -> &TopoName {
-    while let TopoName::Modified { from, .. } | TopoName::Split { from, .. } = name {
+fn unwrap_modified(mut name: &TopoName) -> &TopoName {
+    while let TopoName::Modified { from, .. } = name {
         name = from;
     }
     name
+}
+
+fn contains_split(name: &TopoName) -> bool {
+    match name {
+        TopoName::Split { .. } => true,
+        TopoName::Modified { from, .. } | TopoName::Instance { of: from, .. } => {
+            contains_split(from)
+        }
+        TopoName::Blend { between, .. } => between.iter().any(contains_split),
+        TopoName::Meeting { faces, .. } => faces.iter().any(contains_split),
+        TopoName::Bounded { faces, ends, .. } => {
+            faces.iter().chain(ends.iter()).any(contains_split)
+        }
+        TopoName::Merged { from, .. } => from.iter().any(contains_split),
+        TopoName::Generated { .. } | TopoName::Root { .. } => false,
+    }
 }
 
 pub(super) fn resolve_face(
@@ -229,7 +248,7 @@ pub(super) fn resolve_face(
     pick: &Picked,
     fallback_plane: Option<&FrameValue>,
 ) -> Result<ResolvedFace, CodecError> {
-    if matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_name(name), TopoName::Bounded { .. }))
+    if matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_modified(name), TopoName::Bounded { .. }))
     {
         if let Some((_, name)) = resolve_edge_name(ir, lineage, pick)? {
             return Err(CodecError::NotImplemented(format!(
@@ -249,13 +268,17 @@ fn resolve_face_inner(
     let PickTarget::Entity(topo) = &pick.target else {
         return Err(fail());
     };
+    let topo = unwrap_modified(topo);
+    if let TopoName::Split { .. } = topo {
+        return resolve_split_face(lineage, pick, topo, fallback_plane, name_only);
+    }
     let TopoName::Generated {
         kind: NameKind::Face,
         feature,
         role,
         generator,
         ..
-    } = unwrap_name(topo)
+    } = topo
     else {
         return Err(fail());
     };
@@ -426,6 +449,171 @@ fn resolve_face_inner(
     })
 }
 
+fn resolve_split_face(
+    lineage: &Lineage,
+    pick: &Picked,
+    name: &TopoName,
+    fallback_plane: Option<&FrameValue>,
+    name_only: bool,
+) -> Result<ResolvedFace, CodecError> {
+    let TopoName::Split {
+        feature,
+        from,
+        piece,
+        side,
+    } = name
+    else {
+        return Err(fail());
+    };
+    let mut parent_pick = pick.clone();
+    parent_pick.target = PickTarget::Entity(from.as_ref().clone());
+    let mut parent = resolve_face_inner(lineage, &parent_pick, fallback_plane, name_only)?;
+    let Some(feature) = feature.as_ref() else {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split face has no splitting feature".into(),
+        ));
+    };
+    let Some(meta) = lineage.splits.get(feature) else {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split face names a split that was not written".into(),
+        ));
+    };
+    if meta.body != parent.body {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split face belongs to another body".into(),
+        ));
+    }
+    if !meta.faces.iter().any(|face| face == &parent.name) {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split face was not a target of that split".into(),
+        ));
+    }
+    let role = split_role(lineage, pick, *piece, *side, meta, name_only)?;
+    let marker = format!("F{}:split:{role}", meta.target_id);
+    parent.name = qualify_piece(&parent.name, &marker)?;
+    Ok(parent)
+}
+
+fn split_role(
+    lineage: &Lineage,
+    pick: &Picked,
+    piece: Option<u32>,
+    side: Option<SplitSide>,
+    meta: &super::lower::SplitFaceMeta,
+    name_only: bool,
+) -> Result<String, CodecError> {
+    if let Some(side) = side {
+        return Ok(match side {
+            SplitSide::Positive => "+",
+            SplitSide::Negative => "-",
+            SplitSide::Inside => "in",
+            SplitSide::Outside => "out",
+            SplitSide::Left => "left",
+            SplitSide::Right => "right",
+        }
+        .to_owned());
+    }
+    if piece.is_none() {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split side is not stated".into(),
+        ));
+    }
+    let Some(witness) = pick.witness.as_ref().and_then(|witness| witness.point) else {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split side is not stated and the pick has no witness point".into(),
+        ));
+    };
+    let witness = point(witness);
+    let signed = dot(sub(witness, meta.plane_origin), meta.plane_normal);
+    if !signed.is_finite() || signed.abs() <= SPLIT_SIDE_SEPARATION {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split witness lies on the splitting plane".into(),
+        ));
+    }
+    if !name_only {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::SplitSideInferred
+                .note("the split side was inferred from the saved witness point"),
+        );
+    }
+    Ok(if signed > 0.0 { "+" } else { "-" }.to_owned())
+}
+
+fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
+    let (body, tie) = trailing_tie(parent);
+    let qualified = match piece_qualifiers(body)? {
+        Some((stem, existing)) => {
+            let mut names: BTreeSet<String> = existing.into_iter().map(str::to_owned).collect();
+            names.insert(marker.to_owned());
+            format!(
+                "{stem}#[{}]",
+                names.into_iter().collect::<Vec<_>>().join(",")
+            )
+        }
+        None => format!("{body}#[{marker}]"),
+    };
+    Ok(match tie {
+        Some(tie) => format!("{qualified}#{tie}"),
+        None => qualified,
+    })
+}
+
+fn trailing_tie(name: &str) -> (&str, Option<&str>) {
+    let Some(index) = name.rfind('#') else {
+        return (name, None);
+    };
+    let digits = &name[index + 1..];
+    if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        (&name[..index], Some(digits))
+    } else {
+        (name, None)
+    }
+}
+
+fn piece_qualifiers(name: &str) -> Result<Option<(&str, Vec<&str>)>, CodecError> {
+    let Some(close) = name.len().checked_sub(1).filter(|_| name.ends_with(']')) else {
+        return Ok(None);
+    };
+    let Some(open) = name[..close].rfind("#[") else {
+        return Ok(None);
+    };
+    let Some(stem) = name.get(..open).filter(|stem| !stem.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some((stem, qualifier_items(&name[open + 2..close])?)))
+}
+
+fn qualifier_items(inner: &str) -> Result<Vec<&str>, CodecError> {
+    let mut items = Vec::new();
+    let (mut depth, mut parens, mut start) = (0usize, 0usize, 0usize);
+    for (index, byte) in inner.bytes().enumerate() {
+        match byte {
+            b'[' => depth = depth.checked_add(1).ok_or_else(unbalanced_piece)?,
+            b']' => depth = depth.checked_sub(1).ok_or_else(unbalanced_piece)?,
+            b'(' => parens = parens.checked_add(1).ok_or_else(unbalanced_piece)?,
+            b')' => parens = parens.checked_sub(1).ok_or_else(unbalanced_piece)?,
+            b',' if depth == 0 && parens == 0 => {
+                if let Some(item) = inner.get(start..index).filter(|item| !item.is_empty()) {
+                    items.push(item);
+                }
+                start = index.checked_add(1).ok_or_else(unbalanced_piece)?;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 || parens != 0 {
+        return Err(unbalanced_piece());
+    }
+    if let Some(item) = inner.get(start..).filter(|item| !item.is_empty()) {
+        items.push(item);
+    }
+    Ok(items)
+}
+
+fn unbalanced_piece() -> CodecError {
+    CodecError::NotImplemented("SolidCraft split face name has unbalanced piece qualifiers".into())
+}
+
 pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<Value, CodecError> {
     let n = unit(face.normal)?;
     let z = vec3(frame.z_axis);
@@ -476,7 +664,12 @@ pub(super) fn resolve_edge_name(
     let PickTarget::Entity(name) = &pick.target else {
         return Ok(None);
     };
-    let TopoName::Bounded { faces, .. } = unwrap_name(name) else {
+    if contains_split(name) {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft edge names on split faces are not resolved".into(),
+        ));
+    }
+    let TopoName::Bounded { faces, .. } = unwrap_modified(name) else {
         return Ok(None);
     };
     if faces.len() != 2 {
@@ -610,5 +803,79 @@ mod tests {
         let plane = face_plane_ref(&face, &frame(-1.0)).unwrap();
         assert_eq!(plane["type"], "flipped");
         assert_eq!(plane["base"]["name"], "F1:+z");
+    }
+
+    #[test]
+    fn nested_split_qualifiers_stay_sorted_and_keep_a_tie() {
+        assert_eq!(
+            qualify_piece("F2:top", "F4:split:+").unwrap(),
+            "F2:top#[F4:split:+]"
+        );
+        assert_eq!(
+            qualify_piece("F2:top#[F6:split:-]#2", "F4:split:+").unwrap(),
+            "F2:top#[F4:split:+,F6:split:-]#2"
+        );
+    }
+
+    #[test]
+    fn split_face_edge_is_refused() {
+        use std::collections::BTreeSet;
+
+        use cadmpeg_core::CodecError;
+        use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+        use cadmpeg_ir::design::names::{GenerationRole, NameKind, SplitSide, TopoName};
+        use cadmpeg_ir::design::selection::{PickTarget, Picked};
+        use cadmpeg_ir::document::CadIr;
+
+        let feature = FeatureId::mint("synthetic:test:feature#Extrude1").unwrap();
+        let mut lineage = Lineage::default();
+        lineage.producers.insert(
+            feature.clone(),
+            ProducerMeta::Extrude {
+                target_id: 2,
+                sketch: SketchId::mint("synthetic:test:sketch#Sketch1").unwrap(),
+                body: "Body1".to_owned(),
+                plane_origin: [0.0; 3],
+                plane_normal: [0.0, 0.0, 1.0],
+                reversed: false,
+                symmetric: false,
+                start_offset: false,
+                two_sided: false,
+            },
+        );
+        let generated = |role| TopoName::Generated {
+            kind: NameKind::Face,
+            feature: feature.clone(),
+            role: Some(role),
+            generator: None,
+            index: None,
+        };
+        let pick = Picked {
+            target: PickTarget::Entity(TopoName::Bounded {
+                faces: BTreeSet::from([
+                    TopoName::Split {
+                        feature: Some(
+                            FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap(),
+                        ),
+                        from: Box::new(generated(GenerationRole::End)),
+                        piece: None,
+                        side: Some(SplitSide::Positive),
+                    },
+                    generated(GenerationRole::Start),
+                ]),
+                ends: BTreeSet::new(),
+                index: None,
+            }),
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+        };
+        let error = resolve_edge_name(&CadIr::empty(), &lineage, &pick).unwrap_err();
+        let CodecError::NotImplemented(reason) = error else {
+            panic!("expected a refusal");
+        };
+        assert!(reason.contains("split"));
     }
 }

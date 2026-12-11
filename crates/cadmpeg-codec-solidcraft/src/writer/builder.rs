@@ -296,6 +296,7 @@ type GeneratedDocument = (
     Vec<super::import::Blob>,
     bool,
     std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
 );
 
 fn serialize_features(
@@ -358,13 +359,30 @@ fn serialize_features(
                 let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
                     return Err(refuse("unsupported datum"));
                 };
-                let plane = plane.resolved.as_ref().ok_or_else(|| refuse("datum plane is unresolved"))?;
-                let origin = plane.origin.get();
-                let x = cadmpeg_ir::math::Vector3::from(plane.x_axis);
-                let normal = cadmpeg_ir::math::Vector3::from(plane.normal);
-                let y = normal.cross(x);
+                let lowered_plane = super::planes::construction_plane_ref(plane, &lowered.lineage)?;
                 lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
-                return Ok(json!({"id": item.id, "name": item.feature.name.as_deref().unwrap_or("Plane"), "suppressed": item.suppressed, "type": "construction_plane", "plane": {"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}}));
+                lowered.lineage.datum_plane_frames.insert(
+                    item.feature.id.clone(),
+                    (lowered_plane.origin, lowered_plane.normal),
+                );
+                return Ok(json!({
+                    "id": item.id,
+                    "name": item.feature.name.as_deref().unwrap_or("Plane"),
+                    "suppressed": item.suppressed,
+                    "type": "construction_plane",
+                    "plane": lowered_plane.plane
+                }));
+            }
+            if let FeatureOperation::Split(split) = &item.feature.definition.operation {
+                return super::split::record(
+                    ir,
+                    &mut lowered.lineage,
+                    split,
+                    item.id,
+                    &item.feature.id,
+                    item.feature.name.as_deref().unwrap_or("Split"),
+                    item.suppressed,
+                );
             }
             if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
                 use cadmpeg_ir::design::ops::shared::ToolDisposition;
@@ -709,6 +727,7 @@ fn document(
             blob.into_iter().collect(),
             true,
             std::collections::BTreeSet::new(),
+            Vec::new(),
         ));
     }
     let failed_at = std::cell::Cell::new(0);
@@ -876,11 +895,13 @@ fn document(
     if !joints.is_empty() {
         document["assembly"] = json!({"joints": joints});
     }
+    let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
     Ok((
         document,
         blob,
         imported,
         lowered.lineage.sketches.keys().cloned().collect(),
+        losses,
     ))
 }
 
@@ -1000,7 +1021,7 @@ pub(super) fn write(
     consumption: Consumption,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
-    let (document, blob, imported, sketches) = document(input.ir, encoding, step_exporter)?;
+    let (document, blob, imported, sketches, losses) = document(input.ir, encoding, step_exporter)?;
     let features = if imported {
         Some(super::lower::lower(input.ir)?.features)
     } else {
@@ -1085,6 +1106,7 @@ pub(super) fn write(
     } else if imported {
         body.notes.push("feature outcome: 1 frozen import".into());
     }
+    body.losses = losses;
     Ok(body)
 }
 
@@ -1098,7 +1120,25 @@ mod tests {
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
     use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
-    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+    use std::collections::BTreeMap;
+
+    use cadmpeg_ir::design::construction::{
+        kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, PlaneValue,
+        PostStep, Relation, ScalarDimension, Subject,
+    };
+    use cadmpeg_ir::design::names::{GenerationRole, NameKind, SplitSide, TopoName};
+    use cadmpeg_ir::design::ops::body::{
+        Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
+    };
+    use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::selection::{
+        Anchor, Members, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection, Witness,
+    };
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::scalar::Length;
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design;
 
@@ -1194,7 +1234,7 @@ mod tests {
         *members = vec![Member::Feature(joint), Member::Feature(box_id.clone())];
         *rollback = Some(Rollback::Before(Member::Feature(box_id)));
         ir.design.scopes[0].roots.truncate(1);
-        let (output, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
         assert_eq!(output["marker"], 0);
         assert_eq!(output["features"].as_array().unwrap().len(), 1);
         assert_eq!(output["assembly"]["joints"].as_array().unwrap().len(), 1);
@@ -1204,7 +1244,7 @@ mod tests {
     fn parameter_unit_uses_quantity_or_expression_inference() {
         let mut ir = design::cube_with_extrusion();
         design::push_length::<f64>(&mut ir, "Boss", "length", 10.0);
-        let (output, _, _, _) = document(
+        let (output, _, _, _, _) = document(
             &ir,
             Encoding::Json,
             Some(super::super::import::test_step_exporter),
@@ -1215,7 +1255,7 @@ mod tests {
         assert_eq!(parameter["unit"], "mm");
 
         ir.design.parameters[0].kind = None;
-        let (output, _, _, _) = document(
+        let (output, _, _, _, _) = document(
             &ir,
             Encoding::Json,
             Some(super::super::import::test_step_exporter),
@@ -1228,7 +1268,7 @@ mod tests {
         ir.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
             cadmpeg_ir::design::units::Quantity::REAL,
         ));
-        let (output, _, _, _) = document(
+        let (output, _, _, _, _) = document(
             &ir,
             Encoding::Json,
             Some(super::super::import::test_step_exporter),
@@ -1267,7 +1307,7 @@ mod tests {
                 source_settings: std::collections::BTreeMap::new(),
             })),
         );
-        let (output, _, _, _) = document(
+        let (output, _, _, _, _) = document(
             &ir,
             Encoding::Json,
             Some(super::super::import::test_step_exporter),
@@ -1306,7 +1346,7 @@ mod tests {
         };
         members.truncate(1);
         members.insert(0, Member::Feature(first.id));
-        let (document, _, imported, _) = document(
+        let (document, _, imported, _, _) = document(
             &ir,
             Encoding::Json,
             Some(super::super::import::test_step_exporter),
@@ -1456,7 +1496,7 @@ mod tests {
                 native_ref: None,
             },
         ];
-        let (output, _, _, _) = document(
+        let (output, _, _, _, _) = document(
             &ir,
             Encoding::Json,
             Some(super::super::import::test_step_exporter),
@@ -1465,5 +1505,576 @@ mod tests {
         let combine = output["features"].as_array().unwrap().last().unwrap();
         assert_eq!(combine["target"], "Body1");
         assert_eq!(combine["tools"], json!(["Body2"]));
+    }
+
+    fn point3(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
+    }
+
+    fn plane_value(origin: [f64; 3], normal: UnitVector3, x_axis: UnitVector3) -> PlaneValue {
+        PlaneValue {
+            origin: point3(origin[0], origin[1], origin[2]),
+            normal,
+            x_axis,
+        }
+    }
+
+    fn ordered_pick(target: PickTarget) -> Selection<Ordered> {
+        Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target,
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        }
+    }
+
+    fn plane_input(
+        relation: Relation,
+        target: PickTarget,
+        value: Option<ScalarDimension>,
+        reversed: Option<bool>,
+    ) -> ConstructionInput {
+        ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation,
+            }),
+            reference: Some(InputReference::Picks(ordered_pick(target))),
+            value,
+            reversed,
+        }
+    }
+
+    fn constructed_plane(
+        inputs: Vec<ConstructionInput>,
+        resolved: Option<PlaneValue>,
+    ) -> Construction<kinds::Plane> {
+        Construction {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        }
+    }
+
+    fn push_plane(ir: &mut CadIr, plane: Construction<kinds::Plane>) {
+        design::push_feature(
+            ir,
+            "Plane",
+            FeatureOperation::Datum(Box::new(Datum {
+                element: DatumElement::Plane(plane),
+                link: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+    }
+
+    fn refusal(result: Result<super::GeneratedDocument, CodecError>) -> String {
+        match result {
+            Err(CodecError::NotImplemented(reason)) => reason,
+            Ok(_) => panic!("the write was accepted"),
+            Err(other) => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    fn xz_origin() -> PickTarget {
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    }
+
+    #[test]
+    fn resolved_datum_without_inputs_stays_a_custom_plane() {
+        let mut ir = design::cube();
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                Vec::new(),
+                Some(plane_value(
+                    [1.0, 2.0, 3.0],
+                    UnitVector3::Z_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(output["features"][0]["plane"]["type"], "custom");
+        assert_eq!(
+            output["features"][0]["plane"]["plane"]["origin"],
+            json!([1.0, 2.0, 3.0])
+        );
+    }
+
+    #[test]
+    fn offset_datum_keeps_a_live_distance() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(
+                    Relation::Offset,
+                    xz_origin(),
+                    Some(ScalarDimension::Length(distance)),
+                    None,
+                )],
+                Some(plane_value(
+                    [0.0, 10.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "split_x"})
+        );
+    }
+
+    #[test]
+    fn reversed_offset_negates_the_distance_and_a_flip_wraps_the_base() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(
+                    Relation::Offset,
+                    xz_origin(),
+                    Some(ScalarDimension::Length(distance)),
+                    Some(true),
+                )],
+                Some(plane_value(
+                    [0.0, -10.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["features"][0]["plane"]["distance"], "-(split_x)");
+
+        let mut ir = design::cube();
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(
+                    Relation::Coincident,
+                    PickTarget::Principal {
+                        entity: PrincipalEntity::XyPlane,
+                        container: None,
+                    },
+                    None,
+                    Some(true),
+                )],
+                Some(plane_value(
+                    [0.0, 0.0, 0.0],
+                    UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)).unwrap(),
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "flipped", "base": {"type": "origin", "name": "XY"}})
+        );
+    }
+
+    #[test]
+    fn parameterized_datum_inputs_are_refused() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        let mut plane = constructed_plane(
+            vec![plane_input(
+                Relation::Offset,
+                xz_origin(),
+                Some(ScalarDimension::Length(distance)),
+                None,
+            )],
+            Some(plane_value(
+                [0.0, 10.0, 0.0],
+                UnitVector3::Y_AXIS,
+                UnitVector3::X_AXIS,
+            )),
+        );
+        plane.after = vec![PostStep::Flip(Dimension::Literal(true))];
+        push_plane(&mut ir, plane);
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported steps"));
+
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        let input = plane_input(
+            Relation::Offset,
+            xz_origin(),
+            Some(ScalarDimension::Length(distance)),
+            None,
+        );
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![input.clone(), input],
+                Some(plane_value(
+                    [0.0, 10.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported inputs"));
+
+        let mut ir = design::cube();
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(Relation::Parallel, xz_origin(), None, None)],
+                Some(plane_value(
+                    [0.0, 0.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported relation"));
+    }
+
+    fn witness_at(at: [f64; 3]) -> Witness {
+        Witness {
+            point: Some(point3(at[0], at[1], at[2])),
+            ..Witness::default()
+        }
+    }
+
+    fn split_name(feature: &str, side: Option<SplitSide>, piece: Option<u32>) -> TopoName {
+        TopoName::Split {
+            feature: Some(design::feature_id(feature)),
+            from: Box::new(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: design::feature_id("Extrude1"),
+                role: Some(GenerationRole::End),
+                generator: None,
+                index: None,
+            }),
+            piece,
+            side,
+        }
+    }
+
+    fn split_plate(piece: TopoName, witness: Option<Witness>) -> CadIr {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
+        let plate_h = design::push_length::<Length>(&mut ir, "Extrude1", "plate_h", 10.0);
+        let extrude = design::extrude(&mut ir, "Extrude1");
+        let Some(Span::Between { end, .. }) = &mut extrude.span else {
+            panic!("extrude span");
+        };
+        **end = Limit::Amount(plate_h);
+        let split_x = design::push_length::<Length>(&mut ir, "SplitPlane", "split_x", 10.0);
+        let split_frame = plane_value([0.0, 10.0, 0.0], UnitVector3::Y_AXIS, UnitVector3::X_AXIS);
+        design::push_feature(
+            &mut ir,
+            "SplitPlane",
+            FeatureOperation::Datum(Box::new(Datum {
+                element: DatumElement::Plane(constructed_plane(
+                    vec![plane_input(
+                        Relation::Offset,
+                        xz_origin(),
+                        Some(ScalarDimension::Length(split_x)),
+                        None,
+                    )],
+                    Some(split_frame.clone()),
+                )),
+                link: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+        design::push_feature(
+            &mut ir,
+            "SplitFace1",
+            FeatureOperation::Split(Box::new(Split {
+                mode: SplitMode::ByTools {
+                    targets: Some(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![Picked {
+                                target: PickTarget::Entity(TopoName::Generated {
+                                    kind: NameKind::Face,
+                                    feature: design::feature_id("Extrude1"),
+                                    role: Some(GenerationRole::End),
+                                    generator: None,
+                                    index: None,
+                                }),
+                                context: None,
+                                native: None,
+                                domain: None,
+                                witness: Some(witness_at([20.0, 15.0, 10.0])),
+                                resolved: None,
+                            }])
+                            .unwrap(),
+                        ),
+                        native: None,
+                    }),
+                    tools: SplitTool::Plane(Box::new(constructed_plane(
+                        vec![plane_input(
+                            Relation::Coincident,
+                            PickTarget::Datum {
+                                feature: design::feature_id("SplitPlane"),
+                                part: None,
+                            },
+                            None,
+                            None,
+                        )],
+                        Some(split_frame),
+                    ))),
+                    method: Some(SplitMethod::Intersect),
+                    kept: Some(Kept::All { form: None }),
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+        design::push_sketch(
+            &mut ir,
+            "Sketch2",
+            FrameValue {
+                origin: point3(20.0, 25.0, 10.0),
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: UnitVector3::Y_AXIS,
+                z_axis: UnitVector3::Z_AXIS,
+            },
+            design::polygon(&[[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]]),
+        );
+        let sketch = ir
+            .design
+            .sketches
+            .iter_mut()
+            .find(|sketch| sketch.id == design::sketch_id("Sketch2"))
+            .unwrap();
+        let SketchPlane::Placed(plane) = &mut sketch.plane else {
+            panic!("sketch plane");
+        };
+        plane.inputs = vec![plane_input(
+            Relation::Coincident,
+            PickTarget::Entity(piece),
+            None,
+            None,
+        )];
+        let input = plane.inputs.last_mut().unwrap();
+        let Some(InputReference::Picks(selection)) = &mut input.reference else {
+            panic!("sketch pick");
+        };
+        let Picks::Named(picks) = &mut selection.picks else {
+            panic!("sketch picks");
+        };
+        let mut picks = picks.clone().into_vec();
+        picks[0].witness = witness;
+        selection.picks = Picks::Named(Members::new(picks).unwrap());
+        let mut cut = design::extrusion(
+            design::sketch_id("Sketch2"),
+            Boolean::Apply {
+                op: BooleanOp::Cut,
+                targets: None,
+            },
+            1.0,
+        );
+        cut.direction = Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        });
+        cut.span = Some(Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::ThroughAll),
+        });
+        design::push_feature(&mut ir, "Cut1", FeatureOperation::Extrude(Box::new(cut)));
+        ir
+    }
+
+    fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
+        document["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|feature| feature["name"] == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn split_face_names_the_selected_piece() {
+        let ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            feature(&output, "SplitPlane")["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "split_x"})
+        );
+        assert_eq!(
+            feature(&output, "Extrude1")["extent"]["distance"],
+            "plate_h"
+        );
+        let split = feature(&output, "SplitFace1");
+        assert_eq!(split["type"], "split_face");
+        assert_eq!(split["body"], "Body1");
+        assert_eq!(split["faces"], json!([[20.0, 15.0, 10.0]]));
+        assert_eq!(split["face_names"], json!(["F2:top"]));
+        assert_eq!(
+            split["plane"],
+            json!({"type": "construction", "feature": 3})
+        );
+        let sketch = feature(&output, "Sketch2");
+        assert_eq!(sketch["plane"]["type"], "face");
+        assert_eq!(sketch["plane"]["name"], "F2:top#[F4:split:+]");
+        assert_eq!(sketch["plane"]["anchor"]["target"]["origin_feature"], 2);
+        assert_eq!(
+            sketch["plane"]["anchor"]["target"]["certificate"],
+            json!({"kind": "lineage"})
+        );
+
+        let ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Negative), None),
+            Some(witness_at([20.0, 5.0, 10.0])),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:-]"
+        );
+    }
+
+    #[test]
+    fn split_side_can_be_inferred_from_the_witness_point() {
+        let positive = split_plate(
+            split_name("SplitFace1", None, Some(1)),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let (output, _, _, _, losses) = document(&positive, Encoding::Json, None).unwrap();
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:+]"
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::SolidcraftLossCode::SplitSideInferred.kind()
+        );
+        assert_eq!(
+            losses[0].message,
+            "the split side was inferred from the saved witness point"
+        );
+        assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Info);
+
+        let negative = split_plate(
+            split_name("SplitFace1", None, Some(1)),
+            Some(witness_at([20.0, 5.0, 10.0])),
+        );
+        let (output, _, _, _, _) = document(&negative, Encoding::Json, None).unwrap();
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:-]"
+        );
+    }
+
+    #[test]
+    fn split_side_inference_refuses_without_a_decisive_witness() {
+        let on_plane = split_plate(
+            split_name("SplitFace1", None, Some(1)),
+            Some(witness_at([20.0, 10.0, 10.0])),
+        );
+        assert!(
+            refusal(document(&on_plane, Encoding::Json, None)).contains("on the splitting plane")
+        );
+
+        let missing = split_plate(split_name("SplitFace1", None, Some(1)), None);
+        assert!(refusal(document(&missing, Encoding::Json, None)).contains("no witness point"));
+
+        let frame_only = Witness {
+            frame: Some(FrameValue {
+                origin: point3(20.0, 25.0, 10.0),
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: UnitVector3::Y_AXIS,
+                z_axis: UnitVector3::Z_AXIS,
+            }),
+            ..Witness::default()
+        };
+        let from_frame = split_plate(split_name("SplitFace1", None, Some(1)), Some(frame_only));
+        assert!(refusal(document(&from_frame, Encoding::Json, None)).contains("no witness point"));
+
+        let unstated = split_plate(
+            split_name("SplitFace1", None, None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        assert!(
+            refusal(document(&unstated, Encoding::Json, None)).contains("split side is not stated")
+        );
+
+        let missing_split = split_plate(
+            split_name("Missing", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        assert!(refusal(document(&missing_split, Encoding::Json, None))
+            .contains("split that was not written"));
+    }
+
+    #[test]
+    fn unsupported_splits_are_refused() {
+        let mut ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let FeatureOperation::Split(split) =
+            &mut design::feature(&mut ir, "SplitFace1").definition.operation
+        else {
+            panic!("split");
+        };
+        let SplitMode::ByTools { kept, .. } = &mut split.mode else {
+            panic!("by tools");
+        };
+        *kept = Some(Kept::All {
+            form: Some(PieceForm::Bodies),
+        });
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("face pieces"));
+
+        let mut ir = design::cube();
+        design::push_feature(
+            &mut ir,
+            "Split",
+            FeatureOperation::Split(Box::new(Split {
+                mode: SplitMode::Mutual {
+                    elements: Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(Members::new(Vec::<Picked>::new()).unwrap()),
+                        native: None,
+                    },
+                    kept: None,
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("not a split by tools"));
     }
 }
