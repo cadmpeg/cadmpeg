@@ -1918,11 +1918,17 @@ pub(crate) fn emit_topology(
                     .and_then(|target| surfaces.get(&u32::from(target)))
             })
             .cloned();
-        let pcurve_use_range = fields
-            .curve_xmt
-            .and_then(|target| trim_ranges.get(&u32::from(target)))
-            .copied()
-            .and_then(ordered_parameter_range);
+        let pcurve_use_range = fields.curve_xmt.and_then(|target| {
+            let range = *trim_ranges.get(&u32::from(target))?;
+            if graph
+                .get(NodeKind::TrimmedCurve, u32::from(target))
+                .is_some()
+            {
+                fin_trim_use_range(range)
+            } else {
+                ordered_parameter_range(range)
+            }
+        });
         let mut pcurve = if valid_pcurve_fins.contains(&node.xmt()) {
             fields
                 .curve_xmt
@@ -3604,6 +3610,12 @@ fn linear_pcurve_point(span: &[f64], poles: &[Point2], parameter: f64) -> Point2
 /// A periodic pcurve keeps a range no wider than one period, which may cross
 /// the seam. Returns `None` when an endpoint leaves the domain by more than
 /// the snap distance.
+/// The coedge use interval of a FIN whose curve is a `TRIMMED_CURVE`: the FIN
+/// runs from `parm_1` to `parm_2` (`parasolid.md` §6.4).
+fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
+    (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
+}
+
 fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {

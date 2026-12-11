@@ -135,7 +135,7 @@ fn a_loop_pcurve_one_turn_off_its_neighbour_moves_by_that_turn() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    align_periodic_loop_pcurves(&ctx, &mut brep).unwrap();
+    align_periodic_loop_pcurves(&ctx, &mut brep, &std::collections::BTreeMap::new()).unwrap();
     let PcurveGeometry::Nurbs { nurbs } = &brep.pcurves[0].geometry else {
         panic!("a B-spline pcurve");
     };

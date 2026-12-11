@@ -2827,7 +2827,7 @@ pub fn complete_boundaries(
         XtScopeRole::Stream(0),
     );
     keep_stream_pcurve_uses(&mut brep, &held);
-    let aligned = align_periodic_loop_pcurves(ctx, &mut brep);
+    let aligned = align_periodic_loop_pcurves(ctx, &mut brep, &held);
     sort_brep(&mut brep);
     let model = &mut decode.ir.geometry;
     model.bodies = brep.bodies;
@@ -2863,7 +2863,9 @@ pub fn complete_boundaries(
 /// Moves each pcurve of a loop on a periodic surface by whole periods so
 /// that it starts where the pcurve of the coedge before it ends. A pcurve
 /// that one coedge alone uses moves; the chain starts at a line pcurve, which
-/// states the parameters of its edge, where the loop holds one.
+/// states the parameters of its edge, where the loop holds one. The use
+/// interval of a FIN pcurve, which a coedge in `fin_uses` holds, runs in the
+/// coedge's direction; any other interval runs in the edge's direction.
 ///
 /// # Errors
 ///
@@ -2871,6 +2873,7 @@ pub fn complete_boundaries(
 pub(super) fn align_periodic_loop_pcurves(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
+    fin_uses: &std::collections::BTreeMap<cadmpeg_ir::ids::CoedgeId, usize>,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -2937,6 +2940,8 @@ pub(super) fn align_periodic_loop_pcurves(
                 continue;
             };
             let pcurve = &brep.pcurves[slot];
+            let coedge_directed =
+                used.parameter_range.is_some() && fin_uses.contains_key(&coedge.id);
             let range = used
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
@@ -2965,7 +2970,7 @@ pub(super) fn align_periodic_loop_pcurves(
                 chain.push(None);
                 continue;
             };
-            if coedge.sense == Sense::Reversed {
+            if coedge.sense == Sense::Reversed && !coedge_directed {
                 std::mem::swap(&mut start, &mut end);
             }
             let movable = uses.get(&used.pcurve) == Some(&1);
