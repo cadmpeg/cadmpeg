@@ -2003,8 +2003,9 @@ fn curve_fit_tolerance_with_index(
 
 /// The contact of a rolling ball on the common edge `edge` of a support pair:
 /// the point of the edge nearest the ball centre, where the centre is at the
-/// ball radius from it within the linear tolerance and the fit tolerances of
-/// the edge and the ball's spine.
+/// ball radius from it within the linear tolerance and the fit tolerance of
+/// the edge. As for a contact on a surface support, the fit tolerance of the
+/// ball's spine does not widen this radius certificate.
 fn support_pair_edge_contact_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     query: &BallContactQuery<'_>,
@@ -2025,9 +2026,8 @@ fn support_pair_edge_contact_with_index_and_budget(
     else {
         return Ok(None);
     };
-    let tolerance = index.ir().tolerances.linear.get()
-        + curve_fit_tolerance_with_index(index, edge)
-        + curve_fit_tolerance_with_index(index, query.spine);
+    let tolerance =
+        index.ir().tolerances.linear.get() + curve_fit_tolerance_with_index(index, edge);
     Ok(
         ((Point3::distance(point, query.center) - query.radius).abs() <= tolerance)
             .then_some(point),
