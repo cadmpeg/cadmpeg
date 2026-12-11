@@ -97,3 +97,52 @@ fn analytic_first_partials_agree_with_the_ir_evaluator() {
         }
     }
 }
+
+#[test]
+fn a_surface_foot_converges_on_a_torus_with_a_reversed_parameter_frame() {
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    const EPS_SAME_POINT_E9: f64 = 1.0e-9;
+    // A spindle torus about the x axis, major radius 18 and minor radius
+    // 53, whose source states its major radius negative. Its tube circle in
+    // the half-plane z > 0 has its centre at (0, 0, 18); the point lies on
+    // the line from that centre at 49 from it.
+    let standard = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        18.0,
+        53.0,
+    )
+    .expect("a torus");
+    for reversed in [false, true] {
+        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                standard.center(),
+                *standard.frame(),
+                standard.major_radius(),
+                standard.minor_radius(),
+                reversed,
+            ),
+        ));
+        let tube = Point3::new(0.0, 0.0, 18.0);
+        let direction = cadmpeg_ir::math::Vector3::new(-0.6, 0.0, 0.8);
+        let at = |distance: f64| {
+            Point3::new(
+                tube.x + direction.x * distance,
+                tube.y + direction.y * distance,
+                tube.z + direction.z * distance,
+            )
+        };
+        let (foot, normal) =
+            super::analytic_surface_foot(&torus, at(49.0)).expect("the foot converges");
+        assert!(
+            foot.distance(at(53.0)) < EPS_SAME_POINT_E9,
+            "{reversed}: {foot:?}"
+        );
+        assert!(
+            normal.cross(direction).norm() < EPS_SAME_POINT_E9,
+            "{reversed}: {normal:?}"
+        );
+    }
+}

@@ -257,6 +257,13 @@ fn analytic_first_partials(
             let reference = *torus.frame().reference().as_raw();
             let transverse = axis.cross(reference);
             let minor = torus.minor_radius().get();
+            // A reversed parameter frame turns the azimuth by `π` and
+            // reflects the latitude, as `analytic_surface_parameters` reads.
+            let (u, v, direction) = if torus.parameter_frame_reversed() {
+                (u + std::f64::consts::PI, std::f64::consts::PI - v, -1.0)
+            } else {
+                (u, v, 1.0)
+            };
             let (u_sine, u_cosine) = u.sin_cos();
             let (v_sine, v_cosine) = v.sin_cos();
             let ring = minor.mul_add(v_cosine, torus.major_radius().get());
@@ -269,9 +276,9 @@ fn analytic_first_partials(
                 ]),
                 combine(&[(-ring * u_sine, reference), (ring * u_cosine, transverse)]),
                 combine(&[
-                    (-minor * v_sine * u_cosine, reference),
-                    (-minor * v_sine * u_sine, transverse),
-                    (minor * v_cosine, axis),
+                    (-direction * minor * v_sine * u_cosine, reference),
+                    (-direction * minor * v_sine * u_sine, transverse),
+                    (direction * minor * v_cosine, axis),
                 ]),
             )
         }
