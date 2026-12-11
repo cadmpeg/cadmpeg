@@ -589,3 +589,25 @@ fn patterns_without_a_seed_source_report_unread_seeds() {
         });
     }
 }
+
+#[test]
+fn two_circular_instances_use_the_angle_as_the_single_step() {
+    pattern(
+        "moCirPattern_c",
+        &[("D1", "2"), ("D3", "90°")],
+        Stored::default(),
+        |pattern, _, parameter| {
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("the layout is circular");
+            };
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Pitch {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    pitch: Some(Dimension::Parameter(parameter("D3"))),
+                }
+            );
+            assert!(pattern.native_options.is_empty());
+        },
+    );
+}

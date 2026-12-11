@@ -238,6 +238,9 @@ impl Reader<'_> {
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
+        if axis.is_none() {
+            self.unread("the axis of a circular pattern");
+        }
         let axis = self.placed("the axis reference of a circular pattern", axis);
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
@@ -255,6 +258,16 @@ impl Reader<'_> {
         let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
             Spacing::Fit {
                 count: self.count(count),
+            }
+        } else if turn.is_some_and(|turn| turn.get() > 0.0)
+            && self
+                .value(count, &ValueKind::Integer, self::count)
+                .and_then(|value| value.0)
+                == Some(2)
+        {
+            Spacing::Pitch {
+                count: self.count(count),
+                pitch: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),
             }
         } else {
             let count = self
@@ -278,6 +291,7 @@ impl Reader<'_> {
                     option,
                 ))
             }));
+            self.unread("the spacing interpretation of a circular pattern");
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout {

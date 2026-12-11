@@ -730,6 +730,17 @@ pub(crate) enum SldprtLossCode {
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSeedsUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAxisUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternCountUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAngleUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSpacingNative,
+
     /// An extrusion has no resolved profile sketch or region selection.
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
@@ -1118,6 +1129,12 @@ impl SldprtLossCode {
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
+            Self::DesignPatternAxisUnread => "design.pattern-axis-unread",
+            Self::DesignPatternCountUnread => "design.pattern-count-unread",
+            Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
+            Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
+
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
@@ -1398,6 +1415,11 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
@@ -1565,6 +1587,11 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
@@ -2202,6 +2229,11 @@ mod tests {
                 "design.extrude-through-next-unmapped",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
+                "design.pattern-seeds-unread",
+                "design.pattern-axis-unread",
+                "design.pattern-count-unread",
+                "design.pattern-angle-unread",
+                "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.hole-start-assumed",

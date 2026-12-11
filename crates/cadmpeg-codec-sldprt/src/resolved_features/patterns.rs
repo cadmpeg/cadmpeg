@@ -8,7 +8,7 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::{
-    compact_line_reference_directions, declared_line_reference_directions,
+    circular_pattern_axes, compact_line_reference_directions, declared_line_reference_directions,
     linear_pattern_display_directions, temporary_axis_reference, typed_linear_pattern_dimensions,
     without_rounding, TypedRun,
 };
@@ -112,6 +112,10 @@ pub(crate) fn pattern_operands<'a>(
                 let axis = temporary_axis_reference(&lane.native_payload, start, end);
                 let axis = axis.map(|(origin, direction)| AxisValue { origin, direction });
                 extend(&mut pattern.axes, axis);
+                extend(
+                    &mut pattern.axes,
+                    circular_pattern_axes(&lane.native_payload, start, end),
+                );
             } else if class == "moLPattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 if pattern.run.is_none() {
