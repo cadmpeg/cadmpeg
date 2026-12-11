@@ -26,6 +26,12 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    FeaturePatternSenseUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -98,6 +104,16 @@ impl SolidEdgeLossCode {
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeaturePatternSenseUnread => {
+                ("feature.pattern-sense-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
