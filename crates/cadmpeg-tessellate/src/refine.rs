@@ -184,7 +184,8 @@ impl Mesh {
         &mut self,
         carrier: &Carrier<'_, '_>,
         limits: &Limits,
-    ) -> Result<(), Refusal> {
+    ) -> Result<bool, Refusal> {
+        let mut exhausted = false;
         let total: f64 = self
             .triangles
             .iter()
@@ -196,14 +197,12 @@ impl Mesh {
         let mut queue: Vec<usize> = (0..self.triangles.len()).collect();
         while let Some(at) = queue.pop() {
             if self.uv.len() >= limits.max_vertices {
+                exhausted = true;
                 break;
             }
             let Some([a, b, c]) = self.triangles[at] else {
                 continue;
             };
-            if cross2(self.uv[a], self.uv[b], self.uv[c]).abs() <= smallest {
-                continue;
-            }
             // A triangle with every side within the chord limit sags less
             // than it on a smooth surface; an error past the limit comes
             // from boundary samples off the surface, which no split removes.
@@ -266,6 +265,10 @@ impl Mesh {
             {
                 continue;
             }
+            if cross2(self.uv[a], self.uv[b], self.uv[c]).abs() <= smallest {
+                exhausted = true;
+                continue;
+            }
             // In a stretched mesh the longest interior edge that misses a
             // limit splits, which keeps an edge that already lies on the
             // surface, as one along a ruling does. Otherwise the longest
@@ -291,7 +294,7 @@ impl Mesh {
                 None => self.split_centre(carrier, &mut edges, &mut queue, at, centre)?,
             }
         }
-        Ok(())
+        Ok(exhausted)
     }
 
     /// Flips interior edges toward a Delaunay triangulation of the model
