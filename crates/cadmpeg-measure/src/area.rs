@@ -310,10 +310,7 @@ fn inner(
         _ => (Vec::new(), 1.0),
     };
     let mut charge = |units| eval.charge(units);
-    let mut density = |s: f64| -> Measure<[f64; 1]> {
-        let partials = column.partials(eval, s)?;
-        Ok([partials.du.cross(partials.dv).norm()])
-    };
+    let mut density = |s: f64| -> Measure<[f64; 1]> { Ok([column.normal(eval, s)?.norm()]) };
     let integral = integrate(
         &mut charge,
         &mut density,
@@ -347,10 +344,7 @@ fn inner_across(
         _ => (Vec::new(), 1.0),
     };
     let mut charge = |units| eval.charge(units);
-    let mut density = |s: f64| -> Measure<[f64; 1]> {
-        let partials = row.partials(eval, s)?;
-        Ok([partials.du.cross(partials.dv).norm()])
-    };
+    let mut density = |s: f64| -> Measure<[f64; 1]> { Ok([row.normal(eval, s)?.norm()]) };
     let integral = integrate(
         &mut charge,
         &mut density,
