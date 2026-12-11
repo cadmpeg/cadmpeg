@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! USDA text emission: indentation, names, strings, and numbers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Spaces per nesting level.
 const INDENT: usize = 4;
@@ -567,6 +567,8 @@ pub(super) fn identifier(name: &str) -> String {
 #[derive(Debug, Default)]
 pub(super) struct Names {
     taken: BTreeSet<String>,
+    /// Per base, the least suffix that [`Self::unique`] has not found taken.
+    next_suffix: HashMap<String, usize>,
     /// Names given by [`Self::unique`], in order.
     given: Vec<String>,
 }
@@ -582,13 +584,13 @@ impl Names {
         let name = if self.taken.insert(base.clone()) {
             base
         } else {
-            let mut suffix = 1_usize;
+            let suffix = self.next_suffix.entry(base.clone()).or_insert(1);
             loop {
                 let candidate = format!("{base}_{suffix}");
+                *suffix += 1;
                 if self.taken.insert(candidate.clone()) {
                     break candidate;
                 }
-                suffix += 1;
             }
         };
         self.given.push(name.clone());

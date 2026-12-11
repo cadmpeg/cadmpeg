@@ -514,9 +514,9 @@ pub(super) fn validate_parameter_scopes(
                 let Some(evidence) = &origin.carrier else {
                     return false;
                 };
-                DirectJointOriginCarrier::for_scope(target)
+                usize::try_from(evidence.frame_length)
                     .into_iter()
-                    .flatten()
+                    .flat_map(|length| DirectJointOriginCarrier::for_scope(target, length))
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)

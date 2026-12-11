@@ -4,7 +4,7 @@
 
 pub(crate) mod column;
 pub(crate) mod curve;
-mod domain;
+pub(crate) mod domain;
 pub(crate) mod placement;
 pub(crate) mod surface;
 

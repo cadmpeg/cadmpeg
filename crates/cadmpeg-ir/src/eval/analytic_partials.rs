@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact first and second partials of analytic surfaces.
 
-use super::{offset, vector_sum, SurfaceSecondPartials};
+use super::{offset, vector_sum, PartialOrder, SurfaceSecondPartials};
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
@@ -13,6 +13,17 @@ pub(super) fn analytic_surface_second_partials(
     geometry: &SolvedSurfaceGeometry,
     u: f64,
     v: f64,
+) -> Option<SurfaceSecondPartials> {
+    analytic_surface_partials(geometry, u, v, PartialOrder::Second)
+}
+
+/// [`analytic_surface_second_partials`] up to `order`: a first-order
+/// evaluation leaves each second partial zero, unevaluated.
+pub(super) fn analytic_surface_partials(
+    geometry: &SolvedSurfaceGeometry,
+    u: f64,
+    v: f64,
+    order: PartialOrder,
 ) -> Option<SurfaceSecondPartials> {
     let zero = Vector3::new(0.0, 0.0, 0.0);
     match geometry {
@@ -52,10 +63,12 @@ pub(super) fn analytic_surface_second_partials(
                     (radius * cosine, transverse),
                 ]),
                 dv: *axis,
-                duu: vector_sum(&[
-                    (-radius * cosine, *ref_direction),
-                    (-radius * sine, transverse),
-                ]),
+                duu: second(order, || {
+                    vector_sum(&[
+                        (-radius * cosine, *ref_direction),
+                        (-radius * sine, transverse),
+                    ])
+                }),
                 duv: zero,
                 dvv: zero,
             })
@@ -90,14 +103,18 @@ pub(super) fn analytic_surface_second_partials(
                     (radial_slope * ratio * sine, transverse),
                     (1.0, *axis),
                 ]),
-                duu: vector_sum(&[
-                    (-local_radius * cosine, *ref_direction),
-                    (-local_radius * ratio * sine, transverse),
-                ]),
-                duv: vector_sum(&[
-                    (-radial_slope * sine, *ref_direction),
-                    (radial_slope * ratio * cosine, transverse),
-                ]),
+                duu: second(order, || {
+                    vector_sum(&[
+                        (-local_radius * cosine, *ref_direction),
+                        (-local_radius * ratio * sine, transverse),
+                    ])
+                }),
+                duv: second(order, || {
+                    vector_sum(&[
+                        (-radial_slope * sine, *ref_direction),
+                        (radial_slope * ratio * cosine, transverse),
+                    ])
+                }),
                 dvv: zero,
             })
         }
@@ -129,19 +146,25 @@ pub(super) fn analytic_surface_second_partials(
                     (-radius * v_sine * u_sine, transverse),
                     (radius * v_cosine, *axis),
                 ]),
-                duu: vector_sum(&[
-                    (-radius * v_cosine * u_cosine, *ref_direction),
-                    (-radius * v_cosine * u_sine, transverse),
-                ]),
-                duv: vector_sum(&[
-                    (radius * v_sine * u_sine, *ref_direction),
-                    (-radius * v_sine * u_cosine, transverse),
-                ]),
-                dvv: vector_sum(&[
-                    (-radius * v_cosine * u_cosine, *ref_direction),
-                    (-radius * v_cosine * u_sine, transverse),
-                    (-radius * v_sine, *axis),
-                ]),
+                duu: second(order, || {
+                    vector_sum(&[
+                        (-radius * v_cosine * u_cosine, *ref_direction),
+                        (-radius * v_cosine * u_sine, transverse),
+                    ])
+                }),
+                duv: second(order, || {
+                    vector_sum(&[
+                        (radius * v_sine * u_sine, *ref_direction),
+                        (-radius * v_sine * u_cosine, transverse),
+                    ])
+                }),
+                dvv: second(order, || {
+                    vector_sum(&[
+                        (-radius * v_cosine * u_cosine, *ref_direction),
+                        (-radius * v_cosine * u_sine, transverse),
+                        (-radius * v_sine, *axis),
+                    ])
+                }),
             })
         }
         SolvedSurfaceGeometry::Torus(torus_surface) => {
@@ -184,24 +207,39 @@ pub(super) fn analytic_surface_second_partials(
                     (-direction * minor_radius * v_sine * u_sine, transverse),
                     (direction * minor_radius * v_cosine, *axis),
                 ]),
-                duu: vector_sum(&[
-                    (-ring * u_cosine, *ref_direction),
-                    (-ring * u_sine, transverse),
-                ]),
-                duv: vector_sum(&[
-                    (direction * minor_radius * v_sine * u_sine, *ref_direction),
-                    (-direction * minor_radius * v_sine * u_cosine, transverse),
-                ]),
-                dvv: vector_sum(&[
-                    (-minor_radius * v_cosine * u_cosine, *ref_direction),
-                    (-minor_radius * v_cosine * u_sine, transverse),
-                    (-minor_radius * v_sine, *axis),
-                ]),
+                duu: second(order, || {
+                    vector_sum(&[
+                        (-ring * u_cosine, *ref_direction),
+                        (-ring * u_sine, transverse),
+                    ])
+                }),
+                duv: second(order, || {
+                    vector_sum(&[
+                        (direction * minor_radius * v_sine * u_sine, *ref_direction),
+                        (-direction * minor_radius * v_sine * u_cosine, transverse),
+                    ])
+                }),
+                dvv: second(order, || {
+                    vector_sum(&[
+                        (-minor_radius * v_cosine * u_cosine, *ref_direction),
+                        (-minor_radius * v_cosine * u_sine, transverse),
+                        (-minor_radius * v_sine, *axis),
+                    ])
+                }),
             })
         }
         SolvedSurfaceGeometry::Nurbs(_)
         | SolvedSurfaceGeometry::Transformed(_)
         | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Unknown { .. } => None,
+    }
+}
+
+/// A second partial of an evaluation up to `order`: zero, unevaluated, below
+/// the second order.
+fn second(order: PartialOrder, partial: impl FnOnce() -> Vector3) -> Vector3 {
+    match order {
+        PartialOrder::First => Vector3::new(0.0, 0.0, 0.0),
+        PartialOrder::Second => partial(),
     }
 }

@@ -21,3 +21,97 @@ fn an_outward_bound_does_not_lie_inside_its_value() {
     }
     assert_eq!(outward(0.5, true), 0.5);
 }
+
+/// A unit square face, `[0, 1]²` of a bilinear plane, bounded by the four
+/// trim lines between `corners`, in order.
+fn square_face(corners: [[f64; 2]; 4]) -> crate::brep::Brep {
+    use crate::brep::{
+        Brep, Catalog, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
+        OrientedEdgeRecord,
+    };
+    let line = |from: [f64; 2], to: [f64; 2]| NurbsCurveRecord {
+        order: 2,
+        points: vec![from, to],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    Brep {
+        nurbs_surfaces: vec![NurbsSurfaceRecord {
+            u_order: 2,
+            v_order: 2,
+            u_count: 2,
+            v_count: 2,
+            u_form: Form::Open,
+            v_form: Form::Open,
+            points: vec![
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            weights: vec![1.0; 4],
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0, 1, 2, 3],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        oriented_edges: (0..4)
+            .map(|index| OrientedEdgeRecord {
+                edge: index,
+                orientation: true,
+                pcurve: Some((Catalog::Nurbs, index)),
+            })
+            .collect(),
+        nurbs_pcurves: (0..4)
+            .map(|index| line(corners[index], corners[(index + 1) % 4]))
+            .collect(),
+        ..Brep::default()
+    }
+}
+
+#[test]
+fn a_loop_whose_trim_curves_join_end_to_start_joins() {
+    let brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    assert!(super::loops_join(&brep));
+}
+
+#[test]
+fn a_loop_with_a_reversed_trim_curve_does_not_join() {
+    let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    brep.nurbs_pcurves[1].points.reverse();
+    assert!(!super::loops_join(&brep));
+}
+
+#[test]
+fn a_gap_within_the_join_fraction_of_the_domain_joins() {
+    let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    brep.nurbs_pcurves[1].points[0][1] = super::TRIM_JOIN / 2.0;
+    assert!(super::loops_join(&brep));
+    brep.nurbs_pcurves[1].points[0][1] = super::TRIM_JOIN * 2.0;
+    assert!(!super::loops_join(&brep));
+}
+
+#[test]
+fn a_loop_use_with_no_trim_curve_does_not_join() {
+    let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    brep.oriented_edges[2].pcurve = None;
+    assert!(!super::loops_join(&brep));
+}
+
+#[test]
+fn a_full_turn_whose_ends_differ_by_the_period_does_not_join() {
+    let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    brep.loops[0].oriented_edges = vec![0];
+    brep.nurbs_pcurves[0].points = vec![[0.0, 0.5], [1.0, 0.5]];
+    assert!(!super::loops_join(&brep));
+}

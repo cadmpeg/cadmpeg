@@ -12,8 +12,7 @@ use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
-    model_surface_partials_by_id, model_surface_point_by_id, nurbs_surface_parameter_near_point,
-    SurfacePartials,
+    nurbs_surface_parameter_near_point, ModelSurfaceEvaluator, SurfacePartials,
 };
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -58,7 +57,7 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) work: &'t WorkBudget,
     /// The admission each evaluation of the carrier runs under.
     pub(crate) admission: EvaluationAdmission<'t, 't>,
-    pub(crate) id: &'ir SurfaceId,
+    evaluator: ModelSurfaceEvaluator<'t, 'ir>,
     /// The solved geometry, when the carrier has one.
     solved: Option<&'ir SolvedSurfaceGeometry>,
     /// The period of each parameter.
@@ -136,9 +135,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         admission: EvaluationAdmission<'t, 't>,
         id: &'ir SurfaceId,
     ) -> Result<Self, Refusal> {
-        let surface = index
-            .surfaces(id.as_str(), StandardIndex)
+        let evaluator = ModelSurfaceEvaluator::new(index, id)
             .ok_or_else(|| Refusal::new(format!("the surface {id} is not in the model")))?;
+        let surface = evaluator.surface();
         let solved = surface
             .geometry
             .solved()
@@ -147,7 +146,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             index,
             work,
             admission,
-            id,
+            evaluator,
             solved,
             periods: [None, None],
             domain: None,
@@ -356,7 +355,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         }
         let point = finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
             let [u, v] = self.in_domain(uv);
-            model_surface_point_by_id(admission, self.index, self.id, u, v)
+            self.evaluator.point(admission, u, v)
         }))
         .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         .map_err(resource)?;
@@ -371,7 +370,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         let partials =
             finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
                 let [u, v] = self.in_domain(uv);
-                model_surface_partials_by_id(admission, self.index, self.id, u, v)
+                self.evaluator.partials(admission, u, v)
             }))
             .map(|partials| partials.map(SurfacePartials::into_raw))
             .map_err(resource)?;
