@@ -513,6 +513,7 @@ dependencies = [
  "cadmpeg-test-support",
  "encoding_rs",
  "hdf5-reader",
+ "itoa",
  "roxmltree",
  "serde",
  "serde_json",
