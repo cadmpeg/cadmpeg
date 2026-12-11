@@ -270,6 +270,7 @@ fn decode_site(
             "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
         )));
     }
+    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(ctx, &mut decode.ir)?;
     let facts = &decode.losses;
     extras
         .losses

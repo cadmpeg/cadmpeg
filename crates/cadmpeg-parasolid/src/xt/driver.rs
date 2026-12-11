@@ -240,9 +240,10 @@ pub trait XtHostHooks {
     }
 
     /// Whether the host completes the decoded boundary
-    /// ([`crate::xt::emitted::project::site::complete_boundaries`]), which
-    /// states the uncached blend supports in rail order after it solves the
-    /// blend caches. Otherwise the decode states them in rail order.
+    /// ([`crate::xt::emitted::project::site::complete_boundaries`]) and then
+    /// states the uncached blend supports in rail order
+    /// ([`crate::xt::carrier::blend::state_blend_supports_in_rail_order`]).
+    /// Otherwise the decode states them in rail order.
     fn completes_boundaries(&self) -> bool {
         false
     }
