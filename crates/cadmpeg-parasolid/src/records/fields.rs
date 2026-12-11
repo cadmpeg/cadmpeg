@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Field access by schema name, shared by partition and Deltas node instances.
+//! Field encodings shared by partition and Deltas node instances.
+
+/// The big-endian bytes of the null real.
+pub(crate) const NULL_REAL: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
 
 use super::deltas::node::DeltasNode;
 use super::primary::Node;
 use std::ops::Range;
-
-/// The big-endian bytes of the null real.
-pub(crate) const NULL_REAL: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
 
 /// A node instance whose fields read by schema name. A pointer reads as its
 /// target node index.

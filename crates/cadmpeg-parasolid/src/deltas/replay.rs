@@ -14,6 +14,7 @@ use super::pmark_state::PmarkState;
 use super::section::{MapEntry, SectionKind};
 use crate::records::deltas::node::DeltasNode;
 use crate::records::deltas::{DeltasEnd, DeltasRecords, EventContent, Metadata};
+#[cfg(any(test, feature = "test-support"))]
 use crate::records::node_type::{BODY, EDGE, FACE, GROUP, VERTEX};
 use crate::records::primary::Node;
 use crate::records::{PrimaryRecords, SchemaPlan};
@@ -225,33 +226,6 @@ impl std::fmt::Display for TransmitError {
 
 impl std::error::Error for TransmitError {}
 
-/// Why the state at a wanted mark was not written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateError {
-    /// A step toward the mark was refused. The replay stops: no earlier
-    /// state follows.
-    Replay(ReplayError),
-    /// The state at the mark does not write as a partition transmit. Earlier
-    /// states follow.
-    Transmit {
-        /// Identifier of the mark.
-        mark: u32,
-        /// Why the state does not write.
-        error: TransmitError,
-    },
-}
-
-impl std::fmt::Display for StateError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Replay(error) => write!(formatter, "{error}"),
-            Self::Transmit { mark, error } => write!(formatter, "state at mark {mark}: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for StateError {}
-
 /// The content of one delta.
 #[derive(Debug, Clone, Default)]
 struct Content<'r> {
@@ -266,7 +240,7 @@ impl Content<'_> {
     }
 }
 
-/// One main-line delta: the change from the state at [`Delta::mark`] to the
+/// One main-line delta: the change from the state at `Delta::mark` to the
 /// state at [`Delta::target`].
 #[derive(Debug, Clone)]
 pub struct Delta<'r> {
@@ -275,6 +249,7 @@ pub struct Delta<'r> {
     content: Content<'r>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'r> Delta<'r> {
     /// The mark the delta belongs to; the step starts at its state.
     #[must_use]
@@ -282,29 +257,10 @@ impl<'r> Delta<'r> {
         self.mark
     }
 
-    /// The preceding mark; the step ends at its state.
-    #[must_use]
-    pub const fn target(&self) -> PmarkState {
-        self.target
-    }
-
     /// Images of the nodes absent at the mark and present at the target.
     #[must_use]
     pub fn restored(&self) -> &[DeltasNode<'r>] {
         &self.content.restored
-    }
-
-    /// The nodes present at the mark and absent at the target: the nodes the
-    /// change from the target to the mark creates.
-    #[must_use]
-    pub fn created(&self) -> &[MapEntry] {
-        &self.content.removed
-    }
-
-    /// Images, at the target, of nodes present at both marks.
-    #[must_use]
-    pub fn older(&self) -> &[DeltasNode<'r>] {
-        &self.content.older
     }
 
     /// Node indices of the GROUP nodes the change from the target to the mark
@@ -315,6 +271,27 @@ impl<'r> Delta<'r> {
             .iter()
             .filter(|entry| entry.kind() == GROUP)
             .map(|entry| entry.index())
+    }
+}
+
+impl<'r> Delta<'r> {
+    /// Images, at the target, of nodes present at both marks.
+    #[must_use]
+    pub fn older(&self) -> &[DeltasNode<'r>] {
+        &self.content.older
+    }
+
+    /// The nodes present at the mark and absent at the target: the nodes the
+    /// change from the target to the mark creates.
+    #[must_use]
+    pub fn created(&self) -> &[MapEntry] {
+        &self.content.removed
+    }
+
+    /// The preceding mark; the step ends at its state.
+    #[must_use]
+    pub const fn target(&self) -> PmarkState {
+        self.target
     }
 
     /// Whether the states at the mark and at the target are equal.
@@ -377,10 +354,33 @@ fn sections<'r>(
 pub struct MainLine<'r> {
     marks: Vec<PmarkState>,
     deltas: Vec<Delta<'r>>,
+    #[cfg(any(test, feature = "test-support"))]
     off_line: usize,
 }
 
 impl<'r> MainLine<'r> {
+    #[cfg(any(test, feature = "test-support"))]
+    /// The main-line marks from the current mark to the initial mark.
+    #[must_use]
+    pub fn marks(&self) -> &[PmarkState] {
+        &self.marks
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    /// The number of marks in the stream that are not on the main line.
+    #[must_use]
+    pub const fn off_line(&self) -> usize {
+        self.off_line
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    /// The deltas whose change creates the node at `xmt`.
+    pub fn deltas_creating(&self, xmt: u32) -> impl Iterator<Item = &Delta<'r>> + '_ {
+        self.deltas
+            .iter()
+            .filter(move |delta| delta.created().iter().any(|entry| entry.index() == xmt))
+    }
+
     /// Assign the stream's sections to its marks and follow `preceding` from
     /// the current mark to the initial mark.
     ///
@@ -442,6 +442,7 @@ impl<'r> MainLine<'r> {
             };
             insert(*last, content)?;
         }
+        #[cfg(any(test, feature = "test-support"))]
         let total = by_xmt.len();
         let mut marks = Vec::new();
         let mut contents = Vec::new();
@@ -483,16 +484,11 @@ impl<'r> MainLine<'r> {
             })
             .collect();
         Ok(Self {
+            #[cfg(any(test, feature = "test-support"))]
             off_line: total - marks.len(),
             marks,
             deltas,
         })
-    }
-
-    /// The main-line marks from the current mark to the initial mark.
-    #[must_use]
-    pub fn marks(&self) -> &[PmarkState] {
-        &self.marks
     }
 
     /// The deltas in application order; delta `k` runs from mark `k` to
@@ -500,19 +496,6 @@ impl<'r> MainLine<'r> {
     #[must_use]
     pub fn deltas(&self) -> &[Delta<'r>] {
         &self.deltas
-    }
-
-    /// The number of marks in the stream that are not on the main line.
-    #[must_use]
-    pub const fn off_line(&self) -> usize {
-        self.off_line
-    }
-
-    /// The deltas whose change creates the node at `xmt`.
-    pub fn deltas_creating(&self, xmt: u32) -> impl Iterator<Item = &Delta<'r>> + '_ {
-        self.deltas
-            .iter()
-            .filter(move |delta| delta.created().iter().any(|entry| entry.index() == xmt))
     }
 
     /// Start a replay at the current mark from the partition's node sequence.
@@ -552,72 +535,6 @@ impl<'r> MainLine<'r> {
     }
 }
 
-impl<'r> MainLine<'r> {
-    /// The partition transmit of the state at each main-line mark whose
-    /// identifier `wanted` holds, from the current mark back. The replay ends
-    /// at the earliest wanted mark.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReplayError`] where [`MainLine::replay`] does.
-    pub fn states<'a>(
-        &'a self,
-        partition: &'r PrimaryRecords<'_>,
-        wanted: BTreeSet<u32>,
-    ) -> Result<States<'a, 'r>, ReplayError> {
-        Ok(States {
-            replay: self.replay(partition)?,
-            wanted,
-            stepped: false,
-            done: false,
-        })
-    }
-}
-
-/// The states at the wanted marks of one main line, from the current mark
-/// back: each mark with its partition transmit. After a refused step the
-/// iterator ends.
-#[derive(Debug, Clone)]
-pub struct States<'a, 'r> {
-    replay: Replay<'a, 'r>,
-    wanted: BTreeSet<u32>,
-    stepped: bool,
-    done: bool,
-}
-
-impl Iterator for States<'_, '_> {
-    type Item = Result<(PmarkState, Vec<u8>), StateError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while !self.done && !self.wanted.is_empty() {
-            if self.stepped {
-                match self.replay.step() {
-                    Ok(Some(_)) => {}
-                    Ok(None) => self.done = true,
-                    Err(error) => {
-                        self.done = true;
-                        return Some(Err(StateError::Replay(error)));
-                    }
-                }
-            }
-            self.stepped = true;
-            let mark = self.replay.mark();
-            if !self.done && self.wanted.remove(&mark.identifier()) {
-                return Some(
-                    self.replay
-                        .transmit()
-                        .map(|bytes| (mark, bytes))
-                        .map_err(|error| StateError::Transmit {
-                            mark: mark.identifier(),
-                            error,
-                        }),
-                );
-            }
-        }
-        None
-    }
-}
-
 /// One node of a replayed state: a partition node, or a delta's image.
 #[derive(Debug, Clone)]
 pub enum StateNode<'r> {
@@ -627,7 +544,18 @@ pub enum StateNode<'r> {
     Delta(DeltasNode<'r>),
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'r> StateNode<'r> {
+    /// The encoded index of every transmitted pointer element, in field
+    /// order; the null index is `1`.
+    #[must_use]
+    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
+        match self {
+            Self::Partition(node) => node.pointer_targets(),
+            Self::Delta(node) => node.pointer_targets(),
+        }
+    }
+
     /// The partition node, when the node is one.
     #[must_use]
     pub const fn as_partition(&self) -> Option<&Node<'r>> {
@@ -645,23 +573,15 @@ impl<'r> StateNode<'r> {
             Self::Delta(node) => Some(node),
         }
     }
+}
 
+impl StateNode<'_> {
     /// The node type.
     #[must_use]
-    pub fn kind(&self) -> u16 {
+    pub(crate) fn kind(&self) -> u16 {
         match self {
             Self::Partition(node) => node.kind(),
             Self::Delta(node) => node.kind(),
-        }
-    }
-
-    /// The encoded index of every transmitted pointer element, in field
-    /// order; the null index is `1`.
-    #[must_use]
-    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
-        match self {
-            Self::Partition(node) => node.pointer_targets(),
-            Self::Delta(node) => node.pointer_targets(),
         }
     }
 }
@@ -673,29 +593,21 @@ pub struct State<'r> {
 }
 
 impl<'r> State<'r> {
+    #[cfg(any(test, feature = "test-support"))]
     /// The node at `xmt`.
     #[must_use]
     pub fn get(&self, xmt: u32) -> Option<&StateNode<'r>> {
         self.nodes.get(&xmt)
     }
 
-    /// Every node, in node-index order.
-    pub fn nodes(&self) -> impl Iterator<Item = &StateNode<'r>> + '_ {
-        self.nodes.values()
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     /// The number of nodes.
     #[must_use]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
-    /// Whether the state holds no node.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     /// The number of nodes of type `kind`.
     #[must_use]
     pub fn count(&self, kind: u16) -> usize {
@@ -705,6 +617,7 @@ impl<'r> State<'r> {
             .count()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Whether the state holds no BODY, FACE, EDGE, or VERTEX node.
     #[must_use]
     pub fn is_empty_part(&self) -> bool {
@@ -714,6 +627,7 @@ impl<'r> State<'r> {
             .any(|node| matches!(node.kind(), BODY | FACE | EDGE | VERTEX))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Each non-null pointer whose target is absent, as the holding node's
     /// index and the target index. A node whose pointer fields do not decode
     /// yields target `0`.
@@ -728,6 +642,17 @@ impl<'r> State<'r> {
                 .map(move |target| (xmt, target))
                 .chain(undecoded)
         })
+    }
+
+    /// Every node, in node-index order.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = &StateNode<'r>> + '_ {
+        self.nodes.values()
+    }
+
+    /// Whether the state holds no node.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
     }
 
     /// Apply `delta` when every entry is consistent with the state.
@@ -818,6 +743,26 @@ struct Frame<'r> {
 }
 
 impl<'r> Replay<'_, 'r> {
+    #[cfg(any(test, feature = "test-support"))]
+    /// The state at [`Replay::mark`] as a partition transmit: the
+    /// partition's header, the state's partition nodes in partition order,
+    /// its delta images in node-index order, and the partition's terminator.
+    /// Each node type carries its declaration at its first node. A delta
+    /// image loses the status byte after each pointer element, and each of
+    /// its Hvec values keeps the `(x, y, z)` row that a partition stores.
+    /// At the current mark the result is the partition's bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransmitError`] when two nodes of one type have different
+    /// field lists, or when the written stream does not frame back to the
+    /// state's node types and indices.
+    pub fn transmit(&self) -> Result<Vec<u8>, TransmitError> {
+        let written = self.write()?;
+        written.records()?;
+        Ok(written.bytes)
+    }
+
     /// The mark whose state [`Replay::state`] holds.
     #[must_use]
     pub fn mark(&self) -> PmarkState {
@@ -846,26 +791,7 @@ impl<'r> Replay<'_, 'r> {
         Ok(Some(self.mark()))
     }
 
-    /// The state at [`Replay::mark`] as a partition transmit: the
-    /// partition's header, the state's partition nodes in partition order,
-    /// its delta images in node-index order, and the partition's terminator.
-    /// Each node type carries its declaration at its first node. A delta
-    /// image loses the status byte after each pointer element, and each of
-    /// its Hvec values keeps the `(x, y, z)` row that a partition stores.
-    /// At the current mark the result is the partition's bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TransmitError`] when two nodes of one type have different
-    /// field lists, or when the written stream does not frame back to the
-    /// state's node types and indices.
-    pub fn transmit(&self) -> Result<Vec<u8>, TransmitError> {
-        let written = self.write()?;
-        written.records()?;
-        Ok(written.bytes)
-    }
-
-    /// The state at [`Replay::mark`] written as [`Replay::transmit`] writes
+    /// The state at [`Replay::mark`] written as `Replay::transmit` writes
     /// it, before the check that it frames back to the state.
     ///
     /// # Errors

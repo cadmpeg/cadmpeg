@@ -2,8 +2,8 @@
 //! The node sequence of a partition or plain stream.
 
 use super::{
-    base, own_definition, positive, read_definition, BaseVersion, BorrowedField, DataType,
-    SchemaField, SchemaPlan,
+    base, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
+    BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
@@ -55,53 +55,156 @@ pub struct PrimaryRecords<'a> {
     schemas: BTreeMap<u16, Rc<SchemaPlan>>,
     records: Vec<PrimaryRecord>,
     end: PrimaryEnd,
+    terminator_required: bool,
+    assumed: Option<AssumedSchema>,
 }
 
+/// The field-list state that one transmit header selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Header {
-    version: BaseVersion,
-    maximum: u16,
-    embedded: bool,
+pub(super) struct Header {
+    pub(super) version: BaseVersion,
+    pub(super) maximum: u16,
+    pub(super) embedded: bool,
+    pub(super) assumed: Option<AssumedSchema>,
 }
 
-fn header(view: &mut View<'_>) -> Option<Header> {
-    (view.take(2)? == b"PS").then_some(())?;
-    let length = usize::try_from(view.u32_be()?).ok()?;
-    let description = std::str::from_utf8(view.take(length)?).ok()?;
-    (super::is_partition_description(description.as_bytes())
-        || description.starts_with(": TRANSMIT FILE created "))
-    .then_some(())?;
-    let length = usize::try_from(view.u32_be()?).ok()?;
-    let schema_bytes = view.take(length)?;
-    let token = crate::find_schema_token(schema_bytes)?;
-    (token.value().as_bytes() == schema_bytes).then_some(())?;
-    let embedded = match token.value().split('_').count() {
-        3 => false,
-        4 => true,
-        _ => return None,
+/// The node sequence a transmit-form header introduces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sequence {
+    /// A partition or plain transmit body.
+    Transmit,
+    /// A `MESH FILE` sequence.
+    Mesh,
+}
+
+/// One parsed transmit-header reading.
+pub(super) enum HeaderRead {
+    /// The header names an established base the reading admits.
+    Framed(Header, usize),
+    /// The header names a numeric base without established field lists.
+    UnestablishedBase {
+        base: u32,
+        body_offset: usize,
+        embedded: bool,
+    },
+    /// A direct token names a schema without established field lists; the
+    /// header frames with the assumed list set when the node sequence ends
+    /// at its terminator.
+    Assumed(Header, usize),
+    /// The payload is not a primary stream this reading admits.
+    NotPrimary,
+}
+
+/// The node framing one header read produces.
+///
+/// `PrimaryRecords::read_source` distinguishes a payload that is not a
+/// primary stream from a stream whose schema base has no established field
+/// lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrimaryRead<'a> {
+    /// The header names an established base and the nodes are framed.
+    Framed(PrimaryRecords<'a>),
+    /// The header names a numeric base without established field lists.
+    UnestablishedBase {
+        /// Base schema number from the schema token.
+        base: u32,
+        /// Byte offset of the first body byte.
+        body_offset: usize,
+        /// Whether the stream declares embedded schema edits.
+        embedded: bool,
+    },
+    /// The payload is not a primary stream this reading admits.
+    NotPrimary,
+}
+
+/// Reads the transmit-form header.
+pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
+    use crate::xt::stream::DescriptionKind;
+    let Some(parsed) = crate::xt::stream::read(stream, crate::xt::stream::TransmitForm::Transmit)
+    else {
+        return HeaderRead::NotPrimary;
     };
-    let version = match token.value().rsplit('_').next()? {
-        "11004" => BaseVersion::V11004,
-        "13006" => BaseVersion::V13006,
-        _ => return None,
+    let Some(description) = std::str::from_utf8(parsed.description).ok() else {
+        return HeaderRead::NotPrimary;
     };
-    let maximum = if embedded {
-        view.u16_be()?
-    } else {
-        base::maximum(version)
+    let admitted = match crate::xt::stream::description_kind(description.as_bytes()) {
+        DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved => {
+            sequence == Sequence::Transmit
+        }
+        DescriptionKind::Mesh => sequence == Sequence::Mesh,
+        DescriptionKind::Deltas => false,
     };
-    (view.u32_be()? == 0).then_some(())?;
-    Some(Header {
-        version,
-        maximum,
-        embedded,
-    })
+    if !admitted {
+        return HeaderRead::NotPrimary;
+    }
+    let Some(user_fields) = parsed.user_fields else {
+        return HeaderRead::NotPrimary;
+    };
+    if user_fields != 0 {
+        return HeaderRead::NotPrimary;
+    }
+    let Some(schema) = parsed.schema else {
+        return HeaderRead::NotPrimary;
+    };
+    schema_header(
+        schema.value(),
+        parsed.embedded,
+        parsed.maximum,
+        parsed.body_offset(),
+    )
+}
+
+/// The framing a transmit-form schema token selects for a node sequence at
+/// `offset`.
+///
+/// `maximum` is the embedded-form maximum node type.
+fn schema_header(token: &str, embedded: bool, maximum: Option<u16>, offset: usize) -> HeaderRead {
+    match SchemaBase::parse(token) {
+        None => HeaderRead::NotPrimary,
+        Some(SchemaBase::Unestablished { base }) => {
+            match AssumedFieldLists::for_schema(base).filter(|_| !embedded) {
+                Some(lists) => HeaderRead::Assumed(
+                    Header {
+                        version: lists.base(),
+                        maximum: base::assumed_maximum(lists),
+                        embedded: false,
+                        assumed: Some(AssumedSchema {
+                            schema: base,
+                            lists,
+                        }),
+                    },
+                    offset,
+                ),
+                None => HeaderRead::UnestablishedBase {
+                    base,
+                    body_offset: offset,
+                    embedded,
+                },
+            }
+        }
+        // The transmit form reads the basis its callers declare. Base 11000 is
+        // the embedded carrier form's base and is read only through
+        // [`PrimaryRecords::read_carrier`].
+        Some(SchemaBase::Known(BaseVersion::V11000)) => HeaderRead::NotPrimary,
+        Some(SchemaBase::Known(version)) => {
+            let maximum = maximum.unwrap_or_else(|| base::maximum(version));
+            HeaderRead::Framed(
+                Header {
+                    version,
+                    maximum,
+                    embedded,
+                    assumed: None,
+                },
+                offset,
+            )
+        }
+    }
 }
 
 impl PrimaryRecord {
     /// The node's byte range in the stream.
     #[must_use]
-    pub fn range(&self) -> Range<usize> {
+    pub(crate) fn range(&self) -> Range<usize> {
         self.range.clone()
     }
 }
@@ -262,6 +365,21 @@ impl<'a> PrimaryRecords<'a> {
         positive(&mut self.field(record, index)?).and_then(|value| value.checked_add(1))
     }
 
+    /// The direct schema and the assumed field-list set the node sequence
+    /// frames with.
+    ///
+    /// A set whose declarations state the list of every framed node type
+    /// reports no assumed schema.
+    #[must_use]
+    pub fn assumed_schema(&self) -> Option<AssumedSchema> {
+        self.assumed.filter(|assumed| {
+            base::assumes_any(
+                assumed.lists,
+                self.records.iter().map(|record| record.definition.kind),
+            )
+        })
+    }
+
     /// Framed nodes in stream order.
     pub fn records(&self) -> &[PrimaryRecord] {
         &self.records
@@ -280,14 +398,93 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns `None` when the transmit header is absent or invalid, its
     /// description names neither a partition nor a created transmit file, or its
-    /// schema names a base other than 11004 or 13006.
+    /// schema names an established base the transmit form does not read.
+    /// `Self::read_source` reports an unestablished numeric base separately.
     ///
     /// # Errors
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
+        match Self::read_source(stream)? {
+            PrimaryRead::Framed(records) => Ok(Some(records)),
+            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
+        }
+    }
+
+    /// Reads one stream's primary node sequence, distinguishing an
+    /// unestablished schema base from a payload that is not a primary stream.
+    ///
+    /// The transmit header gates match [`Self::read`]. A header whose schema
+    /// token's last component is a decimal base without established field
+    /// lists returns [`PrimaryRead::UnestablishedBase`] without framing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an embedded field name is outside printable ASCII.
+    pub(crate) fn read_source(stream: &'a [u8]) -> Result<PrimaryRead<'a>, CodecError> {
+        Self::read_sequence(stream, Sequence::Transmit)
+    }
+
+    /// Frame the node sequence of a `MESH FILE` stream.
+    ///
+    /// The header has the transmit form; its description begins
+    /// `: MESH FILE created `. Returns `None` when the header is absent or
+    /// invalid, its description names another sequence, or its schema names no
+    /// established base.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an embedded field name is outside printable ASCII.
+    pub fn read_mesh_file(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
+        match Self::read_sequence(stream, Sequence::Mesh)? {
+            PrimaryRead::Framed(records) => Ok(Some(records)),
+            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
+        }
+    }
+
+    fn read_sequence(stream: &'a [u8], sequence: Sequence) -> Result<PrimaryRead<'a>, CodecError> {
+        let (header, body_offset) = match header(stream, sequence) {
+            HeaderRead::NotPrimary => return Ok(PrimaryRead::NotPrimary),
+            HeaderRead::Assumed(header, body_offset) => {
+                return Ok(match Self::frame_body(stream, header, body_offset, true)? {
+                    Some(records) if records.is_complete() => PrimaryRead::Framed(records),
+                    _ => match header.assumed {
+                        Some(assumed) => PrimaryRead::UnestablishedBase {
+                            base: assumed.schema,
+                            body_offset,
+                            embedded: false,
+                        },
+                        None => PrimaryRead::NotPrimary,
+                    },
+                });
+            }
+            HeaderRead::UnestablishedBase {
+                base,
+                body_offset,
+                embedded,
+            } => {
+                return Ok(PrimaryRead::UnestablishedBase {
+                    base,
+                    body_offset,
+                    embedded,
+                })
+            }
+            HeaderRead::Framed(header, body_offset) => (header, body_offset),
+        };
+        Ok(match Self::frame_body(stream, header, body_offset, true)? {
+            Some(records) => PrimaryRead::Framed(records),
+            None => PrimaryRead::NotPrimary,
+        })
+    }
+
+    fn frame_body(
+        stream: &'a [u8],
+        header: Header,
+        body_offset: usize,
+        terminator_required: bool,
+    ) -> Result<Option<Self>, CodecError> {
         let mut view = View::over_retained(stream);
-        let Some(header) = header(&mut view) else {
+        let Some(()) = view.seek(body_offset) else {
             return Ok(None);
         };
         let mut schemas = BTreeMap::<u16, Rc<SchemaPlan>>::new();
@@ -317,14 +514,31 @@ impl<'a> PrimaryRecords<'a> {
             schemas,
             records,
             end,
+            terminator_required,
+            assumed: header.assumed,
         }))
     }
 
+    /// Whether the node sequence reached its end.
+    ///
+    /// A terminator ends the sequence. A carrier-form stream that states no
+    /// terminator also ends when the walk consumes every byte of the stream.
+    #[must_use]
+    pub(crate) fn is_complete(&self) -> bool {
+        match &self.end {
+            PrimaryEnd::Terminated { .. } => true,
+            PrimaryEnd::Stopped { offset, reason } => {
+                !self.terminator_required
+                    && *reason == StopReason::MissingTerminator
+                    && *offset == self.source.len()
+            }
+        }
+    }
     /// The node that starts at `offset`, read with the field lists the
     /// sequence declares before its end. `None` where no complete node of a
     /// declared or declaring type starts there.
     #[must_use]
-    pub fn read_at(&self, offset: usize) -> Option<PrimaryRecord> {
+    pub(crate) fn read_at(&self, offset: usize) -> Option<PrimaryRecord> {
         let mut view = View::over_retained(self.source);
         view.take(offset)?;
         let mut schemas = self.schemas.clone();
@@ -363,6 +577,9 @@ fn step(
         return Ok(Step::Stop(StopReason::InvalidKind));
     }
     let definition = if let Some(definition) = schemas.get(&kind) {
+        if !skip_repeated_marker(view, header.version, definition) {
+            return Ok(Step::Stop(StopReason::IncompleteField));
+        }
         Rc::clone(definition)
     } else {
         let definition = if header.embedded {
@@ -371,9 +588,12 @@ fn step(
             };
             read_definition(view, header.version, kind, count)?
         } else {
-            base::fields(header.version, kind)
-                .map(|fields| own_definition(kind, fields))
-                .transpose()?
+            match header.assumed {
+                Some(assumed) => base::assumed_fields(assumed.lists, kind),
+                None => base::fields(header.version, kind),
+            }
+            .map(|fields| own_definition(kind, fields))
+            .transpose()?
         };
         let Some(definition) = definition else {
             return Ok(Step::Stop(StopReason::InvalidDefinition));
@@ -397,6 +617,7 @@ fn step(
     else {
         return Ok(Step::Stop(StopReason::InvalidIdentity));
     };
+    let allow_null_pointer = header.version == BaseVersion::V11000;
     let mut fields = Vec::new();
     for field in &definition.fields {
         let field_start = view.position();
@@ -406,7 +627,7 @@ fn step(
             } else {
                 field.n_elements.max(1)
             };
-            if let Err(reason) = consume_field(view, field.data_type, count) {
+            if let Err(reason) = consume_field(view, field.data_type, count, allow_null_pointer) {
                 return Ok(Step::Stop(reason));
             }
         }
@@ -422,7 +643,43 @@ fn step(
     }))
 }
 
-fn consume_field(view: &mut View<'_>, data_type: DataType, count: u32) -> Result<(), StopReason> {
+/// Skip the first-use byte that the embedded carrier form repeats on every
+/// typed node of base 11000.
+///
+/// The carrier form stores `ff` before every typed node, where the base grammar
+/// writes it only at the first instance of a type. An emitted node identity is
+/// a one-word cell, so a `ff` byte at the identity position is the repeated
+/// marker. A type with a variable field reads a count before its identity, so
+/// the byte before it can be that count and the skip does not apply.
+fn skip_repeated_marker(
+    view: &mut View<'_>,
+    version: BaseVersion,
+    definition: &SchemaPlan,
+) -> bool {
+    if version != BaseVersion::V11000 || definition.fields.iter().any(|field| field.n_elements == 1)
+    {
+        return true;
+    }
+    let at = view.position();
+    match view.u8() {
+        Some(0xff) => true,
+        _ => view.seek(at).is_some(),
+    }
+}
+
+/// Consume one transmitted field's bytes.
+///
+/// A pointer field consumes its cell's own width: a first `i16` of zero is the
+/// two-byte null-like cell that base 11000 admits, `1` through `0x7fff` is the
+/// two-byte small form, and a negative first word is the four-byte extended
+/// form. The extended form starts `0x8001` or above, so a wire-zero cell cannot
+/// begin one.
+fn consume_field(
+    view: &mut View<'_>,
+    data_type: DataType,
+    count: u32,
+    allow_null_pointer: bool,
+) -> Result<(), StopReason> {
     let Some(count) = usize::try_from(count)
         .ok()
         .filter(|count| *count <= view.remaining())
@@ -435,7 +692,10 @@ fn consume_field(view: &mut View<'_>, data_type: DataType, count: u32) -> Result
     let width = match data_type {
         DataType::Pointer => {
             for _ in 0..count {
-                if positive(view).is_none() {
+                let Some(value) = crate::pointer::read(view) else {
+                    return Err(StopReason::IncompleteField);
+                };
+                if value == 0 && !allow_null_pointer {
                     return Err(StopReason::IncompleteField);
                 }
             }
@@ -467,7 +727,7 @@ mod tests;
 mod edges;
 mod group;
 pub use edges::EdgeFrame;
-pub use group::PrimaryGroup;
+pub mod bare;
 mod node;
 pub use node::Node;
 mod membership;
