@@ -115,10 +115,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
-                solid_flag: Some(crate::records::feature::path_features::DesignStoredFlag {
-                    value: bytes[sweep_start + 25 + 11],
-                    offset: u64_from_index(sweep_start + 25 + 11),
-                }),
+                solid_flag: None,
             }
         ))
     );

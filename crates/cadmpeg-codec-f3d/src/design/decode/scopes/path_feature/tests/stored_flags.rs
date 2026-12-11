@@ -76,7 +76,7 @@ fn three_flag_loft_bodies_and_unread_lists_store_no_flags() {
 #[test]
 fn six_lane_sweep_scopes_store_the_solid_flag_eleven_bytes_after_the_operation() {
     for (prologue, operation) in [
-        (vec![(20, 1), (25, 4), (29, 1), (36, 0)], 225),
+        (vec![(20, 1), (25, 4), (29, 1), (30, 3), (36, 0)], 225),
         (vec![(21, 2), (25, 1), (26, 3), (32, 1)], 221),
     ] {
         let (bytes, _) = six_lane_sweep_bytes(&prologue);
@@ -89,5 +89,32 @@ fn six_lane_sweep_scopes_store_the_solid_flag_eleven_bytes_after_the_operation()
         assert_eq!(sweep.operation_offset, operation);
         let at = usize::try_from(operation).unwrap() + 11;
         assert_eq!(sweep.solid_flag, Some(flag(bytes[at], at)), "{prologue:?}");
+    }
+}
+
+#[test]
+fn a_six_lane_sweep_of_another_prologue_or_scope_body_start_stores_no_solid_flag() {
+    for prologue in [
+        vec![(15, 1), (21, 2), (25, 4), (29, 1), (30, 3), (36, 1)],
+        vec![
+            (20, 1),
+            (25, 4),
+            (29, 1),
+            (30, 1),
+            (32, 1),
+            (33, 1),
+            (34, 1),
+        ],
+        vec![(20, 1), (25, 4), (29, 1), (33, 1), (34, 1), (36, 1)],
+        vec![(21, 2), (25, 1), (26, 3), (31, 1), (32, 1)],
+    ] {
+        let (bytes, _) = six_lane_sweep_bytes(&prologue);
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let Some(DesignPathFeatureConstruction::Sweep(sweep)) =
+            exact_path_feature_construction(&bytes, &records, &six_lane_sweep_scope(), &[])
+        else {
+            panic!("a six-lane Sweep: {prologue:?}")
+        };
+        assert_eq!(sweep.solid_flag, None, "{prologue:?}");
     }
 }

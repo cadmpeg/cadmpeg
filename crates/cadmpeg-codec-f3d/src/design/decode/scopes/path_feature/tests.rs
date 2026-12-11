@@ -126,7 +126,7 @@ fn standard_loft_reads_marked_group_reference() {
     );
     assert_eq!(
         loss.message,
-        "Loft scope generated:loft#20 stores a non-null marked reference with target 16015 at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses closed false, ruled false, and linearize false."
+        "Loft scope generated:loft#20 stores a non-null marked reference with target 16015 at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag."
     );
 
     let scope = DesignParameterScope::empty(

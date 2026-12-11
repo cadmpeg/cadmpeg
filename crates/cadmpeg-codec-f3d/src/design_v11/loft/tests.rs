@@ -194,5 +194,10 @@ fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
             inferred,
             "{solid:?}"
         );
+        assert_eq!(
+            stated.lost("the closed setting"),
+            closed == Some(2),
+            "{closed:?}"
+        );
     }
 }

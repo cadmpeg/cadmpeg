@@ -175,8 +175,8 @@ impl<'a> Source<'a> {
 
     /// The form that the solid flag of the scope states, when it stores `0` or
     /// `1`, a new body makes or a `1` names it, and every body that the
-    /// feature makes has that form; otherwise the inferred form, with the
-    /// disagreement named.
+    /// feature makes resolves and has that form; otherwise the inferred form,
+    /// with the disagreement named.
     pub(super) fn stored_form(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -188,27 +188,26 @@ impl<'a> Source<'a> {
         let offset = flag.offset;
         let disagreement = match flag.set() {
             None => format!("its solid flag at offset {offset} stores {}", flag.value),
-            Some(solid) => {
-                let stated = if solid {
-                    BodyForm::Solid
-                } else {
-                    BodyForm::Sheet
-                };
-                let bodies = self.read.form(self.scope);
-                if (solid || operation == DesignExtrudeOperation::NewBody)
-                    && bodies.as_ref().is_none_or(|form| *form == stated)
+            Some(true) => {
+                if self
+                    .read
+                    .outputs_are(self.scope, cadmpeg_ir::topology::BodyKind::Solid)
                 {
-                    return Some(stated);
+                    return Some(BodyForm::Solid);
                 }
-                let named = if solid { "a solid" } else { "a surface" };
-                match bodies {
-                    Some(_) => format!(
-                        "its solid flag at offset {offset} names {named} body, which the bodies that the feature makes contradict"
-                    ),
-                    None => format!(
-                        "its solid flag at offset {offset} names {named} body, which the result operation contradicts"
-                    ),
+                format!("its solid flag at offset {offset} names a solid body, and not every body that the feature makes is a solid")
+            }
+            Some(false) if operation != DesignExtrudeOperation::NewBody => format!(
+                "its solid flag at offset {offset} names a surface body, which the result operation contradicts"
+            ),
+            Some(false) => {
+                if self
+                    .read
+                    .outputs_are(self.scope, cadmpeg_ir::topology::BodyKind::Sheet)
+                {
+                    return Some(BodyForm::Sheet);
                 }
+                format!("its solid flag at offset {offset} names a surface body, and not every body that the feature makes is a sheet")
             }
         };
         self.inferred_form(operation, Some(disagreement))

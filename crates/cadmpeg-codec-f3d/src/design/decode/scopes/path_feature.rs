@@ -21,6 +21,7 @@ use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
+use crate::layout::standard_sweep_prologue as standard_sweep;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
 use crate::layout::three_flag_standard_loft_operation_prefix as three_flag_standard_loft;
 use crate::layout::two_lane_sweep_controls as two_lane_sweep;
@@ -525,7 +526,7 @@ pub(super) fn loft_reference_loss(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let target = construction.reference_target?;
     Some(crate::loss::F3dLossCode::FeatureLoftReferenceUnresolved.note(format!(
-        "Loft scope {} stores a non-null marked reference with target {target} at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses closed false, ruled false, and linearize false.",
+        "Loft scope {} stores a non-null marked reference with target {target} at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag.",
         scope.id
     )))
 }
@@ -923,6 +924,11 @@ pub(super) fn exact_path_feature_construction(
                 .get(start + compact_sweep::ZERO_RUN..start + compact_sweep::OPERATION)
                 == Some(&[0; 10])
                 && bytes.get(start + compact_sweep::MARKER) == Some(&1);
+            let standard = bytes
+                .get(start + standard_sweep::ZERO_RUN..start + standard_sweep::PRESENCE)
+                == Some(&[0; 9])
+                && bytes.get(start + standard_sweep::PRESENCE) == Some(&1)
+                && View::u32_le_at(bytes, start + standard_sweep::ZERO_WORD) == Some(0);
             match candidate_lanes.as_slice() {
                 [l0, l1, l2, l3, l4, l5] => {
                     let lanes = [*l0, *l1, *l2, *l3, *l4, *l5];
@@ -946,14 +952,15 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
-                            solid_flag: op_offset.checked_add(six_lane_sweep::SOLID_FLAG).and_then(
-                                |at| {
+                            solid_flag: (compact || standard)
+                                .then(|| sweep_solid_flag_offset(bytes, op_offset))
+                                .flatten()
+                                .and_then(|at| {
                                     Some(path_features::DesignStoredFlag {
                                         value: *bytes.get(at)?,
                                         offset: u64::try_from(at).ok()?,
                                     })
-                                },
-                            ),
+                                }),
                         },
                     ))
                 }
@@ -994,6 +1001,19 @@ pub(super) fn exact_path_feature_construction(
 /// The section-orientation word in the body of a Sweep scope with `lanes`
 /// scalar lanes whose result-operation u32 starts at `operation`. The word is
 /// a known orientation, follows a marked reference and precedes a u32 one.
+/// Offset of the six-lane Sweep solid flag when the scope body starts with
+/// the stated lead flag, lead word, and zero pair.
+fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
+    (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
+        && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?) == Some(3)
+        && bytes.get(
+            op_offset.checked_add(six_lane_sweep::ZERO_PAIR)?
+                ..op_offset.checked_add(six_lane_sweep::SOLID_FLAG)?,
+        ) == Some(&[0; 2]))
+    .then(|| op_offset.checked_add(six_lane_sweep::SOLID_FLAG))
+    .flatten()
+}
+
 fn sweep_orientation(
     bytes: &[u8],
     operation: usize,

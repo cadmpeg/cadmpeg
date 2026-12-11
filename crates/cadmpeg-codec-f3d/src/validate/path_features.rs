@@ -102,18 +102,23 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     && body_count == expected_body_count
             }
             records::feature::scope::DesignScopePayload::Loft(Some(construction)) => {
-                construction.section_records.is_empty()
+                (construction.section_records.is_empty()
                     || crate::design::feature_project::sweep_loft::loft_groups(
                         construction,
                         &groups,
                     )
-                    .is_ok()
+                    .is_ok())
+                    && loft_flags_hold(scope, construction)
             }
             records::feature::scope::DesignScopePayload::Sweep(Some(
                 records::feature::scope::DesignSweepScope {
                     construction:
                         Some(records::feature::path_features::DesignSweepConstruction {
-                            operation, ..
+                            operation,
+                            operation_offset,
+                            values,
+                            solid_flag,
+                            ..
                         }),
                     ..
                 },
@@ -187,6 +192,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 && body_count == 1
                         }
                     }
+                    && sweep_flag_holds(*operation_offset, values, *solid_flag)
             }
             _ => false,
         };
@@ -199,4 +205,48 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             );
         }
     }
+}
+
+/// Whether the closed and solid flags of a Loft construction are both absent,
+/// or both present after the operation as adjacent bytes of a four-flag form.
+fn loft_flags_hold(
+    scope: &records::feature::scope::DesignParameterScope,
+    construction: &records::feature::path_features::DesignLoftConstruction,
+) -> bool {
+    use crate::layout::{
+        three_flag_compact_loft_operation_prefix as three_flag_compact,
+        three_flag_standard_loft_operation_prefix as three_flag_standard,
+    };
+    match (construction.closed_flag, construction.solid_flag) {
+        (None, None) => true,
+        (Some(closed), Some(solid)) => {
+            let form = construction
+                .operation_offset
+                .checked_sub(scope.byte_offset())
+                .and_then(|offset| usize::try_from(offset).ok());
+            closed.offset.checked_add(1) == Some(solid.offset)
+                && closed.offset > construction.operation_offset
+                && form.is_some_and(|offset| {
+                    offset != three_flag_compact::OPERATION
+                        && offset != three_flag_standard::OPERATION
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether the solid flag of a Sweep construction is absent, or a byte of a
+/// six-lane scope 11 bytes after its operation.
+fn sweep_flag_holds(
+    operation_offset: u64,
+    values: &[cadmpeg_ir::scalar::FiniteReal],
+    solid_flag: Option<records::feature::path_features::DesignStoredFlag>,
+) -> bool {
+    solid_flag.is_none_or(|flag| {
+        values.len() == 6
+            && u64::try_from(crate::layout::six_lane_sweep_controls::SOLID_FLAG)
+                .ok()
+                .and_then(|delta| operation_offset.checked_add(delta))
+                == Some(flag.offset)
+    })
 }

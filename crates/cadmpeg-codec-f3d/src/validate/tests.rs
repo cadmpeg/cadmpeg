@@ -58,6 +58,7 @@ mod parameter_scope;
 mod repro_fragments;
 mod revolve_target_roles;
 mod split_face;
+mod stored_flags;
 mod sweep_body_roles;
 mod thread_link;
 mod timeline;
