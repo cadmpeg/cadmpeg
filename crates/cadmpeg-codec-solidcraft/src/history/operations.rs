@@ -398,7 +398,11 @@ impl Inputs<'_> {
 
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
         let radius = make::positive(length(self.scope, record.get("radius"))?)?;
-        let size = match record.get("style").and_then(Value::as_str) {
+        let size = match record.get("style").and_then(|style| {
+            style
+                .as_str()
+                .or_else(|| style.get("type").and_then(Value::as_str))
+        }) {
             None | Some("constant") => FilletSize::Radius(radius),
             Some("chord") => FilletSize::Chord(radius),
             Some(_) => return None,

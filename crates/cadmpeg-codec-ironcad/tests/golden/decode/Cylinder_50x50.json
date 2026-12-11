@@ -420,7 +420,7 @@
             },
             "kind": "line",
             "origin": {
-              "u": 3.141592653589793,
+              "u": -3.141592653589793,
               "v": 0.0
             }
           },
@@ -966,7 +966,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "f54e41b7389c786b0a4e15658955d14bdb51b6bc727e486a481ce4b95e9cd8a1",
+    "content_digest": "957335fd66f34e7a8a3865ef98b8c4014f47f551ba3fe6d6d3b8327185a1b748",
     "decode_digest": "9ef6166cbf7c9e3f3841a4f931f7d0c78e06e155e26911b6ca500d66f120eb6c",
     "file_digests": {},
     "retained_records": {

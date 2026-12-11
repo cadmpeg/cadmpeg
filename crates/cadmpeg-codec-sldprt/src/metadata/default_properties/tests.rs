@@ -35,10 +35,10 @@ const MEMBER: &str = "docProps/ISolidWorksInformation.xml";
 #[test]
 fn saved_aliases_preserve_localized_names_blank_strings_and_scalar_types() {
     let source = xml(
-        r#"<property pid="5" name="日期"><v:lpwstr>  2024/1/2  </v:lpwstr></property><propertyNameDictionaryElement pid="5" name="SW-Date"/><property pid="6" name="Blank"><v:lpstr/></property><property pid="7" name="Absent"><v:empty/></property><property pid="8" name="Integer"><v:i4>-37</v:i4></property><property pid="9" name="Flag"><v:bool>true</v:bool></property>"#,
+        r#"<property pid="5" name="日期"><v:lpwstr>  2024/1/2  </v:lpwstr></property><propertyNameDictionaryElement pid="5" name="SW-Date"/><property pid="6" name="Blank"><v:lpstr/></property><property pid="7" name="Absent"><v:empty/></property><property pid="8" name="Integer"><v:i4>-37</v:i4></property><property pid="9" name="Flag"><v:bool>true</v:bool></property><property pid="10" name="SavedFlag"><v:bool>No</v:bool></property><property pid="11" name="SetFlag"><v:bool>Yes</v:bool></property>"#,
     );
     let (rows, notes, losses) = properties(&[(MEMBER, source.as_bytes())]);
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 8);
     let find = |name: &str| rows.iter().find(|row| row.name == name).unwrap();
     assert_eq!(
         find("日期").values,
@@ -56,11 +56,19 @@ fn saved_aliases_preserve_localized_names_blank_strings_and_scalar_types() {
         find("Flag").values,
         vec![Some(AttributeValue::Boolean(true))]
     );
+    assert_eq!(
+        find("SavedFlag").values,
+        vec![Some(AttributeValue::Boolean(false))]
+    );
+    assert_eq!(
+        find("SetFlag").values,
+        vec![Some(AttributeValue::Boolean(true))]
+    );
     assert!(find("日期").id.as_str().ends_with(":5:%E6%97%A5%E6%9C%9F"));
     assert!(rows
         .iter()
         .all(|row| row.target == AttributeTarget::Document.into()));
-    assert_eq!(notes.provenance.len(), 6);
+    assert_eq!(notes.provenance.len(), 8);
     assert!(losses.is_empty());
     assert!(find("Absent").values.is_empty());
 }

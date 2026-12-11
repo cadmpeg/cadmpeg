@@ -1222,4 +1222,99 @@ mod synthetic {
         assert_eq!(note.severity, Severity::Warning);
         assert!(note.message.contains("H1"), "{}", note.message);
     }
+    #[test]
+    fn spatial_sketch_records_project_in_three_dimensions() {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
+        let text = b"HEADER; FILE_SCHEMA(('ALIBRE_SCHEMA')); ENDSEC; DATA;
+#1=DESIGNPARTSTATECONTEXT((#2),#2);
+#2=DESIGNSTATE('spatial',1,#3,.T.,$,$,$,$,$);
+#3=DEFINESKETCHXYZOPERATION((),#4);
+#4=DESIGNSKETCHXYZ('path',#5,0);
+#5=SKETCHXYZ('',(#6),(),(),#7);
+#6=FIGUREPRIMITIVEXYZ((),(#8,#9),#10,$,0,$,.F.);
+#7=CONSTRAINTCONTEXTXYZ((),());
+#8=REFERENCEPOINTXYZ(.F.,#7,#11,());
+#9=REFERENCEPOINTXYZ(.F.,#7,#12,());
+#10=LINEXYZ($,#11,#13);
+#11=CARTESIAN_POINT($,(1.,2.,3.));
+#12=CARTESIAN_POINT($,(1.,2.,7.));
+#13=VECTOR($,#14,4.);
+#14=DIRECTION($,(0.,0.,1.)); ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        assert!(history.losses.is_empty());
+        let (ir, losses) = project_of(&history);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == AlibreLossCode::HistoryPresentationUnmapped.kind()));
+        assert_eq!(ir.design.spatial_sketches.len(), 1);
+        assert!(ir.design.spatial_sketches[0].name.is_none());
+        assert!(ir.design.spatial_sketches[0]
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("alibre:sketch-name")));
+        assert!(matches!(
+            ir.design.features[0].definition.operation,
+            FeatureOperation::SpatialSketch(_)
+        ));
+        assert_eq!(ir.design.spatial_sketch_entities.len(), 3);
+        let EntityDefinition::Free(SpatialCurve::Bounded(line)) =
+            &ir.design.spatial_sketch_entities[0].definition
+        else {
+            panic!("line");
+        };
+        assert_eq!(line.range.unwrap().endpoints(), [0.0, 40.0]);
+        let cadmpeg_ir::geometry::InlineCurve::Line(carrier) = &line.carrier else {
+            panic!("line carrier");
+        };
+        assert_eq!(
+            carrier.origin().get(),
+            cadmpeg_ir::math::Point3 {
+                x: 10.0,
+                y: 20.0,
+                z: 30.0
+            }
+        );
+        for (entity, expected_z) in ir.design.spatial_sketch_entities[1..]
+            .iter()
+            .zip([30.0, 70.0])
+        {
+            let EntityDefinition::Free(SpatialCurve::Point(at)) = &entity.definition else {
+                panic!("point");
+            };
+            assert_eq!(
+                at.get(),
+                cadmpeg_ir::math::Point3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: expected_z
+                }
+            );
+        }
+        let unknown = String::from_utf8(text.to_vec())
+            .unwrap()
+            .replace("LINEXYZ", "UNKNOWNXYZ")
+            .replace(
+                "CONSTRAINTCONTEXTXYZ((),())",
+                "CONSTRAINTCONTEXTXYZ((#15),())",
+            )
+            .replace(
+                "#14=DIRECTION($,(0.,0.,1.));",
+                "#14=DIRECTION($,(0.,0.,1.)); #15=CONSTRAINTPAIRXYZ((),#7,99);",
+            );
+        let part = crate::part21::parse(&ctx, unknown.as_bytes()).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        assert!(history.losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySpatialGeometryUnmapped.kind()
+            && loss.message.contains("UNKNOWNXYZ")));
+        assert!(history.losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySpatialConstraintUnmapped.kind()
+            && loss.message.contains("CONSTRAINTPAIRXYZ")));
+        assert!(!history
+            .losses
+            .iter()
+            .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
+    }
 }

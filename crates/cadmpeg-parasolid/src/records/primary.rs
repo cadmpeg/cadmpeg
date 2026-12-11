@@ -305,8 +305,9 @@ const MESH_BODY_FIELDS: [&str; 36] = [
     "mesh_offset_data",
 ];
 
-/// Whether a BODY's effective field list is the 34-, 35-, or 36-field list:
-/// [`MESH_BODY_FIELDS`] without both lattice fields, without
+/// Whether a BODY's effective field list is the 33-, 34-, 35-, or 36-field
+/// list: [`MESH_BODY_FIELDS`] without both lattice fields and
+/// `mesh_offset_data`, without both lattice fields, without
 /// `boundary_lattice`, or whole. Each base field keeps its base encoding and
 /// role; each other field is a transmitted scalar integer
 /// (`index_map_offset`, `lowest_node_id`) or pointer.
@@ -321,12 +322,14 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let fields = &record.definition.fields;
     let declares = |name: &str| fields.iter().any(|field| field.name.as_str() == name);
     let (lattice, boundary_lattice) = (declares("lattice"), declares("boundary_lattice"));
-    if boundary_lattice && !lattice {
+    let mesh_offset_data = declares("mesh_offset_data");
+    if (boundary_lattice && !lattice) || (lattice && !mesh_offset_data) {
         return false;
     }
     let expected = MESH_BODY_FIELDS.iter().filter(|name| match **name {
         "lattice" => lattice,
         "boundary_lattice" => boundary_lattice,
+        "mesh_offset_data" => mesh_offset_data,
         _ => true,
     });
     fields.len() == expected.clone().count()

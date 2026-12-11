@@ -37,6 +37,29 @@ fn identity_text_work(identity: &str) -> usize {
     identity.len() - ordinal + usize::from(ordinal > 0)
 }
 
+#[inline]
+fn charge_identity_start<P: IndexQuery>(
+    query: &P,
+    text_work: usize,
+    hash: &'static str,
+    slot: &'static str,
+) -> Result<(), P::Error> {
+    query.work(text_work, hash)?;
+    query.work(1, slot)
+}
+
+#[inline]
+fn charge_identity_found<P: IndexQuery>(
+    query: &P,
+    text_work: usize,
+    collision: &'static str,
+    comparison: &'static str,
+) -> Result<(), P::Error> {
+    query.work(1, collision)?;
+    query.work(1, comparison)?;
+    query.work(text_work, comparison)
+}
+
 /// Borrowed identity text mapped to its first inserted value.
 struct BorrowedIdentityIndex<'ir, V> {
     slots: HashMap<&'ir str, V, FastBuildHasher>,
@@ -500,6 +523,56 @@ macro_rules! define_model_index {
 }
 
 crate::document::arena_registry!(define_model_index);
+
+/// The model records selected by one surface identity.
+pub(crate) struct SurfaceLookup<'ir> {
+    surface: &'ir Surface,
+    procedural: Option<&'ir ProceduralSurface>,
+    text_work: usize,
+}
+
+impl<'ir> SurfaceLookup<'ir> {
+    pub(crate) fn record(&self) -> &'ir Surface {
+        self.surface
+    }
+    pub(crate) fn surface<P: IndexQuery>(&self, query: &P) -> Result<&'ir Surface, P::Error> {
+        charge_identity_start(
+            query,
+            self.text_work,
+            "model identity lookup hash",
+            "model identity lookup slot",
+        )?;
+        charge_identity_found(
+            query,
+            self.text_work,
+            "model identity lookup collision",
+            "model identity lookup comparison",
+        )?;
+        Ok(self.surface)
+    }
+
+    pub(crate) fn procedural<P: IndexQuery>(
+        &self,
+        query: &P,
+    ) -> Result<Option<&'ir ProceduralSurface>, P::Error> {
+        let operation = "model procedural surface query";
+        charge_identity_start(query, self.text_work, operation, operation)?;
+        if self.procedural.is_some() {
+            charge_identity_found(query, self.text_work, operation, operation)?;
+        }
+        Ok(self.procedural)
+    }
+}
+
+impl<'ir> ModelIndex<'ir> {
+    pub(crate) fn resolve_surface(&self, identity: &str) -> Option<SurfaceLookup<'ir>> {
+        Some(SurfaceLookup {
+            surface: self.surfaces(identity, StandardIndex)?,
+            procedural: self.procedural_surface_for_surface(identity, StandardIndex),
+            text_work: identity_text_work(identity),
+        })
+    }
+}
 
 /// Procedural constructions by identity and by the carrier they own.
 struct ProceduralLookups<'a> {
