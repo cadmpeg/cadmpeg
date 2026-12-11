@@ -79,7 +79,10 @@ pub(super) fn project(
     let walls = timeline
         .iter()
         .filter(|record| {
-            matches!(record.operation, crate::decode::operation::Operation::Wall { .. })
+            matches!(
+                record.operation,
+                crate::decode::operation::Operation::Wall { .. }
+            )
         })
         .count();
     if walls != 0 {

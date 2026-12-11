@@ -20,7 +20,9 @@ fn scan(form: &[u8], dimensions: &[(u8, u8, &[u8])]) -> ContainerScan<'static> {
         row.push(kind);
         row.extend_from_slice(b"\xe0\x01feat_id\0");
         row.push(owner);
-        row.extend_from_slice(b"\xe0\x01attr_arr\0\xf8\x00\xe0\x00dim_dat_ptr\0\xe3\xe0\x02value\0");
+        row.extend_from_slice(
+            b"\xe0\x01attr_arr\0\xf8\x00\xe0\x00dim_dat_ptr\0\xe3\xe0\x02value\0",
+        );
         row.extend_from_slice(value);
         row.extend_from_slice(b"\xe0\x02bck_value\0");
         row.extend_from_slice(value);
@@ -34,19 +36,49 @@ fn scan(form: &[u8], dimensions: &[(u8, u8, &[u8])]) -> ContainerScan<'static> {
 
 #[test]
 fn flat_wall_uses_its_unique_signed_dimension_and_reports_unread_side() {
-    let scan = scan(&[0x84, 0], &[(7, 9, &[0x48, 0, 0]), (7, 9, &[0x48, 0, 0]), (8, 9, &[0x2f, 0x10, 0]), (7, 1, &[0x2f, 0x10, 0])]);
+    let scan = scan(
+        &[0x84, 0],
+        &[
+            (7, 9, &[0x48, 0, 0]),
+            (7, 9, &[0x48, 0, 0]),
+            (8, 9, &[0x2f, 0x10, 0]),
+            (7, 1, &[0x2f, 0x10, 0]),
+        ],
+    );
     let operation = wall_operation(&scan, &SourceUnitCarriers::default(), 7).expect("flat wall");
-    assert!(matches!(&operation, Operation::Wall { thickness: Some(value), .. } if value.get() == -2.0));
-    assert_eq!(crate::loss::CreoLossCode::FeatureWallOperandsUnresolved.note("unread wall side").code.to_string(), "creo/feature.wall-operands-unresolved");
-    let scaled = Operation::read(operation, cadmpeg_ir::scalar::PositiveReal::new(25.4)).expect("scaled wall");
-    assert!(matches!(scaled, Operation::Wall { thickness: Some(value), .. } if (value.get() + 50.8).abs() < 1.0e-12));
+    assert!(
+        matches!(&operation, Operation::Wall { thickness: Some(value), .. } if value.get() == -2.0)
+    );
+    assert_eq!(
+        crate::loss::CreoLossCode::FeatureWallOperandsUnresolved
+            .note("unread wall side")
+            .code
+            .to_string(),
+        "creo/feature.wall-operands-unresolved"
+    );
+    let scaled = Operation::read(operation, cadmpeg_ir::scalar::PositiveReal::new(25.4))
+        .expect("scaled wall");
+    assert!(
+        matches!(scaled, Operation::Wall { thickness: Some(value), .. } if (value.get() + 50.8).abs() < 1.0e-12)
+    );
 }
 
 #[test]
 fn flat_wall_keeps_missing_conflicting_zero_and_unread_thickness_unread() {
-    for dimensions in [vec![], vec![(7, 9, &[0x48, 0, 0][..]), (7, 9, &[0x2f, 0x10, 0][..])], vec![(7, 9, &[0x0f][..])], vec![(7, 9, &[0x0e][..])]] {
+    for dimensions in [
+        vec![],
+        vec![(7, 9, &[0x48, 0, 0][..]), (7, 9, &[0x2f, 0x10, 0][..])],
+        vec![(7, 9, &[0x18][..])],
+        vec![(7, 9, &[0x0e][..])],
+    ] {
         let scan = scan(&[0x84, 0], &dimensions);
-        assert!(matches!(wall_operation(&scan, &SourceUnitCarriers::default(), 7), Some(Operation::Wall { thickness: None, .. })));
+        assert!(matches!(
+            wall_operation(&scan, &SourceUnitCarriers::default(), 7),
+            Some(Operation::Wall {
+                thickness: None,
+                ..
+            })
+        ));
     }
 }
 
