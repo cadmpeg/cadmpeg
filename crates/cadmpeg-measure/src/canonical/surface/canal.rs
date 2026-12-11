@@ -598,7 +598,7 @@ impl<'ir> CanalChart<'ir> {
 
     /// The uncertainty of the parameters `(t, s)` of the surface point with
     /// partials `partials`; infinite for a parameter the point does not
-    /// determine, and for `s` once it exceeds the span of one.
+    /// determine, and for either once it exceeds the parameter's span.
     ///
     /// The ball centre solves its distances to the resolution `ε` of a centre
     /// within `r` of the point, which fixes it in the section plane only to
@@ -615,7 +615,8 @@ impl<'ir> CanalChart<'ir> {
         [t, s]: [f64; 2],
         partials: &Partials,
     ) -> Measure<[f64; 2]> {
-        let anchor = self.spine()?.point(eval, t)?;
+        let spine_chart = self.spine()?;
+        let anchor = spine_chart.point(eval, t)?;
         let speed = partials.dv.norm();
         let r = self.radius;
         let sine = (speed / r).sin().abs();
@@ -627,7 +628,7 @@ impl<'ir> CanalChart<'ir> {
         let advance = partials.du.cross(partials.dv).norm() / speed;
         let spine = point.distance(anchor) * 2.0 * spread / (r * sine) / advance;
         let bound = |value: f64, span: f64| if value <= span { value } else { f64::INFINITY };
-        Ok([bound(spine, f64::MAX), bound(section, 1.0)])
+        Ok([bound(spine, Self::span(&spine_chart)), bound(section, 1.0)])
     }
 
     /// The section circle at `t`, with the support feet seeded by `seeds`.
