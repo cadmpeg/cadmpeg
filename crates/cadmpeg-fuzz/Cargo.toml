@@ -23,7 +23,7 @@ unreachable_pub = "deny"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "xt",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -43,6 +43,7 @@ edrawings = ["dep:cadmpeg-codec-edrawings"]
 usd = ["dep:cadmpeg-codec-usd"]
 step = ["dep:cadmpeg-codec-step"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
+xt = ["dep:cadmpeg-codec-xt"]
 
 [dependencies]
 libfuzzer-sys = "0.4"
@@ -70,6 +71,7 @@ cadmpeg-codec-usd = { path = "../cadmpeg-codec-usd", optional = true }
 cadmpeg-ir = { path = "../cadmpeg-ir" }
 cadmpeg-codec-step = { path = "../cadmpeg-codec-step", optional = true }
 cadmpeg-codec-solidcraft = { path = "../cadmpeg-codec-solidcraft", optional = true }
+cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
@@ -883,6 +885,14 @@ test = false
 doc = false
 bench = false
 required-features = ["solidedge"]
+
+[[bin]]
+name = "xt_codec"
+path = "fuzz_targets/xt_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["xt"]
 
 [[bin]]
 name = "alibre_codec"

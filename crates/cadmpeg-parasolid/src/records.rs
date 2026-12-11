@@ -12,29 +12,149 @@ use serde::{Deserialize, Serialize};
 
 mod base;
 pub mod deltas;
-pub mod fields;
+pub(crate) mod fields;
+pub use fields::NodeFields;
 pub mod group;
 pub mod primary;
+pub mod text;
 
 pub mod node_type;
 
 pub use deltas::DeltasRecords;
-pub use fields::NodeFields;
-pub use primary::{EdgeFrame, PrimaryRecords};
+pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
 /// A base schema that embedded edit programs refer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaseVersion {
+    /// Base schema 11000, the base of the embedded carrier form.
+    V11000,
     /// Base schema 11004.
     V11004,
     /// Base schema 13006.
     V13006,
 }
 
-/// Whether a transmit description names a partition stream.
-pub fn is_partition_description(description: &[u8]) -> bool {
-    description == b": TRANSMIT FILE (partition)"
-        || description.starts_with(b": TRANSMIT FILE (partition) ")
+/// The base schema a schema token names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SchemaBase {
+    /// A base schema with established field lists.
+    Known(BaseVersion),
+    /// A numeric base schema without established field lists.
+    Unestablished {
+        /// Base schema number from the token's last underscore component.
+        base: u32,
+    },
+}
+
+impl SchemaBase {
+    /// Reads the last underscore-separated component of `token` as a base schema.
+    ///
+    /// A decimal component names a base; any other text names none.
+    #[must_use]
+    pub(crate) fn parse(token: &str) -> Option<Self> {
+        let component = token.rsplit('_').next()?;
+        if component.is_empty() || !component.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        Some(match component {
+            "11000" => Self::Known(BaseVersion::V11000),
+            "11004" => Self::Known(BaseVersion::V11004),
+            "13006" => Self::Known(BaseVersion::V13006),
+            _ => Self::Unestablished {
+                base: component.parse().ok()?,
+            },
+        })
+    }
+
+    /// The numeric base schema the token names.
+    #[must_use]
+    pub(crate) const fn number(self) -> u32 {
+        match self {
+            Self::Known(BaseVersion::V11000) => 11000,
+            Self::Known(BaseVersion::V11004) => 11004,
+            Self::Known(BaseVersion::V13006) => 13006,
+            Self::Unestablished { base } => base,
+        }
+    }
+}
+
+/// The established field-list set that a direct schema token frames with
+/// when its schema number has no established field lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssumedFieldLists {
+    /// Base schema 11004.
+    V11004,
+    /// Schema 16100: base 13006 with the schema-30100 LIST list.
+    V16100,
+    /// Schema 26105: base 13006 with the schema-26105 edits and an assumed
+    /// part-list type.
+    V26105,
+    /// Schema 30000: base 13006 with the schema-30000 edits.
+    V30000,
+    /// Schema 30100: base 13006 with the schema-30100 edits and added types.
+    V30100,
+}
+
+impl AssumedFieldLists {
+    /// The established set that frames a direct `schema`: base 11004 for a
+    /// schema below base 13006, the schema-16100 set for schema 16100, the
+    /// schema-26105 and schema-30000 sets for those schemas, and the
+    /// schema-30100 lists for a schema from 30100 to 32001, whose declarations
+    /// agree with them.
+    #[must_use]
+    pub(crate) const fn for_schema(schema: u32) -> Option<Self> {
+        match schema {
+            11004..13006 => Some(Self::V11004),
+            16100 => Some(Self::V16100),
+            26105 => Some(Self::V26105),
+            30000 => Some(Self::V30000),
+            30100..=32001 => Some(Self::V30100),
+            _ => None,
+        }
+    }
+
+    /// The base that semantic readers compare effective field lists with.
+    pub(crate) const fn base(self) -> BaseVersion {
+        match self {
+            Self::V11004 => BaseVersion::V11004,
+            Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 => BaseVersion::V13006,
+        }
+    }
+}
+
+impl std::fmt::Display for AssumedFieldLists {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::V11004 => f.write_str("schema 11004"),
+            Self::V16100 => f.write_str("base 13006 with the schema-30100 LIST list"),
+            Self::V26105 => f.write_str("schema 26105 with an assumed type-176 list"),
+            Self::V30000 => {
+                f.write_str("schema 30000 with the schema-30100 mesh and polyline lists")
+            }
+            Self::V30100 => f.write_str("schema 30100"),
+        }
+    }
+}
+
+/// A direct schema token whose node sequence frames with an assumed
+/// field-list set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssumedSchema {
+    /// Schema number from the token's last component.
+    pub schema: u32,
+    /// The field-list set the node sequence frames with.
+    pub lists: AssumedFieldLists,
+}
+
+/// One schema token's numeric base without established field lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnestablishedBase {
+    /// Decimal base schema number from the token's last component.
+    pub(crate) base: u32,
+    /// Byte offset of the first body byte.
+    pub(crate) offset: usize,
+    /// Whether the token is the four-component embedded form.
+    pub(crate) embedded: bool,
 }
 
 pub mod instance;

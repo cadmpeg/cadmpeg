@@ -60,7 +60,7 @@ fn bind_path(
                     entity.sketch == *sketch
                         && !entity.construction
                         && entity.native_ref.as_deref() == Some(curve.native.as_str())
-                        && entity.geometry == curve.geometry
+                        && paths::same_curve(&entity.geometry, &curve.geometry)
                 });
                 if let Some(existing) = represented.next() {
                     if represented.next().is_some() {

@@ -216,3 +216,16 @@ Need: Split a block with a plane tool, `keepBothSides` false and `keepFront` tru
 Conflict: The two sides give complementary kept bodies.
 
 Note: The decoder reads the front side as the side the tool's oriented normal points to, reads an absent `keepFront` as false, and charges `history.split-side-assumed` for each one-side split.
+
+## ONSHAPE-043 — Sketch text metrics and baseline
+
+Question: What units and glyph metric does `ascent` use, which sense does the baseline vector have, and how does `fontName` identify a font?
+
+Known: `BTMSketchTextEntity-1761` stores string fields `text` and `fontName`, numeric fields `baselineStartX`, `baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`, and common entity fields `entityId`, `isConstruction`, `parameters` and `controlBoxIds`. Sketch coordinates use metres. The IR text height is cap height.
+
+Need: Create text with flat capital letters and ascenders. Change its font, height and rotation separately. Compare the baseline fields and `ascent` with the glyph outlines and the selected font.
+
+Conflict: Font ascent and cap height can differ.
+
+Note: The decoder reads ascent in metres as cap height, the baseline vector in the text advance direction, and the font name as the IR font identifier. It charges `sketch.text-assumed`.
+||||||| 8f1c8ef9be

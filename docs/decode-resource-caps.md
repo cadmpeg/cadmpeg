@@ -80,10 +80,11 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | `cadmpeg-codec-f3d` | `src/design/decode/scopes/pattern.rs` | `RECTANGULAR_PATTERN_RUN_WORK` | `1 << 20` | Rectangular pattern run search (`feature.pattern-instance-search-capped`). |
 | `cadmpeg-codec-f3d` | `src/design/feature_project.rs` | `PARAMETER_ORDER_WORK` | `1 << 22` | Parameter ordering (`parameter.order-budget-exceeded`). |
 | `cadmpeg-codec-f3d` | `src/design/sketch_project.rs` | `SPATIAL_PROFILE_SEARCH_WORK` | `1 << 24` | Spatial sketch profile search (`sketch.profile-search-capped`). |
-| `cadmpeg-codec-nx` | `src/decode/build.rs` | `transfer_limit` | 8/chart, `1_024..=65_536` | Opposite-chart transfer budget (`intersection.pcurve-completion-bounded`). |
-| `cadmpeg-codec-nx` | `src/decode/build.rs` | `support_uv_limit` | 8/chart, `1_024..=65_536` | Support-UV validation budget (same loss). |
+| `cadmpeg-parasolid` | `src/xt/driver.rs` | `transfer_limit` | 8/chart, `1_024..=65_536` | Opposite-chart transfer budget (`intersection.pcurve-completion-bounded`). |
+| `cadmpeg-parasolid` | `src/xt/driver.rs` (3 sites) | `support_uv_limit` | 4/chart sample, `1_024..=1_048_576` | Support-UV validation and direct and coupled completion budgets (same loss). |
 | `cadmpeg-codec-creo` | `src/container.rs` | `data.len()` | input length | `#UGC_TOC` header/row scan (`container.toc-scan-capped`). |
 | `cadmpeg-codec-creo` | `src/decode/sweep/profiles.rs` | `PROFILE_VALIDATION_WORK_PER_PIECE` | `max(256 * pieces, 1 << 22)` | Extrusion profile validation (`topology.extrusion-body-rejected`). |
+| `cadmpeg-parasolid` | `src/xt/emitted/evaluate.rs` (2 sites) | `SURFACE_SOLVER_LOCAL_WORK` | `1_000_000` | NURBS inversion and chord bound (`geometry.surface-solver-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/brep/evaluation.rs` (2 sites) | `SURFACE_SOLVER_LOCAL_WORK` | `1_000_000` | NURBS inversion and chord bound (`geometry.surface-solver-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/parasolid.rs` | `PROBE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | Zlib header candidate probes (`container.parasolid-probe-capped`). |
 | `cadmpeg-codec-sldprt` | `src/tessellation.rs` | `TESSELLATION_OWNER_WORK` | `max(1 << 30, (1 << 17) * rows)` | Surface-owner trims/containment (`tessellation.owner-work-capped`). |

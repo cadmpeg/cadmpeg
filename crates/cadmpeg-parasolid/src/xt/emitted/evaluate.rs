@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Carrier evaluation through the IR evaluator's decode admission.
+//!
+//! Every function spends the caller's [`DecodeContext`] and answers `None`
+//! where the evaluator has no finite value, so a shared projection can
+//! evaluate stored carriers without a host evaluator hook.
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::CurveGeometry;
+use cadmpeg_ir::units::FinitePoint3;
+
+/// The point of a curve carrier at `parameter`, or `None` where the evaluator
+/// has no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn curve_point(
+    ctx: &DecodeContext<'_>,
+    curve: &CurveGeometry,
+    parameter: f64,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
+            ctx, curve, parameter,
+        ))?,
+    )?)
+}
+
+/// A pcurve carrier's surface parameters at `parameter`, absent where the
+/// carrier states none or the evaluation leaves the finite range.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn pcurve_uv(
+    ctx: &DecodeContext<'_>,
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    parameter: f64,
+) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+            ctx, pcurve, parameter,
+        ))?,
+    )?)
+}
+
+/// The point of one B-spline curve at `parameter`, or `None` where the
+/// evaluator has no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn nurbs_curve_point(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    parameter: f64,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+            ctx, curve, parameter,
+        ))?,
+    )?)
+}
+
+/// The point of one B-spline surface at `(u, v)`, or `None` where the
+/// evaluator has no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn nurbs_surface_point(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    u: f64,
+    v: f64,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
+            ctx, surface, u, v,
+        ))?,
+    )?)
+}
+
+/// The parameters of the point of one B-spline surface nearest `point`, from
+/// `seed` when one is supplied.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub fn nurbs_surface_parameter_near_point(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
+    Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+        ctx, surface, point, seed,
+    )?)
+}
+
+/// The point and first partials of one B-spline surface at `(u, v)`.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub fn nurbs_surface_partials(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    u: f64,
+    v: f64,
+) -> Result<
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
+    CodecError,
+> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::nurbs_surface_partials(ctx, surface, u, v),
+    )?)
+}
+
+/// The point and first partials of a surface carrier at `(u, v)`, or `None`
+/// where they have no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn surface_partials(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Result<
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
+    cadmpeg_core::decode::ResourceLimit,
+> {
+    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+        surface,
+        u,
+        v,
+    ))
+}
+
+/// The point and first partials of an analytic surface in closed form, or
+/// `None` for any other surface or a non-finite value.
+fn analytic_first_partials(
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>> {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let combine = |terms: &[(f64, Vector3)]| {
+        terms
+            .iter()
+            .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (factor, vector)| {
+                Vector3::new(
+                    factor.mul_add(vector.x, sum.x),
+                    factor.mul_add(vector.y, sum.y),
+                    factor.mul_add(vector.z, sum.z),
+                )
+            })
+    };
+    let (base, point, du, dv): (Point3, Vector3, Vector3, Vector3) = match surface {
+        S::Plane(plane) => {
+            let normal = *plane.frame().axis().as_raw();
+            let u_axis = *plane.frame().reference().as_raw();
+            let v_axis = normal.cross(u_axis);
+            (
+                plane.origin().get(),
+                combine(&[(u, u_axis), (v, v_axis)]),
+                u_axis,
+                v_axis,
+            )
+        }
+        S::Cylinder(cylinder) => {
+            let axis = *cylinder.frame().axis().as_raw();
+            let reference = *cylinder.frame().reference().as_raw();
+            let transverse = axis.cross(reference);
+            let radius = cylinder.radius().get();
+            let (sine, cosine) = u.sin_cos();
+            (
+                cylinder.origin().get(),
+                combine(&[
+                    (radius * cosine, reference),
+                    (radius * sine, transverse),
+                    (v, axis),
+                ]),
+                combine(&[(-radius * sine, reference), (radius * cosine, transverse)]),
+                axis,
+            )
+        }
+        S::Cone(cone) => {
+            let axis = *cone.frame().axis().as_raw();
+            let reference = *cone.frame().reference().as_raw();
+            let transverse = axis.cross(reference);
+            let ratio = cone.ratio().get();
+            let slope = cone.half_angle().get().tan();
+            let local = slope.mul_add(v, cone.radius().get());
+            let (sine, cosine) = u.sin_cos();
+            (
+                cone.origin().get(),
+                combine(&[
+                    (local * cosine, reference),
+                    (local * ratio * sine, transverse),
+                    (v, axis),
+                ]),
+                combine(&[
+                    (-local * sine, reference),
+                    (local * ratio * cosine, transverse),
+                ]),
+                combine(&[
+                    (slope * cosine, reference),
+                    (slope * ratio * sine, transverse),
+                    (1.0, axis),
+                ]),
+            )
+        }
+        S::Sphere(sphere) => {
+            let axis = *sphere.frame().axis().as_raw();
+            let reference = *sphere.frame().reference().as_raw();
+            let transverse = axis.cross(reference);
+            let radius = sphere.radius().get();
+            let (u_sine, u_cosine) = u.sin_cos();
+            let (v_sine, v_cosine) = v.sin_cos();
+            (
+                sphere.center().get(),
+                combine(&[
+                    (radius * v_cosine * u_cosine, reference),
+                    (radius * v_cosine * u_sine, transverse),
+                    (radius * v_sine, axis),
+                ]),
+                combine(&[
+                    (-radius * v_cosine * u_sine, reference),
+                    (radius * v_cosine * u_cosine, transverse),
+                ]),
+                combine(&[
+                    (-radius * v_sine * u_cosine, reference),
+                    (-radius * v_sine * u_sine, transverse),
+                    (radius * v_cosine, axis),
+                ]),
+            )
+        }
+        S::Torus(torus) => {
+            let axis = *torus.frame().axis().as_raw();
+            let reference = *torus.frame().reference().as_raw();
+            let transverse = axis.cross(reference);
+            let minor = torus.minor_radius().get();
+            let (u_sine, u_cosine) = u.sin_cos();
+            let (v_sine, v_cosine) = v.sin_cos();
+            let ring = minor.mul_add(v_cosine, torus.major_radius().get());
+            (
+                torus.center().get(),
+                combine(&[
+                    (ring * u_cosine, reference),
+                    (ring * u_sine, transverse),
+                    (minor * v_sine, axis),
+                ]),
+                combine(&[(-ring * u_sine, reference), (ring * u_cosine, transverse)]),
+                combine(&[
+                    (-minor * v_sine * u_cosine, reference),
+                    (-minor * v_sine * u_sine, transverse),
+                    (minor * v_cosine, axis),
+                ]),
+            )
+        }
+        _ => return None,
+    };
+    let point = Point3::new(base.x + point.x, base.y + point.y, base.z + point.z);
+    Some(cadmpeg_ir::eval::SurfacePartials {
+        point: FinitePoint3::new(point)?,
+        du: cadmpeg_ir::units::FiniteVector3::new(du)?,
+        dv: cadmpeg_ir::units::FiniteVector3::new(dv)?,
+    })
+}
+
+/// Steps of the nearest-point solve on an analytic surface.
+// resource-cap: MAX_FOOT_STEPS = 4
+const MAX_FOOT_STEPS: usize = 16;
+/// Model-space step at which the nearest-point solve has converged.
+const FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-12;
+/// Step, relative to the point's largest coordinate, at which a plain
+/// floating-point solve has reached rounding.
+const ROUNDING_RELATIVE: f64 = 16.0 * f64::EPSILON;
+
+/// The point of an analytic surface nearest `point` and the unit natural
+/// normal there: the surface's own parameter inverse refined by Gauss-Newton
+/// steps on the squared distance, or `None` where the surface has no
+/// inverse or the steps do not converge.
+#[must_use]
+pub(crate) fn analytic_surface_foot(
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    point: cadmpeg_ir::math::Point3,
+) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    let cadmpeg_ir::geometry::SurfaceGeometry::Solved(solved) = surface else {
+        return None;
+    };
+    let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
+    let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
+    let [mut u, mut v] = [parameters.get().u, parameters.get().v];
+    for _ in 0..MAX_FOOT_STEPS {
+        let partials = analytic_first_partials(solved, u, v)?;
+        let (at, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
+        let residual = point.vector_from(at);
+        let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
+        let determinant = uu * vv - uv * uv;
+        let normal = du.cross(dv);
+        let length = normal.norm();
+        if !(determinant > 0.0 && determinant.is_finite() && length > 0.0 && length.is_finite()) {
+            return None;
+        }
+        let (ru, rv) = (du.dot(residual), dv.dot(residual));
+        let step_u = (ru * vv - rv * uv) / determinant;
+        let step_v = (rv * uu - ru * uv) / determinant;
+        u += step_u;
+        v += step_v;
+        let moved = (du.x * step_u + dv.x * step_v)
+            .hypot(du.y * step_u + dv.y * step_v)
+            .hypot(du.z * step_u + dv.z * step_v);
+        if moved <= tolerance {
+            return Some((
+                at,
+                cadmpeg_ir::math::Vector3::new(
+                    normal.x / length,
+                    normal.y / length,
+                    normal.z / length,
+                ),
+            ));
+        }
+    }
+    None
+}
+
+/// The rounding of a plain floating-point step near `point`.
+#[must_use]
+pub(crate) fn rounding_scale(point: cadmpeg_ir::math::Point3) -> f64 {
+    ROUNDING_RELATIVE * point.x.abs().max(point.y.abs()).max(point.z.abs())
+}
+
+/// The point of a surface carrier at `(u, v)`, or `None` where the evaluator
+/// has no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn surface_point(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, surface, u, v,
+        ))?,
+    )?)
+}
+
+/// Work one NURBS surface solve may spend before its pcurve is skipped.
+pub const SURFACE_SOLVER_LOCAL_WORK: usize = 1_000_000;
+
+#[cfg(test)]
+mod tests;
