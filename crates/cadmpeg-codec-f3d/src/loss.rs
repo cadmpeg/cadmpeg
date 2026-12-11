@@ -471,6 +471,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
+    /// Equal-radius blend edges fill unresolved members in stable-slot order.
+    FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
     FeatureFilletSetInputUnresolved,
     HoleStandardSizingAssumed,
@@ -648,6 +650,8 @@ pub(crate) enum F3dLossCode {
     /// A `Fillet` edge is the one of several shared support edges along the
     /// blend axis whose span covers the blend's axial extent.
     HistoricalFilletEdgeCovering,
+    /// One shared edge intersects the blend extent without covering it.
+    HistoricalFilletEdgeOverlapAssumed,
     /// Sketch relations retain native operands; no unique neutral relation.
     SketchRelationNativeRetained,
     /// An equal relation on elliptical entities has no neutral form: a sketch
@@ -1634,6 +1638,7 @@ impl F3dLossCode {
             }
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
             Self::FeatureFilletMidpointOrderAssumed => "feature.fillet-midpoint-order-assumed",
+            Self::FeatureFilletMemberEdgeOrderAssumed => "feature.fillet-member-edge-order-assumed",
             Self::FeatureFilletSetInputUnresolved => "feature.fillet-set-input-unresolved",
             Self::HoleStandardSizingAssumed => "feature.hole-standard-sizing-assumed",
             Self::FeatureScopeUnprojected => "feature.scope-unprojected",
@@ -1713,6 +1718,7 @@ impl F3dLossCode {
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
             Self::HistoricalFilletEdgeCovering => "history.fillet-edge-covering",
+            Self::HistoricalFilletEdgeOverlapAssumed => "history.fillet-edge-overlap-assumed",
             Self::SketchRelationNativeRetained => "sketch.relation-native",
             Self::SketchEqualEllipsesNative => "sketch.equal-ellipses-native",
             Self::SketchDimensionNativeRetained => "sketch.dimension-native",
@@ -2470,6 +2476,7 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureNullFlagAssumed
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
             | Self::FeatureFilletPaddingAssumed
+            | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
@@ -2544,6 +2551,7 @@ impl F3dLossCode {
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
             | Self::HistoricalFilletEdgeAmbiguous
+            | Self::HistoricalFilletEdgeOverlapAssumed
             | Self::HistoricalFilletEdgeCovering
             | Self::SketchRelationNativeRetained
             | Self::SketchEqualEllipsesNative
@@ -3063,6 +3071,7 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureNullFlagAssumed
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
             | Self::FeatureFilletPaddingAssumed
+            | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
@@ -3132,6 +3141,7 @@ impl F3dLossCode {
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
             | Self::HistoricalFilletEdgeAmbiguous
+            | Self::HistoricalFilletEdgeOverlapAssumed
             | Self::HistoricalFilletEdgeCovering
             | Self::SketchRelationNativeRetained
             | Self::SketchEqualEllipsesNative
@@ -3775,6 +3785,7 @@ mod tests {
                 "feature.base-feature-suffix-run-order-assumed",
                 "feature.fillet-padding-assumed",
                 "feature.fillet-midpoint-order-assumed",
+                "feature.fillet-member-edge-order-assumed",
                 "feature.fillet-set-input-unresolved",
                 "feature.hole-standard-sizing-assumed",
                 "feature.align-operands-unresolved",
@@ -3847,6 +3858,7 @@ mod tests {
                 "history.body-recipe-history-inferred",
                 "history.fillet-edge-ambiguous",
                 "history.fillet-edge-covering",
+                "history.fillet-edge-overlap-assumed",
                 "sketch.relation-native",
                 "sketch.equal-ellipses-native",
                 "sketch.dimension-native",
