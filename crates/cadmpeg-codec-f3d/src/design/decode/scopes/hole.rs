@@ -69,7 +69,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
     if &scope.kind() != required_scope_kind {
         return Ok(None);
     }
-    let face_selection = exact_hole_face_selection(bytes, records, scope, stream_types);
+    let face_selection = exact_hole_face_selection(bytes, records, scope, stream_types, None);
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
         let Some((type_guid, version)) = stream_types.get(&u64::from(*record_index)) else {
@@ -139,6 +139,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 tangent_point_data: carrier.tangent_point_data,
                 input_records,
                 face_selection: None,
+                plane_selection: None,
                 locations: Vec::new(),
             };
             let input_loss = point_direction_input_loss(
@@ -160,6 +161,22 @@ pub(in crate::design::decode) fn exact_hole_construction(
     Ok(candidate.map(|mut candidate| {
         candidate.construction.face_selection = face_selection;
         if *required_scope_kind == scope::DesignFeatureKind::Hole {
+            candidate.construction.plane_selection = match candidate.construction.input_records[..]
+            {
+                [input]
+                    if candidate.construction.placed_on_plane()
+                        && candidate.input_loss.is_none() =>
+                {
+                    exact_hole_face_selection(
+                        bytes,
+                        records,
+                        scope,
+                        stream_types,
+                        Some(input.value),
+                    )
+                }
+                _ => None,
+            };
             candidate.construction.locations = hole_locations(bytes, records, scope, stream_types);
         }
         candidate
@@ -447,15 +464,19 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
     })
 }
 
+/// The one direct support-face selection that `scope` references, at
+/// `record` where it is given.
 fn exact_hole_face_selection(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &HashMap<u64, (&str, u32)>,
+    record: Option<u32>,
 ) -> Option<DesignHoleFaceSelection> {
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
         if stream_types.get(&u64::from(*record_index)) != Some(&(HOLE_FACE_SELECTION_TYPE_GUID, 1))
+            || record.is_some_and(|record| record != *record_index)
         {
             continue;
         }

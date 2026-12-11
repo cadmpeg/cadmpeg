@@ -251,6 +251,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
                 document: None,
                 walk: Some(&walk),
                 retain_member_scopes: false,
+                member_scope_histories: None,
             },
             &mut losses,
         )
@@ -273,4 +274,110 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
     };
     assert_eq!(projected(true), (BooleanOp::Cut, true, false));
     assert_eq!(projected(false), (BooleanOp::Join, false, true));
+}
+
+#[test]
+fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
+    use crate::design::sketches::{Sketch, Sketches};
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+    };
+    let member = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut item = scope(member, DesignFeatureKind::Extrude, 10);
+    let owner_stream = "f3d:member.f3d@FusionAssetName[Active]/Design2/BulkStream.dat";
+    let mut owner = scope(owner_stream, DesignFeatureKind::Sketch, 20);
+    for record in [&mut item, &mut owner] {
+        record
+            .try_edit(|draft| {
+                draft.history_state_id = Some(10);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    let placement = DesignSketchPlacement {
+        id: format!("{owner_stream}:design-sketch-placement#0"),
+        scope_record_index: Some(20),
+        entity_id: "Sketch_20".to_owned().try_into().unwrap(),
+        display_name: None,
+        visibility: None,
+        class_tag: "356".to_owned().try_into().unwrap(),
+        record_index: 21,
+        paired_class_tag: "259".to_owned().try_into().unwrap(),
+        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+    };
+    let sketches = Sketches {
+        planar: vec![Sketch {
+            id: crate::ids::neutral_sketch_id(&placement),
+            name: None,
+            visible: None,
+            frame: crate::design::test_support::sketch_frame(),
+            profiles: Vec::new(),
+            native_ref: Some(placement.id.clone()),
+        }],
+        ..Default::default()
+    };
+    let histories = HashMap::from([
+        (
+            item.id.clone(),
+            "f3d:member.f3d@BREP:asm-history#0".to_owned(),
+        ),
+        (
+            owner.id.clone(),
+            "f3d:member.f3d@BREP:asm-history#0".to_owned(),
+        ),
+    ]);
+    let expected = [
+        crate::ids::neutral_feature_id(&item),
+        crate::ids::neutral_feature_id(&owner),
+    ];
+    let records = super::super::records::Records {
+        design_parameter_scopes: vec![scope(STREAM, DesignFeatureKind::Extrude, 1), item, owner],
+        design_feature_timelines: vec![timeline(STREAM, 0, &[1]), timeline(member, 0, &[10])],
+        design_sketch_placements: vec![placement],
+        ..Default::default()
+    };
+    let sources = super::super::Sources {
+        records: &records,
+        sketches: &sketches,
+        parameters: &[],
+    };
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let root = crate::tree::file_root_id();
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::root(root, ExternalDocument::default()));
+    ir.model.product_definitions.push(file_definition(
+        crate::ids::member_definition_id(None, "member.f3d")
+            .unwrap()
+            .as_str(),
+    ));
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::project(
+            ctx,
+            &mut ir,
+            cadmpeg_core::decode::DecodeDepth::Design,
+            &[],
+            &HashMap::new(),
+            super::super::Reads {
+                document: Some(&sources),
+                member_scope_histories: Some(&histories),
+                ..Default::default()
+            },
+            &mut losses,
+        )
+        .unwrap();
+    });
+    assert_eq!(ir.design.scopes.len(), 2);
+    assert!(ir.design.scopes.iter().all(|scope| scope.roots.len() == 1));
+    let member_timeline = ir.design.containers.iter().find(|container| {
+        matches!(container, Container::Ordered { members, .. } if members.contains(&Member::Feature(expected[0].clone())))
+    }).unwrap();
+    assert_eq!(members(member_timeline), expected.map(Member::Feature));
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::HistorySketchOwnerAssumed.kind()),
+        "{losses:#?}"
+    );
 }

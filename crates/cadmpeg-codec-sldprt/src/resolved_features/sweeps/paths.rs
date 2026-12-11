@@ -10,6 +10,8 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3};
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
+/// The distance within which a path curve and a sketch entity are one curve.
+const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
@@ -32,6 +34,48 @@ pub(super) struct Curve<G> {
     pub(super) start: Point3,
     pub(super) end: Point3,
     pub(super) assumed: Option<Assumption>,
+}
+
+/// Whether `left` and `right` are one line or one arc, as two readings of the
+/// same record differ in the last digits of their coordinates.
+pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
+    let near = |left: Point2, right: Point2| {
+        (left.u - right.u).abs() <= SAME_CURVE_TOLERANCE_MM
+            && (left.v - right.v).abs() <= SAME_CURVE_TOLERANCE_MM
+    };
+    match (left.definition(), right.definition()) {
+        (
+            SketchGeometryDefinition::Line { start, end },
+            SketchGeometryDefinition::Line {
+                start: other_start,
+                end: other_end,
+            },
+        ) => near(start.get(), other_start.get()) && near(end.get(), other_end.get()),
+        (
+            SketchGeometryDefinition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            },
+            SketchGeometryDefinition::Arc {
+                center: other_center,
+                radius: other_radius,
+                start_angle: other_start,
+                end_angle: other_end,
+            },
+        ) => {
+            let apart = |left: f64, right: f64| {
+                let turn = (left - right).rem_euclid(std::f64::consts::TAU);
+                turn.min(std::f64::consts::TAU - turn) * radius.get()
+            };
+            near(center.get(), other_center.get())
+                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
+                && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
+                && apart(end_angle.get(), other_end.get()) <= SAME_CURVE_TOLERANCE_MM
+        }
+        _ => false,
+    }
 }
 
 fn planar_ends(geometry: &SketchGeometry) -> Option<(Point3, Point3)> {
@@ -67,6 +111,35 @@ fn selected_curve(payload: &[u8], offset: usize) -> bool {
 
 pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<Vec<Curve<SketchGeometry>>> {
     let lists = SketchRecordLists::new(&lane.native_payload);
+    let owned = lane
+        .sketch_entities
+        .iter()
+        .filter(|marker| marker.feature_ref.as_deref() == Some(owner))
+        .collect::<Vec<_>>();
+    let mut sketches = std::collections::BTreeSet::new();
+    for marker in &owned {
+        let offset = usize::try_from(marker.offset()).ok()?;
+        if let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) {
+            sketches.insert(sketch.point(0)?);
+        }
+    }
+    for offset in lists.curves_in(0..lane.native_payload.len()) {
+        let Some(ListedRecord::Curve {
+            sketch,
+            later: false,
+        }) = lists.record(offset)
+        else {
+            continue;
+        };
+        if sketches.contains(&sketch.point(0)?)
+            && selected_curve(&lane.native_payload, offset)
+            && !owned
+                .iter()
+                .any(|marker| usize::try_from(marker.offset()).ok() == Some(offset))
+        {
+            return None;
+        }
+    }
     let mut curves = Vec::new();
     for marker in lane
         .sketch_entities
@@ -77,13 +150,10 @@ pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<Vec<Curve<S
         if !selected_curve(&lane.native_payload, offset) {
             continue;
         }
-        // A selected marker that is not an admitted curve may be the first or last
-        // path member; ordering cannot detect its absence, so the path stays native.
-        if !matches!(
-            lists.record(offset),
-            Some(ListedRecord::Curve { later: false, .. })
-        ) {
-            return None;
+        match lists.record(offset) {
+            Some(ListedRecord::Point | ListedRecord::Curve { later: true, .. }) => continue,
+            Some(ListedRecord::Curve { later: false, .. }) => {}
+            _ => return None,
         }
         // The record's own geometry from the point records of its sketch, with
         // no chord test: the projection only scales, so it cannot move an arc's

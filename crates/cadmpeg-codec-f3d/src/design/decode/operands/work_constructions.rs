@@ -6,16 +6,22 @@ use super::entity_selections::{
 };
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
-use crate::design::decode::placement_construction::work_planes::ANGLE_REF_TYPE;
+use crate::design::decode::placement_construction::work_planes::{
+    has_operand, solved_frame, unique_placement, ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    THREE_POINT_REF_TYPE,
+};
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{
+    DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
+};
 use crate::records::feature::work_geometry::{
     DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointPlaneSelection,
     DesignWorkPointRule, DesignWorkPointSketchPointSelection,
 };
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
@@ -177,17 +183,27 @@ pub(crate) fn bind_work_point_input_carriers(
 /// Type of the tracked identity record that follows a selection's three
 /// nested records.
 const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
+/// Type of the first nested record of a recipe-selection envelope.
+const RECIPE_SELECTION_FIRST_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
+/// Type of the second nested record of a recipe-selection envelope.
+const RECIPE_SELECTION_SECOND_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
+/// Type of the record of a recipe-selection envelope that holds its recipe.
+const RECIPE_RECORD_TYPE_GUID: &str = "7ACC2A03-0261-4879-A14A-A93D661A5BDC";
 
 /// Record, on the frame of each `WorkPlane` whose placement has `refType` 3,
 /// the persistent entity selections among its reference-table members, with
 /// the primary identity each selects, as `work_plane_input_selection` reads
-/// them. A frame with no such member keeps no list.
+/// them, and on the frame of each `WorkPlane` whose placement has `refType`
+/// 11 the face and vertex recipe selections among them, as
+/// `work_plane_recipe_input` reads them. A frame with no such member keeps no
+/// list.
 pub(crate) fn bind_work_plane_input_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
     types: &[crate::records::entity_header::SegmentType],
     placements: &[crate::records::placement_construction::DesignPlacementConstruction],
+    recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
     let mut header_index = HashMap::new();
     for header in headers {
@@ -196,14 +212,21 @@ pub(crate) fn bind_work_plane_input_selections(
         };
         header_index.insert((stream, header.record_index), header);
     }
-    for scope in scopes.iter_mut().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::WorkPlane
-            && scope.work_plane_frame().is_some()
-            && crate::design::decode::placement_construction::work_planes::unique_placement(
+    for scope in scopes.iter_mut() {
+        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane
+            || scope.work_plane_frame().is_none()
+        {
+            continue;
+        }
+        let Some(ref_type) =
+            crate::design::decode::placement_construction::work_planes::unique_placement(
                 scope, placements,
             )
-            .is_some_and(|placement| placement.fields.ref_type.value == ANGLE_REF_TYPE)
-    }) {
+            .map(|placement| placement.fields.ref_type.value)
+            .filter(|ref_type| [ANGLE_REF_TYPE, TANGENT_REF_TYPE].contains(ref_type))
+        else {
+            continue;
+        };
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -214,15 +237,35 @@ pub(crate) fn bind_work_plane_input_selections(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let registrations = stream_registrations(types, &entry.name);
-        let selections = scope
+        let records = scan.design_record_offsets(&entry.name)?;
+        let member_headers = scope
             .reference_members()
             .values()
-            .filter_map(|record_index| {
-                work_plane_input_selection(
+            .filter_map(|record_index| header_index.get(&(stream.as_str(), *record_index)))
+            .copied()
+            .collect::<Vec<_>>();
+        let selections = member_headers
+            .iter()
+            .filter_map(|header| {
+                if ref_type == ANGLE_REF_TYPE {
+                    return work_plane_input_selection(bytes, &registrations, header)
+                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity);
+                }
+                let limit = member_headers
+                    .iter()
+                    .map(|other| other.byte_offset)
+                    .filter(|offset| *offset > header.byte_offset)
+                    .min()
+                    .or_else(|| u64::try_from(bytes.len()).ok())?;
+                work_plane_recipe_input(
                     bytes,
-                    &registrations,
-                    header_index.get(&(stream.as_str(), *record_index))?,
+                    &records,
+                    &stream,
+                    header,
+                    (recipes, &registrations),
+                    limit,
                 )
+                .map(crate::records::feature::scope::DesignWorkPlaneInput::Recipe)
             })
             .collect::<Vec<_>>();
         if let Some(frame) = scope.work_plane_frame_mut() {
@@ -232,13 +275,132 @@ pub(crate) fn bind_work_plane_input_selections(
     Ok(())
 }
 
+/// Whether `registrations` lists `record` only as a recipe selection of
+/// version 2 or 3, and its next three records only as the nested types of a
+/// recipe envelope, the last of them the recipe record.
+pub(crate) fn registered_recipe_selection(registrations: &Registrations<'_>, record: u32) -> bool {
+    let registered = |delta: u32, guid: &str, versions: &[u32]| {
+        record.checked_add(delta).is_some_and(|record| {
+            matches!(
+                registrations.get(&u64::from(record)).map(Vec::as_slice),
+                Some([(registered, version)])
+                    if registered.eq_ignore_ascii_case(guid) && versions.contains(version)
+            )
+        })
+    };
+    registered(
+        0,
+        crate::records::feature::path_features::pipe::RECIPE_GUID,
+        &[2, 3],
+    ) && registered(1, RECIPE_SELECTION_FIRST_TYPE_GUID, &[1])
+        && registered(2, RECIPE_SELECTION_SECOND_TYPE_GUID, &[0])
+        && registered(3, RECIPE_RECORD_TYPE_GUID, &[3])
+}
+
+/// The offset of the first indexed record after the recipe record of the
+/// envelope that `header` opens, when the indexed records that follow
+/// `header` are its paired record N, then N+1, N+2, and the recipe record
+/// N+3, with no other indexed record between.
+fn recipe_envelope_end(
+    bytes: &[u8],
+    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    header: &DesignRecordHeader,
+) -> Option<u64> {
+    let headers = records.headers();
+    let mut position = usize::try_from(header.byte_offset)
+        .ok()?
+        .checked_add(crate::layout::indexed_design_record_header::LEN)?;
+    for delta in 0..=3 {
+        let next = headers.get(headers.partition_point(|indexed| indexed.offset < position))?;
+        if next.record_index != header.record_index.checked_add(delta)? {
+            return None;
+        }
+        position = next
+            .offset
+            .checked_add(crate::layout::indexed_design_record_header::LEN)?;
+    }
+    crate::design::decode::sketch::next_indexed_record_offset(bytes, position)
+        .and_then(|next| u64::try_from(next).ok())
+}
+
+/// The recipe input of the record that `header` opens, when
+/// `registered_recipe_selection` holds for it, its paired record, N+1, N+2,
+/// and recipe record N+3 are the next indexed records, and its envelope,
+/// which ends at the first indexed record after its recipe record, at or
+/// before `limit`,
+/// holds no indexed record after its recipe record, and that record holds
+/// exactly one recipe of a recipe family, of the face kind or of the vertex
+/// kind.
+pub(in crate::design::decode) fn work_plane_recipe_input(
+    bytes: &[u8],
+    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    stream: &str,
+    header: &DesignRecordHeader,
+    (recipes, registrations): (&[ConstructionRecipe], &Registrations<'_>),
+    limit: u64,
+) -> Option<crate::records::feature::scope::DesignWorkPlaneRecipeInput> {
+    use crate::records::recipes::ConstructionRecipeKind;
+    if !registered_recipe_selection(registrations, header.record_index) {
+        return None;
+    }
+    let limit = limit.min(recipe_envelope_end(bytes, records, header)?);
+    let mut read = [ConstructionRecipeKind::Face, ConstructionRecipeKind::Vertex]
+        .into_iter()
+        .filter_map(|kind| {
+            super::recipe_operands::parse_recipe_operand(
+                bytes,
+                records,
+                stream,
+                header,
+                recipes,
+                (
+                    kind,
+                    super::recipe_operands::RecipeOperandTerminator::NextIndexedAfterRecipe {
+                        limit,
+                    },
+                ),
+            )
+            .filter(|parsed| {
+                usize::try_from(parsed.recipe_record_byte_offset)
+                    .ok()
+                    .and_then(|at| at.checked_add(crate::layout::indexed_design_record_header::LEN))
+                    .and_then(|after| {
+                        crate::design::decode::sketch::next_indexed_record_offset(bytes, after)
+                    })
+                    .and_then(|next| u64::try_from(next).ok())
+                    == Some(parsed.next_byte_offset)
+                    && recipes
+                        .iter()
+                        .filter(|recipe| {
+                            native_stream(&recipe.id) == Some(stream)
+                                && recipe.byte_offset > parsed.recipe_record_byte_offset
+                                && recipe.byte_offset < parsed.next_byte_offset
+                        })
+                        .count()
+                        == 1
+            })
+            .map(|parsed| (kind, parsed.recipe_id))
+        });
+    let (recipe_kind, recipe_id) = read.next()?;
+    read.next()
+        .is_none()
+        .then_some(crate::records::feature::scope::DesignWorkPlaneRecipeInput {
+            record_index: header.record_index,
+            recipe_id,
+            recipe_kind,
+        })
+}
+
+/// The type GUID and version of each registration, by entity.
+pub(crate) type Registrations<'a> = HashMap<u64, Vec<(&'a str, u32)>>;
+
 /// The type and version of each registration of each entity in the type table
 /// of the bulk stream `bulk_entry_name`.
 pub(crate) fn stream_registrations<'a>(
     types: &'a [crate::records::entity_header::SegmentType],
     bulk_entry_name: &str,
-) -> HashMap<u64, Vec<(&'a str, u32)>> {
-    let mut registrations = HashMap::<u64, Vec<(&str, u32)>>::new();
+) -> Registrations<'a> {
+    let mut registrations = Registrations::new();
     for design_type in types.iter().filter(|design_type| {
         native_stream(design_type.id()).is_some_and(|scope| {
             crate::design::decode::meta::meta_scope_matches_bulk(scope, bulk_entry_name)
@@ -256,10 +418,7 @@ pub(crate) fn stream_registrations<'a>(
 
 /// Whether `registrations` lists `record` only as an entity selection of
 /// version 1 and its fourth record only as a tracked identity of version 0.
-pub(crate) fn registered_input_selection(
-    registrations: &HashMap<u64, Vec<(&str, u32)>>,
-    record: u32,
-) -> bool {
+pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, record: u32) -> bool {
     let registered = |record: u32, guid: &str, version: u32| {
         matches!(
             registrations.get(&u64::from(record)).map(Vec::as_slice),
@@ -281,7 +440,7 @@ pub(crate) fn registered_input_selection(
 /// identity and ends at the fifth record.
 pub(in crate::design::decode) fn work_plane_input_selection(
     bytes: &[u8],
-    registrations: &HashMap<u64, Vec<(&str, u32)>>,
+    registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
 ) -> Option<crate::records::feature::scope::DesignWorkPlaneInputSelection> {
     let record_index = header.record_index;
@@ -438,7 +597,64 @@ pub(super) fn resolve_sketch_point_selection(
     .map_err(CodecError::Malformed)
 }
 
-/// Bind the exact three-vertex construction carried by a `WorkPlane` scope.
+/// The construction reference of a `WorkPlane` whose frame comes from its
+/// placement construction: the local `extraOffset` target of the one placement
+/// construction that the scope names, when that placement is the scope's first
+/// reference, has the three-point `refType`, and names no plane, edge, or value
+/// reference.
+pub(crate) fn placement_reference(
+    scope: &DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) -> Option<u32> {
+    let placement = unique_placement(scope, placements)?;
+    let first = scope.reference_members().values().next()?;
+    let fields = &placement.fields;
+    if placement.record_index != u64::from(*first)
+        || fields.ref_type.value != THREE_POINT_REF_TYPE
+        || fields.plane_references.count.value != 0
+        || fields
+            .edge_references
+            .as_ref()
+            .is_some_and(|edges| edges.count.value != 0)
+        || fields.values.count.value != 0
+    {
+        return None;
+    }
+    placement
+        .fields
+        .extra_offset
+        .as_ref()
+        .and_then(PlacementReference::local_target)
+        .and_then(|target| u32::try_from(target).ok())
+}
+
+/// Give `scope`, whose frame comes from its placement construction, that
+/// solved frame with `construction`; else the loss of the withheld
+/// construction.
+pub(crate) fn bind_placement_three_point(
+    scope: &mut DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+    construction: DesignWorkPlaneConstruction,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let Some(frame) = solved_frame(scope, placements) else {
+        return Some(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+            "WorkPlane {} withholds the three-point construction of its placement because no unique checked solved frame binds its placement.",
+            scope.id
+        )));
+    };
+    if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
+        *slot = Some(DesignWorkPlaneTransform {
+            work_plane_construction: Some(construction),
+            ..frame
+        });
+    }
+    None
+}
+
+/// Bind the exact three-vertex construction carried by a `WorkPlane` scope. A
+/// scope whose frame comes from its placement construction takes that solved
+/// frame with the construction. Returns the losses of the constructions that
+/// no solved frame takes.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -446,7 +662,9 @@ pub(crate) fn bind_work_plane_constructions(
     recipes: &[ConstructionRecipe],
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
-) -> Result<(), CodecError> {
+    placements: &[DesignPlacementConstruction],
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -476,8 +694,13 @@ pub(crate) fn bind_work_plane_constructions(
         else {
             continue;
         };
-        if scope.work_plane_frame().is_none() || scope.work_plane_reference() != Some(*extra_offset)
-        {
+        let typed = has_operand(scope, placements);
+        let reference = if typed {
+            placement_reference(scope, placements)
+        } else {
+            scope.work_plane_reference()
+        };
+        if (!typed && scope.work_plane_frame().is_none()) || reference != Some(*extra_offset) {
             continue;
         }
         let Some(owner) = owners.iter().find(|owner| {
@@ -511,13 +734,14 @@ pub(crate) fn bind_work_plane_constructions(
             continue;
         };
         let inputs = [first_input, second_input, third_input];
-        let placement_record_index = *placement_record_index;
-        if let Some(frame) = scope.work_plane_frame_mut() {
-            frame.work_plane_construction = Some(
-                DesignWorkPlaneConstruction::try_new(placement_record_index, Box::new(inputs))
-                    .map_err(CodecError::malformed)?,
-            );
+        let construction =
+            DesignWorkPlaneConstruction::try_new(*placement_record_index, Box::new(inputs))
+                .map_err(CodecError::malformed)?;
+        if typed {
+            losses.extend(bind_placement_three_point(scope, placements, construction));
+        } else if let Some(frame) = scope.work_plane_frame_mut() {
+            frame.work_plane_construction = Some(construction);
         }
     }
-    Ok(())
+    Ok(losses)
 }

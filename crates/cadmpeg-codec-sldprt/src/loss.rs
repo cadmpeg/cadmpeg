@@ -318,8 +318,8 @@ pub(crate) enum SldprtLossCode {
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
     FeatureLoftGuidesUnresolved,
-    /// Extrusion keeps the travel its solid shows against the reversal flag its
-    /// record states.
+    /// Extrusion keeps the travel its solid shows against the reversal its
+    /// record states, by its flag or by the travel its depth dimension stores.
     FeatureExtrudeReversalContradicted,
     /// Extrusion travels against its profile normal on the reversal flag its
     /// record states alone: no solid that the decoder tests holds or contradicts that
@@ -329,6 +329,10 @@ pub(crate) enum SldprtLossCode {
     /// magnitude, and neither a stored frame of the object nor the point and
     /// normal of its plane-data object states the side.
     FeatureOffsetPlaneSideAssumed,
+    /// A reference plane's plane-data object, written as a class token, reads
+    /// as a 121-byte matrix frame and as a 97-byte fixed frame with different
+    /// axes; the plane takes the matrix frame.
+    FeaturePlaneDataMatrixFormAssumed,
     /// An offset reference plane stores a frame, or a point and normal, that
     /// is not the plane the decoder places from its source plane and `D1`.
     FeatureOffsetPlaneFrameConflict,
@@ -352,7 +356,7 @@ pub(crate) enum SldprtLossCode {
     /// Different surface carrier categories claim one node index.
     GeometrySurfaceCarrierAmbiguous,
     /// Records of one curve or surface identity in one stream hold differing
-    /// geometry; a B-spline record, else the record at the largest byte
+    /// geometry or sense; a B-spline record, else the record at the largest byte
     /// offset, supplies the carrier.
     GeometryCarrierDuplicateAssumed,
     /// Offset validity does not establish an exact construction.
@@ -370,6 +374,10 @@ pub(crate) enum SldprtLossCode {
     /// Compact curve records of one attribute disagree on orientation, so an
     /// edge on that curve has no range.
     GeometryCurveMarkerConflict,
+    /// Edges on a bounded-curve wrapper whose range ends match the edge
+    /// vertices in neither order take the range and direction of the part of
+    /// the curve between their vertices that the wrapper range holds.
+    GeometryWrapperRangeContainedAssumed,
     /// A derived pcurve parameter has multiple geometric candidates.
     GeometryPcurveAmbiguous,
     /// A NURBS surface solver exhausted its local work cap; the derived pcurve is skipped.
@@ -428,6 +436,11 @@ pub(crate) enum SldprtLossCode {
     /// reciprocal partner corroboration of both ring-order endpoints, or a
     /// mutual twin FIN contradicts the ring-order endpoint.
     TopologyFinPartnerUnresolved,
+    /// A loop whose FIN backward links close the ring holds a FIN forward
+    /// link that names no reciprocal same-loop backward link. The ring
+    /// follows the backward links, and the presence of a forward link on
+    /// every FIN alone makes the loop forward linked.
+    TopologyFinLinkUnpairedAssumed,
     /// Referenced LOOP records have conflicting complete frames.
     TopologyLoopRecordAmbiguous,
     /// FACE records of one identity have conflicting complete frames.
@@ -475,6 +488,9 @@ pub(crate) enum SldprtLossCode {
     SourceDialectUnverified,
     /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
+    /// An embedded Parasolid stream declares a direct schema without
+    /// established field lists, and its nodes frame with an assumed list set.
+    KernelSchemaFieldsAssumed,
     /// Two embedded kernel carriers resolved to one dialect-layer identity.
     DialectLayerCollision,
     /// The selected write target differs from the same-format source dialect.
@@ -687,6 +703,8 @@ pub(crate) enum SldprtLossCode {
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
     DesignParameterClassAssumed,
+    /// Declaration-order hop classes contradict the face-list join.
+    DesignHopClassJoinContradicted,
     /// Dimensions whose scalars' parameter classes the decoder's class
     /// sources name differently, and whose length the equation manager's
     /// stored value gives where their display shows it.
@@ -915,6 +933,7 @@ impl SldprtLossCode {
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
+            Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
             Self::FeatureRevolveAxisOffProfilePlane => "feature.revolve-axis-off-profile-plane",
@@ -933,6 +952,9 @@ impl SldprtLossCode {
             Self::GeometryTolerantEdgeCurveUnread => "geometry.tolerant-edge-curve-unread",
             Self::GeometryPointRecordAmbiguous => "geometry.point-record-ambiguous",
             Self::GeometryCurveMarkerConflict => "geometry.curve-marker-conflict",
+            Self::GeometryWrapperRangeContainedAssumed => {
+                "geometry.wrapper-range-contained-assumed"
+            }
             Self::GeometryPcurveAmbiguous => "geometry.pcurve-ambiguous",
             Self::GeometrySurfaceSolverWorkCapped => "geometry.surface-solver-work-capped",
             Self::GeometrySplineLanesUnpaired => "geometry.spline-lanes-unpaired",
@@ -960,6 +982,7 @@ impl SldprtLossCode {
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
+            Self::TopologyFinLinkUnpairedAssumed => "topology.fin-link-unpaired-assumed",
             Self::TopologyLoopRecordAmbiguous => "topology.loop-record-ambiguous",
             Self::TopologyFaceRecordAmbiguous => "topology.face-record-ambiguous",
             Self::TopologyVertexRecordUnresolved => "topology.vertex-record-unresolved",
@@ -979,6 +1002,7 @@ impl SldprtLossCode {
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
+            Self::KernelSchemaFieldsAssumed => "source.kernel-schema-fields-assumed",
             Self::DialectLayerCollision => "source.dialect-layer-collision",
             Self::WriterShellWireTopologyOmitted => "writer.shell-wire-topology-omitted",
             Self::WriterCoedgePcurveUsesOmitted => "writer.coedge-pcurve-uses-omitted",
@@ -1086,6 +1110,7 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceUnbound => "design.parameter-reference-unbound",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
+            Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
             Self::DesignEquationUnread => "design.equation-unread",
@@ -1278,6 +1303,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
             | Self::FeatureRevolveAxisOffProfilePlane
@@ -1318,6 +1344,7 @@ impl SldprtLossCode {
             | Self::TopologyLoopChainCut
             | Self::TopologyFinRecordAmbiguous
             | Self::TopologyFinPartnerUnresolved
+            | Self::TopologyFinLinkUnpairedAssumed
             | Self::TopologyLoopRecordAmbiguous
             | Self::TopologyFaceRecordAmbiguous
             | Self::TopologyVertexRecordUnresolved
@@ -1327,6 +1354,7 @@ impl SldprtLossCode {
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
+            | Self::KernelSchemaFieldsAssumed
             | Self::DialectLayerCollision
             | Self::SourcePropertyKeyBlank
             | Self::MetadataPartRootUnsupported
@@ -1363,6 +1391,7 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceUnbound
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationUnread
@@ -1391,6 +1420,7 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
+            | Self::GeometryWrapperRangeContainedAssumed
             | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1472,9 +1502,9 @@ impl SldprtLossCode {
             Self::WriterShellWireTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::ContainerNoParasolidStream => LossTaxonomy::MissingGeometryStream,
             Self::SourcePreservedImageUnavailable => LossTaxonomy::PreservedSourceUnavailable,
-            Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
-                LossTaxonomy::SourceDialectUnverified
-            }
+            Self::SourceDialectUnverified
+            | Self::KernelDialectUnverified
+            | Self::KernelSchemaFieldsAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::DialectLayerCollision => LossTaxonomy::DecodeDiagnostic,
             Self::SourcePropertyKeyBlank
             | Self::MetadataPartRootUnsupported
@@ -1529,6 +1559,7 @@ impl SldprtLossCode {
             | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationSource
@@ -1556,13 +1587,16 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
+            | Self::GeometryWrapperRangeContainedAssumed
             | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::TopologyFaceSenseConflict
             | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
-            Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
+            Self::TopologyBodyHierarchyDerived | Self::TopologyFinLinkUnpairedAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
@@ -1711,6 +1745,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
             | Self::FeatureRevolveAxisOffProfilePlane
@@ -2022,6 +2057,7 @@ mod tests {
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
                 "feature.offset-plane-side-assumed",
+                "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",
                 "feature.revolve-axis-off-profile-plane",
@@ -2038,6 +2074,7 @@ mod tests {
                 "geometry.tolerant-edge-curve-unread",
                 "geometry.point-record-ambiguous",
                 "geometry.curve-marker-conflict",
+                "geometry.wrapper-range-contained-assumed",
                 "geometry.pcurve-ambiguous",
                 "geometry.surface-solver-work-capped",
                 "geometry.spline-lanes-unpaired",
@@ -2063,6 +2100,7 @@ mod tests {
                 "topology.shell-role-unstated",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
+                "topology.fin-link-unpaired-assumed",
                 "topology.loop-record-ambiguous",
                 "topology.face-record-ambiguous",
                 "topology.vertex-record-unresolved",
@@ -2080,6 +2118,7 @@ mod tests {
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
+                "source.kernel-schema-fields-assumed",
                 "source.dialect-layer-collision",
                 "writer.shell-wire-topology-omitted",
                 "writer.coedge-pcurve-uses-omitted",
@@ -2158,6 +2197,7 @@ mod tests {
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
                 "design.parameter-class-assumed",
+                "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",
                 "design.equation-unread",
                 "design.equation-source",

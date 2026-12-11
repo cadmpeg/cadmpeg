@@ -11,7 +11,9 @@ use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 const STREAM: &str = "stream";
 
@@ -33,7 +35,7 @@ impl Default for Later {
     }
 }
 
-fn operand(named: &[u32]) -> DesignSketchProfileOperand {
+fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
     let tag =
         |text: &str| crate::records::references::DesignClassTag::try_from(text.to_owned()).unwrap();
     DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
@@ -56,15 +58,19 @@ fn operand(named: &[u32]) -> DesignSketchProfileOperand {
             byte_offset: 0,
             class_tag: tag("303"),
             region_count_offset: 0,
-            regions: vec![DesignSketchProfileRegion {
-                member_count_offset: 0,
-                region_ordinal: 0,
-                hole: false,
-                members: named
-                    .iter()
-                    .map(|primary| profile_region_member(*primary))
-                    .collect(),
-            }],
+            regions: rings
+                .iter()
+                .enumerate()
+                .map(|(ordinal, named)| DesignSketchProfileRegion {
+                    member_count_offset: 0,
+                    region_ordinal: u32::try_from(ordinal).unwrap(),
+                    hole: false,
+                    members: named
+                        .iter()
+                        .map(|primary| profile_region_member(*primary))
+                        .collect(),
+                })
+                .collect(),
             companion_class_tag: tag("304"),
             companion_byte_offset: 0,
         }),
@@ -77,6 +83,27 @@ fn operand(named: &[u32]) -> DesignSketchProfileOperand {
 /// A square of curves 21 to 24 whose right side stops at height one,
 /// closed by the later curve, resolved for a member list naming `named`.
 fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String>) {
+    let specs = [
+        (21u64, (0.0, 0.0), (2.0, 0.0)),
+        (22, (2.0, 0.0), (2.0, 1.0)),
+        (23, (2.0, 2.0), (0.0, 2.0)),
+        (24, (0.0, 2.0), (0.0, 0.0)),
+        (later.primary_id, (2.0, 1.0), (2.0, 2.0)),
+    ];
+    resolve_lines(&specs, &[named], later, None)
+}
+
+type Line = (u64, (f64, f64), (f64, f64));
+
+/// The lines `specs` as one Sketch, resolved for a member list naming
+/// the rings `rings`. The curve at the last position has the identity of `later`, and
+/// `axis` is the Revolve axis in the Sketch plane.
+fn resolve_lines(
+    specs: &[Line],
+    rings: &[&[u32]],
+    later: Later,
+    axis: Option<&AxisValue>,
+) -> (Option<PlanarProfileRef>, Vec<String>) {
     let placement = placement();
     let sketch = Sketch {
         id: neutral_sketch_id(&placement),
@@ -86,18 +113,11 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
         profiles: Vec::new(),
         native_ref: None,
     };
-    let specs = [
-        (21u64, (0.0, 0.0), (2.0, 0.0)),
-        (22, (2.0, 0.0), (2.0, 1.0)),
-        (23, (2.0, 2.0), (0.0, 2.0)),
-        (24, (0.0, 2.0), (0.0, 0.0)),
-        (later.primary_id, (2.0, 1.0), (2.0, 2.0)),
-    ];
     let mut curves = Vec::new();
     let mut entities = Vec::new();
     for (index, (primary, start, end)) in specs.iter().enumerate() {
         let mut identity = curve(u32::try_from(index).unwrap() + 100, *primary, 0);
-        if index == 4 {
+        if index == specs.len() - 1 {
             identity.owner_reference = Some(later.owner);
             identity.tail_marker = later.tail_marker;
         }
@@ -110,7 +130,7 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
         curves.push(identity);
         entities.push(entity);
     }
-    let profile = operand(named);
+    let profile = operand(rings);
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         let resolution = ScopedExtrudeProfileResolution {
@@ -122,10 +142,17 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
             profile_work: &work,
             ctx,
         };
-        let selected =
-            resolve_later_curve_boundary(STREAM, &profile, &sketch, &curves, &entities, resolution)
-                .unwrap();
-        work.finish_selection();
+        let (selected, inferred) = work.assuming(|| {
+            let selected = resolve_later_curve_boundary(
+                STREAM, &profile, &sketch, &curves, &entities, resolution, axis,
+            )
+            .unwrap();
+            assert_eq!(work.assumed_flags()[12], selected.is_some());
+            work.finish_selection();
+            selected
+        });
+        assert_eq!(inferred, selected.is_some());
+        assert_eq!(work.assumptions(), usize::from(selected.is_some()));
         let losses = work
             .losses()
             .into_iter()
@@ -202,4 +229,150 @@ fn a_list_naming_the_later_curve_has_nothing_unnamed_to_assume() {
     let (selected, losses) = resolve(&[21, 22, 23, 24, 30], Later::default());
     assert!(selected.is_none());
     assert!(losses.is_empty());
+}
+
+fn assumed_axis_side() -> String {
+    crate::loss::F3dLossCode::FeatureProfileRevolveAxisSideAssumed
+        .kind()
+        .to_string()
+}
+
+/// A line along `direction` through `(u, v)` in the Sketch plane.
+fn axis(origin: (f64, f64), direction: (f64, f64)) -> AxisValue {
+    AxisValue {
+        origin: FinitePoint3::new(Point3::new(origin.0, origin.1, 0.0)).unwrap(),
+        direction: UnitVector3::new(Vector3::new(direction.0, direction.1, 0.0)).unwrap(),
+    }
+}
+
+/// Two faces that mirror one another about the line at height one. Both
+/// hold the named line 21 and curves with higher identities.
+fn divided_strip() -> Vec<Line> {
+    vec![
+        (21, (0.0, 1.0), (4.0, 1.0)),
+        (31, (0.0, 1.0), (0.0, 2.0)),
+        (32, (0.0, 2.0), (4.0, 2.0)),
+        (33, (4.0, 2.0), (4.0, 1.0)),
+        (34, (0.0, 1.0), (0.0, 0.0)),
+        (35, (0.0, 0.0), (4.0, 0.0)),
+        (30, (4.0, 0.0), (4.0, 1.0)),
+    ]
+}
+
+/// Two faces that mirror one another about the line at height zero. Both
+/// hold the named line 21 and the later curve 31 on the line, so each is a
+/// neighbour of the other across a later curve.
+fn mirrored_halves() -> Vec<Line> {
+    vec![
+        (21, (0.0, 0.0), (2.0, 0.0)),
+        (31, (2.0, 0.0), (4.0, 0.0)),
+        (32, (4.0, 0.0), (4.0, 2.0)),
+        (33, (4.0, 2.0), (0.0, 2.0)),
+        (34, (0.0, 2.0), (0.0, 0.0)),
+        (35, (4.0, 0.0), (4.0, -2.0)),
+        (36, (4.0, -2.0), (0.0, -2.0)),
+        (30, (0.0, -2.0), (0.0, 0.0)),
+    ]
+}
+
+/// A triangle of the named curves 22 to 24 at height `v`, which no other
+/// curve of `mirrored_halves` bounds.
+fn triangle(v: f64) -> Vec<Line> {
+    vec![
+        (22, (6.0, v), (8.0, v)),
+        (23, (8.0, v), (7.0, 3.0 * v)),
+        (24, (7.0, 3.0 * v), (6.0, v)),
+    ]
+}
+
+fn bounds(region: &crate::design::profiles::SketchProfileRegion, primary: u64) -> bool {
+    let crate::design::profiles::SketchProfileRegion::Trimmed { outer_boundary, .. } = region
+    else {
+        panic!("trimmed region");
+    };
+    let id = neutral_sketch_curve_id(&neutral_sketch_id(&placement()), primary, 0);
+    outer_boundary.iter().any(|use_| use_.entity == id)
+}
+
+fn mirrored(specs: &[Line], rings: &[&[u32]], axis: Option<&AxisValue>) -> Vec<Vec<u64>> {
+    let (selected, losses) = resolve_lines(specs, rings, Later::default(), axis);
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
+        assert!(losses.is_empty());
+        return Vec::new();
+    };
+    assert_eq!(losses, vec![assumed_loss(), assumed_axis_side()]);
+    regions
+        .iter()
+        .map(|region| {
+            specs
+                .iter()
+                .map(|spec| spec.0)
+                .filter(|primary| bounds(region, *primary))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn faces_that_mirror_about_the_axis_resolve_to_the_face_on_one_side() {
+    let regions = mirrored(
+        &divided_strip(),
+        &[&[21]],
+        Some(&axis((0.0, 1.0), (1.0, 0.0))),
+    );
+    assert_eq!(regions.len(), 1);
+}
+
+#[test]
+fn a_neighbour_across_a_later_curve_on_the_other_side_of_the_axis_stays_out() {
+    let regions = mirrored(
+        &mirrored_halves(),
+        &[&[21]],
+        Some(&axis((0.0, 0.0), (1.0, 0.0))),
+    );
+    assert_eq!(regions.len(), 1);
+}
+
+#[test]
+fn a_ring_with_one_face_fixes_the_side_of_the_others() {
+    for (v, upper) in [(1.0, true), (-1.0, false)] {
+        let mut specs = mirrored_halves();
+        let last = specs.pop().unwrap();
+        specs.splice(0..0, triangle(v));
+        specs.push(last);
+        let regions = mirrored(
+            &specs,
+            &[&[21], &[22, 23, 24]],
+            Some(&axis((0.0, 0.0), (1.0, 0.0))),
+        );
+        assert_eq!(regions.len(), 2);
+        assert_eq!(regions.iter().any(|curves| curves.contains(&32)), upper);
+        assert_eq!(regions.iter().any(|curves| curves.contains(&35)), !upper);
+    }
+}
+
+#[test]
+fn faces_on_the_same_side_of_the_axis_leave_the_selection_native() {
+    let regions = mirrored(
+        &divided_strip(),
+        &[&[21]],
+        Some(&axis((0.0, 5.0), (1.0, 0.0))),
+    );
+    assert!(regions.is_empty());
+}
+
+#[test]
+fn faces_that_the_axis_crosses_leave_the_selection_native() {
+    let regions = mirrored(
+        &divided_strip(),
+        &[&[21]],
+        Some(&axis((2.0, 0.0), (0.0, 1.0))),
+    );
+    assert!(regions.is_empty());
+}
+
+#[test]
+fn faces_that_mirror_about_no_known_axis_leave_the_selection_native() {
+    let regions = mirrored(&divided_strip(), &[&[21]], None);
+    assert!(regions.is_empty());
 }

@@ -422,6 +422,51 @@ impl Closure<'_> {
     }
 }
 
+/// The shells of `body` that its edges close, which one face reaching a
+/// natural domain edge opens; `None` where the body row's volume is
+/// unavailable or absent whatever its faces measure: the body has no face,
+/// its shells are not complete, or a shell has no face or an open edge.
+pub(crate) fn open_shells_by_faces<'ir>(
+    owners: &Owners<'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    body: &Body,
+) -> Option<BTreeSet<&'ir str>> {
+    owners.body_faces(body.id.as_str()).next()?;
+    let no_faces: FastMap<&'ir str, FaceResult<'_>> = crate::fast_map();
+    let mut shells = BTreeSet::new();
+    for shell_id in owners.complete_body_shells(&body.id)?.into_iter().flatten() {
+        let Some(shell) = owners.shell(shell_id.as_str()) else {
+            continue;
+        };
+        if owners.stated_shell_faces(&shell.id).is_empty()
+            || !closure(owners, &no_faces, edges, shell).open.is_empty()
+        {
+            return None;
+        }
+        shells.insert(shell.id.as_str());
+    }
+    Some(shells)
+}
+
+/// The shells of `body` that an edge leaves open, whatever its faces
+/// measure; none where the body's shells are not complete.
+pub(crate) fn shells_open_by_edges<'ir>(
+    owners: &Owners<'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    body: &Body,
+) -> BTreeSet<&'ir str> {
+    let no_faces: FastMap<&'ir str, FaceResult<'_>> = crate::fast_map();
+    owners
+        .complete_body_shells(&body.id)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|shell| owners.shell(shell.as_str()))
+        .filter(|shell| !closure(owners, &no_faces, edges, shell).open.is_empty())
+        .map(|shell| shell.id.as_str())
+        .collect()
+}
+
 /// The closure of a shell: every edge its coedges use, except degenerate
 /// edges, is used by exactly two of them with opposite senses, and no face's
 /// region reaches a natural domain edge.

@@ -1855,6 +1855,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.tolerant_edges_without_curve += source.stats.tolerant_edges_without_curve;
     target.stats.ambiguous_pcurve_parameters += source.stats.ambiguous_pcurve_parameters;
     target.stats.marker_conflict_edges += source.stats.marker_conflict_edges;
+    target.stats.wrapper_contained_ranges += source.stats.wrapper_contained_ranges;
     target.stats.off_surface_nurbs_pcurves += source.stats.off_surface_nurbs_pcurves;
     target
         .stats
@@ -1868,6 +1869,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
     target.stats.unresolved_topology_vertices += source.stats.unresolved_topology_vertices;
     target.stats.withheld_fin_partners += source.stats.withheld_fin_partners;
+    target.stats.unpaired_fin_link_loops += source.stats.unpaired_fin_link_loops;
     target.stats.unclaimed_faces += source.stats.unclaimed_faces;
     target.stats.synthetic_body_grouping |= source.stats.synthetic_body_grouping;
     let (into, from) = (&mut target.stats.derived_kind, source.stats.derived_kind);
@@ -3701,6 +3703,12 @@ fn append_topology_record_losses(
             stats.withheld_fin_partners,
         )));
     }
+    if stats.unpaired_fin_link_loops > 0 {
+        losses.push(SldprtLossCode::TopologyFinLinkUnpairedAssumed.note(format!(
+            "{} loop(s) hold a FIN forward link that names no reciprocal same-loop backward link; each ring follows its closed backward links, the loop is forward linked when every FIN stores a forward link, and the unpaired forward link is not read.",
+            stats.unpaired_fin_link_loops,
+        )));
+    }
 }
 
 fn build_geometry_report(
@@ -3780,6 +3788,16 @@ pub(crate) fn brep_losses(
              curve attribute disagree on orientation.",
             s.marker_conflict_edges
         )));
+    }
+    if s.wrapper_contained_ranges > 0 {
+        losses.push(
+            SldprtLossCode::GeometryWrapperRangeContainedAssumed.note(format!(
+            "{} edge(s) on a bounded-curve wrapper whose range ends match the edge vertices in \
+             neither order take the range and direction of the part of the curve between their \
+             vertices that the wrapper range holds.",
+            s.wrapper_contained_ranges
+        )),
+        );
     }
     if s.ambiguous_pcurve_parameters > 0 {
         losses.push(SldprtLossCode::GeometryPcurveAmbiguous.note(format!(
@@ -4000,6 +4018,7 @@ fn project_design_history(
     losses.extend(notes);
     ir.model.pmi = crate::history::project::project_notes(histories)?;
     losses.extend(datums.offset_sides.losses());
+    losses.extend(datums.plane_form_losses());
     let configurations = crate::design_read::configurations::read(&semantic_projection)?;
     let mut parameter_projection = histories.to_vec();
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(

@@ -175,11 +175,12 @@ enum Work<'p> {
 }
 
 /// One validation pass, the rule families of the findings it reports
-/// outside the design and process layers, and the earlier passes' findings
-/// it reads.
+/// outside the design and process layers, the earlier passes' findings
+/// it reads, and whether workers start it before the passes ahead of it.
 struct Pass<'p> {
     families: &'static [&'static str],
     reads: Option<fn(&Finding) -> bool>,
+    first: bool,
     work: Work<'p>,
 }
 
@@ -191,6 +192,7 @@ impl<'p> Pass<'p> {
         Self {
             families,
             reads: None,
+            first: false,
             work: Work::Shared(Box::new(run)),
         }
     }
@@ -214,6 +216,7 @@ impl<'p> Pass<'p> {
         Self {
             families,
             reads: None,
+            first: false,
             work: Work::Local(Box::new(run)),
         }
     }
@@ -223,6 +226,16 @@ impl<'p> Pass<'p> {
     fn reading(self, reads: fn(&Finding) -> bool) -> Self {
         Self {
             reads: Some(reads),
+            ..self
+        }
+    }
+
+    /// This pass, which workers start before the passes ahead of it outside
+    /// a verdict scope: it takes longest, so the run ends soonest when it
+    /// starts first. Its findings keep their place in pass order.
+    fn first(self) -> Self {
+        Self {
+            first: true,
             ..self
         }
     }
@@ -352,9 +365,10 @@ fn run_passes_on(
         .into_iter()
         .filter(|pass| scope.runs(pass.families))
         .collect();
-    let started = std::time::Instant::now();
+    let started = (!schedule.runs_serially()).then(std::time::Instant::now);
     let mut next = 0;
-    while next < passes.len() && (schedule.workers < 2 || started.elapsed() < schedule.serial_span)
+    while next < passes.len()
+        && started.is_none_or(|started| started.elapsed() < schedule.serial_span)
     {
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());
@@ -366,7 +380,7 @@ fn run_passes_on(
     }
     let rest = &passes[next..];
     let checkpoint = ctx.checkpoint();
-    let shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
+    let mut shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
         .iter()
         .enumerate()
         .filter_map(|(at, pass)| match &pass.work {
@@ -374,6 +388,11 @@ fn run_passes_on(
             Work::Local(_) => None,
         })
         .collect();
+    // A verdict run skips the passes not yet started once one decides it,
+    // so there the workers start passes in order.
+    if !matches!(scope, Scope::Verdict(_)) {
+        shared.sort_by_key(|&(at, _, _)| !rest[at].first);
+    }
     // The first pass whose own findings decide `scope`: later passes not yet
     // started need not run.
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
@@ -563,9 +582,16 @@ fn validate_model_with_index<'ir>(
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
-            referential_integrity::check_typed_references_with(ctx, ir, ids, states(), findings)
+            referential_integrity::check_typed_references_with(
+                ctx,
+                ir,
+                ids,
+                || &**states(),
+                findings,
+            )
         })
-        .reading(|finding| finding.check == Check::ReferentialIntegrity),
+        .reading(|finding| finding.check == Check::ReferentialIntegrity)
+        .first(),
         Pass::local(&["products"], |ctx, findings| {
             let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
             process::check_design_and_process_with(
@@ -892,8 +918,9 @@ mod pass_tests {
     const PASSES: u64 = 12;
 
     /// Passes that each charge ten entities and report one finding; pass 3
-    /// reports an Error, pass 5 runs on the calling thread, and passes 5 and
-    /// 8 report how many findings came before theirs.
+    /// reports an Error, pass 5 runs on the calling thread, passes 5 and 8
+    /// report how many findings came before theirs, and workers start passes
+    /// 8 and 10 first.
     fn passes() -> Vec<Pass<'static>> {
         (0..PASSES)
             .map(|at| {
@@ -923,8 +950,13 @@ mod pass_tests {
                 } else {
                     Pass::new(&["test"], run)
                 };
-                if reads {
+                let pass = if reads {
                     pass.reading(|finding| finding.check == Check::ReferentialIntegrity)
+                } else {
+                    pass
+                };
+                if at == 8 || at == 10 {
+                    pass.first()
                 } else {
                     pass
                 }

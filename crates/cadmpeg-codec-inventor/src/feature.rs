@@ -249,6 +249,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Operation records, before the body map resolves their operands.
@@ -2277,6 +2278,7 @@ pub(crate) fn project(
             refused_surface_lofts: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             thicken_losses: Vec::new(),
+            bend_part_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
                 .then(|| {
                     crate::loss::InventorLossCode::FeatureSheetMetalNativeUnexplained.note(format!(
@@ -2522,6 +2524,7 @@ pub(crate) fn project(
     let mut refused_surface_lofts = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut thicken_losses = Vec::new();
+    let mut bend_part_losses = Vec::new();
     let mut plate_refusals = sheet_metal::projection::Refusals::default();
     let mut contour_refusals = sheet_metal::contour::Refusals::default();
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
@@ -2535,10 +2538,12 @@ pub(crate) fn project(
         }
         let mut label = label_of(feature.identity.record_ordinal);
         if label.is_some_and(|label| native_kind(Some(label.class_id())) == "BendPart") {
-            feature_options.insert(
-                history_feature_id(&feature.identity)?,
-                bend_part::options(feature, &index)?,
-            );
+            match bend_part::options(feature, &index)? {
+                Ok(options) => {
+                    feature_options.insert(history_feature_id(&feature.identity)?, options);
+                }
+                Err(reason) => bend_part_losses.push(bend_part::refusal_note(&reason)),
+            }
         }
         let revolve_loss_count = revolve_losses.len();
         let contour = contours.take(token, feature.identity.record_ordinal);
@@ -3034,6 +3039,7 @@ pub(crate) fn project(
         refused_surface_lofts,
         split_losses,
         thicken_losses,
+        bend_part_losses,
         plate_losses: plate_refusals
             .losses(read)
             .into_iter()

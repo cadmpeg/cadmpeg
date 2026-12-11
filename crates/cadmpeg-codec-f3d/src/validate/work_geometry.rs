@@ -99,47 +99,89 @@ pub(super) fn valid_work_point_construction(
         })
 }
 
-/// Whether the entity selections of a `WorkPlane` frame are members of its
-/// reference table in table order, each registered as an input selection, with
-/// its identity after its record header and, where the record headers of its
-/// identity record and of the next record are stored, between them and ending
-/// at the next.
+/// Whether the inputs of a `WorkPlane` frame are members of its reference
+/// table in table order and of the one form that its placement `refType`
+/// reads: for `refType` 3 entity selections, each registered as an input
+/// selection, with its identity after its record header and, where the record
+/// headers of its identity record and of the next record are stored, between
+/// them and ending at the next; for `refType` 11 recipe selections, each
+/// registered as a recipe selection, whose face or vertex recipe follows its
+/// record header with no stored header of a record outside its recipe
+/// envelope between.
 fn valid_input_selections(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
     native_stream: &str,
-    selections: &[records::feature::scope::DesignWorkPlaneInputSelection],
+    (ref_type, selections): (u32, &[records::feature::scope::DesignWorkPlaneInput]),
 ) -> bool {
+    use crate::design::decode::operands::work_constructions as constructions;
+    use crate::design::decode::placement_construction::work_planes::{
+        ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    };
+    use records::feature::scope::DesignWorkPlaneInput;
+    use records::recipes::ConstructionRecipeKind;
     let Some(bulk_entry_name) = native_stream
         .strip_prefix("f3d:")
         .and_then(crate::ids::decode_identity_key_component)
     else {
         return false;
     };
-    let registrations = design::decode::operands::work_constructions::stream_registrations(
-        &ctx.native.design_types,
-        &bulk_entry_name,
-    );
+    let registrations =
+        constructions::stream_registrations(&ctx.native.design_types, &bulk_entry_name);
     let header = |record: u32| ctx.records_by_index.get(&(native_stream, record));
     let mut members = scope.reference_members().values();
     !selections.is_empty()
         && selections.iter().all(|selection| {
-            let record = selection.record_index;
-            let offset = selection.primary_identity_offset;
-            members.any(|member| *member == record)
-                && design::decode::operands::work_constructions::registered_input_selection(
-                    &registrations,
-                    record,
-                )
-                && header(record).is_some_and(|header| header.byte_offset < offset)
-                && record
-                    .checked_add(3)
-                    .and_then(header)
-                    .is_none_or(|identity| identity.byte_offset < offset)
-                && record
-                    .checked_add(4)
-                    .and_then(header)
-                    .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
+            let record = selection.record_index();
+            if !members.any(|member| *member == record) {
+                return false;
+            }
+            let Some(start) = header(record).map(|header| header.byte_offset) else {
+                return false;
+            };
+            match (ref_type, selection) {
+                (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
+                    let offset = entity.primary_identity_offset;
+                    constructions::registered_input_selection(&registrations, record)
+                        && start < offset
+                        && record
+                            .checked_add(3)
+                            .and_then(header)
+                            .is_none_or(|identity| identity.byte_offset < offset)
+                        && record
+                            .checked_add(4)
+                            .and_then(header)
+                            .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
+                }
+                (TANGENT_REF_TYPE, DesignWorkPlaneInput::Recipe(input)) => {
+                    let envelope =
+                        |index: u32| (0..=3).any(|delta| record.checked_add(delta) == Some(index));
+                    let mut named = ctx
+                        .native
+                        .construction_recipes
+                        .iter()
+                        .filter(|recipe| design_stream(&recipe.id) == native_stream)
+                        .filter(|recipe| recipe.id == input.recipe_id);
+                    constructions::registered_recipe_selection(&registrations, record)
+                        && matches!(
+                            input.recipe_kind,
+                            ConstructionRecipeKind::Face | ConstructionRecipeKind::Vertex
+                        )
+                        && matches!(
+                            (named.next(), named.next()),
+                            (Some(recipe), None)
+                                if recipe.kind == input.recipe_kind
+                                    && start < recipe.byte_offset
+                                    && !ctx.records_by_index.iter().any(|((stream, index), other)| {
+                                        *stream == native_stream
+                                            && !envelope(*index)
+                                            && start < other.byte_offset
+                                            && other.byte_offset < recipe.byte_offset
+                                    })
+                        )
+                }
+                _ => false,
+            }
         })
 }
 
@@ -157,6 +199,7 @@ pub(super) fn valid_work_plane_construction(
     if typed_operand {
         let solved = records::feature::scope::DesignWorkPlaneTransform {
             input_selections: None,
+            work_plane_construction: None,
             ..frame.clone()
         };
         return crate::design::decode::placement_construction::work_planes::solved_frame(
@@ -169,17 +212,59 @@ pub(super) fn valid_work_plane_construction(
                     scope, placements,
                 )
                 .is_some_and(|placement| {
-                    placement.fields.ref_type.value
-                        == crate::design::decode::placement_construction::work_planes::ANGLE_REF_TYPE
+                    valid_input_selections(
+                        ctx,
+                        scope,
+                        native_stream,
+                        (placement.fields.ref_type.value, selections),
+                    )
                 })
-                    && valid_input_selections(ctx, scope, native_stream, selections)
-            });
+            })
+            && frame
+                .work_plane_construction
+                .as_ref()
+                .is_none_or(|construction| {
+                    construction
+                        .inputs()
+                        .iter()
+                        .all(|input| input.resolution.is_some())
+                        && valid_three_point_plane(
+                        ctx,
+                        scope,
+                        native_stream,
+                        construction,
+                        crate::design::decode::operands::work_constructions::placement_reference(
+                            scope, placements,
+                        ),
+                    )
+                });
     }
     if frame.input_selections.is_some() {
         return false;
     }
     let Some(construction) = &frame.work_plane_construction else {
         return true;
+    };
+    valid_three_point_plane(
+        ctx,
+        scope,
+        native_stream,
+        construction,
+        scope.work_plane_reference(),
+    )
+}
+
+/// Whether `construction` is the three-point construction of `scope` whose
+/// construction reference is `reference`.
+fn valid_three_point_plane(
+    ctx: &Ctx,
+    scope: &records::feature::scope::DesignParameterScope,
+    native_stream: &str,
+    construction: &records::feature::work_geometry::DesignWorkPlaneConstruction,
+    reference: Option<u32>,
+) -> bool {
+    let Some(frame) = scope.work_plane_frame() else {
+        return false;
     };
     let placement_record_index = &construction.placement_record_index;
     let inputs = construction.inputs();
@@ -210,11 +295,7 @@ pub(super) fn valid_work_plane_construction(
             inputs[1].record_index(),
             inputs[2].record_index(),
         ] == [*first, *second, *third]
-        && scope.work_plane_reference() == Some(*extra_offset)
-        && scope
-            .work_plane_frame()
-            .and_then(|frame| frame.reference.as_ref())
-            .is_some()
+        && reference == Some(*extra_offset)
         && transform_offset > placement_header.byte_offset
         && inputs.iter().all(|input| {
             valid_vertex_recipe(ctx, scope, native_stream, input.record_index(), input)

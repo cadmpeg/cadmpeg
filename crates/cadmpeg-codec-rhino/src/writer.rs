@@ -2,7 +2,8 @@
 //! Native Rhino 3DM archive writing.
 
 use crate::mesh::FaceIndexWidth;
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom, Write};
 
 mod convert;
@@ -19,7 +20,8 @@ use model::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, EdgeRangePlan};
+use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -611,19 +613,175 @@ fn brep_scope(
     }
 }
 
-/// The Breps `scope` is written as, with the converted scope's findings
+/// `ir` with each open edge that states no parameter range, other than those
+/// of `held`, ranged over the range its vertices fix on its curve, and the
+/// plan that states the ranges ([`open_edge_ranges`]): a 3DM edge stores the
+/// domain of its curve that it runs over (§15.2). A trim or a use curve of the
+/// edge fixes its direction.
+fn range_open_edges<'ir>(
+    ctx: &DecodeContext<'_>,
+    source: &'ir CadIr,
+    held: &BTreeSet<String>,
+) -> Result<(Cow<'ir, CadIr>, EdgeRangePlan), CodecError> {
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use std::collections::HashMap;
+
+    let planned;
+    let ir = if held.is_empty() {
+        source
+    } else {
+        let mut without = source.clone();
+        for edge in &mut without.geometry.edges {
+            if held.contains(edge.id.as_str()) {
+                edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(None, None)
+                    .map_err(|error| CodecError::malformed(format_args!("{error}")))?;
+            }
+        }
+        planned = without;
+        &planned
+    };
+
+    let constructions = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .map(|construction| (&construction.id, construction))
+        .collect::<HashMap<_, _>>();
+    let curves = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, curve))
+        .collect::<HashMap<_, _>>();
+    let Some(plan) = open_edge_ranges(
+        ctx,
+        ir,
+        |curve| {
+            let construction = curves.get(curve)?.geometry.procedural_construction()?;
+            constructions
+                .get(construction)?
+                .cache_fit_tolerance()
+                .map(FitTolerance::get)
+        },
+        |edge| {
+            ir.geometry.coedges.iter().any(|coedge| {
+                coedge.edge == edge.id && (coedge.use_curve.is_some() || !coedge.pcurves.is_empty())
+            })
+        },
+    )?
+    else {
+        return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
+    };
+    let mut ranged = source.clone();
+    plan.apply(&mut ranged);
+    let mut plan = plan;
+    widen_to_edge_ends(ctx, source, &mut ranged, &mut plan)?;
+    Ok((Cow::Owned(ranged), plan))
+}
+
+/// Raises the tolerance of each vertex that lies farther from the end of an
+/// edge that `plan` ranges than the reach of the endpoint check of the Brep
+/// writer, the larger of the vertex's own and the edge's tolerance, to that
+/// distance, and records it in `plan`. A vertex of an edge that `plan` ranges
+/// between the vertices' feet keeps its tolerance.
+fn widen_to_edge_ends(
+    ctx: &DecodeContext<'_>,
+    source: &CadIr,
+    ranged: &mut CadIr,
+    plan: &mut EdgeRangePlan,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::EvaluationFailure;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use std::collections::{BTreeMap, HashMap};
+
+    let unranged = source
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.param_range().is_none())
+        .map(|edge| edge.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let off_curve = plan
+        .off_curve
+        .iter()
+        .map(|(edge, _)| edge.as_str())
+        .collect::<BTreeSet<_>>();
+    let positions = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(&ranged.geometry);
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ranged);
+    let mut raised = BTreeMap::<String, f64>::new();
+    for edge in &ranged.geometry.edges {
+        if !unranged.contains(edge.id.as_str()) || off_curve.contains(edge.id.as_str()) {
+            continue;
+        }
+        let (Some(curve), Some(range), Some(ends)) =
+            (edge.curve(), edge.param_range(), edge.ends.as_ref())
+        else {
+            continue;
+        };
+        let reach = stated_write_tolerance(edge.tolerance, ranged);
+        for (vertex, parameter) in [(&ends.start, range.get()[0]), (&ends.end, range.get()[1])] {
+            let Some(&(position, own)) = positions.get(vertex.as_str()) else {
+                continue;
+            };
+            let end = match cadmpeg_ir::eval::model_curve_point_by_id(
+                EvaluationAdmission::Write(ctx),
+                &index,
+                curve,
+                parameter,
+            ) {
+                Ok(end) => end.get(),
+                Err(EvaluationFailure::ResourceLimit(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit))
+                }
+                Err(_) => continue,
+            };
+            let distance = end.distance(position);
+            if distance > own.map_or(reach, |own| own.max(reach)) {
+                let entry = raised.entry(vertex.as_str().to_owned()).or_insert(distance);
+                *entry = entry.max(distance);
+            }
+        }
+    }
+    drop(index);
+    let raised = raised
+        .into_iter()
+        .filter_map(|(vertex, distance)| Some((vertex, PositiveLength::new(distance)?)))
+        .collect::<HashMap<_, _>>();
+    for vertex in &mut ranged.geometry.vertices {
+        let Some(&tolerance) = raised.get(vertex.id.as_str()) else {
+            continue;
+        };
+        vertex.tolerance = Some(tolerance);
+        plan.widened
+            .entry(vertex.id.clone())
+            .and_modify(|widened| {
+                if tolerance.get() > widened.get() {
+                    *widened = tolerance;
+                }
+            })
+            .or_insert(tolerance);
+    }
+    Ok(())
+}
+
+/// The Breps `scope` is written as, from `ranged`, its IR with its open edges
+/// ranged ([`range_open_edges`]), with the converted scope's findings
 /// ([`convert::convert_scope`]). The carriers take their 3DM form; the faces
-/// left are written as one Brep for each edge-connected set of them. A solid
-/// that loses a face or an edge join is written as a sheet.
+/// left are written as one Brep for each edge-connected set of them. The
+/// faces of `refused` are left out with their reasons. A solid that loses a
+/// face or an edge join is written as a sheet.
 fn brep_pieces(
     ctx: &DecodeContext<'_>,
     compounds: &convert::CompoundIndex<'_>,
     scope: &BrepScope,
+    ranged: &CadIr,
+    refused: &BTreeMap<String, String>,
 ) -> Result<(Vec<BrepScope>, convert::ScopeFindings), CodecError> {
     use cadmpeg_ir::topology::BodyKind;
 
     let convert::ConvertedScope { mut ir, findings } =
-        convert::convert_scope(ctx, compounds, &scope.ir)?;
+        convert::convert_scope(ctx, compounds, ranged, refused)?;
     if !findings.dropped.is_empty() || !findings.unjoined.is_empty() {
         for body in &mut ir.geometry.bodies {
             if body.kind == BodyKind::Solid {
@@ -665,33 +823,238 @@ fn brep_pieces(
     Ok((pieces, findings))
 }
 
-/// A Brep object record and the validation losses of its geometry.
-type BrepRecord = (Vec<u8>, Vec<LossNote>);
+/// The faces of `source` with a coedge on an edge that `ranged` states a
+/// parameter range for and `source` does not.
+fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
+    let stated = ranged
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.param_range().is_some())
+        .map(|edge| edge.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let edges = source
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.param_range().is_none() && stated.contains(edge.id.as_str()))
+        .map(|edge| edge.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let loop_faces = source
+        .geometry
+        .loops
+        .iter()
+        .map(|loop_| (loop_.id.as_str(), loop_.face.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    source
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| edges.contains(coedge.edge.as_str()))
+        .filter_map(|coedge| loop_faces.get(coedge.owner_loop.as_str()))
+        .map(|face| (*face).to_owned())
+        .collect()
+}
+
+/// The losses of the open-edge ranges `ranges` states in `scope`
+/// ([`range_open_edges`]), for the vertices and edges that `pieces` write; an
+/// edge is written where its copy for one of its uses, or a piece of it or of
+/// such a copy, is.
+fn range_losses(
+    ranges: &EdgeRangePlan,
+    scope: &BrepScope,
+    pieces: &[BrepScope],
+    split: &[convert::EdgeSplit],
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    if ranges.widened.is_empty() && ranges.assumed_arcs.is_empty() && ranges.off_curve.is_empty() {
+        return losses;
+    }
+    let written_vertices = pieces
+        .iter()
+        .flat_map(|piece| &piece.ir.geometry.vertices)
+        .map(|vertex| vertex.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let written_edges = pieces
+        .iter()
+        .flat_map(|piece| &piece.ir.geometry.edges)
+        .map(|edge| edge.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let is_edge = |id: &str, edge: &str| {
+        id.strip_prefix(edge)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(".on-"))
+    };
+    let edge_written = |edge: &str| {
+        written_edges.iter().any(|id| is_edge(id, edge))
+            || split.iter().any(|split| {
+                is_edge(&split.edge, edge)
+                    && split
+                        .pieces
+                        .iter()
+                        .any(|piece| written_edges.contains(piece.as_str()))
+            })
+    };
+    for (vertex, tolerance) in &ranges.widened {
+        if written_vertices.contains(vertex.as_str()) {
+            losses.push(RhinoLossCode::VertexToleranceWidened.note(format!(
+                "vertex {vertex} of {}: tolerance raised to {:.6}, its distance from the end \
+                 of an edge's curve",
+                scope.identity,
+                tolerance.get()
+            )));
+        }
+    }
+    for (edge, [first, last]) in &ranges.assumed_arcs {
+        if edge_written(edge.as_str()) {
+            losses.push(RhinoLossCode::WriterEdgeRangeAssumed.note(format!(
+                "edge {edge} of {}: its curve passes a vertex of the edge on two arcs; the \
+                 edge runs from {first:.6} to {last:.6} on it, the shortest arc the writer \
+                 can state that passes neither vertex between its ends",
+                scope.identity
+            )));
+        }
+    }
+    let off_curve = ranges
+        .off_curve
+        .iter()
+        .filter(|(edge, _)| edge_written(edge.as_str()))
+        .map(|(edge, off)| {
+            format!(
+                "edge {edge} ({})",
+                off.iter()
+                    .map(|(vertex, distance)| format!(
+                        "vertex {vertex} lies {distance:.6} off its curve"
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect::<Vec<_>>();
+    if !off_curve.is_empty() {
+        losses.push(record_invalid(
+            cadmpeg_ir::schema::EntityKind::Edge,
+            format!(
+                "{} open edge(s) of {} are written with a vertex off their curve, ranged \
+                 between the vertices' feet: {}",
+                off_curve.len(),
+                scope.identity,
+                off_curve.join("; ")
+            ),
+        ));
+    }
+    losses
+}
+
+/// A Brep object record, the validation losses of its geometry, and the
+/// trims of its measured faces that leave their edges ([`model::TrimMiss`]).
+type BrepRecord = (Vec<u8>, Vec<LossNote>, Vec<model::TrimMiss>);
 
 /// The Breps one scope is written as, each with its object record or the
 /// reason it has none, and the scope's findings.
 struct ScopeWrite {
     pieces: Vec<(BrepScope, Result<BrepRecord, CodecError>)>,
     findings: convert::ScopeFindings,
+    ranges: EdgeRangePlan,
 }
 
 /// The Breps of `scope` with their records ([`brep_pieces`], [`brep_record`]),
-/// through the first piece a resource limit refuses.
+/// through the first piece a resource limit refuses. A face that uses an edge
+/// only the open-edge plan ranges is left out, as it is without the plan,
+/// where a trim of it lies off its edge curve or its coedge's vertices by more
+/// than its trim tolerance ([`model::TrimMiss`]). The plan then leaves
+/// unranged the edges that only left-out faces use, where every other edge it
+/// ranged keeps its range.
 fn scope_write(
     ctx: &DecodeContext<'_>,
     compounds: &convert::CompoundIndex<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
 ) -> Result<ScopeWrite, CodecError> {
-    let (pieces, findings) = brep_pieces(ctx, compounds, scope)?;
-    let pieces = pieces
-        .into_iter()
-        .map(|piece| match brep_record(ctx, &piece, archive_version) {
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            record => Ok((piece, record)),
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(ScopeWrite { pieces, findings })
+    let (first, first_ranges) = range_open_edges(ctx, &scope.ir, &BTreeSet::new())?;
+    let ranging = faces_on_ranged_edges(&scope.ir, &first);
+    let first_ranged = ranged_edges(&first);
+    let mut refused = BTreeMap::<String, String>::new();
+    loop {
+        let replanned;
+        let (ranged, ranges) = if refused.is_empty() {
+            (&*first, first_ranges.clone())
+        } else {
+            let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
+            let (ranged, ranges) = range_open_edges(ctx, &scope.ir, &held)?;
+            let kept = ranged_edges(&ranged);
+            if first_ranged
+                .iter()
+                .all(|edge| held.contains(edge) || kept.contains(edge))
+            {
+                replanned = ranged;
+                (&*replanned, ranges)
+            } else {
+                (&*first, first_ranges.clone())
+            }
+        };
+        let (pieces, findings) = brep_pieces(ctx, compounds, scope, ranged, &refused)?;
+        let pieces = pieces
+            .into_iter()
+            .map(
+                |piece| match brep_record(ctx, &piece, archive_version, &ranging) {
+                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                    record => Ok((piece, record)),
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        let before = refused.len();
+        for (_, record) in &pieces {
+            let Ok((_, _, misses)) = record else {
+                continue;
+            };
+            for miss in misses {
+                refused
+                    .entry(miss.face.clone())
+                    .or_insert_with(|| miss.reason.clone());
+            }
+        }
+        if refused.len() == before {
+            return Ok(ScopeWrite {
+                pieces,
+                findings,
+                ranges,
+            });
+        }
+    }
+}
+
+/// The ids of the edges of `ir` that state a parameter range.
+fn ranged_edges(ir: &CadIr) -> BTreeSet<String> {
+    ir.geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.param_range().is_some())
+        .map(|edge| edge.id.as_str().to_owned())
+        .collect()
+}
+
+/// The edges of `ir` whose every coedge lies on a face of `faces`.
+fn edges_only_of(ir: &CadIr, faces: &BTreeSet<String>) -> BTreeSet<String> {
+    if faces.is_empty() {
+        return BTreeSet::new();
+    }
+    let loop_faces = ir
+        .geometry
+        .loops
+        .iter()
+        .map(|loop_| (loop_.id.as_str(), loop_.face.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    let mut only = BTreeMap::<&str, bool>::new();
+    for coedge in &ir.geometry.coedges {
+        let on_refused = loop_faces
+            .get(coedge.owner_loop.as_str())
+            .is_some_and(|face| faces.contains(*face));
+        *only.entry(coedge.edge.as_str()).or_insert(true) &= on_refused;
+    }
+    only.into_iter()
+        .filter(|(_, only)| *only)
+        .map(|(edge, _)| edge.to_owned())
+        .collect()
 }
 
 /// The faces of `ir`, in sets joined through shared edges, each set in
@@ -746,12 +1109,13 @@ fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
     components
 }
 
-/// The Brep object record of `scope`, and the validation losses of its
-/// geometry.
+/// The Brep object record of `scope`, the validation losses of its geometry,
+/// and the trims of the faces of `measured` that leave their edges.
 fn brep_record(
     ctx: &DecodeContext<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
+    measured: &BTreeSet<String>,
 ) -> Result<BrepRecord, CodecError> {
     let placed;
     let mut dropped_tolerances = None;
@@ -764,7 +1128,7 @@ fn brep_record(
         }
         None => &scope.ir,
     };
-    let mut model = WritableModel::try_new(ctx, ir)?;
+    let mut model = WritableModel::try_new(ctx, ir, measured)?;
     model.losses.extend(dropped_tolerances);
     let payload = brep_payload(ctx, &model, archive_version)?;
     let body = model.body;
@@ -775,7 +1139,7 @@ fn brep_record(
         body.color,
         body.visible,
     )?;
-    Ok((record, model.losses))
+    Ok((record, model.losses, model.trim_misses))
 }
 
 /// The largest factor by which the linear part of `rows` stretches a
@@ -1229,6 +1593,7 @@ fn prepare_write(
         let ScopeWrite {
             pieces,
             findings: scope_findings,
+            ranges,
         } = write?;
         records.omitted.extend(scope_findings.dropped);
         let mut unjoined_edges = std::collections::BTreeMap::<_, Vec<&str>>::new();
@@ -1261,7 +1626,7 @@ fn prepare_write(
         }
         let first_written = written_pieces.len();
         for (piece, built) in pieces {
-            let Some((record, findings)) = records.admit(&piece.identity, built)? else {
+            let Some((record, findings, _)) = records.admit(&piece.identity, built)? else {
                 continue;
             };
             records.file.write_all(&record)?;
@@ -1320,6 +1685,12 @@ fn prepare_write(
                 )));
             }
         }
+        losses.extend(range_losses(
+            &ranges,
+            scope,
+            scope_pieces,
+            &scope_findings.split,
+        ));
     }
     for piece in &written_pieces {
         written_carriers.extend(
@@ -2561,27 +2932,12 @@ fn validate_nurbs_trim(
     ends: [cadmpeg_ir::math::Point3; 2],
     explicit: &WritablePcurve<'_>,
 ) -> Result<Option<String>, CodecError> {
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
-    let u_domain = [
-        surface.u_knots()[usize::try_from(surface.u_degree())
-            .map_err(|_| CodecError::Malformed("Rhino count exceeds address space".into()))?],
-        surface.u_knots()[u_count],
-    ];
-    let v_domain = [
-        surface.v_knots()[usize::try_from(surface.v_degree())
-            .map_err(|_| CodecError::Malformed("Rhino count exceeds address space".into()))?],
-        surface.v_knots()[v_count],
-    ];
+    let inside_domain = surface_domain_test(surface)?;
     let pcurve = explicit.source;
     let ends = if explicit.reversed {
         [ends[1], ends[0]]
     } else {
         ends
-    };
-    let inside_domain = |u: f64, v: f64| {
-        cadmpeg_ir::math::parameter_in_domain(u, u_domain, EPS_WRITE_DEGENERATE)
-            && cadmpeg_ir::math::parameter_in_domain(v, v_domain, EPS_WRITE_DEGENERATE)
     };
     if !explicit
         .domain_extent_points
@@ -2610,17 +2966,7 @@ fn validate_nurbs_trim(
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots().to_vec(),
         _ => Vec::new(),
     };
-    let tolerance = face_tolerance
-        .max(
-            edge.source
-                .tolerance
-                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
-        )
-        .max(
-            pcurve
-                .fit_tolerance()
-                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        );
+    let tolerance = trim_tolerance(face_tolerance, edge, pcurve);
     let mut closest_sample = 0;
     let mut sample_distances = Vec::new();
     let samples = span_samples(explicit.domain, pcurve_knots);
@@ -2701,6 +3047,157 @@ fn validate_nurbs_trim(
         }
     }
     Ok(None)
+}
+
+/// Whether a point `(u, v)` lies in the parameter domain of `surface`.
+fn surface_domain_test(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+) -> Result<impl Fn(f64, f64) -> bool, CodecError> {
+    let degree = |degree: u32| {
+        usize::try_from(degree)
+            .map_err(|_| CodecError::Malformed("Rhino count exceeds address space".into()))
+    };
+    let u_domain = [
+        surface.u_knots()[degree(surface.u_degree())?],
+        surface.u_knots()[surface.u_count()],
+    ];
+    let v_domain = [
+        surface.v_knots()[degree(surface.v_degree())?],
+        surface.v_knots()[surface.v_count()],
+    ];
+    Ok(move |u: f64, v: f64| {
+        cadmpeg_ir::math::parameter_in_domain(u, u_domain, EPS_WRITE_DEGENERATE)
+            && cadmpeg_ir::math::parameter_in_domain(v, v_domain, EPS_WRITE_DEGENERATE)
+    })
+}
+
+/// The tolerance a trim along `edge` is checked with: the largest of the face
+/// tolerance, the edge tolerance and the fit tolerance of `pcurve`.
+fn trim_tolerance(
+    face_tolerance: f64,
+    edge: &WritableEdge<'_>,
+    pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
+) -> f64 {
+    face_tolerance
+        .max(
+            edge.source
+                .tolerance
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
+        )
+        .max(
+            pcurve
+                .fit_tolerance()
+                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        )
+}
+
+/// Whether `explicit`, mapped to model space through the plane
+/// `(origin, normal, u_axis)`, runs along `edge` ([`trim_within`]).
+fn planar_trim_within(
+    ctx: &DecodeContext<'_>,
+    (origin, normal, u_axis): (
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Vector3,
+        cadmpeg_ir::math::Vector3,
+    ),
+    face_tolerance: f64,
+    edge: &WritableEdge<'_>,
+    edge_samples: &std::cell::OnceCell<Option<EdgeSamples>>,
+    ends: [cadmpeg_ir::math::Point3; 2],
+    explicit: &WritablePcurve<'_>,
+) -> Result<bool, CodecError> {
+    let v_axis = normal.cross(u_axis);
+    trim_within(
+        ctx,
+        face_tolerance,
+        edge,
+        edge_samples,
+        ends,
+        explicit,
+        |u, v| Ok(Some(origin.translated(u_axis, u).translated(v_axis, v))),
+    )
+}
+
+/// Whether each sample of `explicit`, mapped to model space through `map`,
+/// lies within the trim tolerance ([`trim_tolerance`]) of `edge`'s curve, and
+/// its first and last samples within it of the coedge's start and end
+/// vertices `ends`. Not where a sample cannot be evaluated or mapped.
+fn trim_within(
+    ctx: &DecodeContext<'_>,
+    face_tolerance: f64,
+    edge: &WritableEdge<'_>,
+    edge_samples: &std::cell::OnceCell<Option<EdgeSamples>>,
+    ends: [cadmpeg_ir::math::Point3; 2],
+    explicit: &WritablePcurve<'_>,
+    map: impl Fn(f64, f64) -> Result<Option<cadmpeg_ir::math::Point3>, CodecError>,
+) -> Result<bool, CodecError> {
+    let pcurve = explicit.source;
+    let ends = if explicit.reversed {
+        [ends[1], ends[0]]
+    } else {
+        ends
+    };
+    let edge_samples = match edge_samples.get() {
+        Some(samples) => samples,
+        None => {
+            let samples = EdgeSamples::of(ctx, edge)?;
+            edge_samples.get_or_init(|| samples)
+        }
+    };
+    let Some(edge_samples) = edge_samples else {
+        return Ok(false);
+    };
+    let reach = trim_tolerance(face_tolerance, edge, pcurve);
+    let pcurve_knots = match &pcurve.geometry {
+        cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots().to_vec(),
+        _ => Vec::new(),
+    };
+    let mut closest_sample = 0;
+    let mut sample_distances = Vec::new();
+    let samples = span_samples(explicit.domain, pcurve_knots);
+    let last = samples.len() - 1;
+    for (index, parameter) in samples.into_iter().enumerate() {
+        let uv = match cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
+            &pcurve.geometry,
+            parameter,
+        ) {
+            Ok(uv) => uv.get(),
+            Err(failure) => {
+                failure.non_finite()?;
+                return Ok(false);
+            }
+        };
+        let Some(mapped) = map(uv.u, uv.v)? else {
+            return Ok(false);
+        };
+        let distance = closest_edge_distance(
+            ctx,
+            edge,
+            edge_samples,
+            mapped,
+            reach,
+            &mut closest_sample,
+            &mut sample_distances,
+        )?;
+        if distance.is_nan() || distance > reach {
+            return Ok(false);
+        }
+        let end = if index == 0 {
+            Some(ends[0])
+        } else if index == last {
+            Some(ends[1])
+        } else {
+            None
+        };
+        if end.is_some_and(|vertex| {
+            let distance = cadmpeg_ir::math::Point3::distance(mapped, vertex);
+            distance.is_nan() || distance > reach
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Checks that the image of a singular trim's pcurve through its face's
