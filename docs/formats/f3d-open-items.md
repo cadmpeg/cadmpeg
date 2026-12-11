@@ -1598,13 +1598,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** What does a zero member count in a Form selection group mean for the cages committed by its scope?
 
-**Known.** A Form scope can have a selection group with zero members and no Form body record that names the scope. An explicitly counted owned cage list establishes an empty cage sequence. `f3d.md` §1.1.1 "Form body-record cage join" gives the conditions under which a Form scope that no Form body record names owns no cage.
+**Known.** A Form scope can have version-0 Form selection groups (class `429`) whose owner reference names the scope and whose member count is `0`, with a 52- or 53-byte frame tail after the count, while no Form body record names the scope as owner and the scope has no cage list. In that form, the Design asset folder can hold one or more `.tsm` entries under `TSplines.BlobParts/`, each the archive entry of a Form serializer record that names the cage surface of a Form body record whose owner reference names another Form scope. The Design stream then names no cage for the scope. An explicitly counted owned cage list establishes an empty cage sequence.
 
 **Need.** Controlled saves of an edited Form session, in which a T-spline body is added and then deleted, that compare the selection group, body records, and committed cages.
 
 **Conflict.** None.
 
-**Note.** The decoder reads a Form scope that meets these conditions as owning no cage and charges `feature.form-empty-membership-assumed`. A Form scope that fails any condition keeps unknown cage cardinality and reports `feature.form-membership-unresolved`.
+**Note.** The decoder reads a Form scope in the Known form, under the conditions of `f3d.md` §1.1.1 "**Form body-record cage join.**", as owning no cage, with assumed certainty, and charges `feature.form-empty-membership-assumed`. A Form scope that fails a condition keeps the membership that the other cage rules give; with no cage list, its cage cardinality stays unknown and the decoder reports `feature.form-membership-unresolved`.
 
 ### TS-06. Radial deleted-slot indices and nondefault sweep
 

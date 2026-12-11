@@ -21,6 +21,9 @@ struct EmptyForm {
     references: Vec<u32>,
     entries: Vec<&'static str>,
     ordinary: Option<FormMembership>,
+    surfaces: Vec<u32>,
+    extra_types: Vec<(&'static str, u32, Vec<u32>)>,
+    second_body: Option<Vec<u8>>,
 }
 
 impl Default for EmptyForm {
@@ -36,6 +39,9 @@ impl Default for EmptyForm {
             references: vec![226],
             entries: vec![FIRST_CAGE_UUID, SECOND_CAGE_UUID],
             ordinary: None,
+            surfaces: vec![296, 496],
+            extra_types: Vec::new(),
+            second_body: None,
         }
     }
 }
@@ -47,15 +53,17 @@ impl EmptyForm {
             form_serializer_frame(299, 296, FIRST_CAGE_UUID),
             form_body_frame(300, 7, [201, 22, 296, 301], None),
             form_serializer_frame(499, 496, SECOND_CAGE_UUID),
-            form_body_frame(500, 23, [201, 22, 496, 501], self.second_run),
+            self.second_body
+                .clone()
+                .unwrap_or_else(|| form_body_frame(500, 23, [201, 22, 496, 501], self.second_run)),
             self.tracking.clone(),
         ];
         frames.extend(self.extra.iter().cloned());
         let bytes = frames.concat();
-        let meta = form_meta(&[
+        let mut types = vec![
             (BODY_TYPE, 11, self.bodies.as_slice()),
             (SERIALIZER_TYPE, 0, self.serializers.as_slice()),
-            (SURFACE_TYPE, 0, &[296, 496][..]),
+            (SURFACE_TYPE, 0, self.surfaces.as_slice()),
             (SELECTION_TYPE, 0, &[207][..]),
             (
                 SELECTION_TYPE,
@@ -64,16 +72,78 @@ impl EmptyForm {
             ),
             (CONTAINER_TYPE, 4, &[22][..]),
             (SCENE_TYPE, 1, &[301, 501][..]),
-        ]);
+        ];
+        types.extend(
+            self.extra_types
+                .iter()
+                .map(|(guid, version, entities)| (*guid, *version, entities.as_slice())),
+        );
+        let meta = form_meta(&types);
         body_construction_in(
             &bytes,
             &meta,
             &form_scope(220, self.references.clone()),
             &[],
             &self.entries,
-            self.ordinary.clone(),
+            self.ordinary.as_ref(),
         )
     }
+}
+
+/// A version-0 tracking selection of `group` with owner `owner`, member count
+/// `0`, and a frame of `length` bytes.
+fn tracking_frame_of_length(group: u32, owner: u32, length: usize) -> Vec<u8> {
+    let mut frame = indexed_frame(b"429", group, length);
+    frame[21] = 1;
+    frame[22..30].copy_from_slice(&u64::from(owner).to_le_bytes());
+    frame.extend_from_slice(&indexed_frame(b"264", group, 30));
+    frame
+}
+
+/// A serializer record whose surface reference is null, closed by a frame of
+/// record 598.
+fn null_surface_serializer_frame(serializer: u32, uuid: &str) -> Vec<u8> {
+    let mut frame = indexed_frame(b"377", serializer, 21);
+    push_lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
+    frame.push(0);
+    frame.extend_from_slice(&indexed_frame(b"258", 598, 15));
+    frame
+}
+
+/// Body record 500 whose only reference run stores a null owner reference.
+fn null_owner_body_frame() -> Vec<u8> {
+    let mut frame = indexed_frame(b"274", 500, 11);
+    frame.extend(std::iter::repeat_n(0xa5, 23));
+    push_material_envelope(&mut frame, "PrismMaterial-018");
+    frame.push(0);
+    for reference in [22, 496, 501] {
+        push_marked(&mut frame, reference);
+    }
+    push_material_envelope(&mut frame, "PrismMaterial-018_physmat_aspects:Prism-256");
+    frame.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0x3f]);
+    frame.extend_from_slice(&indexed_frame(b"258", 500, 30));
+    frame
+}
+
+/// Body record 500 of Form 201 whose cage surface reference to 496 stores the
+/// inline type `guid`.
+fn inline_surface_body_frame(guid: &str) -> Vec<u8> {
+    let mut frame = indexed_frame(b"274", 500, 11);
+    frame.extend(std::iter::repeat_n(0xa5, 23));
+    push_material_envelope(&mut frame, "PrismMaterial-018");
+    for reference in [201, 22] {
+        push_marked(&mut frame, reference);
+    }
+    frame.push(1);
+    frame.extend_from_slice(&496u64.to_le_bytes());
+    frame.extend_from_slice(&u32::try_from(guid.len()).unwrap().to_le_bytes());
+    frame.extend_from_slice(guid.as_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    push_marked(&mut frame, 501);
+    push_material_envelope(&mut frame, "PrismMaterial-018_physmat_aspects:Prism-256");
+    frame.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0x3f]);
+    frame.extend_from_slice(&indexed_frame(b"258", 500, 30));
+    frame
 }
 
 fn assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
@@ -98,7 +168,7 @@ fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
         FormMembership::Complete {
             members,
             order: FormKnownOrder::Source,
-            certainty: FormKnownOrder::Source,
+            certainty: FormKnownOrder::Assumed,
         } if members.is_empty()
     ));
     assert_eq!(assumed(&losses), 1);
@@ -141,9 +211,16 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
         (
             "a second Form selection group that is not read",
             EmptyForm {
-                extra: vec![indexed_frame(b"429", 227, 5)],
+                extra: vec![indexed_frame(b"429", 227, 15)],
                 selection_groups: vec![226, 227],
                 references: vec![226, 227],
+                ..base()
+            },
+        ),
+        (
+            "no archive cage",
+            EmptyForm {
+                entries: Vec::new(),
                 ..base()
             },
         ),
@@ -171,8 +248,100 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
         (
             "an unbound serializer record",
             EmptyForm {
-                extra: vec![form_serializer_frame(599, 596, THIRD_CAGE_UUID)],
+                extra: vec![null_surface_serializer_frame(599, THIRD_CAGE_UUID)],
                 serializers: vec![299, 499, 599],
+                ..base()
+            },
+        ),
+        (
+            "a record that the scope references has no registration",
+            EmptyForm {
+                references: vec![226, 228],
+                ..base()
+            },
+        ),
+        (
+            "a body registration of an unsupported version",
+            EmptyForm {
+                extra_types: vec![(BODY_TYPE, 8, vec![700])],
+                ..base()
+            },
+        ),
+        (
+            "a body record of another owner whose owner reference is null",
+            EmptyForm {
+                second_body: Some(null_owner_body_frame()),
+                entries: vec![FIRST_CAGE_UUID],
+                ..base()
+            },
+        ),
+        (
+            "a scope registered under two types",
+            EmptyForm {
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![220]), (SCENE_TYPE, 1, vec![220])],
+                ..base()
+            },
+        ),
+        (
+            "a tracking selection registered under two types",
+            EmptyForm {
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![226])],
+                ..base()
+            },
+        ),
+        (
+            "a tracking member count beyond the frame",
+            EmptyForm {
+                tracking: form_selection_group_frame(226, 220, 1000),
+                ..base()
+            },
+        ),
+        (
+            "a tracking frame tail of 114 bytes",
+            EmptyForm {
+                tracking: tracking_frame_of_length(226, 220, 150),
+                ..base()
+            },
+        ),
+        (
+            "a serializer record registered under two types",
+            EmptyForm {
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![299])],
+                ..base()
+            },
+        ),
+        (
+            "an unregistered serializer record",
+            EmptyForm {
+                serializers: vec![499],
+                ..base()
+            },
+        ),
+        (
+            "an unregistered cage surface of another owner",
+            EmptyForm {
+                surfaces: vec![496],
+                ..base()
+            },
+        ),
+        (
+            "a cage surface of another owner registered under two types",
+            EmptyForm {
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![296])],
+                ..base()
+            },
+        ),
+        (
+            "a scope with no Form selection group",
+            EmptyForm {
+                references: Vec::new(),
+                ..base()
+            },
+        ),
+        (
+            "a cage surface reference of another owner with another inline type",
+            EmptyForm {
+                second_body: Some(inline_surface_body_frame(SCENE_TYPE)),
                 ..base()
             },
         ),

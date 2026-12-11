@@ -2814,10 +2814,18 @@ fn body_membership(
                     .filter(|run| !run.is_null_only())
                     .collect::<Vec<_>>()[..]
                 {
-                    if let Some((surface, _)) =
+                    if let Some((surface, inline)) =
                         run.references[2].as_ref().and_then(FormReference::local)
                     {
-                        foreign_surfaces.insert(surface);
+                        if types.surfaces.contains(&surface)
+                            && types.reference_matches(
+                                surface,
+                                Some(FORM_SURFACE_TYPE_GUID),
+                                inline,
+                            )
+                        {
+                            foreign_surfaces.insert(surface);
+                        }
                     }
                 }
                 continue;
@@ -2985,23 +2993,31 @@ fn body_membership(
         slots.push(selected);
     }
     if slots.is_empty() {
-        if ordinary.is_none()
+        let foreign_cages = if ordinary.is_none()
             && closed
             && facts.observations.is_empty()
             && declares_no_tracking_member(ctx, source, types)?
-            && every_active_cage_has_another_owner(scan, serializers, &foreign_surfaces)
         {
+            cage_entries_of_other_owners(scan, types, serializers, &foreign_surfaces)
+                .filter(|cages| !cages.is_empty())
+        } else {
+            None
+        };
+        if let Some(foreign_cages) = foreign_cages {
             note(
                 losses,
                 F3dLossCode::FeatureFormEmptyMembershipAssumed,
                 &scope.id,
-                "no Form body record names the scope and its tracking selections declare zero members",
+                &format!(
+                    "no Form body record names the scope, its tracking selections declare zero members, and Form body records of other owners name the cage entries {}; read the scope as owning no cage",
+                    foreign_cages.join(", ")
+                ),
             );
             return facts.membership(
                 Vec::new(),
                 Some(0),
                 FormOrder::Source,
-                FormKnownOrder::Source,
+                FormKnownOrder::Assumed,
                 true,
             );
         }
@@ -3024,20 +3040,31 @@ fn body_membership(
     })
 }
 
-/// Whether the scope has a Form selection group and each of its Form
-/// selection groups is a version-0 tracking group that names the scope as
-/// owner and declares zero members.
+/// Whether each record that the scope references has a registration, the
+/// scope has a Form selection group, and each of its Form selection groups is
+/// a version-0 tracking group whose owner names the scope with a matching type
+/// and whose framed member run declares zero members.
 fn declares_no_tracking_member(
     ctx: &DecodeContext<'_>,
     source: FormSource<'_>,
     types: &FormRecordTypes,
 ) -> Result<bool, CodecError> {
+    let scope = u64::from(source.scope.record_index);
     let mut tracked = false;
     for &group in source.scope.reference_members().values() {
+        if !types.registered.contains_key(&u64::from(group)) {
+            return Ok(false);
+        }
         let Some(&version) = types.selection_groups.get(&group) else {
             continue;
         };
-        if version != 0 {
+        if version != 0
+            || !types.reference_matches(
+                u64::from(group),
+                Some(FORM_SELECTION_GROUP_TYPE_GUID),
+                None,
+            )
+        {
             return Ok(false);
         }
         let Some(FormTrackingRun::Parsed {
@@ -3047,10 +3074,10 @@ fn declares_no_tracking_member(
         else {
             return Ok(false);
         };
-        let owned = owner
-            .local()
-            .is_some_and(|(target, _)| target == u64::from(source.scope.record_index));
-        if !owned || !members.members.is_empty() {
+        let owned = owner.local().is_some_and(|(target, inline)| {
+            target == scope && types.reference_matches(target, None, inline)
+        });
+        if !owned || !members.members.is_empty() || !members.variable_framed {
             return Ok(false);
         }
         tracked = true;
@@ -3058,36 +3085,30 @@ fn declares_no_tracking_member(
     Ok(tracked)
 }
 
-/// Whether each `TSplines.BlobParts` entry of the Design asset folder is the
-/// archive entry of a Form serializer record that names the cage surface of a
-/// Form body record with another owner.
-fn every_active_cage_has_another_owner(
-    scan: &ContainerScan,
+/// The cage entries of the Design asset folder, when the container has one
+/// and each of its cage entries is the archive entry of a type-valid Form
+/// serializer record that names the registered cage surface in the only
+/// non-null reference run of a Form body record with another owner.
+fn cage_entries_of_other_owners<'a>(
+    scan: &'a ContainerScan,
+    types: &FormRecordTypes,
     serializers: &FormCageSerializers,
     foreign_surfaces: &HashSet<u64>,
-) -> bool {
-    let Some(folder) = scan.design_asset_folder() else {
-        return false;
-    };
+) -> Option<Vec<&'a str>> {
+    let folder = scan.design_asset_folder()?;
     let owned = serializers
         .entries
         .iter()
         .filter(|(surface, _)| foreign_surfaces.contains(surface))
         .flat_map(|(_, entries)| entries)
+        .filter(|serializer| serializer.valid && types.serializers.contains(&serializer.record))
         .map(|serializer| format!("{folder}{}{}", crate::tsm::ENTRY_MARKER, serializer.name))
         .collect::<HashSet<_>>();
     scan.entries
         .iter()
-        .filter(|entry| {
-            std::path::Path::new(&entry.name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("tsm"))
-                && entry
-                    .name
-                    .strip_prefix(folder)
-                    .is_some_and(|relative| relative.starts_with(crate::tsm::ENTRY_MARKER))
-        })
-        .all(|entry| owned.contains(&entry.name))
+        .filter(|entry| crate::tsm::is_cage_entry(folder, &entry.name))
+        .map(|entry| owned.contains(&entry.name).then_some(entry.name.as_str()))
+        .collect()
 }
 
 enum FormTrackingRun {
@@ -3101,6 +3122,7 @@ enum FormTrackingRun {
 struct FormTrackingMembers {
     members: Vec<Option<FormReference>>,
     fixed_members: Option<Vec<Option<FormReference>>>,
+    variable_framed: bool,
 }
 
 fn form_tracking_members(
@@ -3200,6 +3222,7 @@ fn form_tracking_members(
         members: Some(FormTrackingMembers {
             members,
             fixed_members,
+            variable_framed,
         }),
     }))
 }
