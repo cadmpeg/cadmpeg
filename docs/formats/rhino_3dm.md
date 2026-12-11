@@ -4069,6 +4069,33 @@ An explicit neutral outer or inner boundary role selects loop type 1 or 2.
 When the role is unspecified, the first loop of a face is outer and the other
 loops are inner.
 
+A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
+two loops are stated in full. Each loop is one closed edge on a circle about
+the axis, with one vertex and no stated vertex use. A ring runs one full
+turn in `u`, so neither loop closes in the surface parameters. The semantic
+writer joins the two loops with a seam edge, the line from the vertex of the
+first loop to the vertex of the second. The first loop becomes the face's
+one loop: the first ring, the seam forward, the second ring, the seam
+reversed. Each trim is the parameter line of its edge.
+
+The writer adds the seam only where all of these conditions hold:
+
+- The line lies on the surface within the joint tolerance at the start, the
+  end, and three equally spaced interior points.
+- The identities of the seam curve, edge and coedges are free, and so are
+  the identities of the pcurves of the four coedges of the joined loop.
+- The joined loop closes in the surface parameters. This holds only where
+  both vertices lie on one generator and the two rings run in opposite
+  directions about the axis.
+
+The joint tolerance is the document linear tolerance, at least `1e-10`. Two
+trims meet where their ends differ by at most the joint tolerance in `v`,
+and in `u` times the larger of `1` and the radius at the support's origin.
+The writer adds no vertex. A band whose vertices lie on two generators keeps
+its two loops, and the face is not written. Each seam that the writer writes
+is charged `writer.seam-edge-added`, which names the face, the edge and the
+two vertices.
+
 The face array uses packed version 1.1 below archive 70 and 1.2 at archive 70
 and later. Version 1.1 appends one UUID per face. Version 1.2 then appends a
 color-presence byte and, when nonzero, one `ON_Color` per face.

@@ -5,7 +5,9 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, CylinderSurface, LineCurve};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, TorusSurface,
+};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -20,6 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::written;
+use crate::loss::RhinoLossCode;
 
 /// The band's height in millimetres.
 const HEIGHT: f64 = 20.0;
@@ -1122,4 +1125,418 @@ fn an_uncovered_loop_outweighs_a_refused_edge() {
     ir.geometry.loops[0].boundary =
         LoopBoundary::Ring(LoopRing::new(rotated, Vec::new()).expect("a ring"));
     assert_kept_out("uncovered and refused", &ir, UNCOVERED);
+}
+
+/// A one-face sheet on `surface` bounded by two closed circle edges about
+/// the z axis, each with one vertex at the circle's start. `low` and `high`
+/// give each circle's height, radius and the angle of its vertex. The low
+/// ring runs counterclockwise about the axis and the high ring clockwise,
+/// or counterclockwise too where `same_way`.
+fn band_between(
+    surface: SolvedSurfaceGeometry,
+    low: [f64; 3],
+    high: [f64; 3],
+    same_way: bool,
+) -> CadIr {
+    let mut ir = sheet(Support::CYLINDER, Sense::Forward);
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(surface);
+    let rings = [
+        ("low", low, Sense::Forward),
+        (
+            "high",
+            high,
+            if same_way {
+                Sense::Forward
+            } else {
+                Sense::Reversed
+            },
+        ),
+    ];
+    for (key, [height, radius, angle], sense) in rings {
+        let reference = Vector3::new(angle.cos(), angle.sin(), 0.0);
+        vertex(
+            &mut ir,
+            key,
+            Point3::new(radius * reference.x, radius * reference.y, height),
+        );
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, height),
+            Vector3::new(0.0, 0.0, 1.0),
+            reference,
+            radius,
+        )
+        .expect("a ring");
+        edge(
+            &mut ir,
+            key,
+            SolvedCurveGeometry::Circle(circle),
+            [0.0, TAU],
+            (key, key),
+        );
+        ir.geometry.coedges.push(Coedge {
+            id: id("coedge", key),
+            owner_loop: id("loop", key),
+            edge: id::<EdgeId>("edge", key),
+            radial_next: id::<CoedgeId>("coedge", key),
+            sense,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+        ir.geometry.loops.push(Loop {
+            id: id::<LoopId>("loop", key),
+            face: id("face", "band"),
+            boundary: LoopBoundary::Ring(
+                LoopRing::new(vec![id::<CoedgeId>("coedge", key)], Vec::new()).expect("a ring"),
+            ),
+        });
+    }
+    ir.geometry.faces[0].loops =
+        FaceLoops::unspecified(vec![id("loop", "low"), id("loop", "high")]);
+    ir.finalize();
+    ir
+}
+
+/// A band of `support` between its rings at heights zero and [`HEIGHT`],
+/// with the low vertex at angle zero and the high one at `turn`.
+fn band(support: Support, turn: f64) -> CadIr {
+    band_between(
+        support.surface(),
+        [0.0, support.radius(0.0), 0.0],
+        [HEIGHT, support.radius(HEIGHT), turn],
+        false,
+    )
+}
+
+/// The test band with the `kind` record, a curve or an edge, of its ring
+/// `ring` keyed `key`, and each reference to that record renamed with it.
+fn renamed(band: &CadIr, kind: &str, ring: &str, key: &str) -> CadIr {
+    let mut ir = band.clone();
+    let geometry = &mut ir.geometry;
+    match kind {
+        "curve" => {
+            let (from, to) = (id::<CurveId>("curve", ring), id::<CurveId>("curve", key));
+            for curve in geometry.curves.iter_mut().filter(|curve| curve.id == from) {
+                curve.id = to.clone();
+            }
+            for edge in &mut geometry.edges {
+                if edge.carrier.curve() == Some(&from) {
+                    edge.carrier = EdgeCarrier::new(Some(to.clone()), Some([0.0, TAU]))
+                        .expect("a bounded edge");
+                }
+            }
+        }
+        "edge" => {
+            let (from, to) = (id::<EdgeId>("edge", ring), id::<EdgeId>("edge", key));
+            for edge in geometry.edges.iter_mut().filter(|edge| edge.id == from) {
+                edge.id = to.clone();
+            }
+            for coedge in geometry
+                .coedges
+                .iter_mut()
+                .filter(|coedge| coedge.edge == from)
+            {
+                coedge.edge = to.clone();
+            }
+        }
+        _ => panic!("no {kind} records in the test band"),
+    }
+    ir.finalize();
+    ir
+}
+
+/// The test band with another face of its body whose one loop is the
+/// coedge keyed `coedge`, along the low ring's edge, with the pcurve keyed
+/// `pcurve` where one is given.
+fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::topology::PcurveUse;
+
+    let mut ir = band.clone();
+    let mut other = ir.geometry.faces[0].clone();
+    other.id = id("face", "other");
+    other.sense = Sense::Reversed;
+    other.loops = FaceLoops::unspecified(vec![id("loop", "other")]);
+    ir.geometry.faces.push(other);
+    let pcurves = pcurve.map_or_else(Vec::new, |key| {
+        ir.geometry.pcurves.push(Pcurve {
+            id: id("pcurve", key),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(
+                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
+                )
+                .expect("a line"),
+            ),
+            metadata: PcurveMetadata::general(
+                None,
+                Some(cadmpeg_ir::units::FiniteVector::new([0.0, TAU]).expect("a range")),
+                None,
+            ),
+        });
+        vec![PcurveUse {
+            pcurve: id("pcurve", key),
+            isoparametric: None,
+            parameter_range: None,
+        }]
+    });
+    ir.geometry.coedges.push(Coedge {
+        id: id("coedge", coedge),
+        owner_loop: id("loop", "other"),
+        edge: id::<EdgeId>("edge", "low"),
+        radial_next: id::<CoedgeId>("coedge", coedge),
+        sense: Sense::Reversed,
+        pcurves,
+        use_curve: None,
+    });
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "other"),
+        face: id("face", "other"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(vec![id::<CoedgeId>("coedge", coedge)], Vec::new()).expect("a ring"),
+        ),
+    });
+    ir.finalize();
+    ir
+}
+
+/// The test band as a reversed face: its rings run the other way about the
+/// axis, so the material lies on the other side of the surface.
+fn reversed(mut ir: CadIr) -> CadIr {
+    ir.geometry.faces[0].sense = Sense::Reversed;
+    for coedge in &mut ir.geometry.coedges {
+        coedge.sense = match coedge.sense {
+            Sense::Forward => Sense::Reversed,
+            Sense::Reversed => Sense::Forward,
+        };
+    }
+    ir.finalize();
+    ir
+}
+
+/// Asserts that the test band is written with its seam, which runs from the
+/// vertex `first` to the vertex `second`.
+fn assert_seamed(label: &str, ir: &CadIr, [first, second]: [&str; 2]) {
+    assert_round_trip(label, ir);
+    let (_, losses) = written(ir);
+    let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
+    let added = format!(
+        "is written with the seam edge test:band:edge#band.seam, the generator line between \
+         its ring vertices test:band:vertex#{first} and test:band:vertex#{second}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.starts_with(&code) && loss.contains(&added)),
+        "{label}: {losses:#?}"
+    );
+}
+
+fn assert_unseamed(label: &str, ir: &CadIr, reason: &str) {
+    assert_kept_out(label, ir, reason);
+    let (_, losses) = written(ir);
+    let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
+    assert!(
+        !losses.iter().any(|loss| loss.starts_with(&code)),
+        "{label}: {losses:#?}"
+    );
+}
+
+#[test]
+fn a_cylinder_band_is_written_with_a_seam_edge() {
+    assert_seamed(
+        "cylinder band",
+        &band(Support::CYLINDER, 0.0),
+        ["low", "high"],
+    );
+}
+
+#[test]
+fn a_cone_band_is_written_with_a_seam_edge() {
+    assert_seamed("cone band", &band(Support::cone(), 0.0), ["low", "high"]);
+}
+
+/// A band whose source classifies its loops is written with its one loop as
+/// the outer loop.
+#[test]
+fn a_classified_band_is_written_with_a_seam_edge() {
+    let mut ir = band(Support::CYLINDER, 0.0);
+    ir.geometry.faces[0].loops = FaceLoops::classified(id("loop", "low"), vec![id("loop", "high")]);
+    assert_seamed("classified band", &ir, ["low", "high"]);
+}
+
+/// A reversed band, as a bore states it, is written with its seam.
+#[test]
+fn a_reversed_band_is_written_with_a_seam_edge() {
+    for (label, support) in [
+        ("reversed cylinder band", Support::CYLINDER),
+        ("reversed cone band", Support::cone()),
+    ] {
+        assert_seamed(label, &reversed(band(support, 0.0)), ["low", "high"]);
+    }
+}
+
+/// A band whose first loop is the upper ring is written with its seam from
+/// the upper vertex to the lower.
+#[test]
+fn a_band_listed_from_its_upper_ring_is_written_with_a_seam_edge() {
+    for (label, mut ir) in [
+        ("upper ring first", band(Support::CYLINDER, 0.0)),
+        (
+            "reversed, upper ring first",
+            reversed(band(Support::cone(), 0.0)),
+        ),
+    ] {
+        ir.geometry.faces[0].loops =
+            FaceLoops::unspecified(vec![id("loop", "high"), id("loop", "low")]);
+        assert_seamed(label, &ir, ["high", "low"]);
+    }
+}
+
+/// Ring vertices on two generators would need a vertex the source does not
+/// state, so the band keeps its loss.
+#[test]
+fn a_band_whose_ring_vertices_lie_on_two_generators_keeps_its_loss() {
+    for turn in [PI, FRAC_PI_2] {
+        assert_unseamed(
+            &format!("band turned by {turn}"),
+            &band(Support::CYLINDER, turn),
+            UNCOVERED,
+        );
+    }
+}
+
+/// Rings that run the same way about the axis do not close one loop with
+/// the seam, so the band keeps its loss.
+#[test]
+fn a_band_whose_rings_run_the_same_way_keeps_its_loss() {
+    let support = Support::CYLINDER;
+    let ir = band_between(
+        support.surface(),
+        [0.0, support.radius(0.0), 0.0],
+        [HEIGHT, support.radius(HEIGHT), 0.0],
+        true,
+    );
+    assert_unseamed("rings the same way", &ir, UNCOVERED);
+}
+
+/// A high vertex off the cylinder puts the seam line off it beyond the
+/// tolerance, so the band keeps its loss.
+#[test]
+fn a_band_whose_seam_leaves_the_surface_keeps_its_loss() {
+    let mut ir = band(Support::CYLINDER, 0.0);
+    let point = ir
+        .geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == id::<PointId>("point", "high"))
+        .expect("the high vertex point");
+    point.set_position(FinitePoint3::new(Point3::new(RADIUS + 0.5, 0.0, HEIGHT)).expect("a point"));
+    assert_unseamed("seam off the surface", &ir, UNCOVERED);
+}
+
+/// A taken identity of a seam record, or of a pcurve of the joined loop,
+/// keeps the band's loss.
+#[test]
+fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
+    let band = band(Support::CYLINDER, 0.0);
+    let mut cases = vec![
+        (
+            "curve".to_owned(),
+            renamed(&band, "curve", "low", "band.seam"),
+        ),
+        (
+            "edge".to_owned(),
+            renamed(&band, "edge", "low", "band.seam"),
+        ),
+    ];
+    for key in ["band.seam-forward", "band.seam-reversed"] {
+        cases.push((format!("coedge {key}"), with_other_face(&band, key, None)));
+    }
+    for key in ["band.seam-forward", "band.seam-reversed", "low", "high"] {
+        let pcurve = format!("{key}.analytic");
+        cases.push((
+            format!("pcurve {pcurve}"),
+            with_other_face(&band, "other", Some(&pcurve)),
+        ));
+    }
+    for (label, ir) in cases {
+        assert_unseamed(
+            &format!("taken {label}"),
+            &ir,
+            &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
+        );
+    }
+}
+
+/// Ring vertices at one point give a seam of no length, so the band keeps
+/// its loss.
+#[test]
+fn a_band_whose_seam_has_no_length_keeps_its_loss() {
+    let mut ir = band(Support::CYLINDER, 0.0);
+    let point = ir
+        .geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == id::<PointId>("point", "high"))
+        .expect("the high vertex point");
+    point.set_position(FinitePoint3::new(Point3::new(RADIUS, 0.0, 0.0)).expect("a point"));
+    assert_unseamed("seam of no length", &ir, UNCOVERED);
+}
+
+/// A band on a torus between its outer equator and its top circle gets no
+/// seam and keeps its loss.
+#[test]
+fn a_band_on_a_torus_keeps_its_loss() {
+    let torus = SolvedSurfaceGeometry::Torus(
+        TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            20.0,
+            5.0,
+        )
+        .expect("a torus"),
+    );
+    let ir = band_between(torus, [0.0, 25.0, 0.0], [5.0, 20.0, 0.0], false);
+    assert_unseamed("torus band", &ir, UNCOVERED);
+}
+
+/// A ring loop that states a use of its vertex keeps the band's loss: the
+/// joined loop would not state it.
+#[test]
+fn a_band_whose_ring_states_a_vertex_use_keeps_its_loss() {
+    let mut ir = band(Support::CYLINDER, 0.0);
+    let ring = ir
+        .geometry
+        .loops
+        .iter_mut()
+        .find(|loop_| loop_.id == id::<LoopId>("loop", "low"))
+        .expect("the low loop");
+    ring.boundary = LoopBoundary::Ring(
+        LoopRing::new(
+            vec![id::<CoedgeId>("coedge", "low")],
+            vec![cadmpeg_ir::topology::AnchoredVertexUse {
+                vertex: id("vertex", "low"),
+                after: id("coedge", "low"),
+                pcurves: Vec::new(),
+            }],
+        )
+        .expect("a ring"),
+    );
+    assert_unseamed("ring with a vertex use", &ir, UNCOVERED);
+}
+
+/// A ring on a NURBS curve is no circle about the axis, so the band keeps
+/// its loss, though the curve runs one turn about the axis.
+#[test]
+fn a_band_whose_ring_is_a_nurbs_curve_keeps_its_loss() {
+    let mut ir = band(Support::CYLINDER, 0.0);
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == id::<CurveId>("curve", "high"))
+        .expect("the high ring curve");
+    curve.geometry = CurveGeometry::Solved(tilted_cut(1.0, HEIGHT, 0.0, 3, [0.0, TAU]));
+    assert_unseamed("NURBS ring", &ir, UNCOVERED);
 }
