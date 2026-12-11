@@ -364,6 +364,34 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
                 lowered.lineage.sketches.insert(sketch.clone(), entities);
                 return Ok(record);
             }
+            if let FeatureOperation::Datum(datum) = &item.feature.definition.operation {
+                let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
+                    return Err(refuse("unsupported datum"));
+                };
+                let plane = plane.resolved.as_ref().ok_or_else(|| refuse("datum plane is unresolved"))?;
+                let origin = plane.origin.get();
+                let x = cadmpeg_ir::math::Vector3::from(plane.x_axis);
+                let normal = cadmpeg_ir::math::Vector3::from(plane.normal);
+                let y = normal.cross(x);
+                lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
+                return Ok(json!({"id": item.id, "name": item.feature.name.as_deref().unwrap_or("Plane"), "suppressed": item.suppressed, "type": "construction_plane", "plane": {"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}}));
+            }
+            if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
+                use cadmpeg_ir::design::ops::shared::ToolDisposition;
+                use cadmpeg_ir::design::selection::Picks;
+                let target = combine.target.as_ref().ok_or_else(|| refuse("combine target missing"))?;
+                let Picks::Named(targets) = &target.picks else { return Err(refuse("combine target unsupported")); };
+                let [target] = targets.as_slice() else { return Err(refuse("combine requires one target")); };
+                let target = super::extrude::resolve_body(&lowered.lineage, target, true).cloned().ok_or_else(|| refuse("combine target unresolved"))?;
+                let Picks::Named(tools) = &combine.tools.picks else { return Err(refuse("combine tools unsupported")); };
+                let tools = tools.as_slice().iter().map(|pick| super::extrude::resolve_body(&lowered.lineage, pick, false).cloned().ok_or_else(|| refuse("combine tool unresolved"))).collect::<Result<Vec<_>, _>>()?;
+                if tools.is_empty() || combine.new_component.is_some() || !combine.native_options.is_empty() { return Err(refuse("combine options unsupported")); }
+                let operation = match combine.op { Some(BooleanOp::Join) => "join", Some(BooleanOp::Cut) => "cut", Some(BooleanOp::Intersect) => "intersect", _ => return Err(refuse("combine operation unsupported")) };
+                let keep_tools = match combine.tools_after { Some(ToolDisposition::Kept) => true, Some(ToolDisposition::Consumed) => false, _ => return Err(refuse("combine tool disposition unsupported")) };
+                if !keep_tools && !item.suppressed { lowered.lineage.active_bodies.retain(|body| !tools.contains(body)); }
+                lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone());
+                return Ok(json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools}));
+            }
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
@@ -413,6 +441,34 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
                 lowered.lineage.body_counter += 1;
                 let body = format!("Body{}", lowered.lineage.body_counter);
                 lowered.lineage.active_bodies.push(body.clone());
+                let position = cadmpeg_ir::design::refs::Position::After(
+                    cadmpeg_ir::design::refs::Member::Feature(item.feature.id.clone()),
+                );
+                for scope in &ir.design.scopes {
+                    if let Some(state) = super::lower::admit_state(
+                        ir,
+                        &scope.definition,
+                        scope.active_configuration.as_ref(),
+                        &position,
+                        &cadmpeg_core::decode::ResourceLimits::default(),
+                    ) {
+                        for (entity, entry) in state.names() {
+                            if let (
+                                cadmpeg_ir::design::refs::EntityRef::Body(id),
+                                Some(cadmpeg_ir::design::names::TopoName::Generated {
+                                    kind: cadmpeg_ir::design::names::NameKind::Body,
+                                    feature,
+                                    ..
+                                }),
+                            ) = (entity, &entry.name)
+                            {
+                                if feature == &item.feature.id {
+                                    lowered.lineage.body_ids.insert(id.clone(), body.clone());
+                                }
+                            }
+                        }
+                    }
+                }
                 Some(body)
             } else if let Some(targets) = record.get("targets").and_then(Value::as_array) {
                 if targets.len() == 1 {

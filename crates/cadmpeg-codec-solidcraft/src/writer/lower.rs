@@ -9,12 +9,12 @@ use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
 use super::expr::{self, Names};
 
@@ -23,6 +23,8 @@ pub(super) struct Lineage {
     pub body_counter: u64,
     pub active_bodies: Vec<String>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
+    pub body_ids: BTreeMap<BodyId, String>,
+    pub datum_planes: BTreeMap<FeatureId, u64>,
     pub sketch_frames: BTreeMap<SketchId, ([f64; 3], [f64; 3])>,
     pub producers: BTreeMap<FeatureId, ProducerMeta>,
     pub parameters: Names,
@@ -108,6 +110,31 @@ fn walk(
         .iter()
         .find(|c| c.id() == id)
         .ok_or_else(|| refuse("a container is missing"))?;
+    if let Container::Unordered { members, .. } = container {
+        for member in members {
+            let Member::Feature(id) = member else {
+                return Err(refuse(
+                    "an unordered container has no SolidCraft timeline order",
+                ));
+            };
+            let feature = ir
+                .design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)
+                .ok_or_else(|| refuse("a feature is missing"))?;
+            if !matches!(
+                feature.definition.operation,
+                FeatureOperation::Sketch(_) | FeatureOperation::Datum(_)
+            ) {
+                return Err(refuse(
+                    "an unordered container has no SolidCraft timeline order",
+                ));
+            }
+            out.push((id.clone(), rolled));
+        }
+        return Ok(());
+    }
     let Container::Ordered {
         members, rollback, ..
     } = container
@@ -400,6 +427,25 @@ mod tests {
         let lowered = lower(&ir).unwrap();
         assert_eq!(lowered.parameters[0].expression, "30 mm");
         assert!(lowered.features[0].suppressed);
+    }
+
+    #[test]
+    fn unordered_group_accepts_sketches_but_refuses_solid_features() {
+        use cadmpeg_ir::design::container::UnorderedKind;
+        let mut ir = ir();
+        let root = ir.design.scopes[0].roots[0].clone();
+        let feature = ir.design.features[0].id.clone();
+        ir.design.containers[0] = Container::Unordered {
+            id: root,
+            name: None,
+            kind: UnorderedKind::Group,
+            members: [Member::Feature(feature.clone())].into_iter().collect(),
+        };
+        assert!(lower(&ir).is_err());
+        ir.design.features[0].definition.operation =
+            FeatureOperation::Sketch("test:lower:sketch#1".try_into().unwrap());
+        let lowered = lower(&ir).unwrap();
+        assert_eq!(lowered.features[0].feature.id, feature);
     }
 
     #[test]

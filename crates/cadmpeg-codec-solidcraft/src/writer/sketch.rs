@@ -349,7 +349,37 @@ pub(super) fn record(
         {
             if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
                 if let [pick] = picks.as_slice() {
-                    if matches!(
+                    if let cadmpeg_ir::design::selection::PickTarget::Datum { feature, .. } =
+                        &pick.target
+                    {
+                        if let Some(target) = lineage.datum_planes.get(feature) {
+                            let matching = ir
+                                .design
+                                .features
+                                .iter()
+                                .find(|f| &f.id == feature)
+                                .and_then(|f| match &f.definition.operation {
+                                    cadmpeg_ir::design::feature::FeatureOperation::Datum(datum) => {
+                                        match &datum.element {
+                                            cadmpeg_ir::design::ops::datum::DatumElement::Plane(
+                                                plane,
+                                            ) => plane.resolved.as_ref(),
+                                            _ => None,
+                                        }
+                                    }
+                                    _ => None,
+                                })
+                                .is_some_and(|datum| {
+                                    datum.origin == frame.origin
+                                        && datum.x_axis == frame.x_axis
+                                        && datum.normal == frame.z_axis
+                                });
+                            if matching {
+                                plane_ref =
+                                    Some(json!({"type": "construction", "feature": target}));
+                            }
+                        }
+                    } else if matches!(
                         pick.target,
                         cadmpeg_ir::design::selection::PickTarget::Entity(_)
                     ) {

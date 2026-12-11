@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferMeasure, ChamferSize, Fillet, FilletProfile, FilletSet,
     FilletSize,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection, SelectionRule};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength};
 use serde_json::{Map, Value};
@@ -38,22 +38,44 @@ fn edges<O: MemberOrder>(
     lineage: &Lineage,
     selection: &Selection<O>,
 ) -> Result<Vec<ResolvedEdge>, CodecError> {
-    if !matches!(selection.at, Anchor::Input) || selection.native.is_some() {
-        return Err(refuse(
-            "edge selection has unsupported state or native data",
-        ));
+    if !matches!(selection.at, Anchor::Input) {
+        return Err(refuse("edge selection has unsupported state"));
     }
-    let Picks::Named(picks) = &selection.picks else {
-        return Err(refuse("edge selection is not a named list"));
+    let picks: Vec<_> = match &selection.picks {
+        Picks::Named(picks) => picks.as_slice().iter().collect(),
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } if excluded.is_empty() => {
+            if let Some(picks) = resolved {
+                picks.as_slice().iter().collect()
+            } else if terms
+                .iter()
+                .all(|term| matches!(term.rule, SelectionRule::Explicit))
+            {
+                terms
+                    .iter()
+                    .flat_map(|term| term.seeds.as_slice())
+                    .collect()
+            } else {
+                return Err(refuse("edge selection rule is unsupported"));
+            }
+        }
+        _ => return Err(refuse("edge selection is unsupported")),
     };
-    if picks.as_slice().is_empty() {
+    if picks.is_empty() {
         return Err(refuse("edge selection is empty"));
     }
     picks
-        .as_slice()
-        .iter()
+        .into_iter()
         .map(|pick| resolve_edge(ir, lineage, pick))
         .collect()
+}
+
+fn tangent_off<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    use cadmpeg_ir::design::selection::Propagation;
+    matches!(&selection.picks, Picks::Rule { terms, .. } if !terms.is_empty() && terms.iter().all(|term| matches!(term.propagation, Some(Propagation::Off))))
 }
 
 fn record(
@@ -106,15 +128,13 @@ pub(super) fn fillet(
     suppressed: bool,
 ) -> Result<Value, CodecError> {
     controls(&value.controls)?;
-    if !value.native_options.is_empty()
-        || !value.source_settings.is_empty()
-        || value.sets.is_empty()
-    {
+    if !value.native_options.is_empty() || value.sets.is_empty() {
         return Err(refuse("fillet options or sets are unsupported"));
     }
     let mut selected = Vec::new();
     let mut radii = Vec::new();
     let mut chord = false;
+    let mut propagation_off = true;
     for set in &value.sets {
         let FilletSet::Edges {
             edges: selection,
@@ -142,6 +162,7 @@ pub(super) fn fillet(
         };
         let radius =
             super::expr::dimension(Some(size), &lineage.parameters, PositiveLength::get, " mm")?;
+        propagation_off &= tangent_off(selection);
         let next = edges(ir, lineage, selection)?;
         radii.extend(std::iter::repeat_n(radius, next.len()));
         selected.extend(next);
@@ -153,6 +174,8 @@ pub(super) fn fillet(
     }
     if value.sets.len() > 1 {
         output.insert("edge_radii".into(), json!(radii));
+    }
+    if value.sets.len() > 1 || propagation_off {
         output.insert("tangent_chain".into(), json!(false));
     }
     Ok(Value::Object(output))
@@ -167,7 +190,7 @@ pub(super) fn chamfer(
     suppressed: bool,
 ) -> Result<Value, CodecError> {
     controls(&value.controls)?;
-    if !value.native_options.is_empty() || !value.source_settings.is_empty() {
+    if !value.native_options.is_empty() {
         return Err(refuse("chamfer options are unsupported"));
     }
     let [set] = value.sets.as_slice() else {
@@ -202,6 +225,9 @@ pub(super) fn chamfer(
         ),
         _ => return Err(refuse("chamfer size is unsupported")),
     };
+    if tangent_off(&set.edges) {
+        output.insert("tangent_chain".into(), json!(false));
+    }
     output.insert("distance".into(), json!(length(distance)?));
     if let Some(second) = second {
         output.insert("distance2".into(), json!(second));

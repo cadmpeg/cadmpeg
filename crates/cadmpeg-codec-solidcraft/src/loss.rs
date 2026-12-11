@@ -211,6 +211,7 @@ impl SolidcraftLossCode {
                 LossTaxonomy::AssetNotTransferred
             }
             Self::HistoryUndecoded
+            | Self::ModelCacheUndecoded
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative => LossTaxonomy::FeatureHistoryRetained,
@@ -224,8 +225,7 @@ impl SolidcraftLossCode {
             | Self::EntryRetained
             | Self::DrawingUndecoded
             | Self::DocumentUnreadable => LossTaxonomy::RecordNotTyped,
-            Self::ModelCacheUndecoded
-            | Self::ModelCacheStale
+            Self::ModelCacheStale
             | Self::ModelCacheMalformed
             | Self::BodyUndecoded
             | Self::CurveUntyped
@@ -257,6 +257,27 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::SolidcraftLossCode;
+
+    #[test]
+    fn intermediate_model_cache_is_feature_history_loss() {
+        use cadmpeg_ir::report::loss::LossTaxonomy;
+        assert_eq!(
+            SolidcraftLossCode::ModelCacheUndecoded.shared_taxonomy(),
+            LossTaxonomy::FeatureHistoryRetained
+        );
+        assert_eq!(
+            SolidcraftLossCode::ModelCacheStale.shared_taxonomy(),
+            LossTaxonomy::GeometryNotTransferred
+        );
+        assert_eq!(
+            SolidcraftLossCode::ModelCacheMalformed.shared_taxonomy(),
+            LossTaxonomy::GeometryNotTransferred
+        );
+        assert_eq!(
+            SolidcraftLossCode::BodyUndecoded.shared_taxonomy(),
+            LossTaxonomy::GeometryNotTransferred
+        );
+    }
 
     #[test]
     fn code_strings_are_pinned() {

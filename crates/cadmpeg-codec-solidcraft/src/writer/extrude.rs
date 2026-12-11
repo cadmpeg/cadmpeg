@@ -17,6 +17,9 @@ use std::collections::BTreeMap;
 
 use super::lower::Lineage;
 
+const ORIGIN_PLANE_PARALLEL_TOLERANCE: f64 = 1e-6;
+const ORIGIN_PLANE_OFFSET_TOLERANCE: f64 = 1e-9;
+
 fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft extrude {message}"))
 }
@@ -155,6 +158,31 @@ pub(super) fn record(
                 value
             });
         }
+        Some(ExtrudeOrigin::Plane(plane)) => {
+            let plane = plane
+                .resolved
+                .as_ref()
+                .ok_or_else(|| refuse("has an unresolved origin plane"))?;
+            let (origin, normal) = lineage
+                .sketch_frames
+                .get(&sketch.id)
+                .ok_or_else(|| refuse("sketch frame is missing"))?;
+            let plane_normal = cadmpeg_ir::math::Vector3::from(plane.normal);
+            let alignment = plane_normal.x * normal[0]
+                + plane_normal.y * normal[1]
+                + plane_normal.z * normal[2];
+            if (alignment.abs() - 1.0).abs() > ORIGIN_PLANE_PARALLEL_TOLERANCE {
+                return Err(refuse("has a non-parallel origin plane"));
+            }
+            let point = plane.origin.get();
+            let offset = (point.x - origin[0]) * normal[0]
+                + (point.y - origin[1]) * normal[1]
+                + (point.z - origin[2]) * normal[2];
+            if offset.abs() > ORIGIN_PLANE_OFFSET_TOLERANCE {
+                extent["start_offset"] =
+                    json!(format!("{} mm", if reversed { -offset } else { offset }));
+            }
+        }
         _ => return Err(refuse("has an unsupported origin")),
     }
     if let Some(draft) = &extrude.draft {
@@ -198,13 +226,7 @@ pub(super) fn record(
                 .as_slice()
                 .iter()
                 .map(|pick| {
-                    let (PickTarget::Feature(id) | PickTarget::FeatureResult(id)) = &pick.target
-                    else {
-                        return Err(refuse("has unsupported target"));
-                    };
-                    lineage
-                        .feature_bodies
-                        .get(id)
+                    resolve_body(lineage, pick, picks.as_slice().len() == 1)
                         .cloned()
                         .ok_or_else(|| refuse("target body has not been written"))
                 })
@@ -290,4 +312,39 @@ fn profile_selection(
         return Err(refuse("has no selected regions"));
     }
     Ok(json!({"type": "sided_curves", "loops": loops}))
+}
+
+pub(super) fn resolve_body<'a>(
+    lineage: &'a Lineage,
+    pick: &cadmpeg_ir::design::selection::Picked,
+    single: bool,
+) -> Option<&'a String> {
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+    let feature = match &pick.target {
+        PickTarget::Feature(id) | PickTarget::FeatureResult(id) => Some(id),
+        PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Body,
+            feature,
+            ..
+        }) => Some(feature),
+        _ => None,
+    };
+    feature
+        .and_then(|id| lineage.feature_bodies.get(id))
+        .or_else(|| {
+            pick.resolved
+                .as_ref()?
+                .iter()
+                .find_map(|entity| match entity {
+                    EntityRef::Body(id) => lineage.body_ids.get(id),
+                    _ => None,
+                })
+        })
+        .or_else(|| {
+            (single
+                && lineage.active_bodies.len() == 1
+                && matches!(pick.target, PickTarget::Native { .. }))
+            .then(|| &lineage.active_bodies[0])
+        })
 }
