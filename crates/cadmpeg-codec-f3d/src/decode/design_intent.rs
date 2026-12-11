@@ -454,7 +454,8 @@ struct HistoryTask {
 
 /// The ASM histories of a document, in stream order.
 struct Histories {
-    histories: Vec<AsmHistory>,
+    /// The decoded histories.
+    decoded: Vec<AsmHistory>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// The number of streams that exhausted the binding-work cap.
     unbound: usize,
@@ -478,7 +479,7 @@ fn decode_histories(
 ) -> Result<Histories, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories {
-        histories: Vec::new(),
+        decoded: Vec::new(),
         given_up: Vec::new(),
         unbound: 0,
     };
@@ -502,7 +503,7 @@ fn decode_histories(
             remaining_work -= task.work;
             remaining_retained = next_retained;
             histories.given_up.extend(task.given_up);
-            histories.histories.extend(task.history);
+            histories.decoded.extend(task.history);
             continue;
         }
         decode_history_serially(
@@ -555,7 +556,7 @@ fn decode_history_serially(
     histories.unbound += usize::from(binding_work.exhausted());
     *remaining_work = binding_work.remaining();
     histories.given_up.extend(given_up);
-    histories.histories.extend(history);
+    histories.decoded.extend(history);
     Ok(())
 }
 
@@ -587,7 +588,7 @@ fn speculate_histories(
     let mut order = (0..breps.len()).collect::<Vec<_>>();
     let sizes = breps
         .iter()
-        .map(|brep| scan.entry_bytes(&brep.name).map_or(0, |bytes| bytes.len()))
+        .map(|brep| scan.entry_bytes(&brep.name).map_or(0, <[u8]>::len))
         .collect::<Vec<_>>();
     order.sort_by_key(|&index| std::cmp::Reverse(sizes[index]));
     let next = AtomicUsize::new(0);
@@ -644,7 +645,6 @@ mod tests {
                 max_retained_bytes: retained,
                 ..ResourceLimits::default()
             },
-            ..DecodePolicy::default()
         };
         DecodeContext::new(arena, &policy, DecodeDepth::Design)
     }
@@ -847,7 +847,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let history_res = (|| -> Result<_, CodecError> {
             let histories = decode_histories(ctx, scan, prereqs.history_retained_allowance)?;
             unbound_histories = histories.unbound;
-            Ok((histories.histories, histories.given_up))
+            Ok((histories.decoded, histories.given_up))
         })();
         let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
