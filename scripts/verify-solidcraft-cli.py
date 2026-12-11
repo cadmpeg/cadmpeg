@@ -178,6 +178,39 @@ def check_formula(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def check_scenario_a(cli: Path, folder: Path) -> list[str]:
+    source = folder / "scenario-a.sc"
+    saved = folder / "scenario-a-edited.sc"
+    cold = folder / "scenario-a-cold.sc"
+    original = evaluate(cli, source, folder / "scenario-a.json")
+    edited = evaluate(cli, source, folder / "scenario-a-edited.json", save=saved, edit="w=30 mm")
+    with zipfile.ZipFile(saved) as archive, zipfile.ZipFile(cold, "w") as target:
+        for entry in archive.infolist():
+            if not entry.filename.startswith("cache/"):
+                target.writestr(entry, archive.read(entry))
+    reopened = evaluate(cli, cold, folder / "scenario-a-cold.json")
+    failures = []
+    for label, result, expected, expected_volume in (
+        ("scenario A", original, [20, 10, 45], 9000),
+        ("scenario A edited", edited, [30, 10, 65], 19500),
+        ("scenario A cold", reopened, [30, 10, 65], 19500),
+    ):
+        failures += check_report(result, label)
+        bodies = result.get("bodies", [])
+        if len(bodies) != 1:
+            failures.append(f"{label}: expected one body, got {len(bodies)}")
+            continue
+        box = bodies[0]["bbox"]
+        if any(abs(x) > 1e-6 for x in box["min"]) or any(
+            abs(actual - target) > 1e-6 for actual, target in zip(box["max"], expected)
+        ):
+            failures.append(f"{label}: bounding box {box}")
+        if abs(volume(result) - expected_volume) > 1e-6:
+            failures.append(f"{label}: volume {volume(result)}")
+        print(f"{label}: bbox {box['min']} to {box['max']} mm, volume {volume(result):g} mm3")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -218,6 +251,7 @@ def main() -> int:
                 + check_generated(cli, folder, "")
                 + check_generated(cli, folder, ".json")
                 + check_formula(cli, folder)
+                + check_scenario_a(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"

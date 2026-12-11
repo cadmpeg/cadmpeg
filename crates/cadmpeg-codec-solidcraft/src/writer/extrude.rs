@@ -45,6 +45,9 @@ pub(super) fn record(
     let PickTarget::Sketch(sketch) = &pick.target else {
         return Err(refuse("has an unsupported profile"));
     };
+    if !lineage.sketches.contains_key(sketch) {
+        return Err(refuse("sketch feature has not been written"));
+    }
     let sketch = ir
         .design
         .sketches

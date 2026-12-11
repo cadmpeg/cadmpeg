@@ -288,11 +288,7 @@ fn feature(
 
 /// The document of `ir`.
 fn document(ir: &CadIr) -> Result<Value, CodecError> {
-    let lowered = super::lower::lower(ir)?;
-    if !lowered.lineage.sketch_entities.is_empty() || !lowered.lineage.sketch_constraints.is_empty()
-    {
-        return Err(refuse("sketch serialization is not available"));
-    }
+    let mut lowered = super::lower::lower(ir)?;
     let params: Vec<_> = lowered
         .parameters
         .iter()
@@ -332,7 +328,16 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
         .map(|(index, item)| {
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Sketch");
-                return super::sketch::record(ir, sketch, item.id, name, item.suppressed);
+                let (record, entities) = super::sketch::record(
+                    ir,
+                    sketch,
+                    item.id,
+                    name,
+                    item.suppressed,
+                    &lowered.lineage.parameters,
+                )?;
+                lowered.lineage.sketches.insert(sketch.clone(), entities);
+                return Ok(record);
             }
             if let FeatureOperation::Extrude(extrude) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Extrude");

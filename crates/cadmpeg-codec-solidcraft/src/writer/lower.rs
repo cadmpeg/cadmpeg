@@ -10,9 +10,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::{
-    ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId,
-};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
@@ -24,8 +22,7 @@ use super::expr::{self, Names};
 pub(super) struct Lineage {
     pub parameters: Names,
     pub features: BTreeMap<FeatureId, u64>,
-    pub sketch_entities: BTreeMap<SketchEntityId, u64>,
-    pub sketch_constraints: BTreeMap<SketchConstraintId, u64>,
+    pub sketches: BTreeMap<SketchId, super::sketch::SketchEntityMap>,
 }
 
 pub(super) struct LoweredParameter {
