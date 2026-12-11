@@ -97,6 +97,22 @@ def cold_reopen(cli: Path, saved: Path, folder: Path, label: str, original: dict
     return failures
 
 
+def verify_dependency_cut_live_downstream(cli: Path, folder: Path) -> list[str]:
+    failures = []
+    source = folder / "dependency-cut.sc"
+    for radius in (2, 3):
+        label = f"dependency-cut-r{radius}"
+        saved = folder / f"{label}.sc"
+        result = evaluate(cli, source, folder / f"{label}.json", save=saved, edit=None if radius == 2 else f"r={radius} mm")
+        failures += check_report(result, label)
+        bodies = result.get("bodies", [])
+        expected = 1000.0 - math.pi * radius * radius * 5.0
+        if len(bodies) != 1 or not math.isclose(bodies[0].get("volume_mm3", 0), expected, rel_tol=1e-6, abs_tol=1e-4):
+            failures.append(f"{label}: expected volume {expected}, got {bodies}")
+        failures += cold_reopen(cli, saved, folder, label, result, exact=True)
+    return failures
+
+
 def convert_check(cli: Path, cadmpeg: Path, source: Path, edits: list[str], folder: Path) -> list[str]:
     out = folder / "converted.sc"
     saved = folder / "saved.sc"
@@ -444,6 +460,7 @@ def main() -> int:
                 + verify_chamfer(cli, folder)
                 + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
                 + verify_step_blob_import(cli, args.cadmpeg, folder)
+                + verify_dependency_cut_live_downstream(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"

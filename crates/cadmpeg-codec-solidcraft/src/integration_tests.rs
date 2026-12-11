@@ -1502,6 +1502,10 @@ mod replay {
         )
         .unwrap();
         for (name, scenario) in [
+            (
+                "dependency-cut.sc",
+                super::sketch_writer::dependency_cut_ir(),
+            ),
             ("scenario-a.sc", super::sketch_writer::scenario_a_ir()),
             ("scenario-b.sc", super::sketch_writer::scenario_b_ir()),
             ("scenario-c1.sc", super::sketch_writer::scenario_c1_ir()),
@@ -1988,4 +1992,4 @@ fn generated_primitive_keeps_its_parameter_binding() {
     assert_eq!(result["features"][0]["length"], "w");
 }
 
-mod sketch_writer;
+pub(crate) mod sketch_writer;

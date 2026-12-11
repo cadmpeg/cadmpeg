@@ -298,55 +298,19 @@ type GeneratedDocument = (
     std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
 );
 
-/// The document of `ir`.
-fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecError> {
-    let mut lowered = super::lower::lower(ir)?;
-    let params: Vec<_> = lowered
-        .parameters
-        .iter()
-        .map(|parameter| {
-            let mut record =
-                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
-            if let Some(unit) = parameter.unit {
-                record["unit"] = Value::String(unit.to_owned());
-            }
-            record
-        })
-        .collect();
-    if lowered.features.is_empty() {
-        if ir.geometry.bodies.is_empty()
-            || ir
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Solid)
-        {
-            return Err(refuse(
-                "the model has no feature history or exportable solid bodies",
-            ));
-        }
-        let (record, blob) = super::import::record(ir, encoding, &[])?;
-        let name = ir
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("document_name"))
-            .map_or(DEFAULT_NAME, String::as_str);
-        return Ok((
-            json!({
-                "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
-                "name": name, "units": "mm", "params": params, "features": [record],
-                "marker": null, "appearances": {"bodies": {}}
-            }),
-            blob,
-            true,
-            std::collections::BTreeSet::new(),
-        ));
-    }
-    let records = lowered
+fn serialize_features(
+    ir: &CadIr,
+    lowered: &mut super::lower::LoweredDesign,
+    start: usize,
+    failed_at: &std::cell::Cell<usize>,
+) -> Result<Vec<Value>, CodecError> {
+    lowered
         .features
         .iter()
         .enumerate()
+        .skip(start)
         .map(|(index, item)| -> Result<Value, CodecError> {
+            failed_at.set(index);
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Sketch");
                 let (record, entities) = super::sketch::record(
@@ -585,9 +549,170 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
             }
             Ok(record)
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let marker = lowered.features.iter().position(|item| item.rolled_back);
-    if marker.is_some_and(|at| lowered.features[at..].iter().any(|item| !item.rolled_back)) {
+        .collect::<Result<Vec<_>, _>>()
+}
+
+/// The document of `ir`.
+fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecError> {
+    let mut lowered = super::lower::lower(ir)?;
+    let params: Vec<_> = lowered
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let mut record =
+                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+            if let Some(unit) = parameter.unit {
+                record["unit"] = Value::String(unit.to_owned());
+            }
+            record
+        })
+        .collect();
+    if lowered.features.is_empty() {
+        if ir.geometry.bodies.is_empty()
+            || ir
+                .geometry
+                .bodies
+                .iter()
+                .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Solid)
+        {
+            return Err(refuse(
+                "the model has no feature history or exportable solid bodies",
+            ));
+        }
+        let (record, blob) = super::import::record(ir, encoding, &[])?;
+        let name = ir
+            .source
+            .as_ref()
+            .and_then(|source| source.attributes.get("document_name"))
+            .map_or(DEFAULT_NAME, String::as_str);
+        return Ok((
+            json!({
+                "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+                "name": name, "units": "mm", "params": params, "features": [record],
+                "marker": null, "appearances": {"bodies": {}}
+            }),
+            blob,
+            true,
+            std::collections::BTreeSet::new(),
+        ));
+    }
+    let failed_at = std::cell::Cell::new(0);
+    let (records, blob, imported, cut) = match serialize_features(ir, &mut lowered, 0, &failed_at) {
+        Ok(records) => (records, None, false, 0),
+        Err(native_err) => {
+            let mut result = None;
+            'cuts: for cut in failed_at.get()..lowered.features.len() {
+                if lowered.features[cut].rolled_back {
+                    break;
+                }
+                let position = cadmpeg_ir::design::refs::Position::After(
+                    cadmpeg_ir::design::refs::Member::Feature(
+                        lowered.features[cut].feature.id.clone(),
+                    ),
+                );
+                let Some(scope) = lowered.scope.as_ref() else {
+                    break;
+                };
+                let state = super::lower::admit_state(
+                    ir,
+                    scope,
+                    lowered.configuration.as_ref(),
+                    &position,
+                    &cadmpeg_core::decode::ResourceLimits::default(),
+                );
+                let final_current = cut + 1 == lowered.features.len()
+                    && !lowered.features.iter().any(|item| item.rolled_back)
+                    && ir
+                        .design
+                        .scopes
+                        .iter()
+                        .find(|item| {
+                            &item.definition == scope
+                                && item.active_configuration == lowered.configuration
+                        })
+                        .is_some_and(|scope| {
+                            scope.current.iter().any(|current| {
+                                current.at == position
+                                    && current.status
+                                        == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                                    && current.poses.is_empty()
+                                    && !current.bodies.is_empty()
+                                    && current
+                                        .bodies
+                                        .iter()
+                                        .collect::<std::collections::BTreeSet<_>>()
+                                        .len()
+                                        == current.bodies.len()
+                                    && current.bodies.len() == ir.geometry.bodies.len()
+                                    && current.bodies.iter().all(|id| {
+                                        ir.geometry.bodies.iter().any(|body| &body.id == id)
+                                    })
+                            })
+                        });
+                let admitted = state
+                    .as_ref()
+                    .filter(|s| {
+                        !s.records().bodies.is_empty()
+                            && s.poses().is_empty()
+                            && s.instance_bodies().is_empty()
+                    })
+                    .map(cadmpeg_ir::design::edit::state_view::ResolvedState::records);
+                for topology in admitted
+                    .into_iter()
+                    .chain(final_current.then_some(&ir.geometry))
+                {
+                    let boundary = super::import::boundary_ir(ir, topology, scope);
+                    let names: Vec<_> = (1..=topology.bodies.len())
+                        .map(|i| format!("Body{i}"))
+                        .collect();
+                    let Ok((import, blob)) =
+                        super::import::record_boundary(&boundary, encoding, &names)
+                    else {
+                        continue;
+                    };
+                    let Ok(mut trial) = super::lower::lower(ir) else {
+                        continue;
+                    };
+                    let parameters = std::mem::take(&mut trial.lineage.parameters);
+                    trial.lineage = super::lower::Lineage {
+                        parameters,
+                        body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
+                        active_bodies: names.clone(),
+                        ..Default::default()
+                    };
+                    for (body, name) in topology.bodies.iter().zip(&names) {
+                        trial.lineage.body_ids.insert(body.id.clone(), name.clone());
+                    }
+                    for (index, item) in trial.features.iter_mut().enumerate().skip(cut + 1) {
+                        item.id = cadmpeg_core::decode::u64_from_index(index - cut + 1);
+                        trial
+                            .lineage
+                            .features
+                            .insert(item.feature.id.clone(), item.id);
+                    }
+                    if let Ok(downstream) = serialize_features(ir, &mut trial, cut + 1, &failed_at)
+                    {
+                        let mut records = vec![import];
+                        records.extend(downstream);
+                        lowered = trial;
+                        result = Some((records, blob, true, cut + 1));
+                        break 'cuts;
+                    }
+                }
+            }
+            result.ok_or(native_err)?
+        }
+    };
+    let marker = lowered
+        .features
+        .iter()
+        .position(|item| item.rolled_back)
+        .map(|index| if imported { index - cut + 1 } else { index });
+    if marker.is_some_and(|at| {
+        lowered.features[(if imported { at + cut - 1 } else { at })..]
+            .iter()
+            .any(|item| !item.rolled_back)
+    }) {
         return Err(refuse(
             "nested rollback cannot be represented by one SolidCraft marker",
         ));
@@ -607,8 +732,8 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
             "marker": marker,
             "appearances": {"bodies": {}},
         }),
-        None,
-        false,
+        blob,
+        imported,
         lowered.lineage.sketches.keys().cloned().collect(),
     ))
 }
@@ -652,7 +777,7 @@ fn coverage(
         surfaces: geometry,
         curves: geometry,
         subds: Omitted,
-        pcurves: Omitted,
+        pcurves: geometry,
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Omitted,
@@ -728,6 +853,31 @@ pub(super) fn write(
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
     let (document, blob, imported, sketches) = document(input.ir, encoding)?;
+    let features = if imported {
+        Some(super::lower::lower(input.ir)?.features)
+    } else {
+        None
+    };
+    let feature_outcomes =
+        if let Some(features) = features.as_ref().filter(|features| !features.is_empty()) {
+            let live = document["features"]
+                .as_array()
+                .and_then(|features| features.len().checked_sub(1))
+                .ok_or_else(|| refuse("import timeline is missing"))?;
+            let cut = features
+                .len()
+                .checked_sub(live)
+                .ok_or_else(|| refuse("invalid feature outcome count"))?;
+            let live = features[cut..]
+                .iter()
+                .filter(|feature| !feature.rolled_back && !feature.suppressed)
+                .count();
+            Some(format!(
+                "feature outcomes: {live} live native, 1 frozen import ({cut} subsumed)"
+            ))
+        } else {
+            None
+        };
     let bytes = match encoding {
         Encoding::Json => {
             let mut out =
@@ -770,7 +920,9 @@ pub(super) fn write(
         input.ir.design.parameters.len(),
         input.ir.design.features.len()
     )];
-    if imported {
+    if let Some(note) = feature_outcomes {
+        body.notes.push(note);
+    } else if imported {
         body.notes.push("feature outcome: 1 frozen import".into());
     }
     Ok(body)
@@ -789,6 +941,52 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn cut_subsumes_native_prefix() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+        let mut native_box = crate::test_support::box_document("solidcraft/87");
+        native_box["features"][0]["length"] = json!("20 mm");
+        let bytes = serde_json::to_vec(&native_box).unwrap();
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(bytes),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let mut first = ir.design.features[0].clone();
+        first.id = "synthetic:test:feature#box".try_into().unwrap();
+        first.definition.operation = decoded.ir().design.features[0].definition.operation.clone();
+        ir.design.features.truncate(1);
+        ir.design.features.insert(0, first.clone());
+        let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+            &mut ir.design.containers[0]
+        else {
+            panic!()
+        };
+        members.truncate(1);
+        members.insert(0, Member::Feature(first.id));
+        let (document, _, imported, _) = document(&ir, Encoding::Json).unwrap();
+        assert!(imported);
+        assert_eq!(document["features"].as_array().unwrap().len(), 1);
+        assert_eq!(document["features"][0]["type"], "import");
+    }
+
+    #[test]
+    fn cut_refuses_stale_or_failed_boundary() {
+        for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
+            let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+            ir.design.evaluations[0].status = status;
+            assert!(matches!(
+                document(&ir, Encoding::Json),
+                Err(CodecError::NotImplemented(_))
+            ));
+        }
+    }
 
     #[test]
     fn historyless_cube_is_stored_as_a_step_blob() {

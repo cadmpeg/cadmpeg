@@ -832,3 +832,139 @@ fn fillet_sets_write_one_radius_per_edge() {
     assert_eq!(result["edge_radii"], json!(["1 mm", "2 mm"]));
     assert_eq!(result["tangent_chain"], false);
 }
+
+pub(crate) fn dependency_cut_ir() -> CadIr {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
+    use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Position};
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+
+    let mut source = box_document("solidcraft/87");
+    source["params"] = json!([{"name":"r","expr":"2 mm","unit":"mm","model":false}]);
+    source["features"] = json!([
+        {"id":1,"name":"Base","type":"box","corner":[0,0,0],"length":"20 mm","width":"10 mm","height":"5 mm","operation":"new_body"},
+        {"id":2,"name":"Sketch","type":"sketch","plane":{"type":"custom","plane":{"origin":[0,0,5],"x_dir":[1,0,0],"y_dir":[0,1,0]}},"sketch":{"points":[{"id":"origin","pos":[0,0],"fixed":true},{"id":"center","pos":[10,5],"fixed":true}],"curves":[{"id":"circle","type":"circle","c":1,"r":2.0}],"constraints":[{"id":"radius","type":"radius","c":0,"value":2.0,"param":"r"}]}},
+        {"id":3,"name":"Extrude","type":"extrude","sketch":2,"profiles":{"type":"all"},"extent":{"distance":"5 mm","direction":"negative"},"operation":"cut"}
+    ]);
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let corners = [
+        [0., 0., 0.],
+        [20., 0., 0.],
+        [20., 10., 0.],
+        [0., 10., 0.],
+        [0., 0., 5.],
+        [20., 0., 5.],
+        [20., 10., 5.],
+        [0., 10., 5.],
+    ];
+    let faces = cadmpeg_test_support::polyhedron::box_faces([0, 1, 2, 3, 4, 5, 6, 7]);
+    let refs: Vec<_> = faces.iter().map(<[usize; 4]>::as_slice).collect();
+    ir.geometry = cadmpeg_test_support::polyhedron::polyhedron(&corners, &refs)
+        .unwrap()
+        .geometry;
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.product_definitions[0].bodies = vec![body.clone()];
+    ir.design.features[0].definition.operation = FeatureOperation::Native {
+        kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    };
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[2].definition.operation else {
+        panic!()
+    };
+    extrude.output.boolean = Some(Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target: PickTarget::Native { within: None },
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: Some(vec![EntityRef::Body(body)]),
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        })),
+    });
+    ir.design.evaluations = vec![Evaluation {
+        id: "synthetic:test:evaluation#boundary".try_into().unwrap(),
+        scope: ir.design.scopes[0].definition.clone(),
+        configuration: None,
+        of: Evaluated::State(Position::After(Member::Feature(
+            ir.design.features[0].id.clone(),
+        ))),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: ir.geometry.clone(),
+                ..Default::default()
+            },
+        }),
+        native_ref: None,
+    }];
+    ir.design.scopes[0].current.clear();
+    ir
+}
+
+#[test]
+fn dependency_cut_preserves_live_downstream() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use std::io::Read;
+    let ir = dependency_cut_ir();
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None)
+                .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut document_bytes = Vec::new();
+    archive
+        .by_name(crate::package::DOCUMENT_MEMBER)
+        .unwrap()
+        .read_to_end(&mut document_bytes)
+        .unwrap();
+    let document: serde_json::Value =
+        cadmpeg_core::serde_erase::json::from_slice(&document_bytes).unwrap();
+    let blob = document["features"][0]["step_blob"].as_str().unwrap();
+    assert!(archive.by_name(blob).is_ok());
+    let features = document["features"].as_array().unwrap();
+    assert_eq!(features.len(), 3);
+    assert_eq!(
+        (features[0]["id"].as_u64(), features[0]["type"].as_str()),
+        (Some(1), Some("import"))
+    );
+    assert_eq!(
+        (features[1]["id"].as_u64(), features[1]["type"].as_str()),
+        (Some(2), Some("sketch"))
+    );
+    assert_eq!(
+        (
+            features[2]["id"].as_u64(),
+            features[2]["operation"].as_str()
+        ),
+        (Some(3), Some("cut"))
+    );
+    assert_eq!(features[2]["targets"], json!(["Body1"]));
+    assert_eq!(document["params"][0]["name"], "r");
+}
