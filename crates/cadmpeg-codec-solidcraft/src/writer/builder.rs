@@ -2,8 +2,8 @@
 //! Source-less generation: a `solidcraft/87` design written from the neutral
 //! model alone.
 //!
-//! The builder writes the design parameters and the primitive features (box,
-//! cylinder, cone, sphere, torus) in timeline order. It never writes a
+//! The builder writes design parameters, supported planar sketches, extrudes,
+//! and primitive features in timeline order. It never writes a
 //! `cache/`: `SolidCraft` evaluates the history on open and rebuilds it. Any
 //! other feature, and geometry that no feature builds, has no serializer yet
 //! and is refused by name instead of dropped. A feature's dimensions are
@@ -113,9 +113,7 @@ fn feature(
     let name = neutral.name.as_deref();
     let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
-        return Err(refuse(format!(
-            "{label} is not a primitive: this writer has a serializer for primitives only"
-        )));
+        return Err(refuse(format!("{label} has no serializer")));
     };
     // An absent placement is the model frame.
     let (origin, [x, y, z]) = match &primitive.placement {
@@ -332,6 +330,21 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
         .iter()
         .enumerate()
         .map(|(index, item)| {
+            if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
+                let name = item.feature.name.as_deref().unwrap_or("Sketch");
+                return super::sketch::record(ir, sketch, item.id, name, item.suppressed);
+            }
+            if let FeatureOperation::Extrude(extrude) = &item.feature.definition.operation {
+                let name = item.feature.name.as_deref().unwrap_or("Extrude");
+                return super::extrude::record(
+                    ir,
+                    &lowered.lineage,
+                    extrude,
+                    item.id,
+                    name,
+                    item.suppressed,
+                );
+            }
             feature(
                 &lowered.lineage.parameters,
                 &item.feature,

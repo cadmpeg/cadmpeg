@@ -26,8 +26,10 @@ use crate::dialect::FORMAT;
 
 mod builder;
 mod expr;
+mod extrude;
 mod lower;
 mod semantic;
+mod sketch;
 
 /// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {

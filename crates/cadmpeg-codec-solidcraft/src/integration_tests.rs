@@ -1967,3 +1967,5 @@ fn generated_primitive_keeps_its_parameter_binding() {
         cadmpeg_core::serde_erase::json::from_slice(&generated).unwrap();
     assert_eq!(result["features"][0]["length"], "w");
 }
+
+mod sketch_writer;
