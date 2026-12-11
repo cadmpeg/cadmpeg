@@ -201,6 +201,7 @@ dependencies = [
  "cadmpeg-codec-nx",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sldprt",
+ "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",

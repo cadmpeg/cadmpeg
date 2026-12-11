@@ -94,6 +94,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+cadmpeg-codec-solidcraft.workspace = true
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 assert_cmd.workspace = true
 # The package has no library target, so its unit tests and its integration

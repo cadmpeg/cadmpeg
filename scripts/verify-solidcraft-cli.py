@@ -325,6 +325,53 @@ def verify_chamfer(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_public_f3d_vertical_slice(cli: Path, cadmpeg: Path, folder: Path) -> list[str]:
+    source = folder / "slice.f3d"
+    design = folder / "slice.sc"
+    saved = folder / "slice_saved.sc"
+    subprocess.run(
+        ["cargo", "test", "-q", "-p", "cadmpeg", "--test", "integration",
+         "f3d_solidcraft::emit_public_f3d_vertical_slice", "--", "--ignored", "--nocapture"],
+        cwd=ROOT, env=dict(os.environ, CADMPEG_F3D_SLICE_OUT=str(source)), check=True,
+    )
+    subprocess.run(["cargo", "build", "-q", "--bin", "cadmpeg"], cwd=ROOT, check=True)
+    subprocess.run([str(cadmpeg), "convert", str(source), "-o", str(design), "--force"], check=True)
+    failures = []
+    baseline = None
+    for label, width, depth, edit in (
+        ("cold", 20, 45, None), ("up", 30, 65, "w=30 mm"), ("down", 15, 35, "w=15 mm"),
+    ):
+        result = evaluate(cli, design, folder / f"slice_{label}.json", save=saved if edit is None else None, edit=edit)
+        failures += check_report(result, f"F3D slice {label}")
+        bodies = result.get("bodies", [])
+        if len(bodies) != 1:
+            failures.append(f"F3D slice {label}: expected one body, got {len(bodies)}")
+            continue
+        box = bodies[0].get("bbox", {})
+        coordinates = box.get("min", []) + box.get("max", [])
+        expected = [0, 0, 0, width, 10, depth]
+        if len(coordinates) != 6 or any(abs(a - b) > 1e-6 for a, b in zip(coordinates, expected)):
+            failures.append(f"F3D slice {label}: bounding box {box}")
+        actual_volume = bodies[0].get("volume_mm3")
+        if not isinstance(actual_volume, (int, float)) or abs(actual_volume - width * 10 * depth) > 1e-6:
+            failures.append(f"F3D slice {label}: volume {actual_volume}")
+        if edit is None:
+            baseline = result
+    if baseline is not None:
+        failures += cold_reopen(cli, saved, folder, "slice_saved", baseline, exact=True)
+    diff = subprocess.run(
+        [str(cadmpeg), "diff", str(source), str(saved), "--geometry", "--json"],
+        capture_output=True, text=True,
+    )
+    try:
+        comparison = json.loads(diff.stdout)
+        if diff.returncode != 0 or comparison["geometry"]["comparison"]["verdict"] != "agree":
+            failures.append(f"F3D slice geometry diff: {diff.stdout}\n{diff.stderr}")
+    except (ValueError, KeyError, TypeError):
+        failures.append(f"F3D slice geometry diff returned {diff.returncode}: {diff.stdout}\n{diff.stderr}")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -370,6 +417,7 @@ def main() -> int:
                 + verify_scenario_c1(cli, folder)
                 + verify_scenario_c(cli, folder)
                 + verify_chamfer(cli, folder)
+                + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"
