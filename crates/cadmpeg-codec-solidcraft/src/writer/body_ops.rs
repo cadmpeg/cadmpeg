@@ -2,7 +2,10 @@
 //! Lower operations on bodies.
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use serde_json::Value;
 
@@ -31,7 +34,7 @@ pub(super) fn bodies(
             if pick.context.is_some() || pick.native.is_some() {
                 return Err(refuse());
             }
-            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)
+            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)?
                 .filter(|body| lineage.active_bodies.contains(body))
                 .cloned()
                 .ok_or_else(refuse)
@@ -39,12 +42,19 @@ pub(super) fn bodies(
         .collect()
 }
 
+struct LoweredSeeds {
+    bodies: Vec<String>,
+    features: Vec<u64>,
+    seed_features: Vec<FeatureId>,
+    join: bool,
+}
+
 fn seeds(
     ir: &cadmpeg_ir::document::CadIr,
     lineage: &Lineage,
     seeds: &cadmpeg_ir::design::ops::body::PatternSeeds,
     pattern_id: u64,
-) -> Result<(Vec<String>, Vec<u64>, bool), CodecError> {
+) -> Result<LoweredSeeds, CodecError> {
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::selection::PickTarget;
     match seeds {
@@ -56,7 +66,12 @@ fn seeds(
             if names.is_empty() {
                 return Err(refuse());
             }
-            Ok((names, vec![], join.unwrap_or(false)))
+            Ok(LoweredSeeds {
+                bodies: names,
+                features: vec![],
+                seed_features: vec![],
+                join: join.unwrap_or(false),
+            })
         }
         PatternSeeds::Features { features, method }
             if features.at == Anchor::Input && features.native.is_none() =>
@@ -66,6 +81,7 @@ fn seeds(
             };
             let mut ids = Vec::new();
             let mut replays = Vec::new();
+            let mut seed_ids = Vec::new();
             for pick in picks.as_slice() {
                 if pick.context.is_some() || pick.native.is_some() {
                     return Err(refuse());
@@ -73,6 +89,7 @@ fn seeds(
                 let PickTarget::FeatureResult(feature) = &pick.target else {
                     return Err(refuse());
                 };
+                lineage.require_feature(feature)?;
                 let written = lineage
                     .features
                     .get(feature)
@@ -88,11 +105,17 @@ fn seeds(
                     .ok_or_else(refuse)?;
                 replays.push(crate::seed_replay::seed_replay(operation));
                 ids.push(written);
+                seed_ids.push(feature.clone());
             }
             if ids.is_empty() || !crate::seed_replay::admits_method(method.as_ref(), &replays) {
                 return Err(refuse());
             }
-            Ok((vec![], ids, false))
+            Ok(LoweredSeeds {
+                bodies: vec![],
+                features: ids,
+                seed_features: seed_ids,
+                join: false,
+            })
         }
         _ => Err(refuse()),
     }
@@ -107,9 +130,10 @@ fn run_supported<Q>(run: &cadmpeg_ir::design::ops::shared::PatternRun<Q>) -> boo
 
 pub(super) fn pattern(
     ir: &cadmpeg_ir::document::CadIr,
-    lineage: &Lineage,
+    lineage: &mut Lineage,
     pattern: &cadmpeg_ir::design::ops::body::Pattern,
     id: u64,
+    feature: &FeatureId,
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
@@ -121,7 +145,12 @@ pub(super) fn pattern(
     {
         return Err(refuse());
     }
-    let (bodies, features, join) = seeds(ir, lineage, &pattern.seeds, id)?;
+    let LoweredSeeds {
+        bodies,
+        features,
+        seed_features,
+        join,
+    } = seeds(ir, lineage, &pattern.seeds, id)?;
     let count = |value| super::expr::dimension(value, &lineage.parameters, f64::from, "");
     let length = |value| {
         super::expr::dimension(
@@ -258,7 +287,64 @@ pub(super) fn pattern(
         }
         _ => return Err(refuse()),
     };
+    if !suppressed {
+        note_pattern_effect(ir, lineage, feature, &bodies, &seed_features, join);
+    }
     Ok(record)
+}
+
+fn allocates_body(operation: &FeatureOperation) -> bool {
+    match operation {
+        FeatureOperation::Extrude(extrude) => {
+            matches!(extrude.output.boolean, Some(Boolean::NewBody))
+        }
+        FeatureOperation::Revolve(revolve) => {
+            matches!(revolve.output.boolean, Some(Boolean::NewBody))
+        }
+        FeatureOperation::Primitive(primitive) => {
+            matches!(primitive.output.boolean, Some(Boolean::NewBody))
+        }
+        _ => false,
+    }
+}
+
+fn note_pattern_effect(
+    ir: &cadmpeg_ir::document::CadIr,
+    lineage: &mut Lineage,
+    feature: &FeatureId,
+    bodies: &[String],
+    seed_features: &[FeatureId],
+    join: bool,
+) {
+    lineage.unavailable_features.insert(feature.clone());
+    for seed in seed_features {
+        let operation = ir
+            .design
+            .features
+            .iter()
+            .find(|item| &item.id == seed)
+            .map(|item| &item.definition.operation);
+        if operation.is_some_and(allocates_body) {
+            lineage.body_counter_unavailable = true;
+        } else if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
+            for body in targets {
+                lineage.seal_body(&body);
+            }
+        } else {
+            let active = lineage.active_bodies.clone();
+            for body in active {
+                lineage.seal_body(&body);
+            }
+        }
+    }
+    if !bodies.is_empty() {
+        if join {
+            for body in bodies {
+                lineage.seal_body(body);
+            }
+        }
+        lineage.body_counter_unavailable = true;
+    }
 }
 
 pub(super) fn scale(
@@ -346,7 +432,7 @@ pub(super) fn remove(
         .as_slice()
         .iter()
         .map(|pick| {
-            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)
+            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)?
                 .filter(|body| lineage.active_bodies.contains(body))
                 .cloned()
                 .ok_or_else(refuse)
@@ -368,9 +454,10 @@ pub(super) fn remove(
 }
 
 pub(super) fn motion(
-    lineage: &Lineage,
+    lineage: &mut Lineage,
     transform: &cadmpeg_ir::design::ops::body::TransformBodies,
     id: u64,
+    feature: &FeatureId,
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
@@ -431,6 +518,12 @@ pub(super) fn motion(
         [] if output.get("angle").is_some() => json!(["0 mm", "0 mm", "0 mm"]),
         _ => return Err(refuse()),
     };
+    if !suppressed {
+        lineage.unavailable_features.insert(feature.clone());
+        for body in &selected {
+            lineage.seal_body(body);
+        }
+    }
     Ok(output)
 }
 

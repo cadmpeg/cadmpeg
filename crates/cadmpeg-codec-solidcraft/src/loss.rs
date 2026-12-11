@@ -87,6 +87,9 @@ pub(crate) enum SolidcraftLossCode {
     PendingChangeUnread,
     /// A split piece named a side that was read from its saved witness point.
     SplitSideInferred,
+    /// A feature could not be written, so the writer replaced a timeline
+    /// prefix with a STEP import and kept the features after that prefix.
+    WriterHistoryStepFallback,
 }
 
 impl SolidcraftLossCode {
@@ -125,6 +128,7 @@ impl SolidcraftLossCode {
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
+        Self::WriterHistoryStepFallback,
     ];
 
     #[must_use]
@@ -163,6 +167,7 @@ impl SolidcraftLossCode {
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
+            Self::WriterHistoryStepFallback => "writer.history-step-fallback",
         }
     }
 
@@ -200,7 +205,8 @@ impl SolidcraftLossCode {
             | Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyLinksUndecoded
-            | Self::PendingChangeUnread => Severity::Warning,
+            | Self::PendingChangeUnread
+            | Self::WriterHistoryStepFallback => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -220,7 +226,8 @@ impl SolidcraftLossCode {
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
-            | Self::SplitSideInferred => LossTaxonomy::FeatureHistoryRetained,
+            | Self::SplitSideInferred
+            | Self::WriterHistoryStepFallback => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -326,6 +333,7 @@ mod tests {
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
                 "history.split-side-inferred",
+                "writer.history-step-fallback",
             ]
         );
     }

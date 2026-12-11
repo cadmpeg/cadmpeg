@@ -42,6 +42,16 @@ pub(super) struct Lineage {
     pub parameters: Names,
     pub features: BTreeMap<FeatureId, u64>,
     pub sketches: BTreeMap<SketchId, super::sketch::SketchEntityMap>,
+    /// Bodies whose topology after an operation is not tracked, so a later
+    /// feature cannot use them as a target, a tool, a face anchor, or an edge.
+    pub unavailable_bodies: BTreeSet<String>,
+    /// Features whose bodies, faces, or edges a later feature cannot reference.
+    pub unavailable_features: BTreeSet<FeatureId>,
+    /// A pattern allocated a number of bodies this writer cannot count, so a
+    /// later `new_body` cannot choose the next `BodyN`.
+    pub body_counter_unavailable: bool,
+    /// Bodies each feature modifies, when the writer recorded them.
+    pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
 }
 
 pub(super) enum ProducerMeta {
@@ -68,6 +78,96 @@ pub(super) enum ProducerMeta {
         base: [f64; 3],
         axis: [f64; 3],
     },
+}
+
+impl ProducerMeta {
+    fn body(&self) -> &str {
+        match self {
+            Self::Extrude { body, .. }
+            | Self::PrimitiveBox { body, .. }
+            | Self::PrimitiveCylinder { body, .. } => body,
+        }
+    }
+}
+
+impl Lineage {
+    pub(super) fn require_body(&self, body: &str) -> Result<(), CodecError> {
+        if self.unavailable_bodies.contains(body) {
+            Err(refuse(format!(
+                "SolidCraft body {body} lineage is unavailable"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn feature_body_name(&self, feature: &FeatureId) -> Option<&str> {
+        self.feature_bodies
+            .get(feature)
+            .map(String::as_str)
+            .or_else(|| self.splits.get(feature).map(|split| split.body.as_str()))
+            .or_else(|| {
+                self.feature_targets
+                    .get(feature)
+                    .and_then(|targets| targets.first().map(String::as_str))
+            })
+            .or_else(|| self.producers.get(feature).map(ProducerMeta::body))
+    }
+
+    pub(super) fn require_feature(&self, feature: &FeatureId) -> Result<(), CodecError> {
+        if !self.unavailable_features.contains(feature) {
+            return Ok(());
+        }
+        let message = match self.feature_body_name(feature) {
+            Some(body) => {
+                format!("SolidCraft feature {feature} on body {body} lineage is unavailable")
+            }
+            None => format!("SolidCraft feature {feature} lineage is unavailable"),
+        };
+        Err(refuse(message))
+    }
+
+    /// The body and every feature that produces or modifies it are unavailable.
+    pub(super) fn seal_body(&mut self, body: &str) {
+        if !self.unavailable_bodies.insert(body.to_owned()) {
+            return;
+        }
+        let marked: Vec<FeatureId> = self
+            .feature_bodies
+            .iter()
+            .filter(|(_, name)| name.as_str() == body)
+            .map(|(id, _)| id.clone())
+            .chain(
+                self.feature_targets
+                    .iter()
+                    .filter(|(_, targets)| targets.iter().any(|target| target == body))
+                    .map(|(id, _)| id.clone()),
+            )
+            .chain(
+                self.splits
+                    .iter()
+                    .filter(|(_, split)| split.body == body)
+                    .map(|(id, _)| id.clone()),
+            )
+            .chain(
+                self.producers
+                    .iter()
+                    .filter(|(_, meta)| meta.body() == body)
+                    .map(|(id, _)| id.clone()),
+            )
+            .collect();
+        self.unavailable_features.extend(marked);
+    }
+
+    /// The one active body, when the active set is exactly that body and it
+    /// can still be referenced. A mixed set is not one body.
+    pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
+        let [body] = self.active_bodies.as_slice() else {
+            return Ok(None);
+        };
+        self.require_body(body)?;
+        Ok(Some(body))
+    }
 }
 
 pub(super) struct LoweredParameter {

@@ -282,6 +282,7 @@ fn resolve_face_inner(
     else {
         return Err(fail());
     };
+    lineage.require_feature(feature)?;
     let witness = pick.witness.as_ref();
     let witness_point = witness.and_then(|w| {
         w.point
@@ -438,6 +439,7 @@ fn resolve_face_inner(
                 (*target_id, body, name.to_owned(), n, *base)
             }
         };
+    lineage.require_body(body)?;
     Ok(ResolvedFace {
         body: body.clone(),
         origin_feature: id,
@@ -473,11 +475,13 @@ fn resolve_split_face(
             "SolidCraft split face has no splitting feature".into(),
         ));
     };
+    lineage.require_feature(feature)?;
     let Some(meta) = lineage.splits.get(feature) else {
         return Err(CodecError::NotImplemented(
             "SolidCraft split face names a split that was not written".into(),
         ));
     };
+    lineage.require_body(&meta.body)?;
     if meta.body != parent.body {
         return Err(CodecError::NotImplemented(
             "SolidCraft split face belongs to another body".into(),

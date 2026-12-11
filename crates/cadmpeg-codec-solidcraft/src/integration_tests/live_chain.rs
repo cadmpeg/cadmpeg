@@ -294,12 +294,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
                 "extent": {"distance": "cut_depth", "direction": "negative"}
             }),
             json!({
-                "id": 7, "name": "Later", "suppressed": false, "type": "box",
-                "corner": [0.0, 0.0, 0.0], "length": "8", "width": "8", "height": "8",
-                "operation": "new_body", "body_names": ["Body1"]
-            }),
-            json!({
-                "id": 8, "name": "Pattern1", "suppressed": false, "type": "pattern",
+                "id": 7, "name": "Pattern1", "suppressed": false, "type": "pattern",
                 "features": [6],
                 "pattern": {
                     "type": "rectangular",
@@ -307,6 +302,17 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
                     "count1": "pat_count",
                     "spacing1": "pat_spacing"
                 }
+            }),
+            rectangle(
+                8,
+                "Sketch3",
+                origin("XY"),
+                [[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]],
+            ),
+            json!({
+                "id": 9, "name": "Extrude2", "suppressed": false, "type": "extrude",
+                "sketch": 8, "profiles": {"type": "all"}, "operation": "new_body",
+                "extent": {"distance": "8 mm", "direction": "positive"}
             }),
         ],
     );
@@ -370,7 +376,21 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
         "pat_spacing"
     );
     assert_eq!(feature(&written, "Pattern1")["features"], json!([6]));
-    assert_eq!(feature(&written, "Later")["operation"], "new_body");
+    assert_eq!(feature(&written, "Extrude2")["operation"], "new_body");
+    assert_eq!(written["features"].as_array().unwrap().len(), 9);
+    assert!(written["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|feature| feature["type"] != "import"));
+    let again = write_back(decode(&written).ir()).expect("synthesized chain writes again");
+    assert_eq!(again["features"].as_array().unwrap().len(), 9);
+    assert!(again["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|feature| feature["type"] != "import"));
+    assert_eq!(feature(&again, "Extrude2")["operation"], "new_body");
     let version = Command::new(solidcraft_cli())
         .arg("--version")
         .output()
@@ -381,10 +401,9 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
         String::from_utf8_lossy(&version.stderr)
     );
     assert!(version_text.contains("0.60.2"), "{version_text}");
-    close(
-        volume(&evaluate("chain-out", &written)),
-        volume(&evaluate("chain-in", &document)),
-    );
+    let expected = volume(&evaluate("chain-in", &document));
+    close(volume(&evaluate("chain-out", &written)), expected);
+    close(volume(&evaluate("chain-again", &again)), expected);
 }
 
 #[test]

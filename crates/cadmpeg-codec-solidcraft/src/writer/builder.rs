@@ -50,6 +50,47 @@ fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
 }
 
+fn operation_kind(operation: &FeatureOperation) -> String {
+    match operation {
+        FeatureOperation::Native { kind, .. } => format!("Native:{}", kind.as_str()),
+        FeatureOperation::Unresolved { family, .. } => format!("Unresolved:{family:?}"),
+        other => format!("{other:?}")
+            .split(['(', '{', ' '])
+            .next()
+            .unwrap_or("Feature")
+            .to_owned(),
+    }
+}
+
+fn record_modifier_targets(
+    lineage: &mut super::lower::Lineage,
+    feature: &cadmpeg_ir::design::ids::FeatureId,
+    record: &Value,
+) -> Result<(), CodecError> {
+    if record.get("operation").and_then(Value::as_str) == Some("new_body") {
+        return Ok(());
+    }
+    let names = if let Some(targets) = record.get("targets").and_then(Value::as_array) {
+        targets
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    } else if let Some(body) = record.get("body").and_then(Value::as_str) {
+        vec![body.to_owned()]
+    } else if let Some(target) = record.get("target").and_then(Value::as_str) {
+        vec![target.to_owned()]
+    } else {
+        lineage.sole_active_body()?.cloned().into_iter().collect()
+    };
+    for body in &names {
+        lineage.require_body(body)?;
+    }
+    if !names.is_empty() {
+        lineage.feature_targets.insert(feature.clone(), names);
+    }
+    Ok(())
+}
+
 fn name_refusal(error: CodecError, name: &str) -> CodecError {
     match error {
         CodecError::NotImplemented(reason) => refuse(format!("{name}: {reason}")),
@@ -374,7 +415,7 @@ fn serialize_features(
                 }));
             }
             if let FeatureOperation::Split(split) = &item.feature.definition.operation {
-                return super::split::record(
+                let record = super::split::record(
                     ir,
                     &mut lowered.lineage,
                     split,
@@ -382,7 +423,11 @@ fn serialize_features(
                     &item.feature.id,
                     item.feature.name.as_deref().unwrap_or("Split"),
                     item.suppressed,
-                );
+                )?;
+                if !item.suppressed {
+                    record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
+                }
+                return Ok(record);
             }
             if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
                 use cadmpeg_ir::design::ops::shared::ToolDisposition;
@@ -390,31 +435,33 @@ fn serialize_features(
                 let target = combine.target.as_ref().ok_or_else(|| refuse("combine target missing"))?;
                 let Picks::Named(targets) = &target.picks else { return Err(refuse("combine target unsupported")); };
                 let [target] = targets.as_slice() else { return Err(refuse("combine requires one target")); };
-                let target = super::extrude::resolve_body(&lowered.lineage, target, true).cloned().ok_or_else(|| refuse("combine target unresolved"))?;
+                let target = super::extrude::resolve_body(&lowered.lineage, target, true)?.cloned().ok_or_else(|| refuse("combine target unresolved"))?;
                 let Picks::Named(tools) = &combine.tools.picks else { return Err(refuse("combine tools unsupported")); };
-                let tools = tools.as_slice().iter().map(|pick| super::extrude::resolve_body(&lowered.lineage, pick, false).cloned().ok_or_else(|| refuse("combine tool unresolved"))).collect::<Result<Vec<_>, _>>()?;
+                let tools = tools.as_slice().iter().map(|pick| super::extrude::resolve_body(&lowered.lineage, pick, false)?.cloned().ok_or_else(|| refuse("combine tool unresolved"))).collect::<Result<Vec<_>, _>>()?;
                 if tools.is_empty() || combine.new_component.is_some() || !combine.native_options.is_empty() { return Err(refuse("combine options unsupported")); }
                 let operation = match combine.op { Some(BooleanOp::Join) => "join", Some(BooleanOp::Cut) => "cut", Some(BooleanOp::Intersect) => "intersect", _ => return Err(refuse("combine operation unsupported")) };
                 let keep_tools = match combine.tools_after { Some(ToolDisposition::Kept) => true, Some(ToolDisposition::Consumed) => false, _ => return Err(refuse("combine tool disposition unsupported")) };
                 if !keep_tools && !item.suppressed { lowered.lineage.active_bodies.retain(|body| !tools.contains(body)); }
                 if !item.suppressed { lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone()); }
-                return Ok(json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools}));
+                let record = json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools});
+                if !item.suppressed {
+                    record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
+                }
+                return Ok(record);
             }
             if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
                 return super::body_ops::remove(&mut lowered.lineage, delete, item.id, item.feature.name.as_deref().unwrap_or("Remove"), item.suppressed);
             }
             if let FeatureOperation::Pattern(pattern) = &item.feature.definition.operation {
-                if !item.suppressed && index + 1 < lowered.features.len() {
-                    return Err(refuse("SolidCraft pattern result body lineage is unavailable for downstream features"));
-                }
-                return super::body_ops::pattern(ir, &lowered.lineage, pattern, item.id, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
+                let feature = item.feature.id.clone();
+                return super::body_ops::pattern(ir, &mut lowered.lineage, pattern, item.id, &feature, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
             }
             if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
                 if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {
                     return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
                 }
-                if !item.suppressed && index + 1 < lowered.features.len() { return Err(refuse("SolidCraft moved body lineage is unavailable for downstream features")); }
-                return super::body_ops::motion(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
+                let feature = item.feature.id.clone();
+                return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
@@ -474,6 +521,11 @@ fn serialize_features(
             let body = if item.suppressed {
                 None
             } else if record["operation"] == "new_body" {
+                if lowered.lineage.body_counter_unavailable {
+                    return Err(refuse(
+                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                    ));
+                }
                 lowered.lineage.body_counter += 1;
                 let body = format!("Body{}", lowered.lineage.body_counter);
                 lowered.lineage.active_bodies.push(body.clone());
@@ -524,10 +576,8 @@ fn serialize_features(
                 } else {
                     None
                 }
-            } else if lowered.lineage.active_bodies.len() == 1 {
-                lowered.lineage.active_bodies.first().cloned()
             } else {
-                None
+                lowered.lineage.sole_active_body()?.cloned()
             };
             if let Some(body) = body {
                 lowered
@@ -640,6 +690,9 @@ fn serialize_features(
                         .insert(item.feature.id.clone(), meta);
                 }
             }
+            if !item.suppressed {
+                record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
+            }
             Ok(record)
             })();
             Some(result.map(|mut record| {
@@ -745,6 +798,19 @@ fn document(
             if !assembly.component_records.is_empty() || !assembly.occurrence_records.is_empty() {
                 return Err(native_err);
             }
+            let trigger_at = failed_at.get();
+            let (trigger_id, trigger_name, trigger_kind) =
+                lowered.features.get(trigger_at).map_or_else(
+                    || ("unknown".to_owned(), None, "unknown".to_owned()),
+                    |item| {
+                        (
+                            item.feature.id.to_string(),
+                            item.feature.name.clone(),
+                            operation_kind(&item.feature.definition.operation),
+                        )
+                    },
+                );
+            let reason = native_err.to_string();
             let mut result = None;
             'cuts: for cut in failed_at.get()..lowered.features.len() {
                 if lowered.features[cut].rolled_back {
@@ -846,6 +912,20 @@ fn document(
                         &mut joints,
                         &mut body_components,
                     ) {
+                        let frozen = lowered.features[..=cut]
+                            .iter()
+                            .map(|item| item.feature.id.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let name = trigger_name.as_deref().unwrap_or("");
+                        trial.lineage.losses.borrow_mut().push(
+                            crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.note(
+                                format!(
+                                    "feature {trigger_id} name {name} operation {trigger_kind} refused: {reason}; cut boundary {}; frozen feature ids {frozen} subsumed into Import1",
+                                    cut + 1
+                                ),
+                            ),
+                        );
                         let mut records = vec![import];
                         records.extend(downstream);
                         lowered = trial;
@@ -2076,5 +2156,346 @@ mod tests {
             })),
         );
         assert!(refusal(document(&ir, Encoding::Json, None)).contains("not a split by tools"));
+    }
+
+    fn along(axis: UnitVector3) -> Construction<kinds::Direction> {
+        Construction {
+            inputs: Vec::new(),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: Some(axis),
+            resolved_in: BTreeMap::new(),
+        }
+    }
+
+    fn rectangular(seed: &str, count: Dimension<u32>, pitch: f64) -> FeatureOperation {
+        use cadmpeg_ir::design::ops::body::{
+            Pattern, PatternInstances, PatternMethod, PatternSeeds,
+        };
+        use cadmpeg_ir::design::ops::shared::{
+            LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
+        };
+        FeatureOperation::Pattern(Box::new(Pattern {
+            seeds: PatternSeeds::Features {
+                features: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
+                method: Some(PatternMethod::Identical),
+            },
+            layout: PatternLayout::Linear(LinearLayout {
+                first: LinearRun {
+                    direction: along(UnitVector3::X_AXIS),
+                    run: PatternRun {
+                        spacing: Spacing::Pitch {
+                            count: Some(count),
+                            pitch: Some(Dimension::Literal(Length::new(pitch).expect("pitch"))),
+                        },
+                        sides: None,
+                        seed: None,
+                        increments: Vec::new(),
+                    },
+                },
+                second: None,
+                seed_only: None,
+            }),
+            instances: PatternInstances::Implicit(Vec::new()),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    }
+
+    fn translate(seed: &str) -> FeatureOperation {
+        use cadmpeg_ir::design::ops::body::{
+            TransformBodies, TransformMode, TransformStep, Transformation,
+        };
+        FeatureOperation::TransformBodies(Box::new(TransformBodies {
+            bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
+            transformation: Transformation {
+                steps: vec![TransformStep::Components {
+                    frame: None,
+                    delta: [
+                        Some(Dimension::Literal(Length::new(30.0).expect("x"))),
+                        Some(Dimension::Literal(Length::new(0.0).expect("y"))),
+                        Some(Dimension::Literal(Length::new(0.0).expect("z"))),
+                    ],
+                }],
+                resolved: None,
+            },
+            mode: Some(TransformMode::Move),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    }
+
+    fn cut_of(ir: &mut CadIr, name: &str, sketch: &str, seed: &str, depth: f64) {
+        let cut = design::extrusion(
+            design::sketch_id(sketch),
+            Boolean::Apply {
+                op: BooleanOp::Cut,
+                targets: Some(Targets::Selected(design::picked(
+                    PickTarget::FeatureResult(design::feature_id(seed)),
+                ))),
+            },
+            depth,
+        );
+        design::push_feature(ir, name, FeatureOperation::Extrude(Box::new(cut)));
+    }
+
+    fn blind_cut_plate() -> CadIr {
+        let mut ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let cut = design::extrude(&mut ir, "Cut1");
+        cut.output.boolean = Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(design::picked(
+                PickTarget::FeatureResult(design::feature_id("Extrude1")),
+            ))),
+        });
+        cut.span = Some(Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Amount(Dimension::Literal(
+                Length::new(4.0).expect("depth"),
+            ))),
+        });
+        ir
+    }
+
+    fn names_of(document: &Value) -> Vec<&str> {
+        document["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|feature| feature["name"].as_str().unwrap())
+            .collect()
+    }
+
+    fn assert_native(document: &Value, count: usize) {
+        let features = document["features"].as_array().unwrap();
+        assert_eq!(features.len(), count);
+        assert!(features.iter().all(|feature| feature["type"] != "import"));
+    }
+
+    fn eval_cli(name: &str, document: &Value) -> Value {
+        let path =
+            std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
+        let report =
+            std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
+        let cli = std::env::var_os("SOLIDCRAFT_CLI")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
+            })
+            .expect("solidcraft-cli 0.60.2");
+        let output = std::process::Command::new(cli)
+            .args([
+                "eval",
+                &path.to_string_lossy(),
+                "--json-out",
+                &report.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{name} eval failed {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let parsed: Value =
+            cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        for item in parsed["timeline"].as_array().expect("timeline") {
+            assert!(item["error"].is_null(), "{item}");
+            assert_eq!(item["rolled_back"], false, "{item}");
+        }
+        parsed
+    }
+
+    #[test]
+    fn body_after_a_cut_pattern_is_a_native_feature() {
+        let mut ir = blind_cut_plate();
+        design::push_feature(
+            &mut ir,
+            "Pattern1",
+            rectangular("Cut1", Dimension::Literal(2), 15.0),
+        );
+        design::push_sketch(
+            &mut ir,
+            "Sketch3",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch3", Boolean::NewBody, 8.0);
+        let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(!imported);
+        assert!(losses.iter().all(|loss| {
+            loss.code != crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+        }));
+        assert_native(&output, 9);
+        assert_eq!(
+            names_of(&output),
+            [
+                "Sketch1",
+                "Extrude1",
+                "SplitPlane",
+                "SplitFace1",
+                "Sketch2",
+                "Cut1",
+                "Pattern1",
+                "Sketch3",
+                "Extrude2"
+            ]
+        );
+        assert_eq!(feature(&output, "Cut1")["targets"], json!(["Body1"]));
+        assert_eq!(feature(&output, "Pattern1")["features"], json!([6]));
+        assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
+        let report = eval_cli("authored-chain", &output);
+        assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn body_built_and_cut_after_a_move_stays_native() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
+        design::push_feature(&mut ir, "Move1", translate("Extrude1"));
+        design::push_sketch(
+            &mut ir,
+            "Sketch2",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch2", Boolean::NewBody, 8.0);
+        design::push_sketch(
+            &mut ir,
+            "Sketch3",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[101.0, 1.0], [103.0, 1.0], [103.0, 3.0], [101.0, 3.0]]),
+        );
+        cut_of(&mut ir, "Cut2", "Sketch3", "Extrude2", 2.0);
+        let (output, _, imported, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(!imported);
+        assert_native(&output, 7);
+        assert_eq!(
+            names_of(&output),
+            ["Sketch1", "Extrude1", "Move1", "Sketch2", "Extrude2", "Sketch3", "Cut2"]
+        );
+        assert_eq!(feature(&output, "Move1")["type"], "move");
+        assert_eq!(feature(&output, "Move1")["bodies"], json!(["Body1"]));
+        assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
+        assert_eq!(feature(&output, "Cut2")["targets"], json!(["Body2"]));
+        let report = eval_cli("move-then-body", &output);
+        assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_later_edit_of_a_patterned_or_moved_body_is_refused() {
+        let mut patterned = blind_cut_plate();
+        design::push_feature(
+            &mut patterned,
+            "Pattern1",
+            rectangular("Cut1", Dimension::Literal(2), 15.0),
+        );
+        design::push_sketch(
+            &mut patterned,
+            "Sketch3",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [104.0, 0.0], [104.0, 4.0], [100.0, 4.0]]),
+        );
+        cut_of(&mut patterned, "Cut2", "Sketch3", "Extrude1", 2.0);
+        let patterned = refusal(document(&patterned, Encoding::Json, None));
+        assert!(patterned.contains("Body1"), "{patterned}");
+        assert!(patterned.contains("unavailable"), "{patterned}");
+
+        let mut moved = design::cube();
+        design::push_sketch(
+            &mut moved,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]]),
+        );
+        design::push_extrusion(&mut moved, "Extrude1", "Sketch1", Boolean::NewBody, 8.0);
+        design::push_feature(&mut moved, "Move1", translate("Extrude1"));
+        design::push_sketch(
+            &mut moved,
+            "Sketch2",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0]]),
+        );
+        cut_of(&mut moved, "Cut2", "Sketch2", "Extrude1", 2.0);
+        let moved = refusal(document(&moved, Encoding::Json, None));
+        assert!(moved.contains("Body1"), "{moved}");
+        assert!(moved.contains("unavailable"), "{moved}");
+    }
+
+    #[test]
+    fn a_new_body_after_a_pattern_of_a_new_body_is_refused() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Boss", "Sketch1", Boolean::NewBody, 5.0);
+        let copies = design::push_length::<u32>(&mut ir, "Pattern1", "copies", 3.0);
+        design::push_feature(&mut ir, "Pattern1", rectangular("Boss", copies, 20.0));
+        design::push_sketch(
+            &mut ir,
+            "Sketch2",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [110.0, 0.0], [110.0, 10.0], [100.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Boss2", "Sketch2", Boolean::NewBody, 5.0);
+        let reason = refusal(document(&ir, Encoding::Json, None));
+        assert!(reason.contains("body counter is unavailable"), "{reason}");
+    }
+
+    #[test]
+    fn step_fallback_names_the_feature_that_forced_the_import() {
+        use cadmpeg_ir::codec::write::Encoder;
+        let ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+        let (output, _, imported, _, losses) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(imported);
+        assert_eq!(output["features"][0]["type"], "import");
+        let trigger = ir.design.features[0].id.to_string();
+        let loss = losses
+            .iter()
+            .find(|loss| {
+                loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            })
+            .expect("fallback loss");
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        let message = &loss.message;
+        assert!(message.contains(&trigger), "{message}");
+        assert!(message.contains("name Base"), "{message}");
+        assert!(message.contains("Native:"), "{message}");
+        assert!(message.contains("not implemented yet:"), "{message}");
+        assert!(message.contains("has no serializer"), "{message}");
+        assert!(message.contains("cut boundary 1"), "{message}");
+        assert!(message.contains("frozen feature ids"), "{message}");
+        assert!(message.contains("Import1"), "{message}");
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, None).with_target(
+                cadmpeg_ir::codec::write::target::TargetRequest::Explicit("solidcraft:json-v87"),
+            ))
+            .unwrap();
+        assert!(plan.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+                && loss.message.contains(&trigger)
+                && loss.message.contains("Base")
+        }));
     }
 }
