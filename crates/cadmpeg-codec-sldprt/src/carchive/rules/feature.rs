@@ -1882,14 +1882,28 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
         units(r)?;
     }
     r.ptr(Some(&["moPMarkRecord_c"]))?;
+    let factors = scale_tail(r, n.get("name").as_str())?;
+    Ok(V::map([("n", n), ("factors", V::List(factors))]))
+}
+
+/// The bytes of a `moScale_c` after its `moPMarkRecord_c`: a u32, the three
+/// scale factors, six zero bytes and the scaled bodies. The factors are
+/// recorded under `name`.
+fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
     r.u32()?;
     let mut k = Vec::new();
     for _ in 0..3 {
         k.push(V::from(r.f64()?));
     }
     r.expect_zeros(6, "scale 6 zero")?;
+    if let [Some(x), Some(y), Some(z)] = [k[0].as_f64(), k[1].as_f64(), k[2].as_f64()] {
+        r.scale_tails.push(super::super::reader::ScaleTail {
+            name: name.map(str::to_owned),
+            factors: [x, y, z],
+        });
+    }
     scaled_bodies(r)?;
-    Ok(V::map([("n", n), ("factors", V::List(k))]))
+    Ok(k)
 }
 
 /// The bytes of a `moScale_c` after its six zero bytes: the scaled bodies,

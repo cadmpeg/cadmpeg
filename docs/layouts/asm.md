@@ -323,7 +323,7 @@ The 142-byte form stores four absent parameter bounds. The 160-byte form stores 
 
 Spec §6.3 · layout: ordered slots (no stated byte offsets) · size: 115 B
 
-Curve range is unbounded; the owning edge's `t_start`/`t_end` clip it. The direction's magnitude is the line's parameter scale and is not necessarily 1.
+Curve range is unbounded; the owning edge's `t_start`/`t_end` clip it. The direction vector may be followed by an explicit parameter scale. The line's parameter scale is the direction's magnitude times the explicit scale, or the direction's magnitude where no explicit scale is stored, and is not necessarily 1. A present range bound is a `True` token before its value, so a double that directly follows the direction is the explicit scale.
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |

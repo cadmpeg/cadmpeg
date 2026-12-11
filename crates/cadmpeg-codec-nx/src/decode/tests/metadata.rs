@@ -63,6 +63,51 @@ fn decoded_route_refuses_nesting_limit() {
 }
 
 #[test]
+fn an_empty_preview_placeholder_produces_no_stream_loss() {
+    let scan = super::super::Scan {
+        container: crate::container::Container::empty(),
+        streams: vec![
+            crate::parasolid::Stream {
+                mesh_file: None,
+                file_offset: 0,
+                consumed: 0,
+                compressed: false,
+                inflated: Vec::new(),
+                body: crate::parasolid::StreamBody::Preview,
+            },
+            crate::parasolid::Stream {
+                mesh_file: None,
+                file_offset: 0,
+                consumed: 4,
+                compressed: false,
+                inflated: b"JPEG".to_vec(),
+                body: crate::parasolid::StreamBody::Preview,
+            },
+        ],
+        untyped: std::cell::RefCell::new(Vec::new()),
+    };
+    let mut body =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ));
+
+    super::super::report_untransferred_streams(
+        &scan,
+        &mut body,
+        crate::native::TypedNative::Available,
+    );
+
+    let streams = body
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::NxLossCode::NonParasolidStreamOmitted.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(streams.len(), 1);
+    assert!(streams[0].message.contains("#1"), "{}", streams[0].message);
+}
+
+#[test]
 fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
         "/Root/UG_PART/UG_PART",

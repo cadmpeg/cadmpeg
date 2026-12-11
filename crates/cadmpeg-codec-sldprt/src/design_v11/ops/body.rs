@@ -16,7 +16,7 @@ use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picks, Selection, SetSelection,
 };
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::sketch::pick;
@@ -25,7 +25,7 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
-use crate::records::{BodyRetention, FeatureInputBodySelection};
+use crate::records::{self, BodyRetention, FeatureInputBodySelection};
 
 impl Reader<'_> {
     /// The body that the body path `path` names.
@@ -294,6 +294,28 @@ fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction
     direction
 }
 
+/// The factors of a scale that the archive walk stored in the record's
+/// `ScaleFactors` property: one factor when the three are equal, else one per
+/// axis.
+fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
+    let text = record.properties.get("ScaleFactors")?;
+    let mut parts = text.split(',').map(|part| part.parse::<f64>().ok());
+    let factor = |value: Option<f64>| NonZeroReal::new(value?).map(Dimension::Literal);
+    let x = factor(parts.next()?)?;
+    let y = factor(parts.next()?)?;
+    let z = factor(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if x == y && y == z {
+        return Some(ScaleFactors::Uniform(x));
+    }
+    Some(ScaleFactors::PerAxis {
+        factors: [Some(x), Some(y), Some(z)],
+        frame: None,
+    })
+}
+
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     let mode = match reader.record.properties.get("Copies") {
         Some(value) if value.trim().parse::<u32>() == Ok(0) => Some(TransformMode::Move),
@@ -305,10 +327,16 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let stored = reader.body_selection().cloned();
     let step = if classify(reader.record) == Some(FeatureClass::Scale) {
-        reader.unread("the center and the factors of a scale");
+        reader.unread("the center of a scale");
+        let factors = scale_factors(reader.record);
+        match &factors {
+            None => reader.unread("the factors of a scale"),
+            Some(ScaleFactors::PerAxis { .. }) => reader.unread("the frame of a per-axis scale"),
+            Some(ScaleFactors::Uniform(_)) => {}
+        }
         TransformStep::Scale {
             center: None,
-            factors: None::<ScaleFactors>,
+            factors,
         }
     } else {
         match reader
