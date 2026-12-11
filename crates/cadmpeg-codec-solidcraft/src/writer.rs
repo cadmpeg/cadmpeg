@@ -28,6 +28,7 @@ mod builder;
 mod dressup;
 mod expr;
 mod extrude;
+mod import;
 mod lower;
 mod references;
 mod semantic;

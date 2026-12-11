@@ -325,6 +325,31 @@ def verify_chamfer(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_step_blob_import(cli: Path, cadmpeg: Path, folder: Path) -> list[str]:
+    source = ROOT / "crates/cadmpeg-codec-f3d/tests/golden/fixtures/generated_unit_cube.f3d"
+    design = folder / "step-blob.sc"
+    saved = folder / "step-blob-saved.sc"
+    subprocess.run([str(cadmpeg), "convert", str(source), "-o", str(design)], check=True)
+    with zipfile.ZipFile(design) as archive:
+        document = json.loads(archive.read("document.json"))
+        features = document["features"]
+        if len(features) != 1 or not features[0].get("step_blob"):
+            return ["STEP blob: expected a single import with a blob"]
+    result = evaluate(cli, design, folder / "step-blob.json", save=saved)
+    failures = check_report(result, "STEP blob")
+    comparison = subprocess.run(
+        [str(cadmpeg), "diff", str(source), str(saved), "--geometry", "--json"],
+        capture_output=True, text=True,
+    )
+    try:
+        verdict = json.loads(comparison.stdout)["geometry"]["comparison"]["verdict"]
+        if comparison.returncode != 0 or verdict != "agree":
+            failures.append(f"STEP blob geometry diff: {comparison.stdout}\n{comparison.stderr}")
+    except (ValueError, KeyError, TypeError):
+        failures.append(f"STEP blob geometry diff returned {comparison.returncode}: {comparison.stdout}\n{comparison.stderr}")
+    return failures + cold_reopen(cli, saved, folder, "step-blob", result, exact=True)
+
+
 def verify_public_f3d_vertical_slice(cli: Path, cadmpeg: Path, folder: Path) -> list[str]:
     source = folder / "slice.f3d"
     design = folder / "slice.sc"
@@ -418,6 +443,7 @@ def main() -> int:
                 + verify_scenario_c(cli, folder)
                 + verify_chamfer(cli, folder)
                 + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
+                + verify_step_blob_import(cli, args.cadmpeg, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"

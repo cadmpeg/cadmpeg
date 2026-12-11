@@ -3,11 +3,9 @@
 //! model alone.
 //!
 //! The builder writes design parameters, supported planar sketches, extrudes,
-//! and primitive features in timeline order. It never writes a
-//! `cache/`: `SolidCraft` evaluates the history on open and rebuilds it. Any
-//! other feature, and geometry that no feature builds, has no serializer yet
-//! and is refused by name instead of dropped. A feature's dimensions are
-//! expression strings that preserve parameter bindings.
+//! and primitive features in timeline order. A model without history uses a
+//! STEP import. `SolidCraft` evaluates the history on open and rebuilds the
+//! cache. Feature dimensions preserve parameter bindings.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
@@ -293,8 +291,15 @@ fn feature(
     Ok(Value::Object(fields))
 }
 
+type GeneratedDocument = (
+    Value,
+    Option<super::import::Blob>,
+    bool,
+    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+);
+
 /// The document of `ir`.
-fn document(ir: &CadIr) -> Result<Value, CodecError> {
+fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecError> {
     let mut lowered = super::lower::lower(ir)?;
     let params: Vec<_> = lowered
         .parameters
@@ -308,25 +313,34 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
             record
         })
         .collect();
-    if lowered.features.is_empty() && ir.census().values().any(|count| *count > 0) {
-        let has_snapshot = ir.design.scopes.iter().any(|scope| {
-            scope.current.iter().any(|current| {
-                super::lower::admit_state(
-                    ir,
-                    &scope.definition,
-                    scope.active_configuration.as_ref(),
-                    &current.at,
-                    &cadmpeg_core::decode::ResourceLimits::default(),
-                )
-                .is_some()
-            })
-        });
-        let subject = if has_snapshot {
-            "an evaluated state"
-        } else {
-            "a B-rep"
-        };
-        return Err(refuse(format!("the model has no feature history, and this writer cannot generate a SolidCraft feature from {subject} alone")));
+    if lowered.features.is_empty() {
+        if ir.geometry.bodies.is_empty()
+            || ir
+                .geometry
+                .bodies
+                .iter()
+                .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Solid)
+        {
+            return Err(refuse(
+                "the model has no feature history or exportable solid bodies",
+            ));
+        }
+        let (record, blob) = super::import::record(ir, encoding, &[])?;
+        let name = ir
+            .source
+            .as_ref()
+            .and_then(|source| source.attributes.get("document_name"))
+            .map_or(DEFAULT_NAME, String::as_str);
+        return Ok((
+            json!({
+                "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+                "name": name, "units": "mm", "params": params, "features": [record],
+                "marker": null, "appearances": {"bodies": {}}
+            }),
+            blob,
+            true,
+            std::collections::BTreeSet::new(),
+        ));
     }
     let records = lowered
         .features
@@ -583,15 +597,20 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
         .as_ref()
         .and_then(|source| source.attributes.get("document_name"))
         .map_or(DEFAULT_NAME, String::as_str);
-    Ok(json!({
-        "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
-        "name": name,
-        "units": "mm",
-        "params": params,
-        "features": records,
-        "marker": marker,
-        "appearances": {"bodies": {}},
-    }))
+    Ok((
+        json!({
+            "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+            "name": name,
+            "units": "mm",
+            "params": params,
+            "features": records,
+            "marker": marker,
+            "appearances": {"bodies": {}},
+        }),
+        None,
+        false,
+        lowered.lineage.sketches.keys().cloned().collect(),
+    ))
 }
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
@@ -604,26 +623,34 @@ fn options(method: CompressionMethod) -> SimpleFileOptions {
         .system(System::Unix)
 }
 
-/// What the builder does with each arena: the parameters and features are
-/// written; the rest is omitted and charged by the sealed wrapper.
+/// The disposition of each arena in the generated document.
 ///
 /// The root product and its one occurrence are what every design has: a
 /// design with only those is written whole, since `SolidCraft` makes them on
 /// open. More than one is a component tree this writer has no serializer for.
-fn coverage(ir: &CadIr) -> ArenaDispositions {
+fn coverage(
+    ir: &CadIr,
+    imported: bool,
+    sketches: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Written};
+    let geometry = if imported {
+        ArenaDisposition::Written
+    } else {
+        ArenaDisposition::Omitted
+    };
     ArenaDispositions {
-        bodies: Omitted,
-        regions: Omitted,
-        shells: Omitted,
-        faces: Omitted,
-        loops: Omitted,
-        coedges: Omitted,
-        edges: Omitted,
-        vertices: Omitted,
-        points: Omitted,
-        surfaces: Omitted,
-        curves: Omitted,
+        bodies: geometry,
+        regions: geometry,
+        shells: geometry,
+        faces: geometry,
+        loops: geometry,
+        coedges: geometry,
+        edges: geometry,
+        vertices: geometry,
+        points: geometry,
+        surfaces: geometry,
+        curves: geometry,
         subds: Omitted,
         pcurves: Omitted,
         procedural_surfaces: Omitted,
@@ -660,6 +687,34 @@ fn coverage(ir: &CadIr) -> ArenaDispositions {
             containers: Written,
             features: Written,
             parameters: Written,
+            sketches: if ir
+                .design
+                .sketches
+                .iter()
+                .all(|sketch| sketches.contains(&sketch.id))
+            {
+                Written
+            } else {
+                Omitted
+            },
+            sketch_entities: if ir
+                .design
+                .sketch_entities
+                .iter()
+                .all(|entity| sketches.contains(&entity.sketch))
+            {
+                Written
+            } else {
+                Omitted
+            },
+            sketch_constraints: if ir.design.sketch_constraints.iter().all(|constraint| {
+                sketches.contains(&constraint.sketch)
+                    && !matches!(constraint.active, Some(Dimension::Literal(false)))
+            }) {
+                Written
+            } else {
+                Omitted
+            },
             ..DesignArenaDispositions::uniform(Omitted)
         },
         process: ProcessArenaDispositions::uniform(Omitted),
@@ -672,7 +727,7 @@ pub(super) fn write(
     encoding: Encoding,
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
-    let document = document(input.ir)?;
+    let (document, blob, imported, sketches) = document(input.ir, encoding)?;
     let bytes = match encoding {
         Encoding::Json => {
             let mut out =
@@ -690,6 +745,11 @@ pub(super) fn write(
             zip.write_all(
                 &serde_json::to_vec(&document).map_err(|error| refuse(error.to_string()))?,
             )?;
+            if let Some((path, bytes)) = blob {
+                zip.start_file(path, options(CompressionMethod::Deflated))
+                    .map_err(|error| zip_error(&error))?;
+                zip.write_all(&bytes)?;
+            }
             zip.finish()
                 .map_err(|error| zip_error(&error))?
                 .into_inner()
@@ -702,7 +762,7 @@ pub(super) fn write(
             counts: input.ir.census(),
         },
         WritePath::Synthesized { consumption },
-        ArenaCoverage::Declared(coverage(input.ir)),
+        ArenaCoverage::Declared(coverage(input.ir, imported, &sketches)),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );
     body.notes = vec![format!(
@@ -710,6 +770,9 @@ pub(super) fn write(
         input.ir.design.parameters.len(),
         input.ir.design.features.len()
     )];
+    if imported {
+        body.notes.push("feature outcome: 1 frozen import".into());
+    }
     Ok(body)
 }
 
@@ -726,6 +789,48 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn historyless_cube_is_stored_as_a_step_blob() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use std::io::Read;
+        let ir = design::cube();
+        let body = write(
+            EncodeInput::new(&ir, None),
+            Encoding::Container,
+            Consumption::NotConsumed,
+        )
+        .unwrap();
+        assert!(body
+            .notes
+            .iter()
+            .any(|note| note == "feature outcome: 1 frozen import"));
+        let decoded = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&body.bytes), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.code.local_code().starts_with("container.blob")));
+        let mut zip = zip::ZipArchive::new(Cursor::new(body.bytes)).unwrap();
+        let mut text = String::new();
+        zip.by_name(DOCUMENT_MEMBER)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        let document: Value = serde_json::from_str(&text).unwrap();
+        let feature = &document["features"][0];
+        assert_eq!(feature["type"], "import");
+        assert_eq!(feature["step"], "");
+        let path = feature["step_blob"].as_str().unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name(path).unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(
+            path,
+            format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes))
+        );
+    }
 
     #[test]
     fn backward_deltas_preserve_body_lineage_for_combine() {
@@ -807,7 +912,7 @@ mod tests {
                 native_ref: None,
             },
         ];
-        let output = document(&ir).unwrap();
+        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
         let combine = output["features"].as_array().unwrap().last().unwrap();
         assert_eq!(combine["target"], "Body1");
         assert_eq!(combine["tools"], json!(["Body2"]));

@@ -481,6 +481,7 @@ dependencies = [
 name = "cadmpeg-codec-solidcraft"
 version = "0.7.4"
 dependencies = [
+ "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",

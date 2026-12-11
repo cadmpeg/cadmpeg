@@ -16,6 +16,7 @@ categories = ["encoding", "parser-implementations", "graphics"]
 [dependencies]
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
+cadmpeg-codec-step.workspace = true
 cadmpeg-ir.workspace = true
 serde.workspace = true
 serde_json.workspace = true
