@@ -370,6 +370,9 @@ fn serialize_features(
                 lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone());
                 return Ok(json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools}));
             }
+            if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
+                return super::body_ops::remove(&mut lowered.lineage, delete, item.id, item.feature.name.as_deref().unwrap_or("Remove"), item.suppressed);
+            }
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
@@ -941,6 +944,42 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn writes_remove_after_its_body_producer() {
+        use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+        let mut ir = design::cube_with_extrusion();
+        let producer = ir.design.features.last().unwrap().id.clone();
+        let bodies = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target: PickTarget::FeatureResult(producer),
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        };
+        design::push_feature(
+            &mut ir,
+            "Remove",
+            FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
+                bodies,
+                retain: Some(Retention::DeleteSelected),
+                native_options: std::collections::BTreeMap::new(),
+                source_settings: std::collections::BTreeMap::new(),
+            })),
+        );
+        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let remove = output["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(remove["type"], "remove");
+        assert_eq!(remove["bodies"], json!(["Body1"]));
+    }
 
     #[test]
     fn cut_subsumes_native_prefix() {
