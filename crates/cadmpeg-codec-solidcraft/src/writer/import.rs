@@ -2,8 +2,10 @@
 //! STEP payloads for generated import features.
 
 use cadmpeg_core::{json, CodecError};
+#[cfg(test)]
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::CadIr;
+#[cfg(test)]
 use cadmpeg_ir::report::{
     loss::{LossCategory, LossTaxonomy},
     Severity,
@@ -29,21 +31,13 @@ pub(super) fn boundary_ir(
     ir
 }
 
-pub(super) fn export_step(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
-    export_step_checked(ir, false)
-}
-
-fn export_step_checked(ir: &CadIr, strict: bool) -> Result<Vec<u8>, CodecError> {
+#[cfg(test)]
+pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
     let plan = cadmpeg_codec_step::StepCodec::default()
         .plan(EncodeInput::new(ir, None))
         .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
     for loss in &plan.report().losses {
-        if (strict
-            && matches!(
-                loss.code.category(),
-                LossCategory::Geometry | LossCategory::Topology
-            ))
-            || loss.severity >= Severity::Error
+        if loss.severity >= Severity::Error
             || (loss.severity >= Severity::Warning
                 && matches!(
                     loss.code.category(),
@@ -69,13 +63,6 @@ fn export_step_checked(ir: &CadIr, strict: bool) -> Result<Vec<u8>, CodecError> 
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes)
         .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| CodecError::NotImplemented("STEP export is not UTF-8".into()))?;
-    if !text.starts_with("ISO-10303-21;") || !text.trim_end().ends_with("END-ISO-10303-21;") {
-        return Err(CodecError::NotImplemented(
-            "STEP export is not a Part 21 document".into(),
-        ));
-    }
     Ok(bytes)
 }
 
@@ -85,29 +72,20 @@ pub(super) fn record(
     ir: &CadIr,
     encoding: Encoding,
     names: &[String],
+    step_exporter: Option<crate::StepExporter>,
 ) -> Result<(Value, Option<Blob>), CodecError> {
-    record_checked(ir, encoding, names, false)
-}
-
-pub(super) fn record_boundary(
-    ir: &CadIr,
-    encoding: Encoding,
-    names: &[String],
-) -> Result<(Value, Option<Blob>), CodecError> {
-    record_checked(ir, encoding, names, true)
-}
-
-fn record_checked(
-    ir: &CadIr,
-    encoding: Encoding,
-    names: &[String],
-    strict: bool,
-) -> Result<(Value, Option<Blob>), CodecError> {
-    let bytes = if strict {
-        export_step_checked(ir, true)?
-    } else {
-        export_step(ir)?
-    };
+    let bytes = step_exporter.ok_or_else(|| {
+        CodecError::NotImplemented(
+            "STEP export is unavailable in this encoder configuration".into(),
+        )
+    })?(ir)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| CodecError::NotImplemented("STEP export is not UTF-8".into()))?;
+    if !text.starts_with("ISO-10303-21;") || !text.trim_end().ends_with("END-ISO-10303-21;") {
+        return Err(CodecError::NotImplemented(
+            "STEP export is not a Part 21 document".into(),
+        ));
+    }
     let mut feature = json!({"id": 1, "name": "Import1", "type": "import", "file": "imported.step", "step": "", "body_names": names});
     let blob = match encoding {
         Encoding::Container => {
@@ -122,4 +100,21 @@ fn record_checked(
         }
     };
     Ok((feature, blob))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_missing_and_invalid_exporters() {
+        let ir = CadIr::empty();
+        let error = record(&ir, Encoding::Json, &[], None).unwrap_err();
+        assert!(error.to_string().contains("STEP export is unavailable"));
+        let exporters: [crate::StepExporter; 2] =
+            [|_| Ok(vec![0xff]), |_| Ok(b"ISO-10303-21;".to_vec())];
+        for exporter in exporters {
+            assert!(record(&ir, Encoding::Json, &[], Some(exporter)).is_err());
+        }
+    }
 }

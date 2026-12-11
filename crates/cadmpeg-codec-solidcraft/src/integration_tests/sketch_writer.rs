@@ -98,7 +98,7 @@ fn generated_body_operations() {
         ),
     ];
     for (index, (ir, expected)) in cases.into_iter().enumerate() {
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(&ir, None)
                     .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -221,7 +221,7 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
 fn divided_circle_selects_the_right_region() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_b_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -279,7 +279,7 @@ fn divided_circle_selects_both_regions() {
         panic!()
     };
     extrude.profile.picks = Picks::Named(Members::new(picks).unwrap());
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -330,7 +330,7 @@ fn selected_circle_curve_takes_both_faces() {
         }])
         .unwrap(),
     );
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -373,7 +373,7 @@ fn generated_planar_sketch_and_whole_profile_extrude_read_back() {
             )
             .unwrap(),
     );
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(decoded.ir(), None)
                 .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -430,7 +430,7 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
             )
             .unwrap(),
     );
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(decoded.ir(), None)
                 .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -509,7 +509,7 @@ pub(super) fn scenario_a_ir() -> cadmpeg_ir::document::CadIr {
 fn constrained_rectangle_retains_live_dimensions() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_a_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -540,7 +540,7 @@ fn inactive_unsupported_constraint_is_skipped_and_active_is_refused() {
         values: Vec::new(),
     };
     let encode = |ir: &cadmpeg_ir::document::CadIr| {
-        let plan = SolidcraftCodec.plan(
+        let plan = crate::test_support::encoder().plan(
             EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )?;
         plan.write_to(&mut Vec::new())
@@ -568,7 +568,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     let base = scenario_a_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&base, None)
                 .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -786,7 +786,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
 fn face_attached_sketch_uses_live_lineage() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_c1_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -809,7 +809,7 @@ fn face_attached_sketch_uses_live_lineage() {
 fn fillet_on_pocket_rim_keeps_lineage_and_parameter() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_c_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -891,7 +891,7 @@ fn chamfer_size_forms_are_written() {
             panic!()
         };
         chamfer.sets[0].size = Some(size.clone());
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(&ir, None)
                     .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -945,7 +945,7 @@ fn fillet_sets_write_one_radius_per_edge() {
         )));
     }
     fillet.sets = vec![first, second];
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -1055,7 +1055,7 @@ fn dependency_cut_preserves_live_downstream() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use std::io::Read;
     let ir = dependency_cut_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None)
                 .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
@@ -1229,7 +1229,7 @@ fn generated_revolve_preserves_spans() {
             panic!()
         };
         revolve.span = Some(span);
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(&ir, None)
                     .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -1321,7 +1321,7 @@ pub(super) fn shell_ir() -> CadIr {
 fn shell_writes_live_thickness_and_face() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = shell_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -1383,7 +1383,7 @@ fn dressup_and_move_records() {
             _ => panic!("operation was not decoded"),
         }
         ir.design.features[1].definition.operation = op;
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(&ir, None)
                     .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -1403,7 +1403,7 @@ fn dressup_and_move_records() {
     let ir = body_operation_ir(
         &json!({"id":2,"name":"Move","type":"move","bodies":["Body1"],"translate":["2 mm","0 mm","0 mm"],"copy":false}),
     );
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -1424,7 +1424,7 @@ fn dressup_and_move_records() {
         panic!()
     };
     motion.transformation.steps.truncate(1);
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
@@ -1492,7 +1492,7 @@ fn assembly_survives_generated_json_round_trip() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
     let ir = assembly_ir();
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )

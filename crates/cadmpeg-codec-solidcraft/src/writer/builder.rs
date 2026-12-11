@@ -600,7 +600,11 @@ fn serialize_features(
 }
 
 /// The document of `ir`.
-fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecError> {
+fn document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<GeneratedDocument, CodecError> {
     let assembly = super::assembly::AssemblyPlan::build(ir)?;
     let mut joints = Vec::new();
     let mut body_components = std::collections::BTreeMap::new();
@@ -642,7 +646,7 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
                 "the model has no feature history or exportable solid bodies",
             ));
         }
-        let (record, blob) = super::import::record(ir, encoding, &[])?;
+        let (record, blob) = super::import::record(ir, encoding, &[], step_exporter)?;
         let name = ir
             .source
             .as_ref()
@@ -740,7 +744,7 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
                         .map(|i| format!("Body{i}"))
                         .collect();
                     let Ok((import, blob)) =
-                        super::import::record_boundary(&boundary, encoding, &names)
+                        super::import::record(&boundary, encoding, &names, step_exporter)
                     else {
                         continue;
                     };
@@ -948,8 +952,9 @@ pub(super) fn write(
     input: EncodeInput<'_>,
     encoding: Encoding,
     consumption: Consumption,
+    step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
-    let (document, blob, imported, sketches) = document(input.ir, encoding)?;
+    let (document, blob, imported, sketches) = document(input.ir, encoding, step_exporter)?;
     let features = if imported {
         Some(super::lower::lower(input.ir)?.features)
     } else {
@@ -1052,13 +1057,23 @@ mod tests {
     fn parameter_unit_uses_quantity_or_expression_inference() {
         let mut ir = design::cube_with_extrusion();
         design::push_length::<f64>(&mut ir, "Boss", "length", 10.0);
-        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
         let parameter = &output["params"][0];
         assert_eq!(parameter["expr"], "10 mm");
         assert_eq!(parameter["unit"], "mm");
 
         ir.design.parameters[0].kind = None;
-        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
         let parameter = &output["params"][0];
         assert_eq!(parameter["expr"], "10 mm");
         assert_eq!(parameter["unit"], "mm");
@@ -1066,7 +1081,12 @@ mod tests {
         ir.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
             cadmpeg_ir::design::units::Quantity::REAL,
         ));
-        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
         assert_eq!(output["params"][0]["unit"], "mm");
     }
 
@@ -1100,7 +1120,12 @@ mod tests {
                 source_settings: std::collections::BTreeMap::new(),
             })),
         );
-        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
         let remove = output["features"].as_array().unwrap().last().unwrap();
         assert_eq!(remove["type"], "remove");
         assert_eq!(remove["bodies"], json!(["Body1"]));
@@ -1134,7 +1159,12 @@ mod tests {
         };
         members.truncate(1);
         members.insert(0, Member::Feature(first.id));
-        let (document, _, imported, _) = document(&ir, Encoding::Json).unwrap();
+        let (document, _, imported, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
         assert!(imported);
         assert_eq!(document["features"].as_array().unwrap().len(), 1);
         assert_eq!(document["features"][0]["type"], "import");
@@ -1146,7 +1176,11 @@ mod tests {
             let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
             ir.design.evaluations[0].status = status;
             assert!(matches!(
-                document(&ir, Encoding::Json),
+                document(
+                    &ir,
+                    Encoding::Json,
+                    Some(super::super::import::test_step_exporter)
+                ),
                 Err(CodecError::NotImplemented(_))
             ));
         }
@@ -1161,6 +1195,7 @@ mod tests {
             EncodeInput::new(&ir, None),
             Encoding::Container,
             Consumption::NotConsumed,
+            Some(super::super::import::test_step_exporter),
         )
         .unwrap();
         assert!(body
@@ -1274,7 +1309,12 @@ mod tests {
                 native_ref: None,
             },
         ];
-        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
         let combine = output["features"].as_array().unwrap().last().unwrap();
         assert_eq!(combine["target"], "Body1");
         assert_eq!(combine["tools"], json!(["Body2"]));

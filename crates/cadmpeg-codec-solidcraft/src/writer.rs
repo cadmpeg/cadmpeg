@@ -30,7 +30,7 @@ mod builder;
 mod dressup;
 mod expr;
 mod extrude;
-mod import;
+pub(crate) mod import;
 mod lower;
 mod references;
 mod revolve;
@@ -154,6 +154,7 @@ pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
+    step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
     let image = input
         .fidelity
@@ -183,7 +184,7 @@ pub(crate) fn plan(
     } else {
         Consumption::NotConsumed
     };
-    builder::write(input, encoding, consumption)
+    builder::write(input, encoding, consumption, step_exporter)
 }
 
 /// Replay the image of an unedited design, or patch an edited one.

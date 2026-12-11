@@ -1187,7 +1187,7 @@ mod replay {
                 .decode(&mut Cursor::new(bytes), &full())
                 .unwrap(),
         );
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(request),
@@ -1228,7 +1228,7 @@ mod replay {
     }
 
     fn plan_bytes(decoded: &EditableDecodeResult, request: TargetRequest<'_>) -> Vec<u8> {
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(request),
@@ -1297,7 +1297,7 @@ mod replay {
                 .unwrap(),
         );
         decoded.ir_mut().source = None;
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Inherit))
             .unwrap();
         let mut out = Vec::new();
@@ -1315,7 +1315,7 @@ mod replay {
                 .decode(&mut Cursor::new(&json), &full())
                 .unwrap(),
         );
-        let error = SolidcraftCodec
+        let error = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Explicit("solidcraft:json-v56")),
@@ -1344,7 +1344,7 @@ mod replay {
                 .unwrap(),
         );
         decoded.ir_mut().source = None;
-        let error = SolidcraftCodec
+        let error = crate::test_support::encoder()
             .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Inherit))
             .unwrap_err();
         assert!(error.to_string().contains("Round"), "{error}");
@@ -1362,7 +1362,7 @@ mod replay {
             cadmpeg_core::nonblank_const!("document_name"),
             "Edited".to_owned(),
         );
-        let error = SolidcraftCodec
+        let error = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Inherit),
@@ -1396,7 +1396,7 @@ mod replay {
                 });
             }
         }
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Inherit),
@@ -1519,7 +1519,7 @@ mod replay {
         ];
         for (name, scenario) in scenarios {
             let scenario = scenario();
-            let plan = SolidcraftCodec
+            let plan = crate::test_support::encoder()
                 .plan(
                     EncodeInput::new(&scenario, None)
                         .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
@@ -1568,7 +1568,7 @@ mod replay {
         };
         size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(length));
         drop(ir);
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(formula_ir.ir(), None)
                     .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
@@ -1594,7 +1594,7 @@ mod replay {
                 TargetRequest::Explicit("solidcraft:json-v87"),
             ),
         ] {
-            let plan = SolidcraftCodec
+            let plan = crate::test_support::encoder()
                 .plan(EncodeInput::new(decoded.ir(), None).with_target(request))
                 .unwrap();
             let mut out = Vec::new();
@@ -1933,7 +1933,7 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
     );
     let mut source_less = decoded.ir().clone();
     source_less.source = None;
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&source_less, None)
                 .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -1983,7 +1983,7 @@ fn generated_primitive_keeps_its_parameter_binding() {
             parameter,
         ));
     }
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(decoded.ir(), None)
                 .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
