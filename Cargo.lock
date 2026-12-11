@@ -512,6 +512,7 @@ dependencies = [
  "cadmpeg-tessellate",
  "cadmpeg-test-support",
  "encoding_rs",
+ "hashbrown",
  "hdf5-reader",
  "roxmltree",
  "serde",
