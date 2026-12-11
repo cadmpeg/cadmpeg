@@ -26,6 +26,15 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
+    FeatureSweepScaleUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    AssemblyOccurrenceUnread,
+    AssemblyReferenceUnread,
+    AssemblyVisibilityUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -97,6 +106,26 @@ impl SolidEdgeLossCode {
             Self::FeatureSuppressionUnread => (
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureSweepScaleUnread => {
+                ("feature.sweep-scale-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::AssemblyOccurrenceUnread => {
+                ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyReferenceUnread => {
+                ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyVisibilityUnread => (
+                "assembly.visibility-unread",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
