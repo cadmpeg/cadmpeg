@@ -761,4 +761,6 @@ fn a_history_that_binding_decoded_reads_as_its_stream_does() {
     let unbound = read(None);
     assert!(unbound.2.len() > 1);
     assert_eq!(read(Some(&history)), unbound);
+    // The read frees the archive it took.
+    assert!(history.cached_record_archive().is_none());
 }

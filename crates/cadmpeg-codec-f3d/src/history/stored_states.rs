@@ -16,6 +16,7 @@
 //! limits left refuse is not read, and the decode goes on.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
@@ -93,17 +94,34 @@ pub(crate) struct Blob<'a> {
     /// selects several model blobs.
     pub(crate) namespace: Option<&'a str>,
     /// The history that the decode read from `bytes`. Where it keeps the
-    /// record archive that binding decoded with its states, the reads take
-    /// both instead of decoding them again.
+    /// record archive that binding decoded with its states, the read takes
+    /// both instead of decoding them again, and frees the archive when it
+    /// ends.
     pub(crate) decoded: Option<&'a AsmHistory>,
 }
 
 impl Blob<'_> {
-    /// The states of the history and the record archive that binding
-    /// decoded from the blob, where the decode keeps them.
-    fn bound(&self) -> Option<(&[AsmDeltaState], &CachedRecordArchive)> {
+    /// The states that binding decoded from the blob, where the decode
+    /// keeps its record archive with them.
+    fn bound_states(&self) -> Option<&[AsmDeltaState]> {
         let history = self.decoded?;
-        Some((history.states(), history.cached_record_archive()?))
+        history
+            .cached_record_archive()
+            .is_some()
+            .then(|| history.states())
+    }
+
+    /// The states and the record archive that binding decoded from the blob,
+    /// where the decode keeps them. The archive leaves the history.
+    fn take_bound(&self) -> Option<(&[AsmDeltaState], Arc<CachedRecordArchive>)> {
+        let history = self.decoded?;
+        Some((history.states(), history.take_record_archive()?))
+    }
+
+    /// Frees the record archive that the decode keeps for the blob, for a
+    /// history whose states are not read.
+    pub(crate) fn release(&self) {
+        drop(self.take_bound());
     }
 }
 
@@ -282,13 +300,14 @@ impl StateReader {
         sink: &mut dyn Sink,
     ) -> Result<Result<Read, String>, CodecError> {
         let prefix = held.prefix;
+        let bound = blob.take_bound();
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
         let unbound;
         let decoded_subtypes;
-        let (states, archive, subtypes) = match blob.bound() {
-            Some((states, cached)) => (states, &cached.archive, &cached.subtypes),
+        let (states, archive, subtypes) = match &bound {
+            Some((states, cached)) => (*states, &cached.archive, &cached.subtypes),
             None => {
                 unbound = match task(ctx, "the history and its record archive", |ctx| {
                     Ok(
@@ -971,8 +990,8 @@ impl StateDecoder<'_> {
 /// else read from the state headers.
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
     let index;
-    let states = match blob.bound() {
-        Some((states, _)) => states,
+    let states = match blob.bound_states() {
+        Some(states) => states,
         None => {
             index = super::decode_header_index(blob.bytes, blob.stream, blob.width)?;
             index.states()

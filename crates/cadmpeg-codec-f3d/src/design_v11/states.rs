@@ -1747,6 +1747,7 @@ impl<'r> Reader<'r, '_> {
             };
             let projected = bodies.projected();
             if !projected && wants.iter().all(|wants| wants[index] == head) {
+                history.blob.release();
                 out.push(Err("its states are not read".to_owned()));
                 continue;
             }

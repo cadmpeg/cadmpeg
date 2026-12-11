@@ -191,6 +191,7 @@ fn read_kinds(
         .into_iter()
         .collect::<Vec<_>>();
     let cached = history.cached_record_archive();
+    let cached = cached.as_deref();
     let mut subtypes_charged = false;
     let mut subtypes = None;
     let mut failure = None;

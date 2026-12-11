@@ -42,7 +42,7 @@ pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
-    record_archive: OnceLock<Box<CachedRecordArchive>>,
+    record_archive: Mutex<Option<Arc<CachedRecordArchive>>>,
 }
 
 impl Clone for MaterializedTopologies {
@@ -1812,14 +1812,29 @@ impl AsmHistory {
             .count()
     }
 
-    /// Attach a decoded record archive and subtype table for reuse by late passes.
+    /// Attach a decoded record archive and subtype table for reuse by late
+    /// passes, unless one is already attached.
     pub(crate) fn cache_record_archive(&self, archive: CachedRecordArchive) {
-        drop(self.materialized.record_archive.set(Box::new(archive)));
+        self.record_archive_slot()
+            .get_or_insert_with(|| Arc::new(archive));
     }
 
-    /// Borrow the cached record archive and subtype table, when present.
-    pub(crate) fn cached_record_archive(&self) -> Option<&CachedRecordArchive> {
-        self.materialized.record_archive.get().map(Box::as_ref)
+    /// The cached record archive and subtype table, when present.
+    pub(crate) fn cached_record_archive(&self) -> Option<Arc<CachedRecordArchive>> {
+        self.record_archive_slot().clone()
+    }
+
+    /// Detach the cached record archive and subtype table, so that they are
+    /// freed once the caller drops them.
+    pub(crate) fn take_record_archive(&self) -> Option<Arc<CachedRecordArchive>> {
+        self.record_archive_slot().take()
+    }
+
+    fn record_archive_slot(&self) -> std::sync::MutexGuard<'_, Option<Arc<CachedRecordArchive>>> {
+        self.materialized
+            .record_archive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The native ids of the states that hold a body.
@@ -1863,15 +1878,13 @@ impl AsmHistory {
     /// caches derived from the rows are dropped; the record archive, which
     /// the rows do not change, is kept.
     pub(crate) fn retain_projection_rows(&mut self) {
-        let archive = self.materialized.record_archive.take();
+        let archive = self.take_record_archive();
         for state in self.states_mut() {
             if let Some(transition) = &mut state.transition {
                 transition.rows.retain_projection_rows();
             }
         }
-        if let Some(archive) = archive {
-            drop(self.materialized.record_archive.set(archive));
-        }
+        *self.record_archive_slot() = archive;
     }
 
     /// Drop all derived caches (used when `states` itself is mutated).
