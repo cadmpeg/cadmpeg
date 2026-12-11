@@ -429,11 +429,13 @@ pub enum CompareCause {
     SignaturePair,
     /// A decode report records omitted geometry or topology.
     IncompleteDecode,
+    /// A trimmed surface could not be verified.
+    SurfaceUnverified,
 }
 
 impl CompareCause {
     /// Every cause, in declaration order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::OccurrencePlacement,
         Self::Unavailable,
         Self::AmbiguousClass,
@@ -443,6 +445,7 @@ impl CompareCause {
         Self::SignatureUnplaced,
         Self::SignaturePair,
         Self::IncompleteDecode,
+        Self::SurfaceUnverified,
     ];
 
     /// The pinned `family.detail` string.
@@ -458,6 +461,7 @@ impl CompareCause {
             Self::SignatureUnplaced => "compare.signature-unplaced",
             Self::SignaturePair => "compare.signature-pair",
             Self::IncompleteDecode => "compare.incomplete-decode",
+            Self::SurfaceUnverified => "compare.surface-unverified",
         }
     }
 }

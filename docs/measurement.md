@@ -163,6 +163,7 @@ Codes explaining why an ID-free geometric comparison is inconclusive or omits a 
 | `compare.signature-unplaced` | Signature pair has no vertices on either side (position-independent). |
 | `compare.signature-pair` | A pair matched by signature has no disagreeing row. |
 | `compare.incomplete-decode` | A decode report records omitted geometry, topology, components, or placements. |
+| `compare.surface-unverified` | A trimmed surface mesh could not be verified. |
 
 ## Rings and boundaries
 
@@ -268,6 +269,7 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
 - **Body rows:** compares `area`, `volume`, `centroid`, `area_centroid`, `length`, `bbox` (`equal` for two `tight` boxes, else `containment` using lower bounds), `closed`, and non-null `orientation.consistent`. Bodies with no numeric quantities compare signatures (kind, entity counts, `vertex_box`, reason codes).
 - **Classes and verdict:** pairwise-compatible bodies pair in ID order (`compare.ambiguous-class` for non-transitive classes; `compare.unmeasured-body` if no comparable quantity). Verdict is `disagree` on any mismatch or unmatched body, `inconclusive` if any cause applies, else `agree`.
 - **Signature pairs:** bodies the classes leave unmatched pair by signature (`pairing` `signature`; class pairs are `compatible`). A body's signature is its kind, face, edge and vertex counts, and face count per surface kind; a body with no face stays unmatched. A group of equal signatures with one body per document pairs them; in a larger group, two bodies pair when each is the other's strictly least distance, repeated until no pair forms. The distance sums `|a - b| / max(|a|, |b|)` over `area` and `volume` and the largest corner offset over the larger box diagonal (`bbox`, else `vertex_box`), measured on both sides; no shared quantity means no distance, and a tie pairs neither. A signature pair with no disagreeing row is inconclusive (`compare.signature-pair`).
+- **Surface distance:** Tessellate each paired body’s trimmed faces in model space. Compare vertices and triangle centroids in both directions to the nearest triangle. The tolerance is twice the chord, plus both mesh deviations, both linear tolerances, and the relative floor times the larger body-box diagonal. A failed or exhausted tessellation gives `compare.surface-unverified`. This sampled check can miss differences between sample points.
 - **Work cap:** candidate pair evaluations are filtered by signature/box overlap and capped at `max(2^20, k * total_bodies)` (`comparison.work`; refusal at stage `measure`).
 
 ## Numerical caveats and before/after checks

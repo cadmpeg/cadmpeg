@@ -114,6 +114,7 @@ impl GeometryDiff {
         }) {
             comparison.add_inconclusive_cause(CompareCause::IncompleteDecode);
         }
+        super::surface_diff::compare_surfaces(left, right, &a, &b, &args.compare, &mut comparison);
         Ok(Self { a, b, comparison })
     }
 

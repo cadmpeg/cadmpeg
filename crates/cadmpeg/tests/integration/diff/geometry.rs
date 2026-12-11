@@ -201,9 +201,10 @@ fn geometry_diff_detects_a_moved_signature_body() {
     let comparison = &report["geometry"]["comparison"];
     assert_eq!(comparison["verdict"], "agree");
     let rows = comparison["pairs"][0]["quantities"].as_array().unwrap();
-    assert!(rows
-        .iter()
-        .all(|row| row["quantity"].as_str().unwrap().starts_with("signature.")));
+    assert!(rows.iter().all(
+        |row| row["quantity"].as_str().unwrap().starts_with("signature.")
+            || row["quantity"] == "surface_distance"
+    ));
     assert!(rows
         .iter()
         .any(|row| row["quantity"] == "signature.vertex_box.min.x" && row["agrees"] == true));
@@ -225,8 +226,8 @@ fn geometry_diff_detects_a_moved_signature_body() {
 /// (`Sweep`) has no comparable quantity, so the document's union box is
 /// not compared either; a datum has no body (§6.2). A document whose
 /// occurrences place bodies
-/// (`core_design_product`) compares its instances and agrees with itself, as
-/// does a document with none of these (`geometry_topology`).
+/// (`core_design_product`) compares its instances. Faces that cannot be
+/// tessellated make the surface comparison inconclusive.
 #[cfg(feature = "fcstd")]
 #[test]
 fn geometry_diff_self_comparison() {
@@ -240,10 +241,21 @@ fn geometry_diff_self_comparison() {
                 "compare.unavailable",
                 "compare.unmeasured-body",
                 "compare.incomplete-decode",
+                "compare.surface-unverified",
             ][..],
         ),
-        ("geometry_topology.FCStd", "agree", &[][..], &[][..]),
-        ("core_design_product.FCStd", "agree", &[][..], &[][..]),
+        (
+            "geometry_topology.FCStd",
+            "inconclusive",
+            &[][..],
+            &["compare.surface-unverified"][..],
+        ),
+        (
+            "core_design_product.FCStd",
+            "inconclusive",
+            &[][..],
+            &["compare.surface-unverified"][..],
+        ),
     ] {
         let path = corpus.join(file);
         let (code, report) = geometry_json(path.to_str().unwrap(), path.to_str().unwrap());
@@ -367,6 +379,11 @@ fn geometry_diff_marks_signature_pairs() {
     let comparison = &report["geometry"]["comparison"];
     assert_eq!(comparison["verdict"], "disagree");
     assert_eq!(comparison["pairs"][0]["pairing"], "signature");
+    assert!(comparison["pairs"][0]["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["quantity"] == "surface_distance" && row["agrees"] == false));
 }
 
 #[test]

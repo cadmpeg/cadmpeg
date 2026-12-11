@@ -208,6 +208,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-registry",
+ "cadmpeg-tessellate",
  "cadmpeg-test-support",
  "clap",
  "crc32fast",
