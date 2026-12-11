@@ -1,23 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check that SolidCraft itself accepts the designs the cadmpeg writer emits.
+"""Verify SolidCraft evaluation, saved caches, and cache-free reopens.
 
-The writer test `write_files_for_the_native_check` writes a source design and
-its edited copy (parameter `w` from 20 mm to 35 mm), as a container with a
-model cache and as plain JSON, and the same block generated from the model
-without its source, in both encodings. This script opens each file with
-`solidcraft-cli eval`, which rebuilds the model from the history, and checks:
-
-* no feature or parameter reports an error;
-* the unedited file evaluates to the source box (x extent 20 mm);
-* a generated design evaluates to the source block (20 x 10 x 5 mm);
-* the edited file follows the edit (x extent 35 mm) and its volume grows by
-  the ratio of the extents, within tolerance, so the edit reached the model
-  and the dropped cache was rebuilt.
-
-Usage: python3 scripts/verify-solidcraft-cli.py [--cli PATH]
-The CLI defaults to $SOLIDCRAFT_CLI, then to the SolidCraft checkout's
-target/ci build under the user's home, then to the installed application.
+The default smoke check evaluates generated designs and their edits. Use
+--convert INPUT to convert a design, compare its saved geometry, and check
+optional parameter edits. Select binaries with --cli and --cadmpeg.
 """
 
 import argparse
@@ -26,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,9 +28,14 @@ DEFAULT_CLI = next((path for path in DEFAULT_CLIS if path.exists()), DEFAULT_CLI
 VOLUME_TOLERANCE = 0.1
 
 
-def evaluate(cli: Path, design: Path, out: Path) -> dict:
+def evaluate(cli: Path, design: Path, out: Path, *, save: Path | None = None, edit: str | None = None) -> dict:
+    command = [str(cli), "run" if save else "eval", str(design)]
+    if edit is not None:
+        command += ["--param", edit]
+    if save is not None:
+        command += ["--save", str(save)]
     subprocess.run(
-        [str(cli), "eval", str(design), "--json-out", str(out)],
+        command + ["--json-out", str(out)],
         check=True,
         capture_output=True,
     )
@@ -51,17 +44,67 @@ def evaluate(cli: Path, design: Path, out: Path) -> dict:
 
 def errors(result: dict) -> list:
     found = [p for p in result.get("params", []) if p.get("error")]
-    found += [t for t in result.get("timeline", []) if t.get("error")]
+    found += [t for t in result.get("timeline", []) if t.get("error") or t.get("rolled_back")]
     return found
 
 
 def warnings(result: dict) -> list:
     found = []
-    for section in ("params", "timeline"):
+    for section in ("params", "timeline", "sketches"):
         for item in result.get(section, []):
             if item.get("warning") or item.get("warnings") or item.get("skipped") or item.get("stale"):
                 found.append(item)
     return found
+
+
+def check_report(result: dict, label: str) -> list[str]:
+    failures = []
+    if errors(result):
+        failures.append(f"{label}: errors {errors(result)}")
+    if warnings(result):
+        failures.append(f"{label}: warnings {warnings(result)}")
+    return failures
+
+
+def cold_reopen(cli: Path, saved: Path, folder: Path, label: str) -> list[str]:
+    cold = folder / f"{label}-cold.sc"
+    with zipfile.ZipFile(saved) as source, zipfile.ZipFile(cold, "w") as target:
+        for entry in source.infolist():
+            if not entry.filename.startswith("cache/"):
+                target.writestr(entry, source.read(entry))
+    return check_report(evaluate(cli, cold, folder / f"{label}-cold.json"), f"{label} cold reopen")
+
+
+def convert_check(cli: Path, cadmpeg: Path, source: Path, edits: list[str], folder: Path) -> list[str]:
+    out = folder / "converted.sc"
+    saved = folder / "saved.sc"
+    subprocess.run([str(cadmpeg), "convert", str(source), "-o", str(out)], check=True)
+    report = evaluate(cli, out, folder / "eval.json")
+    failures = check_report(report, "converted eval")
+    baseline = evaluate(cli, out, folder / "run.json", save=saved)
+    failures += check_report(baseline, "converted run")
+    diff = subprocess.run(
+        [str(cadmpeg), "diff", str(source), str(saved), "--geometry", "--json"],
+        capture_output=True, text=True,
+    )
+    try:
+        comparison = json.loads(diff.stdout)
+        if diff.returncode != 0 or comparison["geometry"]["comparison"]["verdict"] != "agree":
+            failures.append(f"geometry diff: {diff.stdout}\n{diff.stderr}")
+    except (ValueError, KeyError, TypeError):
+        failures.append(f"geometry diff returned {diff.returncode}: {diff.stdout}\n{diff.stderr}")
+    failures += cold_reopen(cli, saved, folder, "saved")
+    for index, edit in enumerate(edits):
+        label = f"edit-{index}"
+        edited_file = folder / f"{label}.sc"
+        edited = evaluate(cli, out, folder / f"{label}.json", save=edited_file, edit=edit)
+        failures += check_report(edited, f"edit {edit}")
+        before = [(body.get("bbox"), body.get("volume_mm3")) for body in baseline.get("bodies", [])]
+        after = [(body.get("bbox"), body.get("volume_mm3")) for body in edited.get("bodies", [])]
+        if not before or before == after:
+            failures.append(f"edit {edit}: body bounding boxes and volumes did not change")
+        failures += cold_reopen(cli, edited_file, folder, label)
+    return failures
 
 
 def extent_x(result: dict) -> float:
@@ -116,7 +159,14 @@ def check_generated(cli: Path, folder: Path, stem: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
+    parser.add_argument("--convert", type=Path, metavar="INPUT_FILE")
+    parser.add_argument("--cadmpeg", type=Path, default=ROOT / "target/debug/cadmpeg")
+    parser.add_argument("--edit", action="append", default=[], metavar="NAME=EXPR")
     args = parser.parse_args()
+    if args.edit and not args.convert:
+        parser.error("--edit requires --convert")
+    if any("=" not in edit or not all(edit.split("=", 1)) for edit in args.edit):
+        parser.error("--edit requires NAME=EXPR")
     cli = args.cli or Path(os.environ.get("SOLIDCRAFT_CLI", DEFAULT_CLI))
     if not cli.exists():
         print(f"solidcraft-cli not found at {cli}", file=sys.stderr)
@@ -127,22 +177,30 @@ def main() -> int:
         return 2
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        env = dict(os.environ, SOLIDCRAFT_WRITE_DIR=str(folder))
-        subprocess.run(
-            [
-                "cargo", "test", "-q", "-p", "cadmpeg-codec-solidcraft",
-                "write_files_for_the_native_check", "--", "--ignored",
-            ],
-            cwd=ROOT,
-            env=env,
-            check=True,
-        )
-        failures = (
-            check(cli, folder, "")
-            + check(cli, folder, ".json")
-            + check_generated(cli, folder, "")
-            + check_generated(cli, folder, ".json")
-        )
+        if args.convert:
+            failures = convert_check(cli, args.cadmpeg, args.convert, args.edit, folder)
+        else:
+            env = dict(os.environ, SOLIDCRAFT_WRITE_DIR=str(folder))
+            subprocess.run(
+                [
+                    "cargo", "test", "-q", "-p", "cadmpeg-codec-solidcraft",
+                    "write_files_for_the_native_check", "--", "--ignored",
+                ],
+                cwd=ROOT,
+                env=env,
+                check=True,
+            )
+            failures = (
+                check(cli, folder, "")
+                + check(cli, folder, ".json")
+                + check_generated(cli, folder, "")
+                + check_generated(cli, folder, ".json")
+            )
+            for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
+                saved = folder / f"{stem}-saved.sc"
+                result = evaluate(cli, folder / f"{stem}.sc", folder / f"{stem}-run.json", save=saved)
+                failures += check_report(result, f"{stem} run")
+                failures += cold_reopen(cli, saved, folder, stem)
     for failure in failures:
         print(f"FAIL {failure}", file=sys.stderr)
     print("solidcraft native check:", "failed" if failures else "ok")
