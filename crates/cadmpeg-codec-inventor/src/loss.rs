@@ -290,6 +290,8 @@ pub(crate) enum InventorLossCode {
     FeatureCompositeOperandsNative,
     /// Coil construction controls retain unresolved polarity.
     FeatureCoilOperandsNative,
+    /// A typed loft retains native sections and unresolved construction controls.
+    FeatureLoftDefinitionPartial,
     /// Parameter records have a unit or expression graph that is not closed.
     ParameterGraphOpen,
     /// Parameter records have an expression whose text passes the local cap.
@@ -570,6 +572,7 @@ impl InventorLossCode {
             Self::FeatureTaggingNative => "feature.tagging-native",
             Self::FeatureCompositeOperandsNative => "feature.composite-operands-native",
             Self::FeatureCoilOperandsNative => "feature.coil-operands-native",
+            Self::FeatureLoftDefinitionPartial => "feature.loft-definition-partial",
             Self::ParameterGraphOpen => "parameter.graph-open",
             Self::ParameterExpressionBounded => "parameter.expression-bounded",
             Self::ParameterExpressionNative => "parameter.expression-native",
@@ -772,6 +775,7 @@ impl InventorLossCode {
             | Self::FeatureDerivedTaggingNative
             | Self::FeatureCompositeOperandsNative
             | Self::FeatureCoilOperandsNative
+            | Self::FeatureLoftDefinitionPartial
             | Self::FeatureTaggingNative
             | Self::KernelHistoryBounded
             | Self::KernelHistoryTagSchemaAssumed
@@ -981,6 +985,7 @@ mod tests {
                 "feature.tagging-native",
                 "feature.composite-operands-native",
                 "feature.coil-operands-native",
+                "feature.loft-definition-partial",
                 "parameter.graph-open",
                 "parameter.expression-bounded",
                 "parameter.expression-native",
