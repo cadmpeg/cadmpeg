@@ -360,6 +360,41 @@ fn native_external_children_result() -> Vec<crate::native::om::ExternalReference
 }
 
 #[test]
+fn native_external_references_keep_empty_strings_at_their_ordinals() {
+    let file = prt_with_named_payloads(&[(
+        "/Root/ExternalReferences",
+        crate::test_support::test_streams::external_reference_stream_with_strings(&[
+            "child.prt",
+            "",
+            "dirB",
+            "",
+        ]),
+    )]);
+    let container = crate::container::scan_bytes(file.as_slice())
+        .expect("indexed external-reference container");
+    let references = super::super::external_references(&container).expect("external references");
+    assert_eq!(
+        references
+            .iter()
+            .map(|reference| (reference.ordinal, reference.path.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, "child.prt"), (1, ""), (2, "dirB"), (3, "")]
+    );
+    let records =
+        super::super::external_reference_records(&container).expect("external-reference records");
+    let uses = super::super::external_reference_record_string_uses(&records, &references)
+        .expect("external-reference string uses");
+    assert_eq!(
+        uses.iter()
+            .map(|use_| use_.string_index)
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+    let children = super::super::external_reference_record_children(&records, &references, &uses);
+    assert_eq!(children.len(), 1);
+}
+
+#[test]
 fn native_external_children_route_preserves_child() {
     let children = native_external_children_result();
     assert_eq!(children.len(), 1);
@@ -910,7 +945,7 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         })
         .collect::<Vec<_>>();
     let record = ExternalReferenceRecord {
-        id: "record#7".into(),
+        id: "nx:external-reference-record:stream#7".into(),
         record_id: 7,
         declared_count: 2,
         id_slots: [0, 3, 1, 2],
@@ -922,7 +957,10 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     let uses = external_reference_record_string_uses(std::slice::from_ref(&record), &references)
         .expect("complete string use lane");
     assert_eq!(uses.len(), 4);
-    assert_eq!(uses[0].id, "nx:external-reference:record-string-use#7-0");
+    assert_eq!(
+        uses[0].id,
+        "nx:external-reference-record-string-use:stream#7-0"
+    );
     assert_eq!(
         uses.iter()
             .map(|use_| u8::from(use_.slot))
@@ -955,6 +993,24 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         external_reference_record_children(std::slice::from_ref(&record), &references, &uses)
             .is_empty()
     );
+    let mut other_stream_references = references.clone();
+    for reference in &mut other_stream_references {
+        reference.source_entry = "/Root/other".into();
+    }
+    let mut all_references = references.clone();
+    all_references.extend(other_stream_references);
+    let mut other_record = record.clone();
+    other_record.id = "nx:external-reference-record:/Root/other#7".into();
+    other_record.source_entry = "/Root/other".into();
+    let both =
+        external_reference_record_string_uses(&[record.clone(), other_record], &all_references)
+            .expect("two streams that reuse a record id");
+    let ids = both
+        .iter()
+        .map(|use_| use_.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), 8);
+    assert!(ids.iter().all(|id| cadmpeg_ir::ids::is_valid_identity(id)));
 
     let mut out_of_range = record.clone();
     out_of_range.id_slots[2] = 4;

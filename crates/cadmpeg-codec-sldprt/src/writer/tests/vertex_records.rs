@@ -17,14 +17,20 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
         for vertex in &mut ir.geometry.vertices {
             vertex.tolerance = tolerance;
         }
-        let body = crate::writer::brep_body(
+        let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
             &ir,
-            0.001,
-            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
-            false,
+            &crate::writer::emitter_profile(
+                cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
+                0.001,
+            ),
         )
         .unwrap();
-        let native = crate::test_support::container::sldprt_with_body(&body);
+        let mut native = crate::test_support::container::outer_header();
+        native.extend(crate::test_support::container::make_block(
+            0x20,
+            "Contents/Config-0-Partition",
+            &stream,
+        ));
         let decoded = crate::SldprtCodec
             .decode(&mut Cursor::new(native), &DecodeOptions::default())
             .unwrap();

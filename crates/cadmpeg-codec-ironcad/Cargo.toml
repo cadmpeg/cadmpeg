@@ -12,7 +12,6 @@ readme = "README.md"
 
 [dependencies]
 cadmpeg-asm.workspace = true
-cadmpeg-codec-sldprt.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true

@@ -7,7 +7,7 @@
 //! takes an index for the class and the next one for the object it opens, and
 //! a class tag takes the next index for the object it opens. The stream's
 //! `Config-N-ResolvedFeatures` stream opens with the count at which the map of
-//! `Config-N` ended (`docs/formats/sldprt.md` § 2.2).
+//! `Config-N` ended (`docs/formats/sldprt.md` §2.2).
 //!
 //! A body carries no length, so the reader scans every byte pair for a tag of
 //! a declared class and decides from the bytes after it whether the pair opens
@@ -272,6 +272,29 @@ pub(crate) fn class_index_scan(
         .collect()))
 }
 
+/// The class map of a configuration object stream whose walk reaches
+/// `resolved_count` but places two classes closer than
+/// [`DECLARATION_INDICES`]. `None` when the walk ends at another count. The
+/// caller confirms the map by an exact walk of the `ResolvedFeatures` stream.
+pub(crate) fn count_matched_class_index_map(
+    payload: &[u8],
+    resolved_count: u32,
+    features: &[u8],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
+    let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
+    if walker.next != i64::from(resolved_count) {
+        return Ok(None);
+    }
+    Ok(Some(
+        walker
+            .known
+            .iter()
+            .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
+            .collect(),
+    ))
+}
+
 /// Walks `payload` from its first map index. When the name tags do not give
 /// that index, the walk starts from the name class's declaration, and from
 /// [`FALLBACK_FIRST_INDEX`] when that walk does not reach `bound`.
@@ -300,6 +323,39 @@ fn walked<'p, 'a, 'c>(
         }
     }
     Ok(walker)
+}
+
+/// The class-index map of a configuration object stream whose walk takes
+/// `seed`'s exact state at `seed.at` and then reconciles with `resolved_count`.
+pub(crate) fn seeded_class_index_map(
+    payload: &[u8],
+    resolved_count: u32,
+    features: &[u8],
+    ctx: &DecodeContext<'_>,
+    seed: Seed,
+) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
+    let bound = i64::from(resolved_count);
+    let mut walker = Walker::new(payload, features, Some(bound), FALLBACK_FIRST_INDEX, ctx)?;
+    walker.seed = Some(seed);
+    walker.run()?;
+    if let Some(seed) = walker.seed.take() {
+        walker.apply(&seed);
+    }
+    if !walker.reaches(bound)? {
+        return Ok(None);
+    }
+    Ok(Some(
+        walker
+            .known
+            .iter()
+            .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
+            .collect(),
+    ))
+}
+
+/// The map count a `ResolvedFeatures` stream opens with (see [`resolved_count`]).
+pub(crate) fn resolved_features_count(resolved: &[u8]) -> Option<u32> {
+    resolved_count(resolved)
 }
 
 /// One class declaration.
@@ -368,6 +424,20 @@ struct Walker<'p, 'a, 'c> {
     since: Vec<&'p str>,
     /// For each index a class left, the offset at which it left.
     released: HashMap<i64, usize>,
+    /// The exact map and counter at an offset, applied when the walk reaches it.
+    seed: Option<Seed>,
+}
+
+/// The exact class map and map counter at an offset of a configuration
+/// object stream.
+#[derive(Debug, Clone)]
+pub(crate) struct Seed {
+    /// The offset the map and counter hold at.
+    pub(crate) at: usize,
+    /// Map index to class name.
+    pub(crate) known: std::collections::BTreeMap<u32, String>,
+    /// The map counter.
+    pub(crate) next: u32,
 }
 
 impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
@@ -448,6 +518,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             order: Vec::new(),
             since: Vec::new(),
             released: HashMap::new(),
+            seed: None,
         })
     }
 
@@ -462,6 +533,11 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let mut declaration = 0_usize;
         let mut at = 0_usize;
         while at + 1 < payload.len() {
+            if self.seed.as_ref().is_some_and(|seed| at >= seed.at) {
+                if let Some(seed) = self.seed.take() {
+                    self.apply(&seed);
+                }
+            }
             // A declaration a tag stepped over is data inside that tag's body.
             while self
                 .declarations
@@ -506,6 +582,25 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             at += 1;
         }
         Ok(())
+    }
+
+    /// Replaces the map and counter with `seed`'s exact state.
+    fn apply(&mut self, seed: &Seed) {
+        let mut known = HashMap::new();
+        for (&index, name) in &seed.known {
+            let Some((&held, _)) = self.classes.get_key_value(name.as_str()) else {
+                continue;
+            };
+            let index = i64::from(index);
+            known.insert(index, held);
+            if let Some(class) = self.classes.get_mut(held) {
+                class.index = index;
+            }
+        }
+        self.known = known;
+        self.next = i64::from(seed.next);
+        self.since.clear();
+        self.released.clear();
     }
 
     /// Records a declaration, moving the counter when the declaration's
@@ -939,7 +1034,7 @@ fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
             at += 1;
         }
     }
-    // The first of the most frequent indices, in order of first occurrence.
+    // The index with the largest count; between equal counts, the first to occur.
     let mut best: Option<(u8, usize)> = None;
     for &(index, count) in &counts {
         if best.is_none_or(|(_, most)| count > most) {
@@ -947,6 +1042,17 @@ fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
         }
     }
     best.map(|(index, _)| i64::from(index) - NAME_CLASS_ABOVE_FIRST_INDEX)
+}
+
+/// The first map index of a configuration object stream: the index its name
+/// tags give, the one its name class's declaration gives, or
+/// [`FALLBACK_FIRST_INDEX`].
+pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
+    name_tag_first_index(payload)
+        .or_else(|| declared_first_index(payload))
+        .and_then(|first| u32::try_from(first).ok())
+        .or_else(|| u32::try_from(FALLBACK_FIRST_INDEX).ok())
+        .unwrap_or_default()
 }
 
 /// Every class declaration, in stream order.

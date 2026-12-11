@@ -23,6 +23,7 @@ mod layout;
 mod loss;
 mod parasolid;
 mod placement;
+mod preview;
 mod shape_contents;
 mod tree;
 mod units;

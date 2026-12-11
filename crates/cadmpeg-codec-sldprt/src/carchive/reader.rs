@@ -133,6 +133,15 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
+/// The scale factors of a `moScale_c` object the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ScaleTail {
+    /// The feature's name, as its header gave it.
+    pub(crate) name: Option<String>,
+    /// The factors along the x, y, and z axes.
+    pub(crate) factors: [f64; 3],
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CabinetTail {
     pub(crate) name: Option<String>,
@@ -398,12 +407,17 @@ pub(crate) struct Reader<'b> {
     pub(crate) st: super::rules::State,
     /// Parameter objects read.
     pub(crate) parameters: Vec<ParameterRecord>,
+    /// Mate records read, as [`super::rules::feature::mate`] summarises them.
+    pub(crate) mates: Vec<V>,
     /// The rule nesting depth (`r.depth`): 1 for a top-level object.
     pub(crate) depth: usize,
     /// The flag position of a favourite handle followed by a view block (`FAVFLAG`).
     pub(crate) favflag: Option<usize>,
     /// The objects being read, outermost first: class and tag position.
     pub(crate) open: Vec<(Arc<str>, usize)>,
+    /// The positions at which the map and counter are exact, with them,
+    /// oldest first.
+    pub(crate) checkpoints: Vec<Checkpoint>,
     /// Where each profile-family object read ends, by its tag position.
     pub(crate) ends: HashMap<usize, usize>,
     /// The sketch profile bodies read.
@@ -414,6 +428,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    pub(crate) scale_tails: Vec<ScaleTail>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
@@ -468,6 +483,20 @@ pub(crate) struct MarkOwner {
     pub(crate) owner: Option<String>,
 }
 
+/// The most exact positions a reader keeps.
+const CHECKPOINTS_KEPT: usize = 16;
+
+/// A position of the stream with the exact map and counter there.
+#[derive(Debug, Clone)]
+pub(crate) struct Checkpoint {
+    /// The position.
+    pub(crate) at: usize,
+    /// Map index to class name.
+    pub(crate) known: HashMap<u32, Arc<str>>,
+    /// The map counter.
+    pub(crate) counter: u32,
+}
+
 /// Reader state saved before a speculative read.
 pub(crate) struct Snapshot {
     p: usize,
@@ -476,6 +505,7 @@ pub(crate) struct Snapshot {
     known: HashMap<u32, Arc<str>>,
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
+    mates: Vec<V>,
     ver: Option<u32>,
     compact_base_body: bool,
     st: super::rules::State,
@@ -488,6 +518,7 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    scale_tails: usize,
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
@@ -518,6 +549,7 @@ impl<'b> Reader<'b> {
             compact_base_body: false,
             st: super::rules::State::default(),
             parameters: Vec::new(),
+            mates: Vec::new(),
             depth: 0,
             favflag: None,
             open: Vec::new(),
@@ -527,6 +559,7 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
+            scale_tails: Vec::new(),
             layout_assumptions: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
@@ -535,7 +568,27 @@ impl<'b> Reader<'b> {
             base_bodies: Vec::new(),
             stop_site: None,
             last_tag: None,
+            checkpoints: Vec::new(),
         }
+    }
+
+    /// Records the position, map and counter as exact.
+    pub(crate) fn mark(&mut self) {
+        if self
+            .checkpoints
+            .last()
+            .is_some_and(|last| last.at == self.p)
+        {
+            self.checkpoints.pop();
+        }
+        if self.checkpoints.len() == CHECKPOINTS_KEPT {
+            self.checkpoints.remove(0);
+        }
+        self.checkpoints.push(Checkpoint {
+            at: self.p,
+            known: self.known.clone(),
+            counter: self.counter,
+        });
     }
 
     /// Saves the state a speculative read may change.
@@ -547,6 +600,7 @@ impl<'b> Reader<'b> {
             known: self.known.clone(),
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
+            mates: self.mates.clone(),
             ver: self.ver,
             compact_base_body: self.compact_base_body,
             st: self.st.clone(),
@@ -559,6 +613,7 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            scale_tails: self.scale_tails.len(),
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -575,6 +630,7 @@ impl<'b> Reader<'b> {
         self.known = snapshot.known;
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
+        self.mates = snapshot.mates;
         self.ver = snapshot.ver;
         self.compact_base_body = snapshot.compact_base_body;
         self.st = snapshot.st;
@@ -592,6 +648,7 @@ impl<'b> Reader<'b> {
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.scale_tails.truncate(snapshot.scale_tails);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
@@ -962,7 +1019,10 @@ impl<'b> Reader<'b> {
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
         if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
-            return Err(bad(format!("no CString at {}", self.p)));
+            return Err(match self.last_class() {
+                Some(class) => bad(format!("no CString at {} in {class}", self.p)),
+                None => bad(format!("no CString at {}", self.p)),
+            });
         }
         self.p += 3;
         let mut n = usize::from(self.u8()?);
@@ -1173,7 +1233,7 @@ impl<'b> Reader<'b> {
 
     /// Whether the `n` bytes at `at` are zero.
     pub(crate) fn zeros(&self, at: usize, n: usize) -> bool {
-        // An empty slice equals `bytes(0)` wherever it starts.
+        // Zero bytes are zero wherever they start.
         n == 0
             || at
                 .checked_add(n)
@@ -1210,6 +1270,24 @@ impl<'b> Reader<'b> {
     /// The little-endian u32 at `at`.
     pub(crate) fn pu32(&self, at: usize) -> Res<u32> {
         View::u32_le_at(self.b, at).ok_or(Stop::End(at))
+    }
+
+    /// The class that a class tag at `at` names: a u16 with bit 15 set, or
+    /// u16 `0x7fff` and a u32 with bit 31 set.
+    pub(crate) fn tagged_class_at(&self, at: usize) -> Option<&Arc<str>> {
+        let word = self.pu16(at).ok()?;
+        let index = if word == 0x7fff {
+            let long = self.pu32(at + 2).ok()?;
+            if long & 0x8000_0000 == 0 {
+                return None;
+            }
+            long & 0x7fff_ffff
+        } else if word & 0x8000 != 0 && word != 0xffff {
+            u32::from(word & 0x7fff)
+        } else {
+            return None;
+        };
+        self.known.get(&index)
     }
 
     /// The little-endian f64 at `at`.

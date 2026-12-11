@@ -208,21 +208,23 @@ fn plane_corner(shift: [f64; 2], nurbs_floor: bool) -> (CadIr, String) {
 /// radius `RADIUS − BALL` at height `BALL`. The spine is the coaxial circle
 /// of radius `RADIUS − BALL + shift[0]` at height `BALL + shift[1]`. With
 /// `nurbs.support` the blend's wall support, and with `nurbs.face` the wall
-/// face's carrier, is a rational NURBS quarter cylinder.
-fn ring_corner(shift: [f64; 2], nurbs: NurbsWall) -> (CadIr, String) {
+/// face's carrier, is a rational NURBS quarter cylinder. The fillet's
+/// edges lie `lift` outside the fillet along its normal, so that their foot
+/// points on the fillet are its exact rails and sections.
+fn ring_corner(shift: [f64; 2], nurbs: NurbsWall, lift: f64) -> (CadIr, String) {
     let (b, r) = (BALL, RADIUS);
     let rho = r - b;
     let mut builder = Builder::new();
-    let floor_start = builder.vertex([rho, 0.0, 0.0]);
-    let floor_end = builder.vertex([0.0, rho, 0.0]);
-    let wall_start = builder.vertex([r, 0.0, b]);
-    let wall_end = builder.vertex([0.0, r, b]);
+    let floor_start = builder.vertex([rho, 0.0, -lift]);
+    let floor_end = builder.vertex([0.0, rho, -lift]);
+    let wall_start = builder.vertex([r + lift, 0.0, b]);
+    let wall_end = builder.vertex([0.0, r + lift, b]);
     let corner_start = builder.vertex([r, 0.0, 0.0]);
     let corner_end = builder.vertex([0.0, r, 0.0]);
     let quarter = [0.0, FRAC_PI_2];
     let floor_rail = builder.arc(
         Circle {
-            frame: Frame::z_up([0.0; 3]),
+            frame: Frame::z_up([0.0, 0.0, -lift]),
             radius: rho,
         },
         quarter,
@@ -232,7 +234,7 @@ fn ring_corner(shift: [f64; 2], nurbs: NurbsWall) -> (CadIr, String) {
     let wall_rail = builder.arc(
         Circle {
             frame: Frame::z_up([0.0, 0.0, b]),
-            radius: r,
+            radius: r + lift,
         },
         quarter,
         &wall_start,
@@ -254,7 +256,7 @@ fn ring_corner(shift: [f64; 2], nurbs: NurbsWall) -> (CadIr, String) {
                 axis: [0.0, -1.0, 0.0],
                 reference: [0.0, 0.0, -1.0],
             },
-            radius: b,
+            radius: b + lift,
         },
         quarter,
         &floor_start,
@@ -267,7 +269,7 @@ fn ring_corner(shift: [f64; 2], nurbs: NurbsWall) -> (CadIr, String) {
                 axis: [1.0, 0.0, 0.0],
                 reference: [0.0, 0.0, -1.0],
             },
-            radius: b,
+            radius: b + lift,
         },
         quarter,
         &floor_end,
@@ -454,12 +456,12 @@ fn fixtures() -> Vec<Fixture> {
         ),
         (
             "ring",
-            ring_corner([0.0, 0.0], ANALYTIC),
+            ring_corner([0.0, 0.0], ANALYTIC, 0.0),
             ring_corner_truth(),
         ),
         (
             "ring-shifted-spine",
-            ring_corner([2.0, 1.0], ANALYTIC),
+            ring_corner([2.0, 1.0], ANALYTIC, 0.0),
             ring_corner_truth(),
         ),
         (
@@ -470,6 +472,7 @@ fn fixtures() -> Vec<Fixture> {
                     support: true,
                     face: true,
                 },
+                0.0,
             ),
             ring_corner_truth(),
         ),
@@ -481,6 +484,7 @@ fn fixtures() -> Vec<Fixture> {
                     support: true,
                     face: false,
                 },
+                0.0,
             ),
             ring_corner_truth(),
         ),
@@ -492,6 +496,7 @@ fn fixtures() -> Vec<Fixture> {
                     support: false,
                     face: true,
                 },
+                0.0,
             ),
             ring_corner_truth(),
         ),
@@ -505,5 +510,31 @@ fn canal_solids_measure_their_closed_form_area_and_volume() {
         println!("{name}");
         assert_measured(&measured_area, area, area);
         assert_measured(&measured_volume, volume, volume);
+    }
+}
+
+#[test]
+fn a_canal_face_whose_edges_lie_off_it_measures_the_area_their_foot_points_bound() {
+    const LIFT: f64 = 0.02;
+    for nurbs in [
+        ANALYTIC,
+        NurbsWall {
+            support: true,
+            face: true,
+        },
+    ] {
+        let (mut ir, fillet) = ring_corner([0.0, 0.0], nurbs, LIFT);
+        for edge in &mut ir.geometry.edges {
+            edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(2.0 * LIFT);
+        }
+        let faces = measure(&ir, &all_faces());
+        let area = faces
+            .faces()
+            .iter()
+            .find(|face| face.face == fillet)
+            .map(|face| face.measures().area().clone())
+            .expect("the fillet row");
+        let (expected, _) = ring_corner_truth();
+        assert_measured(&area, expected, expected);
     }
 }
