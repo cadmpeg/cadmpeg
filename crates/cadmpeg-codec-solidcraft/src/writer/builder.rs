@@ -609,7 +609,25 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
         .parameters
         .iter()
         .map(|parameter| {
-            json!({"name": parameter.name, "expr": parameter.expression, "unit": parameter.unit.unwrap_or(""), "model": false})
+            let mut record =
+                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+            let inferred_unit = || {
+                let expression = parameter.expression.trim();
+                if expression.parse::<f64>().is_ok() {
+                    return Some("");
+                }
+                ["mm", "cm", "in", "ft", "rad", "deg", "m"]
+                    .into_iter()
+                    .find(|unit| {
+                        expression
+                            .strip_suffix(unit)
+                            .is_some_and(|number| number.trim().parse::<f64>().is_ok())
+                    })
+            };
+            if let Some(unit) = parameter.unit.or_else(inferred_unit) {
+                record["unit"] = json!(unit);
+            }
+            record
         })
         .collect();
     if lowered.features.is_empty() {
@@ -1029,6 +1047,28 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn parameter_unit_uses_quantity_or_expression_inference() {
+        let mut ir = design::cube_with_extrusion();
+        design::push_length::<f64>(&mut ir, "Boss", "length", 10.0);
+        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let parameter = &output["params"][0];
+        assert_eq!(parameter["expr"], "10 mm");
+        assert_eq!(parameter["unit"], "mm");
+
+        ir.design.parameters[0].kind = None;
+        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        let parameter = &output["params"][0];
+        assert_eq!(parameter["expr"], "10 mm");
+        assert_eq!(parameter["unit"], "mm");
+
+        ir.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::REAL,
+        ));
+        let (output, _, _, _) = document(&ir, Encoding::Json).unwrap();
+        assert_eq!(output["params"][0]["unit"], "mm");
+    }
 
     #[test]
     fn writes_remove_after_its_body_producer() {

@@ -16,7 +16,7 @@ use cadmpeg_ir::codec::write::{
     WritePath,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
@@ -101,7 +101,15 @@ fn single_unit(unit: &Unit) -> Option<&'static str> {
 
 /// The unit a document parameter declares.
 fn unit_text(parameter: &DesignParameter) -> Option<&'static str> {
-    parameter.unit.as_ref().and_then(single_unit)
+    parameter
+        .unit
+        .as_ref()
+        .and_then(single_unit)
+        .or(match parameter.kind.as_ref() {
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => Some("mm"),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => Some("rad"),
+            _ => None,
+        })
 }
 
 /// The name and expression text of a parameter: its source text with each

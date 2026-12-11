@@ -216,12 +216,26 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         } else {
             None
         };
-        let expression = expression
-            .ok_or_else(|| refuse(format!("parameter {} has no expression", parameter.id)))?;
+        let unit = super::unit_text(parameter);
+        let expression = if let Some(expression) = expression {
+            expr::translate(expression, &lineage.parameters, &original_names)?
+        } else if let (ParameterDefinition::Driven, Some(ParameterValue::Number(value))) =
+            (&parameter.definition, &parameter.value)
+        {
+            match unit {
+                Some(unit) if !unit.is_empty() => format!("{} {unit}", value.get()),
+                _ => value.get().to_string(),
+            }
+        } else {
+            return Err(refuse(format!(
+                "parameter {} has no expression",
+                parameter.id
+            )));
+        };
         lowered_parameters.push(LoweredParameter {
             name: lineage.parameters[&parameter.id].clone(),
-            expression: expr::translate(expression, &lineage.parameters, &original_names)?,
-            unit: super::unit_text(parameter),
+            expression,
+            unit,
         });
     }
     let mut order = Vec::new();
@@ -374,6 +388,27 @@ mod tests {
             tokens: vec![ExpressionToken::Text(text.into())],
             unplaced: Vec::new(),
         }
+    }
+
+    #[test]
+    fn driven_parameter_uses_numeric_cache() {
+        use cadmpeg_ir::design::units::{Quantity, ValueKind};
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let mut ir = ir();
+        let parameter = &mut ir.design.parameters[0];
+        parameter.definition = ParameterDefinition::Driven;
+        parameter.kind = Some(ValueKind::Quantity(Quantity::LENGTH));
+        parameter.unit = None;
+        parameter.value = Some(ParameterValue::Number(FiniteReal::new(10.0).unwrap()));
+        let lowered = lower(&ir).unwrap();
+        assert_eq!(lowered.parameters[0].expression, "10 mm");
+        assert_eq!(lowered.parameters[0].unit, Some("mm"));
+
+        ir.design.parameters[0].value = None;
+        assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
+        ir.design.parameters[0].value = Some(ParameterValue::Text("ten".into()));
+        assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
     }
 
     #[test]
