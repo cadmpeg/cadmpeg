@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -2189,20 +2190,6 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
         let act = crate::act::decode(scan)?;
-        let unresolved_links = act
-            .component_links
-            .iter()
-            .filter(|link| link.references.tracked_entity != 3)
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -2348,6 +2335,39 @@ impl<'a> F3dDecodeSession<'a> {
             external,
         );
         self.report.losses.extend(external_losses);
+        let has_assembly = self.ir.model.product_definitions.len() > 1
+            || self.ir.model.occurrences.len() > 1
+            || !prereqs.design_component_occurrences.is_empty()
+            || self.native.act_component_links.len() > 1
+            || local_components
+                .values()
+                .map(|components| components.roots.len())
+                .sum::<usize>()
+                > 1;
+        let unresolved_links = self
+            .native
+            .act_component_links
+            .iter()
+            .filter(|link| {
+                !act_roles::resolved(
+                    link.stream(),
+                    link.references.tracked_entity,
+                    &local_components,
+                    &prereqs.design_component_occurrences,
+                    has_assembly,
+                )
+            })
+            .count();
+        if unresolved_links != 0 {
+            push_loss_vec(
+                &mut self.report.losses,
+                F3dLossCode::ActComponentLinkUnresolved,
+                format_args!(
+                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
+                ),
+            );
+        }
+
         crate::xref::api_export::state_file_identity(
             &mut self.ir.model,
             prereqs.xref_table(),

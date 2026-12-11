@@ -226,8 +226,9 @@ fn geometry_diff_detects_a_moved_signature_body() {
 /// (`Sweep`) has no comparable quantity, so the document's union box is
 /// not compared either; a datum has no body (§6.2). A document whose
 /// occurrences place bodies
-/// (`core_design_product`) compares its instances. Faces that cannot be
-/// tessellated make the surface comparison inconclusive.
+/// (`core_design_product`) compares its instances; its faces on placed
+/// carriers tessellate, so it agrees. Faces that cannot be tessellated
+/// make the surface comparison inconclusive.
 #[cfg(feature = "fcstd")]
 #[test]
 fn geometry_diff_self_comparison() {
@@ -241,7 +242,6 @@ fn geometry_diff_self_comparison() {
                 "compare.unavailable",
                 "compare.unmeasured-body",
                 "compare.incomplete-decode",
-                "compare.surface-unverified",
             ][..],
         ),
         (
@@ -250,12 +250,7 @@ fn geometry_diff_self_comparison() {
             &[][..],
             &["compare.surface-unverified"][..],
         ),
-        (
-            "core_design_product.FCStd",
-            "inconclusive",
-            &[][..],
-            &["compare.surface-unverified"][..],
-        ),
+        ("core_design_product.FCStd", "agree", &[][..], &[][..]),
     ] {
         let path = corpus.join(file);
         let (code, report) = geometry_json(path.to_str().unwrap(), path.to_str().unwrap());
