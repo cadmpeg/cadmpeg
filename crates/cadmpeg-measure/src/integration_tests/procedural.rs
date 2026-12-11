@@ -620,17 +620,6 @@ fn a_round_whose_section_angle_changes_sign_along_its_spine_takes_the_sense_of_i
     assert_eq!(*face.orientation().consistent(), Some(true));
 }
 
-#[test]
-fn a_round_whose_section_degenerates_on_its_boundary_reports_no_section_range() {
-    let ir = crossed_rod_round(0.0);
-    let report = measure(&ir, &faces());
-    let measures = only_face(&report).measures();
-    let Some(Quantity::Unavailable(range)) = measures.v_range() else {
-        panic!("the section parameter is not determined where the section degenerates");
-    };
-    assert_eq!(range.reason(), UnavailableReason::EvaluationNoValue);
-}
-
 /// The integral of `|B_t × B_s|` of the closed-form chart of the round between
 /// crossed rods, to 30 digits.
 const CROSSED_ROD_AREA: f64 = 50.458_607_706_934_24;
@@ -644,6 +633,17 @@ fn the_area_of_a_round_between_crossed_rods_is_its_closed_form_quadrature() {
         CROSSED_ROD_AREA,
         CROSSED_ROD_AREA,
     );
+}
+
+#[test]
+fn a_round_whose_section_degenerates_on_its_boundary_reports_no_section_range() {
+    let ir = crossed_rod_round(0.0);
+    let report = measure(&ir, &faces());
+    let measures = only_face(&report).measures();
+    let Some(Quantity::Unavailable(range)) = measures.v_range() else {
+        panic!("the section parameter is not determined where the section degenerates");
+    };
+    assert_eq!(range.reason(), UnavailableReason::EvaluationNoValue);
 }
 
 #[test]
