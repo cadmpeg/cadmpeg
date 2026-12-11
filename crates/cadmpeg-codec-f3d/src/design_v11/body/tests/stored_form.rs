@@ -154,13 +154,20 @@ fn a_contradicted_or_unknown_solid_flag_keeps_the_inferred_form_and_names_the_fl
 
 #[test]
 fn a_solid_flag_over_mixed_or_unusable_bodies_leaves_the_body_form_unstated() {
-    for (flag, made) in [(1, Made::Mixed), (0, Made::Mixed), (0, Made::General)] {
+    let solid = "its solid flag at offset 36 names a solid body, and a body that the feature makes is not a resolved solid";
+    let sheet = "its solid flag at offset 36 names a surface body, and a body that the feature makes is not a resolved sheet";
+    for (flag, made, named) in [
+        (1, Made::Mixed, solid),
+        (0, Made::Mixed, sheet),
+        (0, Made::General, sheet),
+        (7, Made::Mixed, "its solid flag at offset 36 stores 7"),
+    ] {
         let stated = swept(DesignExtrudeOperation::NewBody, Some(flag), made);
         assert_eq!(body(&stated), None, "{flag} {made:?}");
         assert_eq!(inferred(&stated), None, "{flag} {made:?}");
         assert!(stated.marked, "{flag} {made:?}");
         assert!(
-            stated.lost("the body form, which its solid flag does not settle"),
+            stated.lost(&format!("the body form ({named})")),
             "{flag} {made:?}"
         );
     }

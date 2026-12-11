@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    exact_path_feature_construction, listed_loft, loft_prefix, push_loft_body,
-    six_lane_sweep_bytes, six_lane_sweep_scope, DesignPathFeatureConstruction, LISTED_LOFT_MEMBERS,
+    exact_path_feature_construction, listed_loft, loft_prefix, loft_scope_with_members,
+    push_loft_body, six_lane_sweep_bytes, six_lane_sweep_scope, DesignPathFeatureConstruction,
+    LISTED_LOFT_MEMBERS,
 };
 use crate::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_core::decode::u64_from_index;
@@ -49,6 +50,36 @@ fn standard_and_compact_loft_bodies_store_the_closed_and_solid_flags_after_the_r
 }
 
 #[test]
+fn loft_flags_of_lists_that_reach_the_reference_table_are_not_read() {
+    let mut bytes = loft_prefix(29, true, false);
+    bytes.truncate(33);
+    bytes.push(0);
+    let body = bytes.len();
+    push_loft_body(&mut bytes, true, &[40, 50], &[29, 44], false);
+    let trailer = body + BODY_HEAD + 1 + 4 + 1 + 4 + 2 * REFERENCE;
+    let mut scope = loft_scope_with_members(LISTED_LOFT_MEMBERS.to_vec());
+    scope
+        .try_edit(|draft| {
+            draft.reference_count_offset = u64_from_index(trailer + 2);
+            draft.layout_fixture_references();
+        })
+        .unwrap();
+    let Some(DesignPathFeatureConstruction::Loft(construction)) = exact_path_feature_construction(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        &scope,
+        &[],
+    ) else {
+        panic!("a Loft")
+    };
+    assert_eq!(construction.rail_groups, vec![40, 50]);
+    assert_eq!(
+        (construction.closed_flag, construction.solid_flag),
+        (None, None)
+    );
+}
+
+#[test]
 fn three_flag_loft_bodies_and_unread_lists_store_no_flags() {
     let mut three_flag = loft_prefix(24, false, true);
     three_flag.truncate(29);
@@ -90,6 +121,26 @@ fn six_lane_sweep_scopes_store_the_solid_flag_eleven_bytes_after_the_operation()
         let at = usize::try_from(operation).unwrap() + 11;
         assert_eq!(sweep.solid_flag, Some(flag(bytes[at], at)), "{prologue:?}");
     }
+}
+
+#[test]
+fn a_six_lane_sweep_solid_flag_at_the_reference_table_is_not_read() {
+    let (bytes, _) = six_lane_sweep_bytes(&[(20, 1), (25, 4), (29, 1), (30, 3), (36, 1)]);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let mut scope = six_lane_sweep_scope();
+    scope
+        .try_edit(|draft| {
+            draft.reference_count_offset = draft.byte_offset + 36;
+            draft.layout_fixture_references();
+        })
+        .unwrap();
+    let Some(DesignPathFeatureConstruction::Sweep(sweep)) =
+        exact_path_feature_construction(&bytes, &records, &scope, &[])
+    else {
+        panic!("a six-lane Sweep")
+    };
+    assert_eq!(sweep.operation_offset, 225);
+    assert_eq!(sweep.solid_flag, None);
 }
 
 #[test]

@@ -303,6 +303,7 @@ fn loft_scope_with_members(members: Vec<u32>) -> DesignParameterScope {
     );
     scope
         .try_edit(|draft| {
+            draft.reference_count_offset = 240;
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
             draft.layout_fixture_references();
             draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
@@ -751,7 +752,7 @@ fn six_lane_sweep_scope() -> DesignParameterScope {
         .try_edit(|draft| {
             draft.byte_offset = 200;
             draft.frame_length = 523;
-            draft.reference_count_offset = draft.byte_offset + 9;
+            draft.reference_count_offset = draft.byte_offset + 250;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 1, 2, 3, 4, 5, 6, 7, 91, 92, 93, 94, 95, 96,

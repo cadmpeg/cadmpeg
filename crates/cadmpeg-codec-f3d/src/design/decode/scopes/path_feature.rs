@@ -620,7 +620,7 @@ pub(super) fn exact_path_feature_construction(
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignPathFeatureConstruction> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let frame = usize::try_from(scope.paired_byte_offset())
+    let scope_body = usize::try_from(scope.reference_count_offset())
         .ok()
         .and_then(|end| bytes.get(..end))
         .unwrap_or_default();
@@ -890,16 +890,20 @@ pub(super) fn exact_path_feature_construction(
                 let flag = |trailer: usize, field: usize| {
                     let at = trailer.checked_add(field)?;
                     Some(path_features::DesignStoredFlag {
-                        value: *frame.get(at)?,
+                        value: *scope_body.get(at)?,
                         offset: u64::try_from(at).ok()?,
                     })
                 };
-                let flags = trailer.filter(|_| states_flags).and_then(|trailer| {
-                    Some((
-                        flag(trailer, loft_trailer::CLOSED_FLAG)?,
-                        flag(trailer, loft_trailer::SOLID_FLAG)?,
-                    ))
-                });
+                let body_trailer =
+                    loft_scope_lists(scope_body, scope, start + body).map(|(_, _, at)| at);
+                let flags = trailer
+                    .filter(|trailer| states_flags && body_trailer == Some(*trailer))
+                    .and_then(|trailer| {
+                        Some((
+                            flag(trailer, loft_trailer::CLOSED_FLAG)?,
+                            flag(trailer, loft_trailer::SOLID_FLAG)?,
+                        ))
+                    });
                 Some(DesignPathFeatureConstruction::Loft(
                     path_features::DesignLoftConstruction {
                         operation: operation(start + offset)?,
@@ -963,11 +967,11 @@ pub(super) fn exact_path_feature_construction(
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
                             solid_flag: (compact || standard)
-                                .then(|| sweep_solid_flag_offset(frame, op_offset))
+                                .then(|| sweep_solid_flag_offset(scope_body, op_offset))
                                 .flatten()
                                 .and_then(|at| {
                                     Some(path_features::DesignStoredFlag {
-                                        value: *frame.get(at)?,
+                                        value: *scope_body.get(at)?,
                                         offset: u64::try_from(at).ok()?,
                                     })
                                 }),
@@ -1008,7 +1012,7 @@ pub(super) fn exact_path_feature_construction(
     }
 }
 
-/// Offset of the six-lane Sweep solid flag in `frame` when the lead flag,
+/// Offset of the six-lane Sweep solid flag in `bytes` when the lead flag,
 /// lead word, and zero pair follow the result-operation u32 at `op_offset`.
 fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
     (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)

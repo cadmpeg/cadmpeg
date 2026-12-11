@@ -12,8 +12,10 @@ const fn flag(offset: u64) -> DesignStoredFlag {
     DesignStoredFlag { value: 1, offset }
 }
 
-/// Length of the scope frame in the validator fixtures.
-const FRAME: u64 = 120;
+/// Length of the scope body and of the scope frame in the validator
+/// fixtures.
+const BODY: u64 = 100;
+const FRAME: u64 = 220;
 
 /// The path-feature findings of a Loft whose operation is `operation` bytes
 /// after its scope header, whose flags are at those offsets from it, and
@@ -33,6 +35,8 @@ fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed
         let start = native.design_parameter_scopes[0].byte_offset();
         native.design_parameter_scopes[0]
             .try_edit(|draft| {
+                draft.reference_count_offset = draft.byte_offset + BODY;
+                draft.layout_fixture_references();
                 draft.frame_length = FRAME;
                 draft.paired_byte_offset = draft.byte_offset + FRAME;
                 draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
@@ -75,7 +79,8 @@ fn loft_flags_out_of_their_form_give_one_finding() {
         (29, Some(20), Some(21)),
         (29, Some(30), Some(31)),
         (29, Some(51), Some(52)),
-        (29, Some(119), Some(120)),
+        (29, Some(99), Some(100)),
+        (29, Some(110), Some(111)),
         (24, Some(56), Some(57)),
         (26, Some(56), Some(57)),
         (28, Some(56), Some(57)),
@@ -98,6 +103,8 @@ fn sweep_findings(lanes: usize, operation: u64, solid: Option<u64>) -> usize {
         let start = native.design_parameter_scopes[0].byte_offset();
         native.design_parameter_scopes[0]
             .try_edit(|draft| {
+                draft.reference_count_offset = draft.byte_offset + BODY;
+                draft.layout_fixture_references();
                 draft.frame_length = FRAME;
                 draft.paired_byte_offset = draft.byte_offset + FRAME;
                 draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {

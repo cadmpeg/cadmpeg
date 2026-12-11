@@ -68,7 +68,7 @@ pub(super) struct Source<'a> {
     pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
-    unstated: Vec<&'static str>,
+    unstated: Vec<std::borrow::Cow<'static, str>>,
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
     pub(super) bound_move_faces: bool,
@@ -82,8 +82,8 @@ impl<'a> Source<'a> {
     }
 
     /// The source holds `operand` and the operation does not state it.
-    pub(super) fn unstated(&mut self, operand: &'static str) {
-        self.unstated.push(operand);
+    pub(super) fn unstated(&mut self, operand: impl Into<std::borrow::Cow<'static, str>>) {
+        self.unstated.push(operand.into());
     }
 
     /// The operation states what the record does not settle.
@@ -226,10 +226,9 @@ impl<'a> Source<'a> {
                 (BodyForm::Solid, "the result operation")
             }
             None => {
-                self.unstated(if disagreement.is_some() {
-                    "the body form, which its solid flag does not settle"
-                } else {
-                    "the body form"
+                self.unstated(match disagreement {
+                    Some(disagreement) => format!("the body form ({disagreement})").into(),
+                    None => std::borrow::Cow::Borrowed("the body form"),
                 });
                 return None;
             }
@@ -560,7 +559,11 @@ pub(super) fn project(
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
-                if source.unstated.contains(&"the wall thickness") {
+                if source
+                    .unstated
+                    .iter()
+                    .any(|operand| operand == "the wall thickness")
+                {
                     selected.native.remove("f3d:Side1WallThickness");
                     selected.native.remove("f3d:Side2WallThickness");
                     if matches!(
@@ -607,7 +610,11 @@ pub(super) fn project(
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
-                [unread, unstated].concat().join(", ")
+                unread
+                    .into_iter()
+                    .chain(unstated.iter().map(AsRef::as_ref))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
         let Some(mut operation) = operation else {

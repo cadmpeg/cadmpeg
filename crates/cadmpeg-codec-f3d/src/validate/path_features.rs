@@ -208,12 +208,24 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
 }
 
 /// The fewest bytes from a Loft result operation to its rail-list trailer:
-/// the operation u32 and one prefix byte, the body head, two one-byte null
-/// references, and the rail count.
-const LOFT_TRAILER_MIN_DISTANCE: usize = 5 + crate::layout::loft_scope_body_head::LEN + 2 + 4;
+/// the operation to the scope body, the body head, two null references, and
+/// the rail count.
+const LOFT_TRAILER_MIN_DISTANCE: usize = {
+    use crate::layout::{
+        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
+    };
+    let compact_body = compact::ALL_ONES - compact::OPERATION;
+    let standard_body = standard::MARKED_REFERENCE + 1 - standard::OPERATION;
+    let body = if compact_body < standard_body {
+        compact_body
+    } else {
+        standard_body
+    };
+    body + crate::layout::loft_scope_body_head::LEN + 2 + 4
+};
 
 /// Whether the closed and solid flags of a Loft construction are both absent,
-/// or both present as adjacent bytes of the scope frame after the body head
+/// or both present as adjacent bytes of the scope body after the body head
 /// of a listed standard or compact Loft.
 fn loft_flags_hold(
     scope: &records::feature::scope::DesignParameterScope,
@@ -235,7 +247,7 @@ fn loft_flags_hold(
             construction.section_records.len() >= 2
                 && closed.offset.checked_add(1) == Some(solid.offset)
                 && first.is_some_and(|first| closed.offset >= first)
-                && solid.offset < scope.paired_byte_offset()
+                && solid.offset < scope.reference_count_offset()
                 && form.is_some_and(|offset| {
                     offset == compact::OPERATION || offset == standard::OPERATION
                 })
@@ -245,7 +257,7 @@ fn loft_flags_hold(
 }
 
 /// Whether the solid flag of a Sweep construction is absent, or a byte of the
-/// frame of a six-lane compact or standard scope 11 bytes after its operation.
+/// body of a six-lane compact or standard scope 11 bytes after its operation.
 fn sweep_flag_holds(
     scope: &records::feature::scope::DesignParameterScope,
     operation_offset: u64,
@@ -260,7 +272,7 @@ fn sweep_flag_holds(
         values.len() == 6
             && form
                 .is_some_and(|offset| offset == compact::OPERATION || offset == standard::OPERATION)
-            && flag.offset < scope.paired_byte_offset()
+            && flag.offset < scope.reference_count_offset()
             && u64::try_from(crate::layout::six_lane_sweep_controls::SOLID_FLAG)
                 .ok()
                 .and_then(|delta| operation_offset.checked_add(delta))
