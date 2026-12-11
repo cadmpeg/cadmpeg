@@ -1865,31 +1865,13 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     /// The rational surface of the fitted nodes: cubic along the spine with
     /// triple interior knots, quadratic across from the first support to the
-    /// second; `u` is arc length of the contact midpoints in millimetres.
+    /// second; `u` is the spine parameter, so that the cache states the
+    /// construction's `(t, s)` chart at its rails.
     fn surface(nodes: &[(f64, Section, Section)]) -> Option<NurbsSurface> {
         let normal_reversed = normal_toward_center(nodes)?;
         let first = nodes.first()?;
         let last = nodes.last()?;
-        let midpoint = |section: &Section| {
-            Point3::new(
-                section[0][0].midpoint(section[2][0]),
-                section[0][1].midpoint(section[2][1]),
-                section[0][2].midpoint(section[2][2]),
-            )
-        };
-        let length: f64 = nodes
-            .windows(2)
-            .map(|pair| midpoint(&pair[1].1).distance(midpoint(&pair[0].1)))
-            .sum();
-        let extent = last.0 - first.0;
-        let speed = length / extent;
-        let speed = if speed > 0.0 && speed.is_finite() {
-            speed
-        } else {
-            1.0
-        };
-        let knot = |s: f64| (s - first.0) * speed;
-        let mut u_knots = vec![knot(first.0); 4];
+        let mut u_knots = vec![first.0; 4];
         let mut rows: Vec<[[f64; 4]; 3]> = vec![first.1];
         for pair in nodes.windows(2) {
             let span = pair[1].0 - pair[0].0;
@@ -1906,10 +1888,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             }
             rows.extend([ahead, behind, pair[1].1]);
             if pair[1].0 < last.0 {
-                u_knots.extend([knot(pair[1].0); 3]);
+                u_knots.extend([pair[1].0; 3]);
             }
         }
-        u_knots.extend([knot(last.0); 4]);
+        u_knots.extend([last.0; 4]);
         let mut grid = Vec::with_capacity(rows.len());
         for row in &rows {
             let mut weighted = Vec::with_capacity(3);
@@ -2450,11 +2432,13 @@ mod tests {
     }
 
     #[test]
-    fn a_fitted_blend_runs_along_its_length_in_millimetres() {
+    fn a_fitted_blend_runs_along_its_spine_parameter_from_its_first_support() {
         // A unit ball between the floor z = 0 and the wall x = 0 rolls along
-        // y, on a spine chart whose parameter advances 0.0005 per millimetre.
-        // The face spans y from 0 to 2, and its surface a twentieth more on
-        // each side: 2.2 mm.
+        // y, on a spine chart whose parameter advances 0.0005 per millimetre
+        // from y = -1. The face spans y from 0 to 2, parameters 0.0005 to
+        // 0.0015, and its surface a twentieth more on each side. At spine
+        // parameter t the rail v = 0 is the contact (1, y, 0) on the floor
+        // and the rail v = 1 the contact (0, y, 1) on the wall.
         let floor = plane(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -2493,8 +2477,25 @@ mod tests {
         // spans, so the fit tolerance stays at its floor.
         assert_eq!(fitted.fit_tolerance, super::BLEND_FIT_TOLERANCE_MM);
         let u = fitted.surface.u_knots().as_slice();
-        assert!(u[0].abs() < EPS_PARAMETER_E9, "{u:?}");
-        assert!((u[u.len() - 1] - 2.2).abs() < EPS_PARAMETER_E6, "{u:?}");
+        assert!((u[0] - 0.00045).abs() < EPS_PARAMETER_E9, "{u:?}");
+        assert!((u[u.len() - 1] - 0.00155).abs() < EPS_PARAMETER_E9, "{u:?}");
+        let geometry = SolvedSurfaceGeometry::Nurbs(fitted.surface.clone());
+        for t in [0.0005, 0.0008, 0.0015] {
+            let y = -1.0 + t / 0.0005;
+            for (v, rail) in [
+                (0.0, Point3::new(1.0, y, 0.0)),
+                (1.0, Point3::new(0.0, y, 1.0)),
+            ] {
+                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &geometry, t, v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                assert!(
+                    point.distance(rail) <= fitted.fit_tolerance,
+                    "{t} {v} {point:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use std::cell::Cell;
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -49,6 +51,7 @@ struct Isoline<'a> {
     offset_distance: Option<f64>,
     periodic: bool,
     placement: Placement,
+    last_span: Cell<Option<usize>>,
 }
 
 /// How the contracted controls are evaluated and whether their point sum is bounded.
@@ -305,6 +308,7 @@ impl<'a> Isoline<'a> {
             offset_distance,
             periodic: surface.v_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
@@ -407,6 +411,7 @@ impl<'a> Isoline<'a> {
             offset_distance: None,
             periodic: surface.u_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
@@ -426,8 +431,20 @@ impl<'a> Isoline<'a> {
         let Some(s) = in_domain(s, [v0, v1]) else {
             return Ok(None);
         };
-        let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
-            return Ok(None);
+        let cached = self.last_span.get().filter(|&i| {
+            self.knots
+                .get(i)
+                .zip(self.knots.get(i + 1))
+                .is_some_and(|(&low, &high)| low <= s && s < high)
+        });
+        let span = if let Some(span) = cached {
+            span
+        } else {
+            let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
+                return Ok(None);
+            };
+            self.last_span.set(Some(span));
+            span
         };
         if self.twice_across.is_none() && self.degree <= 3 {
             let mut values = [0.0; 4];
@@ -971,6 +988,8 @@ fn basis_sized<const N: usize>(
     }
     let mut left = [0.0; N];
     let mut right = [0.0; N];
+    // The final construction row uses the same quotients as the slopes.
+    let mut last_ratios = [0.0; N];
     // `table[j][r]` for `r <= j` holds knot differences; above it, basis
     // values of each degree.
     let mut table = [[0.0; N]; N];
@@ -986,18 +1005,14 @@ fn basis_sized<const N: usize>(
             } else {
                 table[r][j - 1] / table[j][r]
             };
+            if j == p {
+                last_ratios[r] = ratio;
+            }
             table[r][j] = saved + right[r + 1] * ratio;
             saved = left[j - r] * ratio;
         }
         table[j][j] = saved;
     }
-    let quotient = |numerator: f64, denominator: f64| {
-        if denominator == 0.0 {
-            0.0
-        } else {
-            numerator / denominator
-        }
-    };
     let Some(scale) = f64_from_index(p) else {
         return false;
     };
@@ -1006,16 +1021,8 @@ fn basis_sized<const N: usize>(
         slopes[r] = if p == 0 {
             0.0
         } else {
-            let rising = if r >= 1 {
-                quotient(table[r - 1][p - 1], table[p][r - 1])
-            } else {
-                0.0
-            };
-            let falling = if r < p {
-                quotient(table[r][p - 1], table[p][r])
-            } else {
-                0.0
-            };
+            let rising = if r >= 1 { last_ratios[r - 1] } else { 0.0 };
+            let falling = if r < p { last_ratios[r] } else { 0.0 };
             scale * (rising - falling)
         };
         if !(values[r].is_finite() && slopes[r].is_finite()) {
@@ -1071,6 +1078,44 @@ mod tests {
     use crate::context::Eval;
     use crate::test_support::builders::{service_context, Builder};
 
+    #[test]
+    fn bezier_basis_values_and_slopes() {
+        let mut values = [0.0; 4];
+        let mut slopes = [0.0; 4];
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            2,
+            2,
+            0.25,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[0.5625, 0.375, 0.0625]);
+        assert_eq!(&slopes[..3], &[-1.5, 1.0, 0.5]);
+
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            3,
+            3,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(values, [0.125, 0.375, 0.375, 0.125]);
+        assert_eq!(slopes, [-0.75, -0.75, 0.75, 0.75]);
+
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            2,
+            4,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[1.0, 0.0, 0.0]);
+        assert_eq!(&slopes[..3], &[-4.0, 4.0, 0.0]);
+    }
+
     /// A rational patch of degree two by three with an interior knot in each
     /// direction, sampled at its domain ends, its knots and between them.
     #[test]
@@ -1116,8 +1161,27 @@ mod tests {
             for u in [0.0, 0.17, 0.4, 0.83, 1.0] {
                 let column = Column::new(&eval, &chart, u).unwrap();
                 assert!(column.isoline.is_some());
-                for s in [0.0, 0.31, 0.6, 0.94, 1.0] {
+                for s in [0.0, 0.31, 0.6, 0.94, 0.9, 0.6, 0.59, 0.31, 1.0] {
+                    let before = slice.remaining();
                     let fast = column.partials(&eval, s).unwrap();
+                    let used = before - slice.remaining();
+                    column.isoline.as_ref().unwrap().last_span.set(None);
+                    let before = slice.remaining();
+                    let fresh = column.partials(&eval, s).unwrap();
+                    assert_eq!(used, before - slice.remaining());
+                    for (a, b) in [
+                        (fast.point.x, fresh.point.x),
+                        (fast.point.y, fresh.point.y),
+                        (fast.point.z, fresh.point.z),
+                        (fast.du.x, fresh.du.x),
+                        (fast.du.y, fresh.du.y),
+                        (fast.du.z, fresh.du.z),
+                        (fast.dv.x, fresh.dv.x),
+                        (fast.dv.y, fresh.dv.y),
+                        (fast.dv.z, fresh.dv.z),
+                    ] {
+                        assert_eq!(a.to_bits(), b.to_bits(), "{u} {s}");
+                    }
                     let normal = column.normal(&eval, s).unwrap();
                     let expected_normal = fast.du.cross(fast.dv);
                     assert_eq!(normal.x.to_bits(), expected_normal.x.to_bits());

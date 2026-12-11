@@ -56,6 +56,8 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
     losses.map(|loss| loss.code.local_code()).collect()
 }
 
+mod path_work_plane;
+
 #[test]
 fn a_joint_origin_states_its_frame_and_names_the_record_that_constructs_it() {
     let scope = with_members(origin_scope(ROWS, Some(42)), vec![11, 12]);

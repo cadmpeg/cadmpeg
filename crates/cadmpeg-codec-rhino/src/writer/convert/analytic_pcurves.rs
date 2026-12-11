@@ -23,6 +23,7 @@ use cadmpeg_ir::units::FiniteVector;
 use super::super::exact::projected::{Projection, Support};
 use super::super::exact::Spline;
 
+pub(super) mod apex;
 pub(super) mod band;
 
 /// The largest difference from one of the absolute cosine between a circle's
@@ -231,6 +232,8 @@ pub(super) struct Projected {
     pub(super) refusals: HashMap<String, String>,
     /// The seam edge added to each band face.
     pub(super) seams: Vec<band::Seam>,
+    /// The singular trim added at the apex of each cone face.
+    pub(super) apexes: Vec<apex::ApexTrim>,
 }
 
 /// The parameter box of `traces` on the surface `surface` and the patch
@@ -317,11 +320,15 @@ fn turns_to(u: f64, target: f64) -> f64 {
 /// without a patch pcurve: with the edge, or with the surface where the
 /// patch box does not hold the pcurves. A band face, whose two loops
 /// cannot close in the parameters, gets the seam of [`band::seam`] where its
-/// one joined loop closes, and the result names each seam added.
+/// one joined loop closes, and the result names each seam added. A cone
+/// face whose loop meets at the apex at two angles gets the singular trim
+/// of [`apex::trim`] where its loop then closes, and the result names each
+/// apex trim added.
 pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected, ResourceLimit> {
     let mut computed = Vec::new();
     let mut projected = Projected::default();
     let mut bands = Vec::new();
+    let mut apexes = Vec::new();
     {
         let geometry = &ir.geometry;
         let surfaces = geometry
@@ -374,6 +381,16 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                 band::seam(ctx, ir, face, &surface.geometry, &form, &face_loops)?
             {
                 bands.push(band);
+                computed.extend(chain.into_iter().filter_map(|trace| match trace {
+                    Trace::Line(line) => Some(line),
+                    Trace::Projected { .. } => None,
+                }));
+                continue;
+            }
+            if let Some((chain, apex)) =
+                apex::trim(ctx, ir, face, &surface.geometry, &form, &face_loops)?
+            {
+                apexes.push(apex);
                 computed.extend(chain.into_iter().filter_map(|trace| match trace {
                     Trace::Line(line) => Some(line),
                     Trace::Projected { .. } => None,
@@ -469,6 +486,9 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
     projected
         .seams
         .extend(bands.into_iter().map(|band| band.add_to(ir)));
+    projected
+        .apexes
+        .extend(apexes.into_iter().map(|apex| apex.add_to(ir)));
     for line in computed {
         let Some(id) = super::derived_id(line.coedge.as_str(), "pcurve", "analytic")
             .and_then(|id| PcurveId::try_from(id).ok())
