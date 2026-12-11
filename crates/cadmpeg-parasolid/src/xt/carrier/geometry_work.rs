@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
 
+pub mod projections;
+
 /// Floor of the adaptive geometry work admitted for one decoded model.
 // resource-cap: MAX_ADAPTIVE_GEOMETRY_WORK = 4
 pub const MAX_ADAPTIVE_GEOMETRY_WORK: usize = 8_000_000;
