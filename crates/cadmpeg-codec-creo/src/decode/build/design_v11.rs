@@ -76,6 +76,20 @@ pub(super) fn project(
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    let walls = timeline
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.operation,
+                crate::decode::operation::Operation::Wall { .. }
+            )
+        })
+        .count();
+    if walls != 0 {
+        losses.push(crate::loss::CreoLossCode::FeatureWallOperandsUnresolved.note(format!(
+            "{walls} flat-wall feature(s) retain an unread material side; unresolved profile and thickness operands remain unread."
+        )));
+    }
     let unread_directions = ir
         .design
         .features
@@ -390,6 +404,7 @@ fn project_feature(
             FeatureOperation::Shell(value) => Some(&mut value.source_settings),
             FeatureOperation::Thicken(value) => Some(&mut value.source_settings),
             FeatureOperation::Patch(value) => Some(&mut value.source_settings),
+            FeatureOperation::SheetMetal(value) => Some(&mut value.source_settings),
             FeatureOperation::Curve(value) => Some(&mut value.source_settings),
             FeatureOperation::Native {
                 source_settings, ..

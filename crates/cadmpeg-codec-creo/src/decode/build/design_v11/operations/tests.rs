@@ -654,6 +654,57 @@ fn a_curve_equation_states_the_frame_of_its_coordinates() {
 }
 
 #[test]
+fn a_flat_wall_keeps_a_named_profile_and_unsigned_thickness() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    let projected = project(Operation::Wall {
+        profile: Profile::Sketch(sketch()),
+        thickness: Some(depth(-4.0)),
+    });
+    assert!(projected.partial);
+    let FeatureOperation::SheetMetal(wall) = projected.operation else {
+        panic!("sheet metal wall")
+    };
+    let SheetMetalKind::Wall {
+        profile,
+        thickness,
+        side,
+        ..
+    } = wall.kind
+    else {
+        panic!("flat wall")
+    };
+    assert!(matches!(profile.picks, Picks::Named(_)));
+    assert_eq!(thickness, Some(Dimension::Literal(positive(4.0))));
+    assert_eq!(side, None);
+    assert_eq!(
+        wall.native_options
+            .get(&options::key("signed_thickness").expect("key")),
+        Some(&NativeOption::Length(length(-4.0)))
+    );
+}
+
+#[test]
+fn a_flat_wall_keeps_unread_thickness() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    let projected = project(Operation::Wall {
+        profile: Profile::Unread,
+        thickness: None,
+    });
+    assert!(projected.partial);
+    let FeatureOperation::SheetMetal(wall) = projected.operation else {
+        panic!("sheet metal wall")
+    };
+    assert!(matches!(
+        wall.kind,
+        SheetMetalKind::Wall {
+            thickness: None,
+            side: None,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn shell_projects_named_removed_faces_and_wall_side() {
     use cadmpeg_ir::design::options::{Thickness, WallSide};
     for side in [WallSide::Inside, WallSide::Outside] {

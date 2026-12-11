@@ -249,6 +249,8 @@ pub(crate) enum CreoLossCode {
     FeatureStateSelectionUnresolved,
     /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
+    /// Flat-wall material side or construction operands are unread.
+    FeatureWallOperandsUnresolved,
     /// Parameters whose text names a parameter that closes a cycle of their
     /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
@@ -452,6 +454,7 @@ impl CreoLossCode {
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
+            Self::FeatureWallOperandsUnresolved => "feature.wall-operands-unresolved",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignParameterKindUnresolved => "design.parameter-kind-unresolved",
             Self::SectionSegmentMissing => "section.segment-missing",
@@ -603,6 +606,7 @@ impl CreoLossCode {
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
+            | Self::FeatureWallOperandsUnresolved
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -756,6 +760,7 @@ impl CreoLossCode {
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
+            | Self::FeatureWallOperandsUnresolved
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -964,6 +969,7 @@ mod tests {
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",
+                "feature.wall-operands-unresolved",
                 "design.parameter-reference-as-text",
                 "design.parameter-kind-unresolved",
                 "section.segment-missing",

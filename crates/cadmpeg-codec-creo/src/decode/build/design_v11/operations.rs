@@ -144,6 +144,9 @@ pub(super) fn operation(
             native("merge", options)?
         }
         Operation::Fill(_) => surfacing::fill(&record.id, stated, options),
+        Operation::Wall { profile, thickness } => {
+            surfacing::wall(profile, *thickness, &record.id, stated, options)?
+        }
         Operation::BoundaryBlend => unresolved(OperationFamily::Loft, options),
         Operation::Intersect => curves::intersection(options),
         Operation::Mirror => unresolved(OperationFamily::Pattern, options),

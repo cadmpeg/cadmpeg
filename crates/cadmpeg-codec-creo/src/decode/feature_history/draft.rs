@@ -794,6 +794,11 @@ pub(in super::super) fn schema_operation(
         );
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
+    if schema_class == Some(SchemaClass::Surface) {
+        if let Some(wall) = super::wall::wall_operation(scan, source_carriers, feature_id) {
+            return Ok(wall);
+        }
+    }
     if schema_class == Some(SchemaClass::Surface)
         && class_942_boundary_surface_entity_graph(
             feature_id,

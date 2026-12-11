@@ -1109,6 +1109,14 @@ linked source/result surfaces. Repeat with a curved wall to bind the control
 independently of planar offset reconstruction and to establish which source
 face sense belongs to the state before the shell.
 
+### DE-46. Material side of a flat sheet wall
+
+**Question.** Which stored field states whether a flat sheet wall's material lies along, opposite, or symmetric about its section normal?
+
+**Known.** A class-`942` row with form `1024` is a flat sheet wall. Its owner-bound type-`9` dimension stores a signed thickness. A change of thickness magnitude alone establishes neither a reversed material side nor a symmetric wall.
+
+**Need.** Save one unchanged asymmetric profile with the material along, opposite, and symmetric about its normal, keeping the thickness fixed. Compare the form fields, the signed thickness dimension, the section transform, and the ownership of the generated caps.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding
