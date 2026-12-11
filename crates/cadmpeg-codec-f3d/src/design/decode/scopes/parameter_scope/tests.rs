@@ -790,11 +790,12 @@ fn a_marked_thread_companion_tail_reads_its_flag_after_the_marker() {
 }
 
 /// A Thread companion tail that stores `01 00 00` reads as the active marked
-/// form only when it names a Hole with the marked reciprocal tail that names
-/// the Thread and stores Thread flag `0` (f3d.md §3.1); with an unmarked
-/// Hole, another named Hole or a Hole Thread flag `1` it keeps the
-/// first-form reading and notes the assumed form, and a disagreement with the
-/// Hole tail is noted.
+/// form, with `feature.thread-flag-marked-form-assumed`, only when it names a
+/// Hole with the marked reciprocal tail that names the Thread and stores
+/// Thread flag `0` (DR-1196); with an unmarked Hole, another named Hole or a
+/// Hole Thread flag `1` it keeps the first-form reading with
+/// `feature.thread-flag-form-assumed`, and a disagreement with the Hole tail
+/// is noted.
 #[test]
 fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
     use crate::layout::thread_hole_companion_tail as companion;
@@ -850,9 +851,11 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
         if active == (hole_flags[1] == 1) {
             expected.push(F3dLossCode::FeatureThreadSuppressionConflict.kind());
         }
-        if !active {
-            expected.push(F3dLossCode::FeatureThreadFlagFormAssumed.kind());
-        }
+        expected.push(if active {
+            F3dLossCode::FeatureThreadFlagMarkedFormAssumed.kind()
+        } else {
+            F3dLossCode::FeatureThreadFlagFormAssumed.kind()
+        });
         assert_eq!(codes, expected, "{case}");
         let wire = json::to_value(&scopes[1]).unwrap();
         assert_eq!(
@@ -931,10 +934,10 @@ fn bind_thread_under_holes(
     (bytes, thread_at, kind_end, scopes, losses)
 }
 
-/// A `01 00 00` flag run that the reciprocal Hole tails do not resolve keeps
-/// the first-form reading and charges `feature.thread-flag-form-assumed`,
-/// whatever the order of the tails; a tail that is not the companion form
-/// gets no such note.
+/// A `01 00 00` flag run that no marked reciprocal Hole tail corroborates
+/// keeps the first-form reading and charges `feature.thread-flag-form-assumed`
+/// and not `feature.thread-flag-marked-form-assumed`, whatever the order of
+/// the tails; a tail that is not the companion form gets neither note.
 #[test]
 fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
     use crate::layout::thread_hole_companion_tail as companion;
@@ -977,11 +980,22 @@ fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
             }),
             "{case}"
         );
-        let assumed = losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureThreadFlagFormAssumed.kind())
-            .count();
-        assert_eq!(assumed, 1, "{case}");
+        let count = |code: F3dLossCode| {
+            losses
+                .iter()
+                .filter(|loss| loss.code == code.kind())
+                .count()
+        };
+        assert_eq!(
+            count(F3dLossCode::FeatureThreadFlagFormAssumed),
+            1,
+            "{case}"
+        );
+        assert_eq!(
+            count(F3dLossCode::FeatureThreadFlagMarkedFormAssumed),
+            0,
+            "{case}"
+        );
     }
 
     let mut not_companion = ambiguous.clone();
@@ -998,9 +1012,10 @@ fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
         thread.companion_suppressed.as_ref().map(|flag| flag.offset),
         Some(marked_at)
     );
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::FeatureThreadFlagFormAssumed.kind()));
+    assert!(losses.iter().all(|loss| {
+        loss.code != F3dLossCode::FeatureThreadFlagFormAssumed.kind()
+            && loss.code != F3dLossCode::FeatureThreadFlagMarkedFormAssumed.kind()
+    }));
 }
 
 /// Two envelopes of one Thread that differ only in the suppression flag of

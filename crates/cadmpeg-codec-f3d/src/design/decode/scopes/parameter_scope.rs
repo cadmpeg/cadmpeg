@@ -3005,13 +3005,20 @@ fn bind_reciprocal_hole_thread_suppression(
             scope.kind() == scope::DesignFeatureKind::Thread && scope.record_index == thread
         }) {
             bound = true;
-            if let Some(Some((hole, true, false))) = forms.get(&thread) {
-                if ambiguous_thread_flag_hole(bytes, scope) == Some(*hole) {
+            if let Some(Some((named, true, false))) = forms.get(&thread) {
+                if ambiguous_thread_flag_hole(bytes, scope) == Some(*named) {
+                    let first_at = scope.feature_ordinal_offset()
+                        + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+                    let marked_at = scope.feature_ordinal_offset()
+                        + u64_from_index(super::thread::MARKED_ACTIVE_FLAG);
                     scope.companion_suppressed = Some(crate::records::identity::Located {
                         value: false,
-                        offset: scope.feature_ordinal_offset()
-                            + u64_from_index(super::thread::MARKED_ACTIVE_FLAG),
+                        offset: marked_at,
                     });
+                    losses.push(crate::loss::F3dLossCode::FeatureThreadFlagMarkedFormAssumed.note(format!(
+                        "Thread scope {} stores flag bytes 01 00 00 at byte {first_at} and names Hole record {named}, and the marked reciprocal tail of Hole scope {hole} names the Thread and stores Thread flag 0 at byte {flag_at}. Read the Thread as active by its marked-form flag at byte {marked_at}.",
+                        scope.id,
+                    )));
                 }
             }
             match scope.stored_suppression() {
