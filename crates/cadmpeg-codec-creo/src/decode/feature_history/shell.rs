@@ -62,8 +62,8 @@ pub(super) fn wall_side(
             let output_id = entry.entity_id;
             let source = crate::surface::unique_surface_row(&scan.surfaces.rows, source_id);
             let output = crate::surface::unique_surface_row(&scan.surfaces.rows, output_id);
-            if !source.is_some_and(|row| row.feature_id != feature_id)
-                || !output.is_some_and(|row| row.feature_id == feature_id)
+            if source.is_none_or(|row| row.feature_id == feature_id)
+                || output.is_none_or(|row| row.feature_id != feature_id)
                 || !sources.insert(source_id)
                 || !outputs.insert(output_id)
             {
