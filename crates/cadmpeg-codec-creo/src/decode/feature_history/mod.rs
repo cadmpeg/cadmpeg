@@ -12,3 +12,4 @@ pub(super) mod outputs;
 pub(super) mod revolution;
 pub(super) mod round;
 pub(super) mod selections;
+pub(super) mod shell;
