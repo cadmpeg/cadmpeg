@@ -17,6 +17,8 @@ use cadmpeg_ir::ids::FaceId;
 use serde::Deserialize;
 use serde::Serialize;
 
+cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RegisteredFaceRecipeFrame {
     pub(crate) record_index: u32,
@@ -95,6 +97,8 @@ pub(crate) struct DesignFaceOperand {
     /// Current active-BREP face identity proven by a legacy Extrude recipe
     /// when no preceding historical slot exists.
     pub(crate) resolved_active_face: Option<FaceId>,
+    /// Input face slot selected by the placement of a Hole without a recipe proof.
+    pub(crate) placement_face_slot: Option<i64>,
     /// Identity of the indexed record following the operand frame.
     pub(crate) next_record_index: u32,
     /// Byte offset of the indexed record following the operand frame.
@@ -139,6 +143,7 @@ impl Clone for DesignFaceOperand {
             undetermined_continuity_edge_slots: self.undetermined_continuity_edge_slots.clone(),
             resolved_face_slots: self.resolved_face_slots.clone(),
             resolved_active_face: self.resolved_active_face.clone(),
+            placement_face_slot: self.placement_face_slot,
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
         }
@@ -194,6 +199,8 @@ impl Serialize for DesignFaceOperand {
             resolved_face_slots: &'a Vec<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_active_face: Option<&'a FaceId>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            placement_face_slot: Option<i64>,
             next_record_index: u32,
             next_byte_offset: u64,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -232,6 +239,7 @@ impl Serialize for DesignFaceOperand {
             undetermined_continuity_edge_slots: &self.undetermined_continuity_edge_slots,
             resolved_face_slots: &self.resolved_face_slots,
             resolved_active_face: self.resolved_active_face.as_ref(),
+            placement_face_slot: self.placement_face_slot,
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
             registered_recipe_frame: self.registered_recipe_frame,
@@ -290,6 +298,7 @@ impl DesignFaceOperand {
             undetermined_continuity_edge_slots: Vec::new(),
             resolved_face_slots: draft.resolved_face_slots,
             resolved_active_face: draft.resolved_active_face,
+            placement_face_slot: None,
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
         };
@@ -557,6 +566,12 @@ struct DesignFaceOperandWire {
         deserialize_with = "deserialize_resolved_active_face"
     )]
     resolved_active_face: Option<FaceId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement_face_slot"
+    )]
+    placement_face_slot: Option<i64>,
     /// Identity of the indexed record following the operand frame.
     next_record_index: u32,
     /// Byte offset of the indexed record following the operand frame.
@@ -593,6 +608,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
             }
         };
         let proof = wire.registered_recipe_frame;
+        let placement_face_slot = wire.placement_face_slot;
         let first_reference_support_contexts = wire.first_reference_support_contexts;
         let tangent_boundary_edge_slots = wire.tangent_boundary_edge_slots;
         let undetermined_continuity_edge_slots = wire.undetermined_continuity_edge_slots;
@@ -628,6 +644,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
             next_byte_offset: wire.next_byte_offset,
         })?
         .with_registered_recipe_frame(proof)?;
+        operand.placement_face_slot = placement_face_slot;
         operand.first_reference_support_contexts = first_reference_support_contexts;
         operand.tangent_boundary_edge_slots = tangent_boundary_edge_slots;
         operand.undetermined_continuity_edge_slots = undetermined_continuity_edge_slots;
@@ -639,6 +656,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
 impl From<DesignFaceOperand> for DesignFaceOperandWire {
     fn from(mut operand: DesignFaceOperand) -> Self {
         let registered_recipe_frame = operand.registered_recipe_frame;
+        let placement_face_slot = operand.placement_face_slot;
         let first_reference_support_contexts =
             std::mem::take(&mut operand.first_reference_support_contexts);
         let tangent_boundary_edge_slots = std::mem::take(&mut operand.tangent_boundary_edge_slots);
@@ -683,6 +701,7 @@ impl From<DesignFaceOperand> for DesignFaceOperandWire {
             undetermined_continuity_edge_slots,
             resolved_face_slots: operand.resolved_face_slots,
             resolved_active_face: operand.resolved_active_face,
+            placement_face_slot,
             next_record_index: operand.next_record_index,
             next_byte_offset: operand.next_byte_offset,
             registered_recipe_frame,
