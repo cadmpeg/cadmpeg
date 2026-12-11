@@ -3537,6 +3537,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     interval[0] >= lower.min(upper) && interval[1] <= lower.max(upper)
                 })
                 .unwrap_or(candidate.1);
+            let statement_budget = geometry_budget.phase(COMPLETED_PCURVE_STATEMENT_WORK);
             let mut fit_ends = candidate_endpoints.get(&key).copied().flatten();
             if interval != candidate.1 {
                 let first = pcurve_surface_point(
@@ -3544,14 +3545,14 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     &key.1,
                     &candidate.0,
                     interval[0],
-                    geometry_budget,
+                    &statement_budget,
                 )?;
                 let last = pcurve_surface_point(
                     &model_index,
                     &key.1,
                     &candidate.0,
                     interval[1],
-                    geometry_budget,
+                    &statement_budget,
                 )?;
                 fit_ends = first.zip(last).map(|(first, last)| [first, last]);
             }
@@ -3571,7 +3572,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     (&key.0, &key.1),
                     &candidate.0,
                     (interval, interval != candidate.1),
-                    geometry_budget,
+                    &statement_budget,
                 )?
                 .map(|departure| {
                     (departure + LINEAR_RESOLUTION_MM)
@@ -3676,6 +3677,10 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     Ok(())
 }
 
+/// Work of the statement of one completed pcurve: its ends and its
+/// departure from its edge curve, read apart from the model-wide attachment
+/// work.
+const COMPLETED_PCURVE_STATEMENT_WORK: usize = 1_000_000;
 /// Samples of a completed pcurve that its departure from its edge curve is
 /// measured at.
 const COMPLETED_PCURVE_SAMPLES: usize = 32;
