@@ -5,7 +5,9 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::document::SourceMeta;
 
-use super::{capped, project, select, shown, NOTE_NAME_CHARS, UNREAD_NOTES, USER_PROPERTIES};
+use super::{
+    capped, project, select, shown, NOTE_NAME_CHARS, OVER_BUDGET, UNREAD_NOTES, USER_PROPERTIES,
+};
 use super::{
     read, Properties, DOCUMENT_SUMMARY, PID_CODE_PAGE, PID_DICTIONARY, PID_LAST_AUTHOR, PID_LOCALE,
     SUMMARY, USER_DEFINED, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
@@ -106,7 +108,7 @@ fn stream(sections: &[([u8; 16], Vec<u8>)]) -> Vec<u8> {
 const SETS: [[u8; 16]; 3] = [SUMMARY, DOCUMENT_SUMMARY, USER_DEFINED];
 
 fn parsed(bytes: &[u8]) -> Result<Properties, &'static str> {
-    read(View::over_retained(bytes), &SETS)
+    read(View::over_retained(bytes), &SETS, u64::MAX)
 }
 
 fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
@@ -708,7 +710,7 @@ fn a_set_in_the_other_stream_is_unread() {
             (PID_LOCALE, Stored::Ui4(1053)),
         ]),
     )]);
-    let properties = read(View::over_retained(&bytes), &[SUMMARY]).unwrap();
+    let properties = read(View::over_retained(&bytes), &[SUMMARY], u64::MAX).unwrap();
     assert!(properties.attributes.is_empty());
     assert_eq!(
         properties.unread,
@@ -908,7 +910,7 @@ fn every_corpus_scene_states_each_listed_property_and_nothing_unread() {
         ] {
             let entry = snapshot.stream(path).expect("the property-set stream");
             let stream = snapshot.open_part(&ctx, entry).unwrap();
-            let properties = read(stream, sets).unwrap();
+            let properties = read(stream, sets, u64::MAX).unwrap();
             assert_eq!(properties.unread_more, 0, "{name}");
             assert!(
                 properties.unread.is_empty(),
@@ -1065,13 +1067,26 @@ fn projected(
     )
 }
 
-/// The retained bytes that the attributes of the corpus box scene take.
-fn attribute_bytes() -> u64 {
-    let (attributes, _) = projected(&DecodePolicy::default(), |_| {});
-    attributes
-        .iter()
-        .map(|(key, value)| u64::try_from(key.as_str().len() + value.len()).unwrap())
-        .sum()
+/// The fewest retained bytes that let the corpus box scene state all ten
+/// attributes.
+fn smallest_budget() -> u64 {
+    let fits = |left| {
+        projected(&DecodePolicy::default(), leave_bytes(left))
+            .0
+            .len()
+            == 10
+    };
+    let (mut low, mut high) = (0, 1 << 20);
+    assert!(fits(high) && !fits(low));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if fits(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
 }
 
 /// Spends the retained-byte budget down to `left` bytes.
@@ -1093,7 +1108,7 @@ fn the_corpus_properties_project_as_source_attributes() {
 #[test]
 fn properties_that_the_retained_byte_budget_cannot_hold_stay_pending() {
     let (attributes, notes) =
-        projected(&DecodePolicy::default(), leave_bytes(attribute_bytes() - 1));
+        projected(&DecodePolicy::default(), leave_bytes(smallest_budget() - 1));
     assert!(attributes.len() < 10);
     let [note] = notes.as_slice() else {
         panic!("one pending note: {notes:?}");
@@ -1106,7 +1121,7 @@ fn properties_that_the_retained_byte_budget_cannot_hold_stay_pending() {
 
 #[test]
 fn properties_that_the_retained_byte_budget_just_holds_project() {
-    let (attributes, notes) = projected(&DecodePolicy::default(), leave_bytes(attribute_bytes()));
+    let (attributes, notes) = projected(&DecodePolicy::default(), leave_bytes(smallest_budget()));
     assert_eq!(attributes.len(), 10);
     assert!(notes.is_empty(), "{notes:?}");
 }
@@ -1185,4 +1200,53 @@ fn a_property_name_in_a_note_is_cut_after_its_shown_characters() {
     assert_eq!(shown(&at), at);
     let over = format!("{at}é");
     assert_eq!(shown(&over), format!("{at}..."));
+}
+
+/// The properties of `bytes` when its strings may take `available` bytes.
+fn parsed_within(bytes: &[u8], available: u64) -> Result<Properties, &'static str> {
+    read(View::over_retained(bytes), &SETS, available)
+}
+
+#[test]
+fn a_string_that_just_fits_the_budget_is_stated() {
+    let bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("someone"))]);
+    let properties = parsed_within(&bytes, 16).unwrap();
+    assert_eq!(
+        properties.attributes[0],
+        ("last_author", "someone".to_owned())
+    );
+}
+
+#[test]
+fn a_string_one_byte_over_the_budget_refuses_the_stream() {
+    let bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("someone"))]);
+    assert_eq!(parsed_within(&bytes, 15), Err(OVER_BUDGET));
+}
+
+#[test]
+fn the_dictionary_names_take_from_the_budget() {
+    let bytes = user_defined(vec![(2, Stored::Text("a"))], vec![(2, "File Name")]);
+    let properties = parsed_within(&bytes, 24).unwrap();
+    assert_eq!(properties.attributes[0], ("file_name", "a".to_owned()));
+    assert_eq!(parsed_within(&bytes, 23), Err(OVER_BUDGET));
+}
+
+#[test]
+fn a_code_page_or_locale_string_is_not_decoded() {
+    let bytes = stream(&[(
+        SUMMARY,
+        section(&[
+            (PID_CODE_PAGE, Stored::Text("1200")),
+            (PID_LOCALE, Stored::Text("1053")),
+        ]),
+    )]);
+    let properties = parsed_within(&bytes, 0).unwrap();
+    assert!(properties.attributes.is_empty());
+    assert_eq!(
+        properties.unread,
+        [
+            "the code page of the summary-information section has another type and is not read",
+            "the locale property of type 0x001f is not read"
+        ]
+    );
 }

@@ -146,10 +146,18 @@ fn field_u32(record: View<'_>, offset: usize) -> Result<u32, Refusal> {
 
 const TRUNCATED: Refusal = "a field lies outside the stream or its section";
 
+/// The refusal of a stream whose strings the retained-byte budget left by the
+/// scene cannot hold.
+pub(crate) const OVER_BUDGET: Refusal =
+    "the retained_bytes budget left by the scene cannot hold its properties";
+
 /// Reads the UTF-16 string of `count` code units at the cursor of `view`,
-/// without its terminating NUL.
-fn utf16(view: &mut View<'_>, count: u32) -> Result<String, Refusal> {
+/// without its terminating NUL, after taking its stored byte length from the
+/// `left` bytes that the strings of the stream may still take.
+fn utf16(view: &mut View<'_>, count: u32, left: &mut u64) -> Result<String, Refusal> {
     let units = bounded_len(u64::from(count), 2, view.remaining()).ok_or(TRUNCATED)?;
+    let bytes = u64_from_index(units).checked_mul(2).ok_or(TRUNCATED)?;
+    *left = left.checked_sub(bytes).ok_or(OVER_BUDGET)?;
     let mut text = Vec::with_capacity(units);
     for _ in 0..units {
         text.push(view.req_u16_le().map_err(|_| TRUNCATED)?);
@@ -168,8 +176,14 @@ fn kind(section: View<'_>, offset: u64) -> Result<u16, Refusal> {
 }
 
 /// The value of type `kind` of the property at `offset` of `section`, or
-/// `None` for a type that §1.4 does not list.
-fn value(section: View<'_>, offset: u64, kind: u16) -> Result<Option<Value>, Refusal> {
+/// `None` for a type that §1.4 does not list. A string takes its stored byte
+/// length from `left`.
+fn value(
+    section: View<'_>,
+    offset: u64,
+    kind: u16,
+    left: &mut u64,
+) -> Result<Option<Value>, Refusal> {
     let start = offset + u64_from_index(value_header::LEN);
     Ok(Some(match kind {
         VT_I2 => {
@@ -188,7 +202,7 @@ fn value(section: View<'_>, offset: u64, kind: u16) -> Result<Option<Value>, Ref
             )
             .ok_or(TRUNCATED)?;
             let count = rest.req_u32_le().map_err(|_| TRUNCATED)?;
-            Value::Text(utf16(&mut rest, count)?)
+            Value::Text(utf16(&mut rest, count, left)?)
         }
         _ => return Ok(None),
     }))
@@ -198,9 +212,13 @@ fn value(section: View<'_>, offset: u64, kind: u16) -> Result<Option<Value>, Ref
 /// `section`, or `None` for an identifier that the dictionary names more than
 /// once, up to the first entry that does not read, and the reason that entry
 /// does not read.
-fn dictionary(section: View<'_>, offset: u64) -> (BTreeMap<u32, Option<String>>, Option<Refusal>) {
+fn dictionary(
+    section: View<'_>,
+    offset: u64,
+    left: &mut u64,
+) -> (BTreeMap<u32, Option<String>>, Option<Refusal>) {
     let mut names = BTreeMap::new();
-    let refusal = dictionary_entries(section, offset, &mut names).err();
+    let refusal = dictionary_entries(section, offset, &mut names, left).err();
     (names, refusal)
 }
 
@@ -208,6 +226,7 @@ fn dictionary_entries(
     section: View<'_>,
     offset: u64,
     names: &mut BTreeMap<u32, Option<String>>,
+    left: &mut u64,
 ) -> Result<(), Refusal> {
     let mut view = within(
         section,
@@ -226,7 +245,7 @@ fn dictionary_entries(
             .map_err(|_| TRUNCATED)?;
         let id = field_u32(prefix, dictionary_entry::PROPERTY_ID)?;
         let length = field_u32(prefix, dictionary_entry::NAME_LENGTH)?;
-        let name = utf16(&mut view, length)?;
+        let name = utf16(&mut view, length, left)?;
         let padding = (length % 2) * 2;
         view.req_take(usize::try_from(padding).map_err(|_| TRUNCATED)?)
             .map_err(|_| TRUNCATED)?;
@@ -264,8 +283,15 @@ fn guid(entry: View<'_>) -> Result<String, Refusal> {
 }
 
 /// Reads one property-set stream, whose sets §1.4 gives as `sets`, into the
-/// attributes that §1.4 lists.
-pub(crate) fn read(stream: View<'_>, sets: &[[u8; 16]]) -> Result<Properties, Refusal> {
+/// attributes that §1.4 lists. Its dictionary names and listed strings take
+/// at most `available` bytes; a stream that needs more is refused with
+/// [`OVER_BUDGET`] before the string that does not fit is allocated.
+pub(crate) fn read(
+    stream: View<'_>,
+    sets: &[[u8; 16]],
+    available: u64,
+) -> Result<Properties, Refusal> {
+    let mut left = available;
     let mut cursor = stream;
     let header = cursor
         .req_take_child(stream_header::LEN)
@@ -308,10 +334,11 @@ pub(crate) fn read(stream: View<'_>, sets: &[[u8; 16]]) -> Result<Properties, Re
                     .ok_or("the section lies outside the stream")
             })
             .and_then(|section| {
-                section_properties(section, fmtid, set, &mut locale, &mut properties)
+                section_properties(section, fmtid, set, &mut locale, &mut properties, &mut left)
             });
         match read {
             Ok(()) => read_sets.push(set),
+            Err(OVER_BUDGET) => return Err(OVER_BUDGET),
             Err(refusal) => properties.skip(|| {
                 format!("a {set} section does not read ({refusal}); its properties are not read")
             }),
@@ -370,6 +397,7 @@ fn section_properties(
     set: &str,
     locale: &mut Option<u32>,
     properties: &mut Properties,
+    left: &mut u64,
 ) -> Result<(), Refusal> {
     let (stored, repeated) = entries(section)?;
     if repeated > 0 {
@@ -386,9 +414,12 @@ fn section_properties(
             .find(|(id, _)| *id == wanted)
             .map(|(_, offset)| *offset)
     };
-    let code_page = match offset_of(PID_CODE_PAGE)
-        .map(|offset| kind(section, offset).and_then(|kind| value(section, offset, kind)))
-    {
+    let code_page = match offset_of(PID_CODE_PAGE).map(|offset| {
+        kind(section, offset).and_then(|kind| match kind {
+            VT_I2 => value(section, offset, kind, left),
+            _ => Ok(None),
+        })
+    }) {
         None => None,
         Some(Ok(Some(Value::I2(code_page)))) => Some(code_page),
         Some(Ok(_)) => {
@@ -415,7 +446,10 @@ fn section_properties(
             BTreeMap::new()
         }
         Some(offset) => {
-            let (names, refusal) = dictionary(section, offset);
+            let (names, refusal) = dictionary(section, offset, left);
+            if refusal == Some(OVER_BUDGET) {
+                return Err(OVER_BUDGET);
+            }
             if let Some(refusal) = refusal {
                 properties.skip(|| {
                     format!(
@@ -440,7 +474,11 @@ fn section_properties(
             }
         };
         if id == PID_LOCALE {
-            let stated_locale = match (kind, value(section, offset, kind)) {
+            let locale_value = match kind {
+                VT_UI4 => value(section, offset, kind, left),
+                _ => Ok(None),
+            };
+            let stated_locale = match (kind, locale_value) {
                 (VT_UI4, Ok(Some(Value::Ui4(stated)))) => stated,
                 (VT_UI4, Err(refusal)) => {
                     properties.skip(|| format!("the locale property is not read: {refusal}"));
@@ -491,12 +529,13 @@ fn section_properties(
             continue;
         }
         stated.push(key);
-        match value(section, offset, kind) {
+        match value(section, offset, kind, left) {
             Ok(value) => {
                 if let Some(text) = value.and_then(Value::text) {
                     properties.attributes.push((key, text));
                 }
             }
+            Err(OVER_BUDGET) => return Err(OVER_BUDGET),
             Err(refusal) => properties.skip(|| format!("{described} is not read: {refusal}")),
         }
     }
@@ -592,7 +631,7 @@ fn project_stream(
             return Ok(());
         }
     };
-    let properties = match read(stream, sets) {
+    let properties = match read(stream, sets, ctx.retained_bytes_available()) {
         Ok(properties) => properties,
         Err(refusal) => {
             losses.push(pending(refusal));

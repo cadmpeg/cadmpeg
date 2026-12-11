@@ -162,11 +162,13 @@ name, and then charges one note that counts the other parts. A section that lies
 outside the stream or whose property list does not read is charged in the same
 way, and the other sections of the stream are read. A property-set stream that
 does not open, that is shorter than its header, whose `byte_order` is not
-`FFFE`, whose section list lies outside the stream, or whose attribute text the
+`FFFE`, whose section list lies outside the stream, or whose dictionary names
+and listed strings, by their stored byte length, or attribute text the
 retained-byte budget left by the scene cannot hold, stays undecoded with
 `ironcad/scene.decode-pending`, whose message names the reason; the decoder then
-states no attribute of that stream. An empty stream holds no property set and is
-not charged.
+states no attribute of that stream. The decoder compares the stored byte length
+of each dictionary name and listed string with that budget before it allocates
+the string. An empty stream holds no property set and is not charged.
 
 ## 2. Compressed stream frame
 
