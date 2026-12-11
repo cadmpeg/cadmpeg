@@ -106,6 +106,9 @@ unicode-ident = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+# The `cadmpeg` binary's global allocator on x86-64 Linux with glibc; see `ALLOCATOR` in
+# `crates/cadmpeg/src/main.rs`.
+tikv-jemallocator = "0.8"
 # `zip`'s "zstd" feature is `dep:zstd`, a libzstd binding built from C (zstd-sys -> cc), so it
 # is off and Zstandard entries are decoded by the pure-Rust `ruzstd` in `cadmpeg-core`'s
 # `decode/zstd.rs`, reached through `cadmpeg-container`'s snapshot. Without the feature `zip`
