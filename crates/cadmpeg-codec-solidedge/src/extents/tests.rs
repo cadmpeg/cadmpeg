@@ -325,7 +325,7 @@ fn profile_on_the_axis_stays_unresolved() {
     let result = revolution(2.0, Slot::Dim(FRAC_PI_2), [0.01, 0.0, 0.0]);
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
@@ -336,7 +336,7 @@ fn unknown_extent_kind_stays_unresolved_with_a_loss() {
     let result = extrusion(EXTRUDE, 99.0, 2.0, Slot::Dim(0.01));
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     let notes: Vec<_> = result
@@ -355,7 +355,7 @@ fn unresolved_depth_slot_stays_unresolved() {
     let result = extrusion(EXTRUDE, 13.0, 2.0, Slot::Empty);
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
