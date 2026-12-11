@@ -371,6 +371,34 @@ fn a_round_picks_its_edges_by_their_producing_feature() {
 }
 
 #[test]
+fn a_round_with_edges_the_geometry_lacks_picks_each_edge_it_can() {
+    let projected = project(Operation::Round(Round {
+        edges: Operand::Partial {
+            ids: vec![9, 12],
+            native: NonBlankString::new("creo:allfeatur:edgs_affected#50:9,12".to_owned())
+                .expect("record"),
+        },
+        radius: Some(positive(2.0)),
+    }));
+    let FeatureOperation::Fillet(fillet) = projected.operation else {
+        panic!("fillet");
+    };
+    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!("edge set");
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("named edges");
+    };
+    let picks = picks.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0].target, from_feature_10(NameKind::Edge));
+    assert_eq!(picks[0].native, Some(super::super::names::native(9)));
+    assert_eq!(picks[1].target, PickTarget::Native { within: None });
+    assert_eq!(picks[1].native, Some(super::super::names::native(12)));
+    assert!(edges.native.is_some());
+}
+
+#[test]
 fn an_edge_treatment_whose_size_is_not_read_is_marked() {
     let round = project(Operation::Round(Round {
         edges: Operand::Unread,
@@ -674,4 +702,56 @@ fn a_flat_wall_keeps_unread_thickness() {
             ..
         }
     ));
+}
+
+#[test]
+fn shell_projects_named_removed_faces_and_wall_side() {
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    for side in [WallSide::Inside, WallSide::Outside] {
+        let projected = project(Operation::Shell {
+            removed: generated(7),
+            thickness: Some(positive(3.0)),
+            side: Some(side.clone()),
+        });
+        assert!(!projected.partial);
+        let FeatureOperation::Shell(shell) = projected.operation else {
+            panic!("shell operation");
+        };
+        assert_eq!(
+            shell.thickness,
+            Some(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive(3.0))),
+                side: Some(side),
+            })
+        );
+        assert!(matches!(&shell.removed.picks, Picks::Named(picks)
+            if picks.as_slice().len() == 1 && picks.as_slice()[0].target == from_feature_10(NameKind::Face)));
+    }
+    let projected = project(Operation::Shell {
+        removed: Faces::Unread,
+        thickness: None,
+        side: None,
+    });
+    assert!(projected.partial);
+}
+
+#[test]
+fn shell_preserves_thickness_when_direction_is_unread() {
+    use cadmpeg_ir::design::options::Thickness;
+    let projected = project(Operation::Shell {
+        removed: generated(7),
+        thickness: Some(positive(3.0)),
+        side: None,
+    });
+    assert!(projected.partial);
+    let FeatureOperation::Shell(shell) = projected.operation else {
+        panic!("shell");
+    };
+    assert_eq!(
+        shell.thickness,
+        Some(Thickness::OneSide {
+            value: Some(Dimension::Literal(positive(3.0))),
+            side: None
+        })
+    );
 }

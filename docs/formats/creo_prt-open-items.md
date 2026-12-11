@@ -1084,6 +1084,31 @@ conflict with an independently established model-feature definition.
 
 **Need.** Save chamfers of each scheme (D x D, 45 x D, O x O, D1 x D2, Angle x D) on perpendicular and non-perpendicular faces. Compare the feature records to find the scheme selector, the element order, the `dim_type` of the angle, and the face of each distance, so an O x O chamfer can be refused or converted.
 
+### DE-45. Shell wall-side control
+
+**Question.** Which stored control states the shell wall side independently
+of the linked result surfaces?
+
+**Known.** Root feature-definition class `928` selects a shell. Its unique
+owned `dim_array` row of `dim_type` `209` stores a positive wall thickness in
+`dim_dat_ptr.value`. The row's `feat_id` binds the dimension to the feature.
+The feature's `geoms_affected` roster names the removed surfaces. A shell
+class-210 result surface can link directly to a preceding materialized
+surface. When all links join planar surfaces with opposite face senses,
+the oriented carrier frames and stored face senses define the preceding
+outward normals. Their common signed separation establishes
+the wall side and its magnitude agrees with the wall dimension. The decoder
+records `feature.shell-direction-inferred` for this direction. A missing,
+conflicting, or nonplanar link leaves direction unread while the positive
+wall dimension remains typed.
+
+**Need.** Save the same shell with each wall side while the positive wall
+thickness and removed-face references stay equal. Compare the class-928
+body, feature-row attributes, placement instructions, dimension row, and
+linked source/result surfaces. Repeat with a curved wall to bind the control
+independently of planar offset reconstruction and to establish which source
+face sense belongs to the state before the shell.
+
 ### DE-46. Material side of a flat sheet wall
 
 **Question.** Which stored field states whether a flat sheet wall's material lies along, opposite, or symmetric about its section normal?
@@ -1808,3 +1833,11 @@ use, and what does it reference?
 part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
+
+### DE-41. Round edges that a later feature consumes
+
+**Question.** Which edge does an `edgs_affected` identifier select when the transferred body holds no edge with it and no `crv_array` topology row carries it?
+
+**Known.** A round's `edgs_affected` roster can list an identifier that no edge of the transferred body carries and that no `crv_array` topology row carries. The roster stores that identifier in its source order beside identifiers that the body or a topology row carries.
+
+**Need.** A stored state of the selected feature's input, or a stated join from the identifier to a face pair of the input body, that establishes each consumed edge without choosing by adjacency or order.

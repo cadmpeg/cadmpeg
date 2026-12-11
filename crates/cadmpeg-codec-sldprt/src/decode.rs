@@ -46,13 +46,14 @@ use crate::container::configuration_index;
 use crate::container::contains_ascii_case_insensitive;
 
 use crate::brep::feature_source::FeatureSourceId;
-use crate::brep::graph::{decode_bodies, decode_bodies_with_solves, Brep};
-use crate::brep::replay_solves::ReplaySolves;
+use crate::brep::site::Brep;
+use crate::brep::xt_host::{decode_bodies, decode_bodies_with_solves};
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::ObjectId;
 use crate::resolved_features::scalars::FeatureObjectNames;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 #[derive(Default)]
 struct DecodedBrep {
@@ -746,6 +747,14 @@ pub(crate) fn append_design_losses(
             "{incomplete_history_references} feature history record(s) contain duplicate identities or unresolved parent, dependency, dimension, or child references.{detail}"
         )));
     }
+    let tag_scoped_sources = native.as_ref().map_or(0, |native| {
+        crate::history::project::tag_scoped_history_source_ids(&native.feature_histories)
+    });
+    if tag_scoped_sources > 0 {
+        report.losses.push(SldprtLossCode::HistorySourceIdTagScoped.note(format!(
+            "{tag_scoped_sources} KeyWords identifier(s) name history elements of more than one tag; each element is identified by its tag and identifier, and a reference by identifier alone to such an identifier stays unresolved."
+        )));
+    }
     let unprojected_relations = match native.as_ref() {
         Some(native) => unprojected_sketch_relation_records(read, native),
         None => 0,
@@ -875,7 +884,10 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
             let names = names_by_offset(&lane.names);
             lane.classes
                 .iter()
-                .filter(|class| class.role() == FeatureInputClassRole::Feature)
+                .filter(|class| {
+                    class.role() == FeatureInputClassRole::Feature
+                        && native_object_class(&class.name).tree_node().is_none()
+                })
                 .filter_map(move |class| {
                     let name_offset = class.offset + 6 + u64_from_index(class.name.len());
                     names.get(&name_offset).map(|&name| (lane, class, name))
@@ -1230,15 +1242,11 @@ fn merge_local_bodies(
         "admit SLDPRT imported body streams",
     )?;
     for (site, stream) in &streams {
-        match ctx.run_part(|| {
-            decode_bodies(
-                ctx,
-                &[(stream.payload, stream.header)],
-                stream.source_stream(),
-            )
-        })? {
+        match ctx
+            .run_part(|| decode_bodies(ctx, &[stream.body_stream()], stream.source_stream()))?
+        {
             Ok(mut bodies) => {
-                bodies.qualify_ids(site)?;
+                bodies.qualify_ids(ctx, site)?;
                 bind_opaque_geometry(&mut bodies, &stream.section.native_id());
                 merge_brep(decoded, bodies)?;
             }
@@ -1391,7 +1399,7 @@ fn try_decode_brep(
             }
             let bodies = indices
                 .iter()
-                .map(|index| (streams[*index].payload, streams[*index].header))
+                .map(|index| streams[*index].body_stream())
                 .collect::<Vec<_>>();
             decode_bodies_with_solves(
                 ctx,
@@ -1412,8 +1420,9 @@ fn try_decode_brep(
     if decoded_sites.is_empty() {
         let mut decoded = Brep::default();
         merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
+        given_up.append(&mut decoded.given_up);
         if decoded.bodies.is_empty() {
-            fallback_losses.extend(decoded.take_losses()?);
+            fallback_losses.extend(decoded.take_losses());
             return Ok(None);
         }
         let report = build_geometry_report(
@@ -1440,24 +1449,37 @@ fn try_decode_brep(
     // Without a resolved active site, this is only a deterministic merge
     // accumulator. All site identities are qualified below.
     let selected_site = resolved_active_site.unwrap_or(0);
-    let selected_is_empty_model = decoded_sites[selected_site].2.stats.source_entity_records == 0
-        && sites[&decoded_sites[selected_site].0].iter().any(|index| {
-            contains_ascii_case_insensitive(&streams[*index].header.description, "partition")
-        })
-        && sites[&decoded_sites[selected_site].0].iter().any(|index| {
-            contains_ascii_case_insensitive(&streams[*index].header.description, "deltas")
-        });
+    let has_local_bodies = !all_local_body_streams(scan).is_empty();
+    // Imported bodies stand in for an empty partition/deltas model, and for an
+    // empty partition without deltas where imported-feature bodies exist
+    // (spec §3.3).
+    let is_empty_model = |site: &str, decoded: &Brep| {
+        let described = |name: &str| {
+            sites[site].iter().any(|index| {
+                contains_ascii_case_insensitive(&streams[*index].header.description, name)
+            })
+        };
+        let geometry_free =
+            decoded.faces.is_empty() && decoded.surfaces.is_empty() && decoded.points.is_empty();
+        decoded.stats.source_entity_records == 0
+            && described("partition")
+            && (described("deltas") || (has_local_bodies && geometry_free))
+    };
+    let selected_is_empty_model = is_empty_model(
+        &decoded_sites[selected_site].0,
+        &decoded_sites[selected_site].2,
+    );
     let selected_has_geometry = states_content(&decoded_sites[selected_site].2);
     let any_site_has_geometry = decoded_sites
         .iter()
         .any(|(_, _, decoded)| states_content(decoded));
-    // Imported bodies stand in for an empty partition/deltas model (spec §3.3).
     let takes_local_bodies =
         selected_is_empty_model && (resolved_active_site.is_some() || !any_site_has_geometry);
     if resolved_active_site.is_some() {
         if !selected_is_empty_model && !selected_has_geometry {
             let (site, _, decoded) = &mut decoded_sites[selected_site];
-            fallback_losses.extend(decoded.take_losses()?);
+            fallback_losses.extend(decoded.take_losses());
+            given_up.append(&mut decoded.given_up);
             append_topology_record_losses(&decoded.stats, fallback_losses);
             give_up_unbuilt_site(
                 ctx,
@@ -1468,22 +1490,14 @@ fn try_decode_brep(
             return Ok(None);
         }
     } else {
-        let any_empty_model = decoded_sites.iter().any(|(site, _, decoded)| {
-            decoded.stats.source_entity_records == 0
-                && sites[site].iter().any(|index| {
-                    contains_ascii_case_insensitive(
-                        &streams[*index].header.description,
-                        "partition",
-                    )
-                })
-                && sites[site].iter().any(|index| {
-                    contains_ascii_case_insensitive(&streams[*index].header.description, "deltas")
-                })
-        });
+        let any_empty_model = decoded_sites
+            .iter()
+            .any(|(site, _, decoded)| is_empty_model(site, decoded));
         if !any_site_has_geometry && !any_empty_model {
             for (site, _, decoded) in &mut decoded_sites {
-                decoded.qualify_ids(site)?;
-                fallback_losses.extend(decoded.take_losses()?);
+                decoded.qualify_ids(ctx, site)?;
+                fallback_losses.extend(decoded.take_losses());
+                given_up.append(&mut decoded.given_up);
                 append_topology_record_losses(&decoded.stats, fallback_losses);
                 give_up_unbuilt_site(
                     ctx,
@@ -1524,7 +1538,7 @@ fn try_decode_brep(
         .transpose()?;
     let (selected_site_key, selected, mut decoded) = decoded_sites.swap_remove(selected_site);
     if active_stream.is_none() {
-        decoded.qualify_ids(&selected_site_key)?;
+        decoded.qualify_ids(ctx, &selected_site_key)?;
     }
     bind_opaque_geometry(&mut decoded, &streams[selected].section.native_id());
     let taken = takes_local_bodies
@@ -1541,7 +1555,7 @@ fn try_decode_brep(
         configuration_bodies.push((index, copy_body_ids(&decoded.bodies)));
     }
     for (site, first, mut alternate) in decoded_sites {
-        alternate.qualify_ids(&site)?;
+        alternate.qualify_ids(ctx, &site)?;
         bind_opaque_geometry(&mut alternate, &streams[first].section.native_id());
         if let Some(index) = configuration_index(streams[first].source_stream().as_str()) {
             configuration_bodies.push((index, copy_body_ids(&alternate.bodies)));
@@ -1558,6 +1572,7 @@ fn try_decode_brep(
         &given_up_partitions,
     ));
     merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
+    given_up.append(&mut decoded.given_up);
     let report = build_geometry_report(
         ctx,
         scan,
@@ -1757,11 +1772,20 @@ fn merge_virtual_component_bodies(
         let bodies = streams
             .iter()
             .filter(|stream| stream.site_key() == site)
-            .map(|stream| (stream.payload, stream.header))
+            .map(|stream| {
+                (
+                    stream.payload,
+                    stream.header,
+                    section
+                        .source_stream()
+                        .clone()
+                        .with_suffix(format_args!("/{}", stream.part_stream().as_str())),
+                )
+            })
             .collect::<Vec<_>>();
         match decode_bodies(ctx, &bodies, section.source_stream()) {
             Ok(mut brep) => {
-                brep.qualify_ids(&section.site_key())?;
+                brep.qualify_ids(ctx, &section.site_key())?;
                 bind_opaque_geometry(&mut brep, &section.native_id());
                 merge_brep(decoded, brep)?;
             }
@@ -1776,26 +1800,46 @@ fn copy_body_ids(bodies: &[cadmpeg_ir::topology::Body]) -> Vec<cadmpeg_ir::ids::
     bodies.iter().map(|body| body.id.clone()).collect()
 }
 
+/// Bind the site's opaque record identity to every untyped surface and curve,
+/// and link the parts the site's decode gave up to that record.
 fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
     for surface in &mut brep.surfaces {
-        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record }) =
-            &mut surface.geometry
+        if let Some(record @ None) = crate::brep::site::surface_opaque_record(&mut surface.geometry)
         {
-            if record.is_none() {
-                *record = Some(source.clone());
-            }
+            *record = Some(source.clone());
         }
     }
     for curve in &mut brep.curves {
-        if let cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-            record,
-        }) = &mut curve.geometry
-        {
-            if record.is_none() {
-                *record = Some(source.clone());
-            }
+        if let Some(record @ None) = crate::brep::site::curve_opaque_record(&mut curve.geometry) {
+            *record = Some(source.clone());
         }
     }
+    for procedural in &mut brep.procedural_curves {
+        procedural.edit_definition(|definition| {
+            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
+                record: record @ None,
+                ..
+            } = definition
+            {
+                *record = Some(source.clone());
+            }
+        });
+    }
+    for procedural in &mut brep.procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
+                record: record @ None,
+                ..
+            } = definition
+            {
+                *record = Some(source.clone());
+            }
+        });
+    }
+    brep.given_up = std::mem::take(&mut brep.given_up)
+        .into_iter()
+        .map(|part| part.contained_in(source.clone().into()))
+        .collect();
 }
 
 /// Copy source bytes that the decoded output keeps.
@@ -1833,6 +1877,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .procedural_curves
         .append(&mut source.procedural_curves);
     target.pcurves.append(&mut source.pcurves);
+    target.attributes.append(&mut source.attributes);
     target.unknowns.append(&mut source.unknowns);
     target.face_colors.append(&mut source.face_colors);
     target.face_atoms.append(&mut source.face_atoms);
@@ -1848,14 +1893,13 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .append(&mut source.body_linear_precisions);
     target.body_modifiers.append(&mut source.body_modifiers);
     target.losses.append(&mut source.losses);
-    target.dropped.append(&mut source.dropped);
+    target.given_up.append(&mut source.given_up);
     target.stats.unknown_surface_faces += source.stats.unknown_surface_faces;
     target.stats.unknown_procedural_supports += source.stats.unknown_procedural_supports;
     target.stats.unknown_curve_edges += source.stats.unknown_curve_edges;
     target.stats.tolerant_edges_without_curve += source.stats.tolerant_edges_without_curve;
     target.stats.ambiguous_pcurve_parameters += source.stats.ambiguous_pcurve_parameters;
     target.stats.marker_conflict_edges += source.stats.marker_conflict_edges;
-    target.stats.wrapper_contained_ranges += source.stats.wrapper_contained_ranges;
     target.stats.off_surface_nurbs_pcurves += source.stats.off_surface_nurbs_pcurves;
     target
         .stats
@@ -1863,13 +1907,16 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .append(&mut source.stats.surface_solver_capped);
     target.stats.source_entity_records += source.stats.source_entity_records;
     target.stats.unresolved_face_colors += source.stats.unresolved_face_colors;
-    target.stats.unresolved_topology_faces += source.stats.unresolved_topology_faces;
     target.stats.unresolved_topology_points += source.stats.unresolved_topology_points;
     target.stats.unresolved_topology_loops += source.stats.unresolved_topology_loops;
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
     target.stats.unresolved_topology_vertices += source.stats.unresolved_topology_vertices;
     target.stats.withheld_fin_partners += source.stats.withheld_fin_partners;
-    target.stats.unpaired_fin_link_loops += source.stats.unpaired_fin_link_loops;
+    target.stats.withheld_fin_links += source.stats.withheld_fin_links;
+    target.stats.withheld_faces += source.stats.withheld_faces;
+    target.stats.withheld_vertex_loop_faces += source.stats.withheld_vertex_loop_faces;
+    target.stats.withheld_ambiguous_fin_faces += source.stats.withheld_ambiguous_fin_faces;
+    target.stats.withheld_ring_edges += source.stats.withheld_ring_edges;
     target.stats.unclaimed_faces += source.stats.unclaimed_faces;
     target.stats.synthetic_body_grouping |= source.stats.synthetic_body_grouping;
     let (into, from) = (&mut target.stats.derived_kind, source.stats.derived_kind);
@@ -2697,7 +2744,9 @@ fn build_ir(
     retention.give_up(carriers_given_up);
     let custom_properties = crate::history::project::custom_property_attributes(&histories)?;
     attributes.extend(custom_properties);
-    ir.model.attributes = attributes;
+    let mut model_attributes = std::mem::take(&mut brep.attributes);
+    model_attributes.extend(attributes);
+    ir.model.attributes = model_attributes;
 
     let brep_entities = brep.neutral_entity_count()?;
     let topology = solid.then(|| Topology::new(&mut brep));
@@ -3116,6 +3165,7 @@ fn build_ir(
     if solid {
         crate::metadata::mass_properties::append(
             ctx,
+            scan,
             &mut ir,
             &read.configurations,
             &mut pmi_losses,
@@ -3246,7 +3296,14 @@ fn build_ir(
     for surface in &ir.geometry.surfaces {
         if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: Some(record),
-        }) = &surface.geometry
+        })
+        | SurfaceGeometry::Procedural {
+            cache:
+                Some(SolvedSurfaceGeometry::Unknown {
+                    record: Some(record),
+                }),
+            ..
+        } = &surface.geometry
         {
             opaque_links
                 .entry(record.as_str())
@@ -3257,7 +3314,14 @@ fn build_ir(
     for curve in &ir.geometry.curves {
         if let cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
             record: Some(record),
-        }) = &curve.geometry
+        })
+        | cadmpeg_ir::geometry::CurveGeometry::Procedural {
+            cache:
+                Some(SolvedCurveGeometry::Unknown {
+                    record: Some(record),
+                }),
+            ..
+        } = &curve.geometry
         {
             opaque_links
                 .entry(record.as_str())
@@ -3660,7 +3724,7 @@ fn add_solidworks_xml_metadata(
 }
 
 fn append_topology_record_losses(
-    stats: &crate::brep::graph::Stats,
+    stats: &crate::brep::site::Stats,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     if stats.unresolved_topology_vertices > 0 {
@@ -3670,11 +3734,6 @@ fn append_topology_record_losses(
         )));
     }
     for (count, code, family) in [
-        (
-            stats.unresolved_topology_faces,
-            SldprtLossCode::TopologyFaceRecordAmbiguous,
-            "FACE",
-        ),
         (
             stats.unresolved_topology_points,
             SldprtLossCode::GeometryPointRecordAmbiguous,
@@ -3703,12 +3762,6 @@ fn append_topology_record_losses(
             stats.withheld_fin_partners,
         )));
     }
-    if stats.unpaired_fin_link_loops > 0 {
-        losses.push(SldprtLossCode::TopologyFinLinkUnpairedAssumed.note(format!(
-            "{} loop(s) hold a FIN forward link that names no reciprocal same-loop backward link; each ring follows its closed backward links, the loop is forward linked when every FIN stores a forward link, and the unpaired forward link is not read.",
-            stats.unpaired_fin_link_loops,
-        )));
-    }
 }
 
 fn build_geometry_report(
@@ -3718,7 +3771,7 @@ fn build_geometry_report(
     classification: &crate::dialect::LayerClassification,
     notes: Vec<String>,
 ) -> Result<DecodeBody, CodecError> {
-    let mut losses = brep_losses(decoded)?;
+    let mut losses = brep_losses(decoded);
     append_parasolid_container_losses(scan, &mut losses);
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
@@ -3736,10 +3789,8 @@ fn build_geometry_report(
 
 /// The losses of a decoded Parasolid B-rep: its withheld and untyped content,
 /// then the losses the builder charged.
-pub(crate) fn brep_losses(
-    decoded: &mut Brep,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let mut taken = decoded.take_losses()?;
+pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut taken = decoded.take_losses();
     let s = &decoded.stats;
     let mut losses = Vec::new();
 
@@ -3789,16 +3840,6 @@ pub(crate) fn brep_losses(
             s.marker_conflict_edges
         )));
     }
-    if s.wrapper_contained_ranges > 0 {
-        losses.push(
-            SldprtLossCode::GeometryWrapperRangeContainedAssumed.note(format!(
-            "{} edge(s) on a bounded-curve wrapper whose range ends match the edge vertices in \
-             neither order take the range and direction of the part of the curve between their \
-             vertices that the wrapper range holds.",
-            s.wrapper_contained_ranges
-        )),
-        );
-    }
     if s.ambiguous_pcurve_parameters > 0 {
         losses.push(SldprtLossCode::GeometryPcurveAmbiguous.note(format!(
             "{} pcurve(s) were withheld because more than one geometric parameter satisfies the \
@@ -3812,7 +3853,7 @@ pub(crate) fn brep_losses(
                 "{} coedge pcurve(s) were skipped because a NURBS surface solve exceeded the local \
              work cap SURFACE_SOLVER_LOCAL_WORK ({}): {}.",
                 s.surface_solver_capped.count(),
-                crate::brep::evaluation::SURFACE_SOLVER_LOCAL_WORK,
+                cadmpeg_parasolid::xt::emitted::evaluate::SURFACE_SOLVER_LOCAL_WORK,
                 s.surface_solver_capped,
             )),
         );
@@ -3834,13 +3875,13 @@ pub(crate) fn brep_losses(
         losses
             .push(SldprtLossCode::TopologyBodyHierarchyDerived.note(derived_note(s.derived_kind)));
     }
-    Ok(losses)
+    losses
 }
 
 /// The note of the derived body hierarchies, naming where their bodies take
 /// their kind.
-fn derived_note(kind: crate::brep::graph::DerivedKind) -> String {
-    let crate::brep::graph::DerivedKind {
+fn derived_note(kind: crate::brep::site::DerivedKind) -> String {
+    let crate::brep::site::DerivedKind {
         agreed,
         disagree,
         absent,

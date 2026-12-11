@@ -1238,3 +1238,35 @@ fn a_hole_whose_extent_is_native_names_it() {
     assert!(stated.native("extent"));
     assert!(!document(extent()).stated().native("extent"));
 }
+
+/// A hole whose face selection is a record of its own, with the face slot that
+/// its placement selects.
+fn selecting_document(placement: Option<i64>) -> Document {
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    let construction = slot.point.as_mut().unwrap();
+    let mut selection = cadmpeg_core::json!({
+            "record_index": 100, "byte_offset": 0, "class_tag": "333",
+            "asset_id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "asset_id_offset": 0,
+            "context_id": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB", "context_id_offset": 0,
+            "identity_record_index": 103, "identity_record_offset": 0,
+            "primary_identity": 18044, "primary_identity_offset": 0,
+            "next_record_index": 104, "next_byte_offset": 0
+    });
+    if let Some(face) = placement {
+        selection["placement_face_slot"] = face.into();
+    }
+    construction.face_selection = Some(json::from_value(selection).unwrap());
+    Document::new([scope])
+}
+
+#[test]
+fn a_start_face_that_the_placement_selects_is_noted() {
+    let placed = selecting_document(Some(3)).stated();
+    assert!(placed.noted(F3dLossCode::HoleStartFaceAssumed));
+    assert_eq!(names(hole(&placed).start.as_ref().unwrap()), [100]);
+    let unplaced = selecting_document(None).stated();
+    assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
+}

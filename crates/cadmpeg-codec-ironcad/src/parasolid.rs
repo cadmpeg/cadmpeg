@@ -184,6 +184,10 @@ fn transmit(
         name,
         &mut Admission(ctx),
     )?;
+    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+        ctx,
+        &mut decoded.ir,
+    )?;
     let mut given_up = std::mem::take(&mut decoded.given_up);
     let mut losses: Vec<String> = decoded
         .give_up_parts(
@@ -302,6 +306,18 @@ fn completion_messages(
             ),
         }
     }));
+    if completion.blends.dropped.support > 0 {
+        messages.push(format!(
+            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
+            completion.blends.dropped.support
+        ));
+    }
+    if completion.blends.dropped.coedges > 0 {
+        messages.push(format!(
+            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
+            completion.blends.dropped.coedges
+        ));
+    }
     if completion.fitted > 0 {
         messages.push(format!(
             "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
@@ -335,6 +351,10 @@ struct TransmitHost {
 }
 
 impl XtHostHooks for TransmitHost {
+    fn completes_boundaries(&self) -> bool {
+        true
+    }
+
     fn ring_partners(&self) -> cadmpeg_parasolid::xt::project::RingPartners {
         cadmpeg_parasolid::xt::project::RingPartners::Required
     }

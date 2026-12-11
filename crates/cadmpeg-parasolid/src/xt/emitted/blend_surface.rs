@@ -4,8 +4,9 @@
 //! A `00 38` blend states its two supports, its spine and its radius, and no
 //! surface (`parasolid.md` §6.5).
 //! The cache sweeps the ball's circular section along the spine between the
-//! two contact points: a rational surface, quadratic across the section and
-//! cubic along the spine. Its natural normal points away from the ball centre.
+//! two contact points: a rational surface, quadratic across the section from
+//! the contact on the first support to the contact on the second, and cubic
+//! along the spine. Its oriented normal points away from the ball centre.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -38,6 +39,9 @@ const EDGE_SAMPLES: usize = 32;
 const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 /// Contact-distance error, as a share of the radius, at which a centre is solved.
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
+/// Largest endpoint gap for spine closure, as a share of the start point's
+/// norm, at least 1.
+const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 /// Newton steps that move a stored spine point to the ball centre.
 const CENTER_STEPS: usize = 16;
 /// Section angle, in radians, short of a half turn at which an arc is refused.
@@ -157,7 +161,7 @@ pub(crate) type StretchFit = Result<Option<BlendCache>, CodecError>;
 pub(crate) fn solve(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
-    mut fit_stretch: impl FnMut([f64; 2], &dyn Fn() -> StretchFit) -> StretchFit,
+    mut fit_stretch: impl FnMut(SpineExtent, &dyn Fn() -> StretchFit) -> StretchFit,
 ) -> Result<Option<SolvedBlend>, CodecError> {
     if !(inputs.radius.is_finite() && inputs.radius > 0.0) || inputs.boundary.is_empty() {
         return Ok(None);
@@ -182,7 +186,7 @@ pub(crate) fn solve(
     let widened = spine.widen(extent);
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
-            let holds = passes_through(ctx, &cache, &spine, stretch, inputs.vertices)?;
+            let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?;
             return Ok(Some(SolvedBlend { cache, holds }));
         }
         if widened == extent {
@@ -283,7 +287,9 @@ fn projections(
         };
         parameters.push(parameter);
     }
-    Ok(spine.extent(&parameters).map(|extent| (parameters, extent)))
+    Ok(spine
+        .extent(&parameters)
+        .map(|extent| (parameters, extent.range)))
 }
 
 /// Whether every vertex lies on the cache within its fit tolerance and the
@@ -361,7 +367,7 @@ fn solve_over(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
     spine: &Spine<'_>,
-    extent: [f64; 2],
+    extent: SpineExtent,
 ) -> Result<Option<BlendCache>, CodecError> {
     let [first, second] = inputs.supports.map(|support| Side::Surface {
         surface: SurfaceGeometry::Solved(support.clone()),
@@ -372,10 +378,11 @@ fn solve_over(
         radius: inputs.radius,
         supports: [&first, &second],
         spine,
-        extent,
+        extent: extent.range,
+        full_period: extent.full_period,
         sections: BTreeMap::new(),
     };
-    let mut pending = solver.seed_ranges(extent);
+    let mut pending = solver.seed_ranges(extent.range);
     let mut accepted: Vec<Patch> = Vec::new();
     while let Some(range) = pending.pop() {
         if accepted.len() + pending.len() >= MAX_PATCHES {
@@ -402,10 +409,13 @@ fn solve_over(
         .values()
         .map(|section| section.deviation)
         .fold(0.0, f64::max);
-    Ok(build_surface(&accepted).map(|surface| BlendCache {
-        surface,
-        fit_tolerance: fit_error + deviation,
-    }))
+    let normal_reversed = solver.normal_toward_center()?;
+    Ok(
+        build_surface(&accepted, extent.full_period, normal_reversed).map(|surface| BlendCache {
+            surface,
+            fit_tolerance: fit_error + deviation,
+        }),
+    )
 }
 
 /// The parameter domain a spine is projected over.
@@ -417,6 +427,12 @@ enum SpineDomain {
     Bounded([f64; 2]),
     /// A closed curve over one period.
     Periodic([f64; 2]),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SpineExtent {
+    pub(super) range: [f64; 2],
+    pub(super) full_period: bool,
 }
 
 struct Spine<'a> {
@@ -466,7 +482,7 @@ impl<'a> Spine<'a> {
                 };
                 let gap = norm(sub(to3(start.get()), to3(end.get())));
                 let scale = norm(to3(start.get())).max(1.0);
-                let domain = if nurbs.periodic() || gap <= scale * f64::EPSILON * 1024.0 {
+                let domain = if nurbs.periodic() || gap <= scale * CLOSURE_RELATIVE_TOLERANCE {
                     SpineDomain::Periodic([first, last])
                 } else {
                     SpineDomain::Bounded([first, last])
@@ -578,9 +594,14 @@ impl<'a> Spine<'a> {
 
     /// The stretch widened by `EXTENT_MARGIN` at each end, inside a bounded
     /// spine's domain; on a closed spine, no more than one period.
-    fn widen(&self, [low, high]: [f64; 2]) -> [f64; 2] {
+    fn widen(&self, extent: SpineExtent) -> SpineExtent {
+        if extent.full_period {
+            return extent;
+        }
+        let [low, high] = extent.range;
         let margin = (high - low) * EXTENT_MARGIN;
-        match self.domain {
+        let mut full_period = false;
+        let range = match self.domain {
             SpineDomain::Line => [low - margin, high + margin],
             SpineDomain::Bounded([first, last]) => {
                 [(low - margin).max(first), (high + margin).min(last)]
@@ -588,21 +609,24 @@ impl<'a> Spine<'a> {
             SpineDomain::Periodic([first, last]) => {
                 let period = last - first;
                 if high - low + 2.0 * margin >= period {
+                    full_period = true;
                     [low, low + period]
                 } else {
                     [low - margin, high + margin]
                 }
             }
-        }
+        };
+        SpineExtent { range, full_period }
     }
 
     /// The stretch of spine the boundary parameters span. On a closed spine
     /// it is the period less the largest gap between them, or the whole
     /// period when no gap is large.
-    fn extent(&self, parameters: &[f64]) -> Option<[f64; 2]> {
+    fn extent(&self, parameters: &[f64]) -> Option<SpineExtent> {
         let mut sorted = parameters.to_vec();
         sorted.sort_by(f64::total_cmp);
         let (&low, &high) = (sorted.first()?, sorted.last()?);
+        let mut full_period = false;
         let extent = match self.domain {
             SpineDomain::Line | SpineDomain::Bounded(_) => [low, high],
             SpineDomain::Periodic([first, last]) => {
@@ -616,6 +640,7 @@ impl<'a> Spine<'a> {
                     }
                 }
                 if gap.0 <= period * RING_GAP_SHARE {
+                    full_period = true;
                     [gap.2, gap.2 + period]
                 } else {
                     let end = if gap.1 < gap.2 { gap.1 + period } else { gap.1 };
@@ -623,16 +648,17 @@ impl<'a> Spine<'a> {
                 }
             }
         };
-        (extent[0] < extent[1]).then_some(extent)
+        (extent[0] < extent[1]).then_some(SpineExtent {
+            range: extent,
+            full_period,
+        })
     }
 }
 
 /// One circular section: the ball centre and its two contact points.
 struct Section {
     center: Vec3,
-    /// The contacts in arc order: the arc from the first to the second turns
-    /// against the spine tangent, so the cache normal points away from the
-    /// centre. Where the contacts meet, either order is the same point.
+    /// The contacts by support.
     contacts: [Vec3; 2],
     /// Support parameters by support, which seed the next section.
     seeds: [Option<Point2>; 2],
@@ -653,6 +679,7 @@ struct Solver<'a, 'c> {
     supports: [&'a Side; 2],
     spine: &'a Spine<'a>,
     extent: [f64; 2],
+    full_period: bool,
     /// Solved sections by the bits of their spine parameter. The ordered map
     /// makes the nearest-section seed, and so the decode, deterministic.
     sections: BTreeMap<u64, Section>,
@@ -660,6 +687,11 @@ struct Solver<'a, 'c> {
 
 impl Solver<'_, '_> {
     fn section(&mut self, parameter: f64) -> Result<Option<&Section>, CodecError> {
+        let parameter = if self.full_period && parameter == self.extent[1] {
+            self.extent[0]
+        } else {
+            parameter
+        };
         let key = parameter.to_bits();
         if !self.sections.contains_key(&key) {
             let Some(section) = self.solve_section(parameter)? else {
@@ -747,19 +779,30 @@ impl Solver<'_, '_> {
             );
             center = add(center, step);
         }
-        Ok(best
-            .filter(|section| {
-                section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
-                    && norm(sub(section.center, stored)) <= radius
-            })
-            .map(|mut section| {
-                let first = sub(section.contacts[0], section.center);
-                let second = sub(section.contacts[1], section.center);
-                if dot(cross(first, second), tangent) > 0.0 {
-                    section.contacts.swap(0, 1);
-                }
-                section
-            }))
+        Ok(best.filter(|section| {
+            section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
+                && norm(sub(section.center, stored)) <= radius
+        }))
+    }
+
+    /// Whether `∂u × ∂v` of the cache points toward the ball centre: whether
+    /// the arc from the first contact to the second turns with the spine
+    /// tangent, read at the widest solved section.
+    fn normal_toward_center(&self) -> Result<bool, CodecError> {
+        let width = |section: &Section| norm(sub(section.contacts[1], section.contacts[0]));
+        let Some((key, section)) = self
+            .sections
+            .iter()
+            .max_by(|left, right| width(left.1).total_cmp(&width(right.1)))
+        else {
+            return Ok(false);
+        };
+        let Some(tangent) = self.tangent(f64::from_bits(*key))? else {
+            return Ok(false);
+        };
+        let first = sub(section.contacts[0], section.center);
+        let second = sub(section.contacts[1], section.center);
+        Ok(dot(cross(first, second), tangent) > 0.0)
     }
 
     /// The unit spine tangent by a central difference inside the extent.
@@ -1035,7 +1078,7 @@ fn arc_distance(point: Vec3, section: &Section) -> f64 {
     height.hypot(norm(planar) - radius)
 }
 
-fn build_surface(patches: &[Patch]) -> Option<NurbsSurface> {
+fn build_surface(patches: &[Patch], periodic: bool, normal_reversed: bool) -> Option<NurbsSurface> {
     let first = patches.first()?;
     let mut knots = vec![first.range[0]; 4];
     let mut rows = Vec::with_capacity(3 * patches.len() + 1);
@@ -1055,10 +1098,10 @@ fn build_surface(patches: &[Patch]) -> Option<NurbsSurface> {
     }
     knots.push(*knots.last()?);
     NurbsSurface::new(
-        NurbsSurfaceAxis::new(3, knots, false),
+        NurbsSurfaceAxis::new(3, knots, periodic),
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsPoleGrid::Rational { rows },
-        false,
+        normal_reversed,
     )
     .ok()
 }
