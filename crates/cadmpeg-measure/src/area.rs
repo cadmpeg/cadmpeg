@@ -211,6 +211,66 @@ impl Bridge {
     }
 }
 
+/// The area by which the breaks at a piece's crease crossings may stand off
+/// the exact crossings. Across a knot line where a NURBS surface is only C0
+/// the integrand jumps, and the break found there is off the line by its
+/// own distance to it plus the remaining inversion step: over the piece
+/// parameter that covers, the quadrature integrates the wrong side's
+/// values, so the jump times that parameter span.
+fn crease_shift(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    piece: &Piece<'_>,
+    density: impl Fn(f64) -> Measure<f64>,
+) -> Measure<f64> {
+    let Chart::Nurbs(nurbs) = chart else {
+        return Ok(0.0);
+    };
+    let (low, high) = (piece.t0.min(piece.t1), piece.t0.max(piece.t1));
+    let mut shift = 0.0;
+    for axis in 0..2 {
+        let creases = nurbs.creases(axis);
+        if creases.is_empty() {
+            continue;
+        }
+        let knots = if axis == 0 {
+            nurbs.u_breaks()
+        } else {
+            nurbs.v_breaks()
+        };
+        let period = nurbs.periods[axis];
+        let distance = |values: &[f64], x: f64| {
+            values
+                .iter()
+                .map(|value| {
+                    let offset = x - value;
+                    period
+                        .map_or(offset, |period| offset - period * (offset / period).round())
+                        .abs()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        for t in piece.knot_crossings(eval, chart, axis)? {
+            let sample = piece.sample(eval, chart, t)?;
+            let off = distance(&creases, sample.uv[axis]);
+            if off > distance(&knots, sample.uv[axis]) {
+                continue;
+            }
+            let offset = off + sample.uncertainty[axis];
+            if !offset.is_finite() {
+                return Ok(f64::INFINITY);
+            }
+            if offset == 0.0 {
+                continue;
+            }
+            let span = (offset / sample.duv[axis].abs()).min(high - low);
+            let jump = density((t + span).min(high))? - density((t - span).max(low))?;
+            shift += jump.abs() * span;
+        }
+    }
+    Ok(shift)
+}
+
 /// The area error the boundary's remaining inversion steps leave, where
 /// every boundary point's step is determined.
 fn settled(swept: f64) -> Measure<f64> {
@@ -327,7 +387,7 @@ fn generic_loop_integral(
     for (position, piece) in resolved.pieces.iter().enumerate() {
         let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
         let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| -> Measure<[f64; 3]> {
+        let mut density = |t: f64| -> Measure<[f64; 3]> {
             let sample = piece.sample(eval, chart, t)?;
             let swept = bridge.swept(eval, chart, t, sample.uv, sample.swept)?;
             if let Some(u0) = along_u {
@@ -351,7 +411,7 @@ fn generic_loop_integral(
         };
         let integral = integrate(
             &mut charge,
-            &mut integrand,
+            &mut density,
             piece.t0,
             piece.t1,
             &crate::flux::outer_breaks(eval, chart, piece)?,
@@ -367,6 +427,7 @@ fn generic_loop_integral(
         value += integral.value[0];
         error += integral.error[0] + integral.value[1].abs();
         swept += integral.value[2].abs()
+            + crease_shift(eval, chart, piece, |t| density(t).map(|[value, ..]| value))?
             + match along_u {
                 Some(u0) => bridge.ends(1, |[u, v]| {
                     inner_across(eval, chart, v, [u0, u], scale).map(|(row, _)| row)
