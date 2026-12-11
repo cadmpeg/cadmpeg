@@ -2646,6 +2646,13 @@ Copy, `D` for Delete, `I` for Insert, `A` for Append, and `Z` for the end of
 edits. These instructions describe schema fields. Partition and deltas
 stream descriptions identify their roles.
 
+A direct schema token whose schema has no established field lists frames
+with the field lists that open item "Field lists of a direct schema without
+established lists" in [`parasolid-open-items.md`](parasolid-open-items.md)
+states. The B-rep that the decoder reads from such a node sequence charges
+`source.kernel-schema-fields-assumed`, which names the schema and the
+assumed field-list set.
+
 ### 3.1.1 Stream endpoint and direct carrier extent
 
 The unordered XT node sequence ends with node type 1 and public index zero.

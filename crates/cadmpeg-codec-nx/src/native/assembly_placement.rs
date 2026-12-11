@@ -9,7 +9,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
-use crate::canonical_uuid::CanonicalUuid;
 use crate::container::{Container, EntryContent};
 use crate::layout::assembly_placement_prefix::MAGIC_VALUE;
 use crate::native::om::ObjectRecord;
@@ -26,10 +25,15 @@ cadmpeg_core::named_optional_field!(deserialize_object_record, String, "object_r
 pub(crate) struct AssemblyPlacement {
     pub(super) id: String,
     raw_frame: NativeBytes,
-    /// Row-major three-by-four matrix in the serialized translation unit.
+    /// Row-major rotation and translation rows of the homogeneous matrix.
     pub(super) matrix: [f64; 12],
+    /// Fourth-row weight that divides the transformed child point.
+    pub(super) weight: f64,
+    /// Object index that selects the placed child part.
+    pub(super) part_reference: u32,
     label: String,
-    pub(super) uuid: CanonicalUuid<String>,
+    /// Canonical UUID or persistent NX identifier text.
+    pub(super) identity: String,
     /// Bounded object record containing the complete placement frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object_record: Option<String>,
@@ -43,8 +47,10 @@ struct AssemblyPlacementWire {
     id: String,
     raw_frame: NativeBytes,
     matrix: [f64; 12],
+    weight: f64,
+    part_reference: u32,
     label: String,
-    uuid: CanonicalUuid<String>,
+    identity: String,
     #[serde(default, deserialize_with = "deserialize_object_record")]
     object_record: Option<String>,
     source_entry: String,
@@ -59,8 +65,10 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
             .ok_or("assembly placement raw_frame is incomplete or invalid")?;
         if frame.length != wire.raw_frame.len()
             || frame.matrix.iter().zip(wire.matrix).any(|(a, b)| *a != b)
+            || frame.weight != wire.weight
+            || frame.part_reference != wire.part_reference
             || frame.label != wire.label
-            || frame.uuid.as_str() != wire.uuid.as_str()
+            || frame.identity != wire.identity
         {
             return Err("assembly placement fields must match the complete raw_frame");
         }
@@ -82,8 +90,10 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
             id: wire.id,
             raw_frame: wire.raw_frame,
             matrix: wire.matrix,
+            weight: wire.weight,
+            part_reference: wire.part_reference,
             label: wire.label,
-            uuid: wire.uuid,
+            identity: wire.identity,
             object_record: wire.object_record,
             source_entry: wire.source_entry,
             source_offset: wire.source_offset,
@@ -94,8 +104,10 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
 struct ParsedFrame<'a> {
     length: usize,
     matrix: [f64; 12],
+    weight: f64,
+    part_reference: u32,
     label: &'a str,
-    uuid: CanonicalUuid<&'a str>,
+    identity: &'a str,
 }
 
 fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
@@ -157,28 +169,45 @@ fn text_frame<'a>(view: &mut View<'a>) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
+/// Canonical payload object index: `f0, value:u8` or `f1, value:u16 BE`.
+fn object_index(view: &mut View<'_>) -> Option<u32> {
+    match view.u8()? {
+        0xf0 => view.u8().map(u32::from),
+        0xf1 => view.u16_be().filter(|value| *value > 0xff).map(u32::from),
+        _ => None,
+    }
+}
+
 fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
     let start = view.position();
-    if view.array::<6>()? != MAGIC_VALUE {
+    if view.array::<4>()? != MAGIC_VALUE {
         return None;
     }
     let mut matrix = [0.0; 12];
     for entry in &mut matrix {
         *entry = matrix_atom(&mut view)?;
     }
-    if !rigid_rotation(&matrix) || view.array::<4>()? != [0, 0, 0, 1] {
+    if !rigid_rotation(&matrix) {
         return None;
     }
-    if view.array::<5>()?[1] != 0xf0 {
-        return None;
+    for _ in 0..3 {
+        if matrix_atom(&mut view)? != 0.0 {
+            return None;
+        }
     }
+    let weight = matrix_atom(&mut view).filter(|weight| *weight > 0.0)?;
+    view.u8()?;
+    let part_reference = object_index(&mut view)?;
+    view.skip(2)?;
     let label = text_frame(&mut view)?;
-    let uuid = CanonicalUuid::new(text_frame(&mut view)?).ok()?;
+    let identity = text_frame(&mut view).filter(|identity| !identity.is_empty())?;
     Some(ParsedFrame {
         length: view.position().checked_sub(start)?,
         matrix,
+        weight,
+        part_reference,
         label,
-        uuid,
+        identity,
     })
 }
 
@@ -244,9 +273,10 @@ pub(in crate::native) fn assembly_placements(
             id,
             raw_frame: (raw).to_vec().into(),
             matrix: frame.matrix,
+            weight: frame.weight,
+            part_reference: frame.part_reference,
             label: (frame.label).to_owned(),
-            uuid: CanonicalUuid::new((frame.uuid.as_str()).to_owned())
-                .map_err(|_| CodecError::malformed("NX placement UUID"))?,
+            identity: (frame.identity).to_owned(),
             object_record: None,
             source_entry: entry.name.clone(),
             source_offset,
@@ -270,15 +300,22 @@ fn record_starts(records: &[ObjectRecord]) -> BTreeMap<(&str, u64), Option<&Obje
     starts
 }
 
+/// The record with the nearest preceding start, when that start is unique and
+/// the record extent holds the complete frame.
 fn placement_record<'a>(
     placement: &AssemblyPlacement,
     starts: &BTreeMap<(&str, u64), Option<&'a ObjectRecord>>,
 ) -> Option<&'a ObjectRecord> {
-    let record = starts
-        .get(&(placement.source_entry.as_str(), placement.source_offset))?
-        .as_ref()?;
-    record.source_offset.checked_add(record.byte_len)?;
-    (record.byte_len >= u64_from_index(placement.raw_frame.len())).then_some(*record)
+    let entry = placement.source_entry.as_str();
+    let (&(record_entry, _), record) = starts
+        .range((entry, 0)..=(entry, placement.source_offset))
+        .next_back()?;
+    let record = (*record)?;
+    let frame_end = placement
+        .source_offset
+        .checked_add(u64_from_index(placement.raw_frame.len()))?;
+    (record_entry == entry && record.source_offset.checked_add(record.byte_len)? >= frame_end)
+        .then_some(record)
 }
 
 pub(in crate::native) fn bind_object_records(

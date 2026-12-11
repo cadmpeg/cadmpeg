@@ -33,6 +33,10 @@ cadmpeg_ir::loss_codes! {
     RollForwardTableRejected => ("history.roll-forward-table-rejected", Blocking, DecodeDiagnostic),
     /// An embedded kernel dialect had no declared grammar and was recovered as residual.
     KernelDialectUnverified => ("source.kernel-dialect-unverified", Warning, SourceDialectUnverified),
+    /// A Parasolid stream declares a schema base without established field lists.
+    KernelSchemaBaseUnestablished => ("source.kernel-schema-base-unestablished", Warning, SourceDialectUnverified),
+    /// A direct Parasolid schema frames with the field lists of an established schema.
+    KernelSchemaFieldsAssumed => ("source.kernel-schema-fields-assumed", Warning, SourceDialectUnverified),
     /// Two embedded kernel carriers resolved to one dialect-layer identity.
     DialectLayerCollision => ("source.dialect-layer-collision", Warning, DecodeDiagnostic),
     /// Census of decoded Parasolid POINT and analytic curve/surface carriers.
@@ -46,6 +50,55 @@ cadmpeg_ir::loss_codes! {
     /// A complete primary node of a supported non-EDGE kind has no admitted
     /// typed projection.
     PrimaryNodeUnresolved => ("topology.primary-node-unresolved", Warning, TopologyNotTransferred),
+    /// A framed primary node family has no typed or auxiliary consumer.
+    PrimaryFamilyUnread => ("topology.primary-family-unread", Warning, TopologyNotTransferred),
+    /// A FIN pcurve attaches by the FIN reference alone; its support surface
+    /// does not evaluate at the pcurve ends.
+    FinPcurveIncidenceAssumed => ("topology.fin-pcurve-incidence-assumed", Warning, TopologyNotTransferred),
+    /// A FIN pcurve whose ends evaluate and miss the vertices of its curved
+    /// edge does not attach.
+    FinPcurveRejected => ("topology.fin-pcurve-rejected", Warning, PcurveOmitted),
+    /// An edge whose trim limits evaluate to ends that miss its vertices takes
+    /// the range that the vertices give on its curve.
+    EdgeIntervalReanchored => ("topology.edge-interval-reanchored", Warning, TopologyNotTransferred),
+    /// An edge keeps trim limits that evaluate to the points of an
+    /// intersection chart closest to vertices off that chart.
+    EdgeIntervalOffChart => ("topology.edge-interval-off-chart", Warning, TopologyNotTransferred),
+    /// An edge keeps its curve without the trim limits that no reading binds.
+    EdgeIntervalDropped => ("topology.edge-interval-dropped", Warning, TopologyNotTransferred),
+    /// A blend surface of an undocumented subtype transferred as a circular
+    /// rolling-ball blend.
+    CarrierBlendSubtypeAssumed => ("carrier.blend-subtype-assumed", Warning, ObjectRecordsUntransferred),
+    /// A rolling-ball blend whose support contacts never both evaluate takes
+    /// its `s = 0` rail on its first serialized support.
+    CarrierBlendSectionOrderAssumed => ("carrier.blend-section-order-assumed", Warning, ObjectRecordsUntransferred),
+    /// A degree-1 pcurve whose trim interval leaves its knot domain extends
+    /// linearly to cover that interval.
+    CarrierLinearPcurveExtensionAssumed => ("carrier.linear-pcurve-extension-assumed", Warning, ObjectRecordsUntransferred),
+    /// A spun surface transferred as the full revolution about its profile;
+    /// the serialized frame and angular limits were not applied.
+    CarrierSpunFrameAssumed => ("carrier.spun-frame-assumed", Warning, ObjectRecordsUntransferred),
+    /// A MESH record received its PSM mesh from the `MESH FILE` stream that
+    /// follows its transmit stream, through the entry its receive index names.
+    CarrierMeshReceiveAssumed => ("carrier.mesh-receive-assumed", Warning, ObjectRecordsUntransferred),
+    /// POLYLINE records transferred with the parameter `base_parm + i` at
+    /// position `i`.
+    CarrierPolylineParameterAssumed => ("carrier.polyline-parameter-assumed", Warning, ObjectRecordsUntransferred),
+    /// An intersection chart that ends at a terminator branch point extends
+    /// by the chord to the terminator singularity.
+    IntersectionTerminatorChordAssumed => ("intersection.terminator-chord-assumed", Warning, ObjectRecordsUntransferred),
+    /// An intersection chart reads the first `chart_count` rows of a longer Hvec array.
+    IntersectionChartCountAssumed => ("intersection.chart-count-assumed", Warning, ObjectRecordsUntransferred),
+    /// A trimmed curve whose stored parameters leave the knot domain of its
+    /// intersection chart takes the chart between those parameters.
+    IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
+    /// An intersection lane on a rolling-ball blend places a chart sample
+    /// outside every edge of its curve on the section boundary of the
+    /// opposite support at the nearest spine parameter.
+    IntersectionOffEdgeBoundaryAssumed => ("intersection.off-edge-boundary-assumed", Warning, ObjectRecordsUntransferred),
+    /// A completed intersection lane whose end check stops at its work slice
+    /// takes its effective fit tolerance as the cache tolerance.
+    IntersectionCacheToleranceUnverified => ("intersection.cache-tolerance-unverified", Warning, ObjectRecordsUntransferred),
     /// Surface-intersection records lack a validated chart and term-endpoint witness.
     IntersectionRecordsOpaque => ("intersection.records-opaque", Warning, ObjectRecordsUntransferred),
     /// Two or more surface-intersection records of a stream share one
@@ -57,6 +110,9 @@ cadmpeg_ir::loss_codes! {
     /// Geometric completion reached a declared work bound before all
     /// intersection pcurve lanes were complete.
     IntersectionPcurveCompletionBounded => ("intersection.pcurve-completion-bounded", Warning, ObjectRecordsUntransferred),
+    /// Geometric completion of intersection pcurve lanes ended without a
+    /// certified parameterization within its work bounds.
+    IntersectionPcurveCompletionUnresolved => ("intersection.pcurve-completion-unresolved", Warning, ObjectRecordsUntransferred),
     /// Adaptive geometry certification reached its model-wide work bound.
     GeometryAdaptiveWorkBounded => ("geometry.adaptive-work-bounded", Warning, ObjectRecordsUntransferred),
     /// Physical Deltas records do not establish the selected aggregate state.
@@ -69,6 +125,9 @@ cadmpeg_ir::loss_codes! {
     AttributeValueUnresolved => ("attribute.value-unresolved", Warning, AttributesNotTransferred),
     /// A topology attribute list reaches an omitted type-81 record or an unresolved type-80 class.
     AttributeListUnresolved => ("attribute.list-unresolved", Warning, AttributesNotTransferred),
+    /// A type-80 declaration or type-81 record does not resolve, so its
+    /// attributes do not transfer.
+    AttributeRecordUnresolved => ("attribute.record-unresolved", Warning, AttributesNotTransferred),
     /// Feature-history suppression state remains unresolved.
     FeatureSuppressionUnresolved => ("feature.suppression-unresolved", Warning, FeatureHistoryRetained),
     /// Configuration activation, body membership, or evaluated state is incomplete.
@@ -105,10 +164,18 @@ cadmpeg_ir::loss_codes! {
     AssemblyPlacementUnitFromExpressions => ("assembly.placement-unit-from-expressions", Warning, DecodeDiagnostic),
     /// Emitted placements are direct children of the assembly root.
     AssemblyPlacementParentAssumed => ("assembly.placement-parent-assumed", Warning, DecodeDiagnostic),
+    /// Emitted placement translations take millimetres in a part that declares no length expression.
+    AssemblyPlacementUnitAssumed => ("assembly.placement-unit-assumed", Warning, DecodeDiagnostic),
+    /// Placements select their child parts after `O` children without an `R` entry leave the order.
+    AssemblyPlacementPrototypeOrderAssumed => ("assembly.placement-prototype-order-assumed", Warning, DecodeDiagnostic),
     /// External component filenames join roster names while directories remain unknown.
     AssemblyExternalFilenameAssumed => ("assembly.external-filename-assumed", Warning, DecodeDiagnostic),
     /// A roster prototype has no unique retained external document filename.
     AssemblyExternalDocumentUnresolved => ("assembly.external-document-unresolved", Warning, MetadataNotTransferred),
+    /// A MESH record states no usable embedded mesh surface.
+    CarrierMeshNotTransferred => ("carrier.mesh-not-transferred", Warning, ObjectRecordsUntransferred),
+    /// A POLYLINE record states no usable polyline curve.
+    CarrierPolylineNotTransferred => ("carrier.polyline-not-transferred", Warning, ObjectRecordsUntransferred),
     /// No gate-passing analytic carrier was found in the Parasolid streams.
     GeometryNotTransferred => ("geometry.not-transferred", Blocking, GeometryNotTransferred),
     /// A face loop states no resolvable coedge ring: it is omitted, and its face
@@ -117,8 +184,8 @@ cadmpeg_ir::loss_codes! {
     /// A face's linked loop boundary cannot be admitted: it is omitted, and the
     /// face is stated partial.
     TopologyFaceLoopUnresolved => ("topology.face-loop-unresolved", Warning, TopologyNotTransferred),
-    /// A vertex loop whose vertex does not resolve to a POINT: it is omitted,
-    /// and its face is stated partial.
+    /// A vertex loop whose FIN names no decoded VERTEX: it is omitted, and
+    /// its face is stated partial.
     TopologyVertexLoopUnresolved => ("topology.vertex-loop-unresolved", Warning, TopologyNotTransferred),
     /// A face states no loop on a plane, cylinder, or cone, which no face
     /// covers whole: its boundary is unstated, and the face is stated partial.
@@ -139,6 +206,13 @@ cadmpeg_ir::loss_codes! {
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
+    /// Wire bodies, wireframe edges, or free vertices state no resolvable
+    /// endpoint, position, or transferable shell.
+    TopologyWireNotTransferred => ("topology.wire-not-transferred", Warning, TopologyNotTransferred),
+    /// A coedge-local 3D curve has no resolvable carrier, coedge, or interval.
+    TopologyCoedgeCurveUnresolved => ("topology.coedge-curve-unresolved", Warning, TopologyNotTransferred),
+    /// A surface curve states a null parameter-space curve reference.
+    GeometryPcurveNotTransferred => ("geometry.pcurve-not-transferred", Warning, PcurveOmitted),
     /// A record search reached its local work bound and skipped the records
     /// it was locating.
     SourceScanBounded => ("source.scan-bounded", Warning, ObjectRecordsUntransferred),
@@ -209,6 +283,345 @@ impl NxLossCode {
     }
 }
 
+/// The loss of one shared projection issue.
+pub(crate) fn project_issue_loss(
+    issue: &cadmpeg_parasolid::xt::issue::XtProjectIssue,
+) -> cadmpeg_ir::report::loss::LossNote {
+    use cadmpeg_parasolid::xt::issue::XtProjectIssue;
+    match issue {
+        XtProjectIssue::LoopRingUnresolved {
+            stream,
+            loop_xmt,
+            face,
+            loop_id,
+        } => NxLossCode::TopologyLoopRingUnresolved.note(format!(
+            "parasolid#{stream} LOOP {loop_xmt} of {face} states no resolvable coedge ring: loop {loop_id} is omitted, and face {face} is stated partial"
+        )),
+        XtProjectIssue::FaceLoopUnresolved {
+            stream,
+            face_xmt,
+            face,
+            failure:
+                failure @ cadmpeg_parasolid::xt::topology::FaceLoopFailure::UnresolvedLoopVertex {
+                    loop_xmt,
+                    ..
+                },
+        } => NxLossCode::TopologyVertexLoopUnresolved.note(format!(
+            "parasolid#{stream} LOOP {loop_xmt} of FACE {face_xmt} is omitted: {failure}; face {face} is stated partial"
+        )),
+        XtProjectIssue::FaceLoopUnresolved {
+            stream,
+            face_xmt,
+            face,
+            failure,
+        } => NxLossCode::TopologyFaceLoopUnresolved.note(format!(
+            "parasolid#{stream} FACE {face_xmt} has an unresolved boundary: {failure}; face {face} is stated partial"
+        )),
+        XtProjectIssue::FaceBoundaryUnstated {
+            stream,
+            face_xmt,
+            face,
+            surface,
+        } => NxLossCode::TopologyFaceBoundaryUnstated.note(format!(
+            "parasolid#{stream} FACE {face_xmt} states no loop on a {surface}, which no face covers whole: face {face} is stated partial"
+        )),
+        XtProjectIssue::BodyWithheld { stream, body_xmt } => NxLossCode::TopologyShellWithheld
+            .note(format!(
+                "parasolid#{stream} BODY {body_xmt} is withheld: no SHELL of the body is emitted"
+            )),
+        XtProjectIssue::BodyFieldsUnprojected {
+            stream,
+            body_xmt,
+            fields,
+        } => NxLossCode::TopologyBodyFieldsUnprojected.note(format!(
+            "parasolid#{stream} BODY {body_xmt} stores {} with no projected role; the values \
+             are not transferred.",
+            fields.join(", ")
+        )),
+        XtProjectIssue::BodyChildPartsAssumed {
+            stream,
+            body_xmt,
+            parts,
+        } => NxLossCode::TopologyBodyChildPartsAssumed.note(format!(
+            "parasolid#{stream} BODY {body_xmt} lists child BODY {}; the decoder reads each as \
+             the part of BODY {body_xmt} in the REGION that names it as owner and projects no \
+             child body.",
+            parts
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// The loss of one shared per-record stream fact.
+pub(crate) fn xt_loss(
+    fact: &cadmpeg_parasolid::xt::issue::XtLoss,
+) -> cadmpeg_ir::report::loss::LossNote {
+    use cadmpeg_parasolid::xt::issue::XtLoss;
+    match fact {
+        XtLoss::PrimaryEdgeUnresolved { stream, offset } => {
+            NxLossCode::PrimaryEdgeUnresolved.note(format!(
+                "Primary EDGE in stream #{stream} at byte {offset} has no typed projection under its declared field contract and source identity; exact Source bytes remain retained."
+            ))
+        }
+        XtLoss::PrimaryNodeUnresolved {
+            stream,
+            kind,
+            offset,
+        } => NxLossCode::PrimaryNodeUnresolved.note(format!(
+            "Primary {kind:?} node in stream #{stream} at byte {offset} has no typed projection under its declared field contract and source identity; exact Source bytes remain retained."
+        )),
+        XtLoss::PrimaryFamilyUnread {
+            stream,
+            kind,
+            count,
+        } => {
+            let family = cadmpeg_parasolid::records::node_type::name(*kind).map_or_else(
+                || format!("node type {kind}"),
+                |name| format!("{name} ({kind})"),
+            );
+            NxLossCode::PrimaryFamilyUnread.note(format!(
+                "parasolid#{stream} frames {count} {family} primary node(s) with no typed projection; exact Source bytes remain retained."
+            ))
+        }
+        XtLoss::PrimaryFramingStopped { stream, offset } => {
+            NxLossCode::PrimaryEdgeUnresolved.note(format!(
+                "Primary framing in stream #{stream} stops at byte {offset}; the bytes past it that no record the decode reads holds, EDGE records among them, have no typed projection, and exact Source bytes remain retained."
+            ))
+        }
+        XtLoss::IntersectionRecordUnresolved {
+            stream,
+            xmt,
+            offset,
+        } => NxLossCode::IntersectionRecordUnresolved.note(format!(
+            "parasolid#{stream} INTERSECTION {xmt} at byte {offset} states no construction: a reference is null, or neither surface reference names a record, or the chart and term references are neither a chart nor null; the record is withheld."
+        )),
+        XtLoss::IntersectionIdentityDuplicated {
+            stream,
+            xmt,
+            offsets,
+        } => NxLossCode::IntersectionIdentityDuplicated.note(format!(
+            "parasolid#{stream} INTERSECTION {xmt} is stored at bytes {}; each copy is withheld.",
+            offsets
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+        XtLoss::BodyResolutionInvalid { body, res_linear } => NxLossCode::BodyResolutionInvalid
+            .note(cadmpeg_parasolid::precision::unusable_resolution_message(
+                body.as_str(),
+                Some(*res_linear),
+            )),
+        XtLoss::BodyResolutionUnread { body } => NxLossCode::BodyResolutionUnread.note(
+            cadmpeg_parasolid::precision::unusable_resolution_message(body.as_str(), None),
+        ),
+        XtLoss::TopologyRecordUnresolved { stream, what } => {
+            NxLossCode::TopologyRecordUnresolved.note(format!("parasolid#{stream} {what}"))
+        }
+        XtLoss::TopologyShellWithheld { stream, what } => {
+            NxLossCode::TopologyShellWithheld.note(format!("parasolid#{stream} {what}"))
+        }
+        XtLoss::SchemaBaseUnestablished {
+            stream,
+            base,
+            offset,
+        } => NxLossCode::KernelSchemaBaseUnestablished.note(format!(
+            "parasolid#{stream} declares schema base {base}; schema field lists are not applied from byte {offset}."
+        )),
+        XtLoss::SchemaFieldListsAssumed {
+            stream,
+            schema,
+            lists,
+        } => NxLossCode::KernelSchemaFieldsAssumed.note(format!(
+            "parasolid#{stream} declares direct schema {schema}; its nodes frame with the field lists of {lists}."
+        )),
+        XtLoss::CarrierBlendSubtypeAssumed {
+            stream,
+            offset,
+            subtype,
+        } => NxLossCode::CarrierBlendSubtypeAssumed.note(format!(
+            "parasolid#{stream} BLEND_SURF at byte {offset} has subtype {} and transfers as a circular rolling-ball blend",
+            char::from(*subtype)
+        )),
+        XtLoss::CarrierSpunFrameAssumed {
+            stream,
+            offset,
+            full_revolution,
+        } => {
+            let revolution = if *full_revolution {
+                "the full revolution about the profile"
+            } else {
+                "the full revolution containing the serialized angular interval"
+            };
+            NxLossCode::CarrierSpunFrameAssumed.note(format!(
+                "parasolid#{stream} SPUN_SURF at byte {offset} transfers as {revolution}; the serialized x_axis and angular limits are not applied"
+            ))
+        }
+        XtLoss::CarrierMeshReceiveAssumed { stream, offset } => {
+            NxLossCode::CarrierMeshReceiveAssumed.note(format!(
+                "parasolid#{stream} MESH at byte {offset} takes its facets from the MESH FILE stream that follows its transmit stream, at the list entry its receive index names."
+            ))
+        }
+        XtLoss::CarrierMeshNotTransferred {
+            stream,
+            offset,
+            cause,
+        } => NxLossCode::CarrierMeshNotTransferred.note(format!(
+            "parasolid#{stream} MESH at byte {offset} {cause}; the surface is not emitted."
+        )),
+        XtLoss::CarrierPolylineParameterAssumed { stream, count } => {
+            NxLossCode::CarrierPolylineParameterAssumed.note(format!(
+                "parasolid#{stream} transfers {count} POLYLINE record(s) with the parameter base_parm + i at position i."
+            ))
+        }
+        XtLoss::IntersectionChartCountAssumed { stream, offset } => {
+            NxLossCode::IntersectionChartCountAssumed.note(format!(
+                "parasolid#{stream} intersection at byte {offset} reads the first chart_count rows of a longer chart Hvec array."
+            ))
+        }
+        XtLoss::IntersectionTerminatorChordAssumed { stream, offset } => {
+            NxLossCode::IntersectionTerminatorChordAssumed.note(format!(
+                "parasolid#{stream} intersection at byte {offset} extends its chart from the terminator branch point to the terminator singularity by a chord."
+            ))
+        }
+        XtLoss::CarrierPolylineNotTransferred {
+            stream,
+            offset,
+            cause,
+        } => NxLossCode::CarrierPolylineNotTransferred.note(format!(
+            "parasolid#{stream} POLYLINE at byte {offset} {cause}; the curve is not emitted."
+        )),
+        XtLoss::WireTopologyNotTransferred {
+            stream,
+            bodies,
+            edges,
+            vertices,
+        } => NxLossCode::TopologyWireNotTransferred.note(format!(
+            "parasolid#{stream} states {bodies} wire body(ies), {edges} wireframe edge(s), and {vertices} free vertex(es) with no resolvable endpoint, position, or shell."
+        )),
+        XtLoss::CoedgeCurveUnresolved { stream, count } => {
+            NxLossCode::TopologyCoedgeCurveUnresolved.note(format!(
+                "parasolid#{stream} states {count} coedge-local 3D curve(s) with no resolvable carrier."
+            ))
+        }
+        XtLoss::SurfaceCurveUnserialized { stream, count } => {
+            NxLossCode::GeometryPcurveNotTransferred.note(format!(
+                "parasolid#{stream} states {count} surface curve(s) with no serialized parameter-space carrier."
+            ))
+        }
+        XtLoss::SurfaceCurveParametersUnconverted { stream, count } => {
+            NxLossCode::GeometryPcurveNotTransferred.note(format!(
+                "parasolid#{stream} states {count} surface curve pcurve(s) with no conversion to the parameters of their support surface; the pcurves are not transferred."
+            ))
+        }
+        XtLoss::FinPcurveIncidenceAssumed { stream, count } => {
+            NxLossCode::FinPcurveIncidenceAssumed.note(format!(
+                "parasolid#{stream} attaches {count} FIN pcurve(s) whose support surface does not evaluate at the pcurve ends; the edge-vertex incidence is assumed."
+            ))
+        }
+        XtLoss::IntersectionOffEdgeBoundaryAssumed { count } => {
+            NxLossCode::IntersectionOffEdgeBoundaryAssumed.note(format!(
+                "{count} intersection pcurve lane(s) on a rolling-ball blend place a chart sample outside every edge of their curve on the section boundary of the opposite support at the nearest spine parameter; the sample lies on that section circle and the boundary point is assumed."
+            ))
+        }
+        XtLoss::IntersectionCacheToleranceUnverified { count } => {
+            NxLossCode::IntersectionCacheToleranceUnverified.note(format!(
+                "{count} completed intersection lane(s) reach the work limit before their pcurve ends are checked against the curve ends; each cache takes the effective fit tolerance of its lanes."
+            ))
+        }
+        XtLoss::CarrierBlendSectionOrderAssumed { stream, count } => {
+            NxLossCode::CarrierBlendSectionOrderAssumed.note(format!(
+                "parasolid#{stream} holds {count} BLEND_SURF construction(s) whose support contacts never both evaluate; their s = 0 rail is assumed on the first serialized support."
+            ))
+        }
+        XtLoss::FinPcurveRejected { stream, count } => {
+            NxLossCode::FinPcurveRejected.note(format!(
+                "parasolid#{stream} rejects {count} FIN pcurve(s) whose ends miss the vertices of their curved edge; the pcurve uses are not attached."
+            ))
+        }
+        XtLoss::EdgeIntervalReanchored { stream, count } => {
+            NxLossCode::EdgeIntervalReanchored.note(format!(
+                "parasolid#{stream} states {count} edge(s) whose trim limits evaluate to ends that miss the edge vertices; each edge takes the range that its vertices give on its curve."
+            ))
+        }
+        XtLoss::EdgeIntervalOffChart { stream, count, gap } => {
+            NxLossCode::EdgeIntervalOffChart.note(format!(
+                "parasolid#{stream} keeps the trim limits of {count} edge(s) at the intersection chart points closest to their vertices; the vertices lie on both supports up to {gap:.6} mm off the chart."
+            ))
+        }
+        XtLoss::EdgeIntervalDropped { stream, count } => {
+            NxLossCode::EdgeIntervalDropped.note(format!(
+                "parasolid#{stream} states {count} edge(s) whose trim limits bind to no range of their curve; each edge keeps its curve without a parameter range."
+            ))
+        }
+        XtLoss::ChartTrimBounded { stream, count } => {
+            NxLossCode::IntersectionChartTrimBoundAssumed.note(format!(
+                "parasolid#{stream} bounds {count} trimmed curve(s) whose stored parameters leave the knot domain of their intersection chart by the chart between those parameters, with the stored points as end poles."
+            ))
+        }
+        XtLoss::PcurveDomainExtended { stream, count } => {
+            NxLossCode::CarrierLinearPcurveExtensionAssumed.note(format!(
+                "parasolid#{stream} extends {count} degree-1 pcurve(s) linearly past their knot domain to cover their trim intervals."
+            ))
+        }
+        XtLoss::CoedgeCurveOwnerAbsent { stream, fin_xmt } => {
+            NxLossCode::TopologyCoedgeCurveUnresolved.note(format!(
+                "parasolid#{stream} FIN {fin_xmt} states a local 3D curve whose coedge has no neutral form."
+            ))
+        }
+        XtLoss::CoedgeCurveIntervalDegenerate { stream, fin_xmt } => {
+            NxLossCode::TopologyCoedgeCurveUnresolved.note(format!(
+                "parasolid#{stream} FIN {fin_xmt} states a degenerate local curve interval."
+            ))
+        }
+    }
+}
+
+/// The losses of the unresolved XT attribute facts of one decode.
+///
+/// Facts aggregate into one note per code: field values that do not resolve,
+/// topology attribute lists that do not transfer, and declarations or records
+/// that do not resolve.
+pub(crate) fn attribute_fact_losses(
+    facts: &[(usize, cadmpeg_parasolid::xt::attribute::AttributeUnresolved)],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use cadmpeg_parasolid::xt::attribute::AttributeUnresolved;
+    let mut values = 0_usize;
+    let mut lists = 0_usize;
+    let mut records = 0_usize;
+    for (_, fact) in facts {
+        match fact {
+            AttributeUnresolved::ValueUnresolved { .. } => values += 1,
+            AttributeUnresolved::ListUnresolved { .. } => lists += 1,
+            AttributeUnresolved::DefinitionRefused { .. }
+            | AttributeUnresolved::InstanceRefused { .. }
+            | AttributeUnresolved::ClassUnresolved { .. }
+            | AttributeUnresolved::FieldNamesUnresolved { .. }
+            | AttributeUnresolved::OwnerFlagExtentUnresolved { .. } => records += 1,
+        }
+    }
+    let mut losses = Vec::new();
+    if values > 0 {
+        losses.push(NxLossCode::AttributeValueUnresolved.note(format!(
+            "{values} Parasolid attribute field value(s) name no unique value record and were not transferred."
+        )));
+    }
+    if lists > 0 {
+        losses.push(NxLossCode::AttributeListUnresolved.note(format!(
+            "{lists} Parasolid topology attribute list(s) reach a type-81 record that did not decode or a type-81 record without a resolved type-80 definition; their attributes were not transferred."
+        )));
+    }
+    if records > 0 {
+        losses.push(NxLossCode::AttributeRecordUnresolved.note(format!(
+            "{records} Parasolid attribute declaration(s) or record(s) did not resolve; their attributes, field names, or owner extents were not transferred."
+        )));
+    }
+    losses
+}
+
 #[cfg(test)]
 mod tests {
     use super::NxLossCode;
@@ -224,22 +637,43 @@ mod tests {
                 "container.display-jt-graph-rejected",
                 "history.roll-forward-table-rejected",
                 "source.kernel-dialect-unverified",
+                "source.kernel-schema-base-unestablished",
+                "source.kernel-schema-fields-assumed",
                 "source.dialect-layer-collision",
                 "carrier.analytic-census",
                 "carrier.tessellation-census",
                 "topology.graph-not-reconstructed",
                 "topology.primary-edge-unresolved",
                 "topology.primary-node-unresolved",
+                "topology.primary-family-unread",
+                "topology.fin-pcurve-incidence-assumed",
+                "topology.fin-pcurve-rejected",
+                "topology.edge-interval-reanchored",
+                "topology.edge-interval-off-chart",
+                "topology.edge-interval-dropped",
+                "carrier.blend-subtype-assumed",
+                "carrier.blend-section-order-assumed",
+                "carrier.linear-pcurve-extension-assumed",
+                "carrier.spun-frame-assumed",
+                "carrier.mesh-receive-assumed",
+                "carrier.polyline-parameter-assumed",
+                "intersection.terminator-chord-assumed",
+                "intersection.chart-count-assumed",
+                "intersection.chart-trim-bound-assumed",
+                "intersection.off-edge-boundary-assumed",
+                "intersection.cache-tolerance-unverified",
                 "intersection.records-opaque",
                 "intersection.identity-duplicated",
                 "intersection.record-unresolved",
                 "intersection.pcurve-completion-bounded",
+                "intersection.pcurve-completion-unresolved",
                 "geometry.adaptive-work-bounded",
                 "deltas.selection-unresolved",
                 "history.sub-body-composition-unresolved",
                 "history.plain-images-withheld",
                 "attribute.value-unresolved",
                 "attribute.list-unresolved",
+                "attribute.record-unresolved",
                 "feature.suppression-unresolved",
                 "configuration.state-unresolved",
                 "expression.parameter-incomplete",
@@ -258,8 +692,12 @@ mod tests {
                 "assembly.placement-frame-unresolved",
                 "assembly.placement-unit-from-expressions",
                 "assembly.placement-parent-assumed",
+                "assembly.placement-unit-assumed",
+                "assembly.placement-prototype-order-assumed",
                 "assembly.external-filename-assumed",
                 "assembly.external-document-unresolved",
+                "carrier.mesh-not-transferred",
+                "carrier.polyline-not-transferred",
                 "geometry.not-transferred",
                 "topology.loop-ring-unresolved",
                 "topology.face-loop-unresolved",
@@ -269,6 +707,9 @@ mod tests {
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",
                 "topology.record-unresolved",
+                "topology.wire-not-transferred",
+                "topology.coedge-curve-unresolved",
+                "geometry.pcurve-not-transferred",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",
@@ -281,6 +722,33 @@ mod tests {
                 "history.name-merged-from-groups",
                 "history.stored-state-unread",
             ]
+        );
+    }
+
+    /// The unread-family fact maps to its typed code and names the family.
+    #[test]
+    fn primary_family_unread_names_the_family_and_count() {
+        let note = super::xt_loss(&cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFamilyUnread {
+            stream: 2,
+            kind: 10,
+            count: 3,
+        });
+        assert_eq!(
+            note.code.local_code(),
+            "topology.primary-family-unread",
+            "{note:?}"
+        );
+        assert!(note.message.contains("3 ASSEMBLY (10)"), "{}", note.message);
+        assert!(note.message.contains("retained"), "{}", note.message);
+        let unnamed = super::xt_loss(&cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFamilyUnread {
+            stream: 0,
+            kind: 999,
+            count: 1,
+        });
+        assert!(
+            unnamed.message.contains("node type 999"),
+            "{}",
+            unnamed.message
         );
     }
 
@@ -323,5 +791,182 @@ mod tests {
             };
             assert_eq!(code.kind().strict_floor(), floor, "{}", code.code());
         }
+    }
+
+    /// Each shared fact maps to the NX code that names its reading.
+    #[test]
+    fn shared_facts_map_to_their_nx_codes() {
+        use cadmpeg_parasolid::records::AssumedFieldLists;
+        use cadmpeg_parasolid::xt::issue::XtLoss;
+
+        let cases = [
+            (
+                XtLoss::SchemaFieldListsAssumed {
+                    stream: 1,
+                    schema: 16_100,
+                    lists: AssumedFieldLists::V16100,
+                },
+                NxLossCode::KernelSchemaFieldsAssumed,
+            ),
+            (
+                XtLoss::PrimaryFamilyUnread {
+                    stream: 1,
+                    kind: 10,
+                    count: 2,
+                },
+                NxLossCode::PrimaryFamilyUnread,
+            ),
+            (
+                XtLoss::FinPcurveIncidenceAssumed {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::FinPcurveIncidenceAssumed,
+            ),
+            (
+                XtLoss::FinPcurveRejected {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::FinPcurveRejected,
+            ),
+            (
+                XtLoss::EdgeIntervalReanchored {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::EdgeIntervalReanchored,
+            ),
+            (
+                XtLoss::EdgeIntervalOffChart {
+                    stream: 1,
+                    count: 2,
+                    gap: 0.5,
+                },
+                NxLossCode::EdgeIntervalOffChart,
+            ),
+            (
+                XtLoss::PcurveDomainExtended {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::CarrierLinearPcurveExtensionAssumed,
+            ),
+            (
+                XtLoss::IntersectionChartCountAssumed {
+                    stream: 1,
+                    offset: 40,
+                },
+                NxLossCode::IntersectionChartCountAssumed,
+            ),
+            (
+                XtLoss::CarrierMeshNotTransferred {
+                    stream: 1,
+                    offset: 40,
+                    cause: "states no facet",
+                },
+                NxLossCode::CarrierMeshNotTransferred,
+            ),
+            (
+                XtLoss::CarrierPolylineNotTransferred {
+                    stream: 1,
+                    offset: 40,
+                    cause: "states no point",
+                },
+                NxLossCode::CarrierPolylineNotTransferred,
+            ),
+            (
+                XtLoss::WireTopologyNotTransferred {
+                    stream: 1,
+                    bodies: 1,
+                    edges: 2,
+                    vertices: 3,
+                },
+                NxLossCode::TopologyWireNotTransferred,
+            ),
+            (
+                XtLoss::CoedgeCurveUnresolved {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::TopologyCoedgeCurveUnresolved,
+            ),
+            (
+                XtLoss::CoedgeCurveOwnerAbsent {
+                    stream: 1,
+                    fin_xmt: 7,
+                },
+                NxLossCode::TopologyCoedgeCurveUnresolved,
+            ),
+            (
+                XtLoss::CoedgeCurveIntervalDegenerate {
+                    stream: 1,
+                    fin_xmt: 7,
+                },
+                NxLossCode::TopologyCoedgeCurveUnresolved,
+            ),
+            (
+                XtLoss::SurfaceCurveUnserialized {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::GeometryPcurveNotTransferred,
+            ),
+            (
+                XtLoss::SurfaceCurveParametersUnconverted {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::GeometryPcurveNotTransferred,
+            ),
+        ];
+        for (fact, code) in cases {
+            let note = super::xt_loss(&fact);
+            assert_eq!(note.code, code.kind(), "{fact:?}");
+            assert_eq!(note.severity, code.severity(), "{fact:?}");
+            assert!(note.message.starts_with("parasolid#1 "), "{}", note.message);
+        }
+    }
+
+    /// Every unresolved attribute declaration or record counts toward one
+    /// `attribute.record-unresolved` loss.
+    #[test]
+    fn unresolved_attribute_records_charge_one_record_loss() {
+        use cadmpeg_parasolid::xt::attribute::AttributeUnresolved;
+
+        let facts = [
+            (0, AttributeUnresolved::DefinitionRefused { offset: 10 }),
+            (
+                0,
+                AttributeUnresolved::InstanceRefused {
+                    offset: 20,
+                    xmt: Some(4),
+                },
+            ),
+            (
+                1,
+                AttributeUnresolved::ClassUnresolved {
+                    instance_offset: 30,
+                    definition_xmt: 5,
+                },
+            ),
+            (
+                1,
+                AttributeUnresolved::FieldNamesUnresolved {
+                    definition_offset: 40,
+                    field_names_xmt: 6,
+                },
+            ),
+            (
+                1,
+                AttributeUnresolved::OwnerFlagExtentUnresolved { offset: 50 },
+            ),
+        ];
+        let losses = super::attribute_fact_losses(&facts);
+        let [note] = losses.as_slice() else {
+            panic!("the facts charge one loss");
+        };
+        assert_eq!(note.code, NxLossCode::AttributeRecordUnresolved.kind());
+        assert!(note.message.starts_with("5 "), "{}", note.message);
     }
 }
