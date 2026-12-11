@@ -602,6 +602,8 @@ pub(crate) enum F3dLossCode {
     HistoricalFilletEdgeInferred,
     /// An edge-treatment edge is read from the faces its recipe names; it bounds no candidate face.
     HistoricalEdgeSelectionInferred,
+    /// A sweep path uses the unique wire edge named by its persistent references.
+    HistoricalSweepWireReferenceAssumed,
     /// A one-side edge recipe is read with its two values as zero-based
     /// prefix-reference ordinals after the one-based readings select no edge.
     HistoricalEdgeOneSideBaseAssumed,
@@ -1674,6 +1676,7 @@ impl F3dLossCode {
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
+            Self::HistoricalSweepWireReferenceAssumed => "history.sweep-wire-reference-assumed",
             Self::HistoricalEdgeOneSideBaseAssumed => {
                 "feature.edge-recipe-one-side-zero-based-assumed"
             }
@@ -2511,6 +2514,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
+            | Self::HistoricalSweepWireReferenceAssumed
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -3096,6 +3100,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
+            | Self::HistoricalSweepWireReferenceAssumed
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -3809,6 +3814,7 @@ mod tests {
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
+                "history.sweep-wire-reference-assumed",
                 "feature.edge-recipe-one-side-zero-based-assumed",
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
