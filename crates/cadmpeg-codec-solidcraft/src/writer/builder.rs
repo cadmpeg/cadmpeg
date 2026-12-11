@@ -407,7 +407,7 @@ fn serialize_features(
                 if !item.suppressed && index + 1 < lowered.features.len() {
                     return Err(refuse("SolidCraft pattern result body lineage is unavailable for downstream features"));
                 }
-                return super::body_ops::pattern(&lowered.lineage, pattern, item.id, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
+                return super::body_ops::pattern(ir, &lowered.lineage, pattern, item.id, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
             }
             if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
                 if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {

@@ -40,9 +40,10 @@ pub(super) fn bodies(
 }
 
 fn seeds(
+    ir: &cadmpeg_ir::document::CadIr,
     lineage: &Lineage,
     seeds: &cadmpeg_ir::design::ops::body::PatternSeeds,
-    id: u64,
+    pattern_id: u64,
 ) -> Result<(Vec<String>, Vec<u64>, bool), CodecError> {
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::selection::PickTarget;
@@ -57,32 +58,38 @@ fn seeds(
             }
             Ok((names, vec![], join.unwrap_or(false)))
         }
-        PatternSeeds::Features {
-            features,
-            method: None,
-        } if features.at == Anchor::Input && features.native.is_none() => {
+        PatternSeeds::Features { features, method }
+            if features.at == Anchor::Input && features.native.is_none() =>
+        {
             let Picks::Named(picks) = &features.picks else {
                 return Err(refuse());
             };
-            let ids = picks
-                .as_slice()
-                .iter()
-                .map(|pick| {
-                    if pick.context.is_some() || pick.native.is_some() {
-                        return Err(refuse());
-                    }
-                    let PickTarget::FeatureResult(feature) = &pick.target else {
-                        return Err(refuse());
-                    };
-                    lineage
-                        .features
-                        .get(feature)
-                        .copied()
-                        .filter(|target| *target < id)
-                        .ok_or_else(refuse)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if ids.is_empty() {
+            let mut ids = Vec::new();
+            let mut replays = Vec::new();
+            for pick in picks.as_slice() {
+                if pick.context.is_some() || pick.native.is_some() {
+                    return Err(refuse());
+                }
+                let PickTarget::FeatureResult(feature) = &pick.target else {
+                    return Err(refuse());
+                };
+                let written = lineage
+                    .features
+                    .get(feature)
+                    .copied()
+                    .filter(|target| *target < pattern_id)
+                    .ok_or_else(refuse)?;
+                let operation = ir
+                    .design
+                    .features
+                    .iter()
+                    .find(|item| &item.id == feature)
+                    .map(|item| &item.definition.operation)
+                    .ok_or_else(refuse)?;
+                replays.push(crate::seed_replay::seed_replay(operation));
+                ids.push(written);
+            }
+            if ids.is_empty() || !crate::seed_replay::admits_method(method.as_ref(), &replays) {
                 return Err(refuse());
             }
             Ok((vec![], ids, false))
@@ -99,6 +106,7 @@ fn run_supported<Q>(run: &cadmpeg_ir::design::ops::shared::PatternRun<Q>) -> boo
 }
 
 pub(super) fn pattern(
+    ir: &cadmpeg_ir::document::CadIr,
     lineage: &Lineage,
     pattern: &cadmpeg_ir::design::ops::body::Pattern,
     id: u64,
@@ -113,7 +121,7 @@ pub(super) fn pattern(
     {
         return Err(refuse());
     }
-    let (bodies, features, join) = seeds(lineage, &pattern.seeds, id)?;
+    let (bodies, features, join) = seeds(ir, lineage, &pattern.seeds, id)?;
     let count = |value| super::expr::dimension(value, &lineage.parameters, f64::from, "");
     let length = |value| {
         super::expr::dimension(
