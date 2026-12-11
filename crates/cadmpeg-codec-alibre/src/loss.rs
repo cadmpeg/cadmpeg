@@ -111,7 +111,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
-    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it.
+    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
+    /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
     /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,

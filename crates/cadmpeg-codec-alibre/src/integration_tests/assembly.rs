@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{
     Companion, Companions, DecodeArena, DecodeContext, DecodePolicy, InspectOptions,
 };
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::Severity;
@@ -27,6 +28,12 @@ pub(crate) const ASM_CYLINDER: &[u8] =
 pub(crate) const ASM_TWO: &[u8] = include_bytes!("../../../../corpus/alibre/asm_two.AD_ASM");
 pub(crate) const ASM_REPEAT: &[u8] = include_bytes!("../../../../corpus/alibre/asm_repeat.AD_ASM");
 pub(crate) const ASM_NESTED: &[u8] = include_bytes!("../../../../corpus/alibre/asm_nested.AD_ASM");
+pub(crate) const SUB3: &[u8] = include_bytes!("../../../../corpus/alibre/sub3.AD_ASM");
+pub(crate) const TOP_FLEX: &[u8] = include_bytes!("../../../../corpus/alibre/top_flex.AD_ASM");
+pub(crate) const TOP_NESTED_HIDDEN: &[u8] =
+    include_bytes!("../../../../corpus/alibre/top_nested_hidden.AD_ASM");
+pub(crate) const TOP_TWO_SUBS: &[u8] =
+    include_bytes!("../../../../corpus/alibre/top_two_subs.AD_ASM");
 pub(crate) const ASM_ROTATED: &[u8] =
     include_bytes!("../../../../corpus/alibre/asm_rotated.AD_ASM");
 pub(crate) const P01A: &[u8] = include_bytes!("../../../../corpus/alibre/P01a.AD_PRT");
@@ -46,12 +53,16 @@ const NESTED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_nested.
 const ROTATED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_rotated.stp");
 
 /// The assemblies, by name.
-pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 12] {
+pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 16] {
     [
         ("asm_two", ASM_TWO),
         ("asm_repeat", ASM_REPEAT),
         ("asm_nested", ASM_NESTED),
         ("asm_rotated", ASM_ROTATED),
+        ("sub3", SUB3),
+        ("top_flex", TOP_FLEX),
+        ("top_nested_hidden", TOP_NESTED_HIDDEN),
+        ("top_two_subs", TOP_TWO_SUBS),
         ("M01a", M01A),
         ("M02a", M02A),
         ("M02b", M02B),
@@ -77,6 +88,7 @@ impl Files {
             ("asm_two.AD_ASM", ASM_TWO.into()),
             ("asm_repeat.AD_ASM", ASM_REPEAT.into()),
             ("asm_nested.AD_ASM", ASM_NESTED.into()),
+            ("sub3.AD_ASM", SUB3.into()),
             ("P01a.AD_PRT", P01A.into()),
             ("P03a.AD_PRT", P03A.into()),
             ("P16a.AD_PRT", P16A.into()),
@@ -806,4 +818,81 @@ fn the_rotated_assembly_matches_the_step_export() {
         ([25.0, -10.0, 0.0], [55.0, 10.0, 10.0]),
         "asm_box<1>",
     );
+}
+
+/// The flexible state that the design scope states of an occurrence.
+fn flexible_of(ir: &CadIr, occurrence: &Occurrence) -> Option<bool> {
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one design scope, found {:?}", ir.design.scopes);
+    };
+    scope.occurrences[&occurrence.id].flexible
+}
+
+#[test]
+fn a_flexible_subassembly_is_stated_flexible() {
+    let result = decode_assembly(TOP_FLEX);
+    assert_valid(&result, "top_flex");
+    let ir = result.ir();
+    assert_eq!(flexible_of(ir, named(ir, "sub3<1>")), Some(true));
+    for code in [
+        AlibreLossCode::AssemblyRecordUnreadable,
+        AlibreLossCode::AssemblyInclusionUnmapped,
+        AlibreLossCode::AssemblyNestedStateUnread,
+    ] {
+        assert_eq!(count_loss(&result, code), 0, "{code:?}");
+    }
+}
+
+#[test]
+fn only_the_flexible_instance_of_two_is_stated_flexible() {
+    let result = decode_assembly(TOP_TWO_SUBS);
+    assert_valid(&result, "top_two_subs");
+    let ir = result.ir();
+    assert_eq!(flexible_of(ir, named(ir, "sub3<1>")), None);
+    assert_eq!(flexible_of(ir, named(ir, "sub3<2>")), Some(true));
+    // One definition places both instances.
+    assert_eq!(
+        named(ir, "sub3<1>").prototype,
+        named(ir, "sub3<2>").prototype
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyRecordUnreadable),
+        0
+    );
+}
+
+#[test]
+fn a_hidden_nested_member_hides_its_nested_occurrence() {
+    let result = decode_assembly(TOP_NESTED_HIDDEN);
+    assert_valid(&result, "top_nested_hidden");
+    let ir = result.ir();
+    let sub = named(ir, "sub3<1>");
+    assert_eq!(flexible_of(ir, sub), None);
+    let inner = definition(ir, sub);
+    let cylinder = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            inner.occurrences.contains(&occurrence.id)
+                && occurrence.name.as_deref() == Some("asm_cylinder<1>")
+        })
+        .unwrap();
+    let [hidden] = sub.overrides.as_slice() else {
+        panic!("one nested override, found {:?}", sub.overrides);
+    };
+    assert_eq!(hidden.visible, Some(false));
+    assert_eq!(hidden.suppressed, None);
+    assert_eq!(hidden.path.0.len(), 1);
+    assert_eq!(
+        hidden.path.0[0].occurrence,
+        StepRef::Occurrence(cylinder.id.clone())
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyNestedStateUnread),
+        0
+    );
+    // The subassembly itself and the other nested occurrences state nothing.
+    let plain = decode_assembly(TOP_FLEX);
+    assert!(named(plain.ir(), "sub3<1>").overrides.is_empty());
 }
