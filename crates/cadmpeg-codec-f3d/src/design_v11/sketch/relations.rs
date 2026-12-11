@@ -107,6 +107,7 @@ pub(super) fn measure(
         | Kind::Symmetric { .. }
         | Kind::Horizontal { .. }
         | Kind::Vertical { .. }
+        | Kind::Fixed { .. }
         | Kind::SameCoordinate { .. }
         | Kind::Parallel { .. }
         | Kind::Perpendicular { .. }
@@ -147,6 +148,7 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
         } => ("symmetric", vec![named(first), named(second), (axis, None)]),
         Kind::Horizontal { entity } => ("horizontal", vec![(entity, None)]),
         Kind::Vertical { entity } => ("vertical", vec![(entity, None)]),
+        Kind::Fixed { entity } => ("fixed", vec![(entity, None)]),
         Kind::SameCoordinate {
             first,
             second,
@@ -317,6 +319,7 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             a: entity(of),
             b: None,
         },
+        Kind::Fixed { entity: of } => SketchRelation::Fixed { of: entity(of) },
         Kind::Equal { first, second } => SketchRelation::Equal {
             members: vec![entity(first), entity(second)],
         },
@@ -339,33 +342,32 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
     })
 }
 
-/// The polygon on `members`: its center is the one member that no line joins
-/// to another member, and its vertices are the other members in boundary
-/// order, where the line that joins each two consecutive vertices is one edge.
+/// The polygon on `members`: its center is the one member without which the
+/// other members, in member order, close a ring in which the line that joins
+/// each two consecutive vertices is one edge.
 fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRelation<Planar>> {
-    let joined = |member: &SketchEntityId| {
-        members
+    let ring = |center: usize| {
+        let vertices = members
             .iter()
-            .any(|other| other != member && points.joining(member, other).is_some())
+            .enumerate()
+            .filter(|(index, _)| *index != center)
+            .map(|(_, member)| member)
+            .collect::<Vec<_>>();
+        if vertices.len() < 3 {
+            return None;
+        }
+        vertices
+            .iter()
+            .zip(vertices.iter().cycle().skip(1))
+            .map(|(a, b)| points.joining(a, b))
+            .collect::<Option<Vec<_>>>()
     };
-    let mut centers = members.iter().filter(|member| !joined(member));
-    let (Some(center), None) = (centers.next(), centers.next()) else {
+    let mut rings = (0..members.len()).filter_map(|center| Some((center, ring(center)?)));
+    let (Some((center, edges)), None) = (rings.next(), rings.next()) else {
         return None;
     };
-    let vertices = members
-        .iter()
-        .filter(|member| *member != center)
-        .collect::<Vec<_>>();
-    if vertices.len() < 3 {
-        return None;
-    }
-    let edges = vertices
-        .iter()
-        .zip(vertices.iter().cycle().skip(1))
-        .map(|(a, b)| points.joining(a, b))
-        .collect::<Option<Vec<_>>>()?;
     Some(SketchRelation::Polygon(SketchPolygon {
-        center: center.clone(),
+        center: members[center].clone(),
         edges,
         circle: None,
         inscribed: None,

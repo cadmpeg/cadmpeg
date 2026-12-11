@@ -1,0 +1,3357 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "alibre:step:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#185"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#186"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#187"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#188"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#189"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#190"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#191"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#192"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#193"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:step:feature#194"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#185",
+          "name": "Origin"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#186",
+          "name": "X-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#187",
+          "name": "Y-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#188",
+          "name": "Z-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#189",
+          "name": "XY-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#190",
+          "name": "YZ-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#191",
+          "name": "ZX-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "alibre:step:sketch#161"
+            }
+          },
+          "id": "alibre:step:feature#192",
+          "name": "Sketch1"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "alibre:step:sketch#162"
+            }
+          },
+          "id": "alibre:step:feature#193",
+          "name": "Sketch2"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sweep",
+              "value": {
+                "controls": {},
+                "guides": [],
+                "limits": {},
+                "native_options": {},
+                "output": {},
+                "path": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "alibre:step:sketch#161"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "section": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "profile",
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "alibre:step:sketch#162"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:step:feature#194",
+          "name": "Sweep3"
+        }
+      ],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#19"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#194",
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:BF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#4"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#30"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#194",
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:FF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#3"
+              }
+            }
+          }
+        ]
+      ],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "alibre:step:feature#194"
+                }
+              },
+              "bodies": [
+                "alibre:brep:entity#0"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "alibre:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "alibre:step:container#timeline"
+          ],
+          "unproduced": []
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [
+        {
+          "id": "alibre:step:sketch-constraint#142",
+          "native_options": {},
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:step:sketch-entity#126"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "alibre:step:sketch-entity#128"
+              }
+            }
+          },
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:step:sketch-constraint#143",
+          "native_options": {},
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:step:sketch-entity#129"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "alibre:step:sketch-entity#130"
+              }
+            }
+          },
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        }
+      ],
+      "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#125",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#153",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 30.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#126",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#153",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 30.0,
+                "v": 10.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#127",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#154",
+              "role": {
+                "kind": "center"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 30.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#128",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#154",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 40.0,
+                "v": 10.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#129",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#154",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 40.0,
+                "v": 10.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#130",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#155",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 40.0,
+                "v": 30.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#131",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#155",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#133",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:step:sketch-entity#156",
+              "role": {
+                "kind": "center"
+              }
+            }
+          ],
+          "sketch": "alibre:step:sketch#162",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 30.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#153",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "arc",
+              "value": {
+                "center": {
+                  "u": 30.0,
+                  "v": 10.0
+                },
+                "end": 0.0,
+                "radius": 10.0,
+                "start": -1.5707963267948966
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#154",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 40.0,
+                  "v": 30.0
+                },
+                "start": {
+                  "u": 40.0,
+                  "v": 10.0
+                }
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#155",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:step:sketch#161",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "circle",
+              "value": {
+                "center": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "radius": 2.5
+              }
+            }
+          },
+          "id": "alibre:step:sketch-entity#156",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:step:sketch#162",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "alibre:step:sketch#161",
+          "native_options": {},
+          "owner": "alibre:step:feature#192",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "datum",
+                            "value": {
+                              "feature": "alibre:step:feature#189"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "role": {
+                  "relation": {
+                    "kind": "coincident"
+                  },
+                  "subject": "whole"
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:step:sketch#162",
+          "native_options": {},
+          "owner": "alibre:step:feature#193",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "datum",
+                            "value": {
+                              "feature": "alibre:step:feature#190"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "role": {
+                  "relation": {
+                    "kind": "coincident"
+                  },
+                  "subject": "whole"
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "alibre:brep:entity#0",
+          "kind": "solid"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "alibre:brep:entity#26",
+          "id": "alibre:brep:entity#15",
+          "owner_loop": "alibre:brep:entity#7",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#25",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:brep:entity#36",
+          "id": "alibre:brep:entity#23",
+          "owner_loop": "alibre:brep:entity#12",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#24",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:brep:entity#36",
+          "id": "alibre:brep:entity#24",
+          "owner_loop": "alibre:brep:entity#14",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#23",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:brep:entity#26",
+          "id": "alibre:brep:entity#25",
+          "owner_loop": "alibre:brep:entity#31",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#15",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:brep:entity#46",
+          "id": "alibre:brep:entity#34",
+          "owner_loop": "alibre:brep:entity#20",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#35",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:brep:entity#46",
+          "id": "alibre:brep:entity#35",
+          "owner_loop": "alibre:brep:entity#22",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#34",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:brep:entity#55",
+          "id": "alibre:brep:entity#45",
+          "owner_loop": "alibre:brep:entity#33",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#54",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:brep:entity#55",
+          "id": "alibre:brep:entity#54",
+          "owner_loop": "alibre:brep:entity#43",
+          "pcurves": [],
+          "radial_next": "alibre:brep:entity#45",
+          "sense": "reversed"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": -2.220446049250313e-16,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "center": {
+                "x": 40.0,
+                "y": 30.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#39"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": -2.220446049250313e-16,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "center": {
+                "x": 40.0,
+                "y": 10.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#49"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "center": {
+                "x": 30.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#58"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "center": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#64"
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "alibre:brep:entity#39",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:brep:entity#38",
+            "start": "alibre:brep:entity#38"
+          },
+          "id": "alibre:brep:entity#26"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:brep:entity#49",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:brep:entity#48",
+            "start": "alibre:brep:entity#48"
+          },
+          "id": "alibre:brep:entity#36"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:brep:entity#58",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:brep:entity#57",
+            "start": "alibre:brep:entity#57"
+          },
+          "id": "alibre:brep:entity#46"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:brep:entity#64",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:brep:entity#63",
+            "start": "alibre:brep:entity#63"
+          },
+          "id": "alibre:brep:entity#55"
+        }
+      ],
+      "faces": [
+        {
+          "id": "alibre:brep:entity#11",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:brep:entity#20",
+              "alibre:brep:entity#33"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:brep:entity#3",
+          "surface": "alibre:brep:entity#21"
+        },
+        {
+          "id": "alibre:brep:entity#19",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:brep:entity#31"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:brep:entity#3",
+          "surface": "alibre:brep:entity#32"
+        },
+        {
+          "id": "alibre:brep:entity#30",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:brep:entity#43"
+            ]
+          },
+          "sense": "reversed",
+          "shell": "alibre:brep:entity#3",
+          "surface": "alibre:brep:entity#44"
+        },
+        {
+          "id": "alibre:brep:entity#4",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:brep:entity#7",
+              "alibre:brep:entity#14"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:brep:entity#3",
+          "surface": "alibre:brep:entity#8"
+        },
+        {
+          "id": "alibre:brep:entity#6",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:brep:entity#12",
+              "alibre:brep:entity#22"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:brep:entity#3",
+          "surface": "alibre:brep:entity#13"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#23"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#6",
+          "id": "alibre:brep:entity#12"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#24"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#4",
+          "id": "alibre:brep:entity#14"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#34"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#11",
+          "id": "alibre:brep:entity#20"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#35"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#6",
+          "id": "alibre:brep:entity#22"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#25"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#19",
+          "id": "alibre:brep:entity#31"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#45"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#11",
+          "id": "alibre:brep:entity#33"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#54"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#30",
+          "id": "alibre:brep:entity#43"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:brep:entity#15"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:brep:entity#4",
+          "id": "alibre:brep:entity#7"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "alibre:brep:entity#51",
+          "position": {
+            "x": 40.0,
+            "y": 30.0,
+            "z": -2.5
+          }
+        },
+        {
+          "id": "alibre:brep:entity#60",
+          "position": {
+            "x": 40.0,
+            "y": 9.999999999999998,
+            "z": -2.5
+          }
+        },
+        {
+          "id": "alibre:brep:entity#66",
+          "position": {
+            "x": 30.0,
+            "y": 0.0,
+            "z": -2.5
+          }
+        },
+        {
+          "id": "alibre:brep:entity#69",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": -2.5
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "alibre:brep:entity#0",
+          "id": "alibre:brep:entity#2",
+          "shells": [
+            "alibre:brep:entity#3"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "alibre:brep:entity#3",
+          "members": [],
+          "region": "alibre:brep:entity#2"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 30.0,
+                "y": 10.0,
+                "z": 0.0
+              },
+              "kind": "torus",
+              "major_radius": 10.0,
+              "minor_radius": 2.5,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#13"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "cylinder",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#21"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 2.220446049250313e-16,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 40.0,
+                "y": 30.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#32"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#44"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "cylinder",
+              "origin": {
+                "x": 40.0,
+                "y": 10.0,
+                "z": 0.0
+              },
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "alibre:brep:entity#8"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "alibre:brep:entity#38",
+          "point": "alibre:brep:entity#51"
+        },
+        {
+          "id": "alibre:brep:entity#48",
+          "point": "alibre:brep:entity#60"
+        },
+        {
+          "id": "alibre:brep:entity#57",
+          "point": "alibre:brep:entity#66"
+        },
+        {
+          "id": "alibre:brep:entity#63",
+          "point": "alibre:brep:entity#69"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "alibre:brep:attribute#1",
+          "name": "name_attrib-gen-attrib",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "alibre:brep:entity#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#0"
+            },
+            {
+              "kind": "integer",
+              "value": 14675622
+            },
+            {
+              "kind": "string",
+              "value": "alibrePartClosedBody%5"
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#10",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#6"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#17"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#16",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#4"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#9"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#4"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#2]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#17",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#6"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#27"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#10"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#18",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#28"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#27",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#6"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#17"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#1]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#28",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#40"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#18"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#29",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#19"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#41"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#19"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#37",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#26"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#50"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#26"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#40",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#28"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#0]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#41",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#19"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#52"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#29"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#19"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#42",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#30"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#53"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#30"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#47",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#36"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#59"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#36"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#5",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#4"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#9"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#4"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#50",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#26"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#37"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#26"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#52",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#19"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#41"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#19"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#4]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#53",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#30"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#61"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#42"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#30"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#56",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#46"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#65"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#46"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#59",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#36"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#67"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#47"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#36"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#61",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#30"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#53"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#30"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#3]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#62",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#55"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#68"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#55"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#65",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#46"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#70"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#56"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#46"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#67",
+          "name": "integer_attrib-name_attrib-gen-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#36"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#59"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#36"
+            },
+            {
+              "kind": "integer",
+              "value": 14675662
+            },
+            {
+              "kind": "string",
+              "value": "make_tangent%25"
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#68",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#55"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#62"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#55"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#70",
+          "name": "integer_attrib-name_attrib-gen-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:brep:entity#46"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#65"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#46"
+            },
+            {
+              "kind": "integer",
+              "value": 14675662
+            },
+            {
+              "kind": "string",
+              "value": "%25"
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:brep:attribute#9",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:brep:entity#4"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#16"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#5"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#4"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [
+            "alibre:brep:entity#0"
+          ],
+          "bom_properties": {},
+          "id": "alibre:model:product-definition#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "alibre": {
+        "body_native_keys": [
+          {
+            "body": "alibre:brep:entity#0",
+            "body_ordinal": 0,
+            "id": "alibre:asm:body-native-key#0",
+            "record_index": 0,
+            "source_brep": "SAB_DATA"
+          }
+        ],
+        "edge_continuities": [
+          {
+            "continuity": "unknown",
+            "edge": "alibre:brep:entity#26",
+            "id": "alibre:asm:edge-continuity#26",
+            "record_index": 26,
+            "sense": "forward"
+          },
+          {
+            "continuity": "tangent",
+            "edge": "alibre:brep:entity#36",
+            "id": "alibre:asm:edge-continuity#36",
+            "record_index": 36,
+            "sense": "forward"
+          },
+          {
+            "continuity": "tangent",
+            "edge": "alibre:brep:entity#46",
+            "id": "alibre:asm:edge-continuity#46",
+            "record_index": 46,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:brep:entity#55",
+            "id": "alibre:asm:edge-continuity#55",
+            "record_index": 55,
+            "sense": "forward"
+          }
+        ],
+        "edge_ownerships": [
+          {
+            "edge": "alibre:brep:entity#26",
+            "id": "alibre:asm:edge-ownership#26",
+            "owner_coedge": "alibre:brep:entity#15",
+            "record_index": 26
+          },
+          {
+            "edge": "alibre:brep:entity#36",
+            "id": "alibre:asm:edge-ownership#36",
+            "owner_coedge": "alibre:brep:entity#23",
+            "record_index": 36
+          },
+          {
+            "edge": "alibre:brep:entity#46",
+            "id": "alibre:asm:edge-ownership#46",
+            "owner_coedge": "alibre:brep:entity#34",
+            "record_index": 46
+          },
+          {
+            "edge": "alibre:brep:entity#55",
+            "id": "alibre:asm:edge-ownership#55",
+            "owner_coedge": "alibre:brep:entity#45",
+            "record_index": 55
+          }
+        ],
+        "face_native_keys": [
+          {
+            "face": "alibre:brep:entity#11",
+            "id": "alibre:asm:face-native-key#11",
+            "record_index": 11
+          },
+          {
+            "face": "alibre:brep:entity#19",
+            "id": "alibre:asm:face-native-key#19",
+            "record_index": 19
+          },
+          {
+            "face": "alibre:brep:entity#30",
+            "id": "alibre:asm:face-native-key#30",
+            "record_index": 30
+          },
+          {
+            "face": "alibre:brep:entity#4",
+            "id": "alibre:asm:face-native-key#4",
+            "record_index": 4
+          },
+          {
+            "face": "alibre:brep:entity#6",
+            "id": "alibre:asm:face-native-key#6",
+            "record_index": 6
+          }
+        ],
+        "face_sidedness": [
+          {
+            "face": "alibre:brep:entity#11",
+            "id": "alibre:asm:face-sidedness#11",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 11
+          },
+          {
+            "face": "alibre:brep:entity#19",
+            "id": "alibre:asm:face-sidedness#19",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 19
+          },
+          {
+            "face": "alibre:brep:entity#30",
+            "id": "alibre:asm:face-sidedness#30",
+            "native_sense": "reversed",
+            "normalized_sense": "reversed",
+            "record_index": 30
+          },
+          {
+            "face": "alibre:brep:entity#4",
+            "id": "alibre:asm:face-sidedness#4",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 4
+          },
+          {
+            "face": "alibre:brep:entity#6",
+            "id": "alibre:asm:face-sidedness#6",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 6
+          }
+        ],
+        "mesh_surface_sentinels": [],
+        "tolerant_coedge_parameters": [],
+        "tolerant_edge_tails": [],
+        "tolerant_vertex_tails": [],
+        "transform_hints": [],
+        "vertex_ownerships": [],
+        "wire_topologies": []
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "acis_save_format_version": "3300",
+        "kernel_family": "acis",
+        "product_family": "Alibre, Inc",
+        "product_version": "ACIS 33.0.1 NT"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [
+            {
+              "admission": {
+                "kind": "unverified",
+                "using": "save-format-217"
+              },
+              "declared": {
+                "reference_width": "4",
+                "save_format_major": "33",
+                "save_format_minor": "0"
+              },
+              "dialect": "acis:save-format-binary-other"
+            }
+          ],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "alibre:cfb-acis-binary"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 9.999999999999999e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {
+      "unknown_records": 0,
+      "unknown_surface_faces": 0
+    },
+    "identity": {
+      "dialects": {
+        "extra": [
+          {
+            "admission": {
+              "kind": "unverified",
+              "using": "save-format-217"
+            },
+            "declared": {
+              "reference_width": "4",
+              "save_format_major": "33",
+              "save_format_minor": "0"
+            },
+            "dialect": "acis:save-format-binary-other"
+          }
+        ],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "alibre:cfb-acis-binary"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.record-extensions-unprojected",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "the extended entity base stores an integer in 45 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.streams-undecoded",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.sweep-settings-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "state Sweep3 holds sweep attributes, and a condition record, that the history does not map",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {
+        "alibre:brep:entity#13": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#21": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#26": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#32": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#36": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#39": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#44": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#46": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#49": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#55": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#58": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#64": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#8": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        }
+      },
+      "provenance": {
+        "alibre:brep:attribute#1": {
+          "offset": 246,
+          "stream": "alibre:SAB_DATA",
+          "tag": "name_attrib-gen-attrib"
+        },
+        "alibre:brep:attribute#10": {
+          "offset": 1070,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#16": {
+          "offset": 1641,
+          "stream": "alibre:SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:brep:attribute#17": {
+          "offset": 1708,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#18": {
+          "offset": 1765,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#27": {
+          "offset": 2594,
+          "stream": "alibre:SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:brep:attribute#28": {
+          "offset": 2652,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#29": {
+          "offset": 2709,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#37": {
+          "offset": 3442,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#40": {
+          "offset": 3676,
+          "stream": "alibre:SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:brep:attribute#41": {
+          "offset": 3734,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#42": {
+          "offset": 3791,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#47": {
+          "offset": 4254,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#5": {
+          "offset": 560,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#50": {
+          "offset": 4470,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#52": {
+          "offset": 4585,
+          "stream": "alibre:SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:brep:attribute#53": {
+          "offset": 4643,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#56": {
+          "offset": 4886,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#59": {
+          "offset": 5102,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#61": {
+          "offset": 5212,
+          "stream": "alibre:SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:brep:attribute#62": {
+          "offset": 5270,
+          "stream": "alibre:SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:brep:attribute#65": {
+          "offset": 5486,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#67": {
+          "offset": 5596,
+          "stream": "alibre:SAB_DATA",
+          "tag": "integer_attrib-name_attrib-gen-attrib"
+        },
+        "alibre:brep:attribute#68": {
+          "offset": 5691,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:attribute#70": {
+          "offset": 5801,
+          "stream": "alibre:SAB_DATA",
+          "tag": "integer_attrib-name_attrib-gen-attrib"
+        },
+        "alibre:brep:attribute#9": {
+          "offset": 1006,
+          "stream": "alibre:SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:brep:entity#0": {
+          "offset": 193,
+          "stream": "alibre:SAB_DATA",
+          "tag": "body"
+        },
+        "alibre:brep:entity#11": {
+          "offset": 1127,
+          "stream": "alibre:SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:brep:entity#12": {
+          "offset": 1234,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#13": {
+          "offset": 1339,
+          "stream": "alibre:SAB_DATA",
+          "tag": "torus-surface"
+        },
+        "alibre:brep:entity#14": {
+          "offset": 1477,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#15": {
+          "offset": 1576,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#19": {
+          "offset": 1822,
+          "stream": "alibre:SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:brep:entity#2": {
+          "offset": 342,
+          "stream": "alibre:SAB_DATA",
+          "tag": "lump"
+        },
+        "alibre:brep:entity#20": {
+          "offset": 1929,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#21": {
+          "offset": 2028,
+          "stream": "alibre:SAB_DATA",
+          "tag": "cone-surface"
+        },
+        "alibre:brep:entity#22": {
+          "offset": 2181,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#23": {
+          "offset": 2286,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#24": {
+          "offset": 2345,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#25": {
+          "offset": 2404,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#26": {
+          "offset": 2463,
+          "stream": "alibre:SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:brep:entity#3": {
+          "offset": 390,
+          "stream": "alibre:SAB_DATA",
+          "tag": "shell"
+        },
+        "alibre:brep:entity#30": {
+          "offset": 2766,
+          "stream": "alibre:SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:brep:entity#31": {
+          "offset": 2873,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#32": {
+          "offset": 2978,
+          "stream": "alibre:SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:brep:entity#33": {
+          "offset": 3098,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#34": {
+          "offset": 3197,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#35": {
+          "offset": 3256,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#36": {
+          "offset": 3315,
+          "stream": "alibre:SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:brep:entity#38": {
+          "offset": 3499,
+          "stream": "alibre:SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:brep:entity#39": {
+          "offset": 3543,
+          "stream": "alibre:SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:brep:entity#4": {
+          "offset": 449,
+          "stream": "alibre:SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:brep:entity#43": {
+          "offset": 3848,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#44": {
+          "offset": 3953,
+          "stream": "alibre:SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:brep:entity#45": {
+          "offset": 4068,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#46": {
+          "offset": 4127,
+          "stream": "alibre:SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:brep:entity#48": {
+          "offset": 4311,
+          "stream": "alibre:SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:brep:entity#49": {
+          "offset": 4349,
+          "stream": "alibre:SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:brep:entity#51": {
+          "offset": 4527,
+          "stream": "alibre:SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:brep:entity#54": {
+          "offset": 4700,
+          "stream": "alibre:SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:brep:entity#55": {
+          "offset": 4759,
+          "stream": "alibre:SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:brep:entity#57": {
+          "offset": 4943,
+          "stream": "alibre:SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:brep:entity#58": {
+          "offset": 4981,
+          "stream": "alibre:SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:brep:entity#6": {
+          "offset": 632,
+          "stream": "alibre:SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:brep:entity#60": {
+          "offset": 5159,
+          "stream": "alibre:SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:brep:entity#63": {
+          "offset": 5327,
+          "stream": "alibre:SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:brep:entity#64": {
+          "offset": 5365,
+          "stream": "alibre:SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:brep:entity#66": {
+          "offset": 5543,
+          "stream": "alibre:SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:brep:entity#69": {
+          "offset": 5748,
+          "stream": "alibre:SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:brep:entity#7": {
+          "offset": 739,
+          "stream": "alibre:SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:brep:entity#8": {
+          "offset": 842,
+          "stream": "alibre:SAB_DATA",
+          "tag": "cone-surface"
+        }
+      }
+    },
+    "codec_digests": {},
+    "content_digest": "f7cf9a82ba8026bb7fd6d84d2a83d895da94e60e084544b0fda3eb142a5a856a",
+    "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

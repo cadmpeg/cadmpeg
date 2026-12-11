@@ -211,7 +211,7 @@ fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Op
         .history_state_id()
         .and_then(|id| unique_history_state(histories, id))
         .and_then(|(_, state)| state.transition.as_ref())
-        .map(|transition| &transition.topology.faces.updated);
+        .map(|transition| &transition.topology.faces.updated)?;
     let mut found = None;
     for sample in &topology.face_samples {
         let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
@@ -219,7 +219,7 @@ fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Op
         };
         let origin = plane.origin().get();
         let normal = *plane.frame().axis().as_raw();
-        if updated.is_some_and(|updated| !updated.contains(&sample.face)) {
+        if !updated.contains(&sample.face) {
             continue;
         }
         let on_plane = points.iter().all(|point| {
@@ -320,7 +320,10 @@ pub(crate) fn hole_start_face(
     scope_histories: &HashMap<String, String>,
 ) -> Option<(i64, bool)> {
     let selection = scope.hole_construction()?.face_selection.as_ref()?;
-    selection.input_face_slot(scope_histories.get(&scope.id).map(String::as_str))
+    selection.input_face_slot(
+        scope_histories.get(&scope.id).map(String::as_str),
+        scope.previous_history_state_id(),
+    )
 }
 
 fn requests(

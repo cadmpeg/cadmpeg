@@ -4,15 +4,18 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::topology::Face;
 
+use crate::body::closure;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
+use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
+use crate::owners::Owners;
 use crate::value::Quantity;
-use crate::MIN_PARALLEL_ITEMS;
+use crate::{FastMap, MIN_PARALLEL_ITEMS};
 
 /// A decision taken over item results in item order.
 pub(super) trait Cut<I, T> {
@@ -54,7 +57,8 @@ impl<I, T> Cut<I, T> for Every {
 /// items before it. Up to `workers` forks of the context therefore measure
 /// the items under copies of the pass and stop once their total work leaves
 /// less than a full slice, or once a copy of `cut`, read over the items they
-/// have finished, ends before an item; the results commit in item order
+/// have finished, ends before an item. A fork measuring an item after that
+/// end has its charges refused and drops the item. The results commit in item order
 /// ([`DecodeContext::commit_fork`]) until `cut` ends, and the items after the
 /// committed ones are measured in order on this thread until it ends. No
 /// item after the end reaches the pass or the context.
@@ -87,8 +91,12 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
             if ahead.past_end(position) {
                 return None;
             }
-            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit)
+                .wanted_up_to(position, Arc::clone(&ahead.last));
             let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
+            if ahead.past_end(position) {
+                return None;
+            }
             let item_used = local_pass.used();
             used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
                 total.checked_add(item_used).filter(|total| *total <= spare)
@@ -121,7 +129,7 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
 /// finished, which tells the forks the first item it no longer needs.
 struct Ahead<C, M> {
     /// The position of the last item the cut needs; every item once unknown.
-    last: AtomicUsize,
+    last: Arc<AtomicUsize>,
     state: Mutex<AheadState<C, M>>,
 }
 
@@ -135,7 +143,7 @@ struct AheadState<C, M> {
 impl<C, M: Copy> Ahead<C, M> {
     fn new<I>(items: &[I], cut: C) -> Self {
         Self {
-            last: AtomicUsize::new(usize::MAX),
+            last: Arc::new(AtomicUsize::new(usize::MAX)),
             state: Mutex::new(AheadState {
                 marks: vec![None; items.len()],
                 read: 0,
@@ -210,14 +218,23 @@ enum Need {
 /// The faces of one body, in ID order, that its area and volume read.
 ///
 /// The area is the sum over the faces in ID order and names the first face
-/// whose area is unavailable; that face decides it when no face before it
-/// awaits a witness, whose verdict could change its reported area. The
-/// volume of a body whose shells are complete is unavailable as soon as one
-/// shell is open; a shell that every edge closes is open when one of its
-/// faces reaches a natural domain edge, so that face decides it.
+/// whose area is unavailable. The first such face that awaits no witness
+/// decides it, together with the verdicts of the faces before it that
+/// await one, which their witnesses settle
+/// ([`measure_witness_neighbourhood`]) once their shells are known open.
+/// The volume of a body whose shells are complete is unavailable as soon as
+/// one shell is open; a shell that every edge closes is open when one of
+/// its faces reaches a natural domain edge, so that face decides it.
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: Need,
+    /// The faces read before the area's decision that await a witness.
+    witnessed: Vec<&'ir str>,
+    /// The shells of the faces in `witnessed`.
+    witnessed_shells: BTreeSet<&'ir str>,
+    /// The shells known open: by an edge, or by a face read whose region
+    /// reaches a natural domain edge.
+    open: BTreeSet<&'ir str>,
     /// The shells whose closure a natural face decides, while the volume
     /// awaits one.
     volume: Option<BTreeSet<&'ir str>>,
@@ -226,10 +243,12 @@ pub(super) struct FaceCut<'ir> {
 impl<'ir> FaceCut<'ir> {
     /// The cut of a body whose rows read `reads`, where `open_shells` gives
     /// the shells a natural face would open, `None` where the volume is
-    /// decided whatever the faces measure.
+    /// decided whatever the faces measure, and `open_by_edges` the shells an
+    /// edge leaves open.
     pub(super) fn new(
         reads: BodyReads,
         open_shells: impl FnOnce() -> Option<BTreeSet<&'ir str>>,
+        open_by_edges: impl FnOnce() -> BTreeSet<&'ir str>,
     ) -> Self {
         let area = if reads.every {
             Need::Every
@@ -239,46 +258,239 @@ impl<'ir> FaceCut<'ir> {
             Need::Met
         };
         let volume = (reads.volume && !reads.every).then(open_shells).flatten();
-        Self { area, volume }
+        let open = if area == Need::Pending {
+            open_by_edges()
+        } else {
+            BTreeSet::new()
+        };
+        Self {
+            area,
+            witnessed: Vec::new(),
+            witnessed_shells: BTreeSet::new(),
+            open,
+            volume,
+        }
+    }
+
+    /// The cut after reading `faces`, measured in order.
+    pub(super) fn read_all<'a>(
+        mut self,
+        faces: impl IntoIterator<Item = (&'a (&'ir str, &'ir Face), &'a FaceResult<'ir>)>,
+    ) -> Self
+    where
+        'ir: 'a,
+    {
+        for (face, result) in faces {
+            self.read(self.mark(face, result));
+        }
+        self
+    }
+
+    /// The faces read before the area's decision that await a witness.
+    pub(super) fn witnessed(&self) -> &[&'ir str] {
+        &self.witnessed
     }
 }
 
 /// What a face cut reads of one face.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FaceMark<'ir> {
+    face: &'ir str,
     unavailable_area: bool,
     unconfirmed: bool,
-    /// The face's shell, where its region reaches a natural domain edge.
-    natural_shell: Option<&'ir str>,
+    shell: &'ir str,
+    /// Whether the face's region reaches a natural domain edge.
+    natural: bool,
 }
 
 impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
     type Mark = FaceMark<'ir>;
 
-    fn mark(&self, &(_, face): &(&'ir str, &'ir Face), result: &FaceResult<'ir>) -> FaceMark<'ir> {
+    fn mark(&self, &(id, face): &(&'ir str, &'ir Face), result: &FaceResult<'ir>) -> FaceMark<'ir> {
         FaceMark {
+            face: id,
             unavailable_area: matches!(result.row.measures.area, Quantity::Unavailable(_)),
             unconfirmed: result.verdict == Verdict::Unconfirmed,
-            natural_shell: result.natural.then_some(face.shell.as_str()),
+            shell: face.shell.as_str(),
+            natural: result.natural,
         }
     }
 
     fn read(&mut self, mark: FaceMark<'ir>) {
         if self.area == Need::Pending {
             if mark.unconfirmed {
-                self.area = Need::Every;
+                self.witnessed.push(mark.face);
+                self.witnessed_shells.insert(mark.shell);
             } else if mark.unavailable_area {
                 self.area = Need::Met;
             }
         }
-        if let (Some(shells), Some(shell)) = (&self.volume, mark.natural_shell) {
-            if shells.contains(shell) {
+        if mark.natural {
+            self.open.insert(mark.shell);
+            if self
+                .volume
+                .as_ref()
+                .is_some_and(|shells| shells.contains(mark.shell))
+            {
                 self.volume = None;
             }
         }
     }
 
+    /// The area waits on no shell sign once the shells of the faces that
+    /// await a witness are open.
     fn ended(&self) -> bool {
-        self.area == Need::Met && self.volume.is_none()
+        self.area == Need::Met
+            && self.volume.is_none()
+            && self.witnessed_shells.is_subset(&self.open)
+    }
+}
+
+/// Measure with `measure` the faces the witness pass reads to settle
+/// `witnessed`, faces in `faces` that await a witness, so that it settles
+/// them as over every face. A tangent-edge or shared-sphere witness of a
+/// face reads its edge neighbours and, through those that await a witness
+/// too, theirs; a shell sign reads every face of a shell that the faces
+/// measured do not show open.
+pub(super) fn measure_witness_neighbourhood<'ir>(
+    owners: &Owners<'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    witnessed: &[&'ir str],
+    faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
+    mut measure: impl FnMut(&[(&'ir str, &'ir Face)]) -> Result<Vec<FaceResult<'ir>>, ResourceLimit>,
+) -> Result<(), ResourceLimit> {
+    let mut seen: BTreeSet<&'ir str> = witnessed.iter().copied().collect();
+    // The shells whose openness the faces measured settle, once checked.
+    let mut checked: BTreeSet<&'ir str> = BTreeSet::new();
+    let mut frontier: Vec<&'ir str> = witnessed.to_vec();
+    while !frontier.is_empty() {
+        let mut next: BTreeSet<&'ir str> = BTreeSet::new();
+        for id in frontier {
+            next.extend(edge_neighbours(owners, id).filter(|other| seen.insert(other)));
+            let Some(face) = owners.face(id) else {
+                continue;
+            };
+            let shell = face.shell.as_str();
+            if checked.insert(shell)
+                && owners
+                    .shell(shell)
+                    .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
+            {
+                next.extend(
+                    owners
+                        .stated_shell_faces(&face.shell)
+                        .iter()
+                        .map(|face| face.id.as_str())
+                        .filter(|other| seen.insert(other)),
+                );
+            }
+        }
+        let missing: Vec<(&'ir str, &'ir Face)> = next
+            .iter()
+            .filter(|id| !faces.contains_key(*id))
+            .filter_map(|id| owners.face(id).map(|face| (*id, face)))
+            .collect();
+        for (&(id, _), result) in missing.iter().zip(measure(&missing)?) {
+            faces.insert(id, result);
+        }
+        frontier = next
+            .into_iter()
+            .filter(|id| {
+                faces
+                    .get(id)
+                    .is_some_and(|result| result.verdict == Verdict::Unconfirmed)
+            })
+            .collect();
+    }
+    Ok(())
+}
+
+/// The faces other than `face` whose coedges use an edge of `face`.
+fn edge_neighbours<'a, 'ir>(
+    owners: &'a Owners<'ir>,
+    face: &'ir str,
+) -> impl Iterator<Item = &'ir str> + 'a {
+    owners
+        .face(face)
+        .into_iter()
+        .flat_map(|face| face.loops.stated())
+        .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
+        .flat_map(cadmpeg_ir::topology::Loop::coedges)
+        .filter_map(|coedge| owners.coedge(coedge.as_str()))
+        .flat_map(|coedge| owners.edge_coedges(coedge.edge.as_str()))
+        .filter_map(|coedge| owners.coedge_face(coedge))
+        .filter(move |other| *other != face)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::{measured_until, Cut};
+    use crate::budget::{ItemKind, PassAllowance};
+    use crate::test_support::builders::service_context;
+    use crate::MIN_PARALLEL_ITEMS;
+
+    /// A decision that needs only the first item.
+    #[derive(Clone, Copy)]
+    struct First {
+        read: bool,
+    }
+
+    impl Cut<usize, ()> for First {
+        type Mark = ();
+
+        fn mark(&self, _: &usize, (): &()) {}
+
+        fn read(&mut self, (): ()) {
+            self.read = true;
+        }
+
+        fn ended(&self) -> bool {
+            self.read
+        }
+    }
+
+    #[test]
+    fn a_fork_measuring_an_item_past_the_end_stops_charging() {
+        let ctx = service_context();
+        let items: Vec<usize> = (0..MIN_PARALLEL_ITEMS).collect();
+        let pass = PassAllowance::new(1 << 40);
+        let started = AtomicBool::new(false);
+        let charged = AtomicUsize::new(0);
+        let measured = measured_until(
+            &ctx,
+            &pass,
+            ItemKind::Face,
+            2,
+            &items,
+            |_, slice, &item| {
+                match item {
+                    0 => {
+                        let since = Instant::now();
+                        while !started.load(Ordering::Acquire)
+                            && since.elapsed() < Duration::from_secs(10)
+                        {
+                            std::hint::spin_loop();
+                        }
+                    }
+                    1 => {
+                        started.store(true, Ordering::Release);
+                        let mut units = 0;
+                        while slice.charge(1).is_ok() {
+                            units += 1;
+                        }
+                        charged.store(units, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+            First { read: false },
+        )
+        .unwrap();
+        assert_eq!(measured.len(), 1);
+        assert!(charged.load(Ordering::Relaxed) < pass.face_limit());
     }
 }

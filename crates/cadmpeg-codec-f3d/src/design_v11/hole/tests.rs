@@ -9,6 +9,7 @@ use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::identity::Located;
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
@@ -166,6 +167,122 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(held.targets, Some(Targets::unread(Anchor::Input)));
 }
 
+/// The Design type table of the stream.
+const META: &str = "f3d:Design/MetaStream.dat";
+
+/// A hole at a point on a plane: its carrier input names a selection of the
+/// `identity` with the `secondary` identity, beside the `others` scopes and
+/// the type-table `rows`.
+fn plane_point_document(
+    identity: u64,
+    secondary: Option<u64>,
+    others: impl IntoIterator<Item = DesignParameterScope>,
+    rows: impl IntoIterator<Item = crate::records::entity_header::SegmentType>,
+) -> Document {
+    let mut selection = cadmpeg_core::json!({
+        "record_index": 80, "byte_offset": 0, "class_tag": "333",
+        "asset_id": "53aa8ab4-194a-434b-bd52-8c6d761dc147", "asset_id_offset": 0,
+        "context_id": "8e685642-4d68-4909-96d0-0dd4437491b6", "context_id_offset": 0,
+        "identity_record_index": 83, "identity_record_offset": 0,
+        "primary_identity": identity, "primary_identity_offset": 0,
+        "next_record_index": 84, "next_byte_offset": 0
+    });
+    if let Some(secondary) = secondary {
+        selection["secondary_identity"] = secondary.into();
+        selection["secondary_identity_offset"] = 0.into();
+    }
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [0.0, 0.0, 0.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 14, "reference_type_offset": 7,
+            "input_record_indices": [80], "input_record_offsets": [9],
+            "plane_selection": selection,
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 12
+            }]
+        }))
+        .unwrap(),
+    );
+    let mut document = Document::new(std::iter::once(scope).chain(others).collect::<Vec<_>>());
+    document.records.design_types =
+        crate::test_support::origin_types::origin_design_types(META, 40);
+    document.records.design_types.extend(rows);
+    document
+        .records
+        .design_types
+        .push(crate::test_support::origin_types::component_row(META, [1]));
+    document
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+}
+
+#[test]
+fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names() {
+    use crate::design_v11::body::tests::{datum, picks, work_plane};
+    use crate::test_support::origin_types::{other_type_row, plane_row};
+    let stated = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert_eq!(
+        picks(hole(&stated).start.as_ref().unwrap())[0].target,
+        datum(&work_plane(73))
+    );
+    let origin = plane_point_document(43, None, [work_plane(44)], []).stated();
+    assert!(origin.complete(), "{:?}", origin.losses);
+    assert_eq!(
+        picks(hole(&origin).start.as_ref().unwrap())[0].target,
+        cadmpeg_ir::design::selection::PickTarget::Principal {
+            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
+            container: None,
+        }
+    );
+    let cases: [fn() -> Document; 8] = [
+        || plane_point_document(72, Some(5), [work_plane(73)], [plane_row(META, 72)]),
+        || plane_point_document(43, Some(5), [work_plane(44)], []),
+        || plane_point_document(40, None, [work_plane(41)], []),
+        || {
+            let mut two_components = plane_point_document(43, None, [work_plane(44)], []);
+            two_components
+                .records
+                .design_types
+                .push(crate::test_support::origin_types::component_row(META, [2]));
+            two_components
+        },
+        || {
+            plane_point_document(
+                72,
+                None,
+                [work_plane(73)],
+                [plane_row(META, 72), other_type_row(META, 72)],
+            )
+        },
+        || plane_point_document(72, None, [work_plane(73)], [other_type_row(META, 72)]),
+        || plane_point_document(72, None, [work_plane(74)], [plane_row(META, 72)]),
+        || {
+            plane_point_document(
+                72,
+                None,
+                [scope_at(DesignFeatureKind::Extrude, 73)],
+                [plane_row(META, 72)],
+            )
+        },
+    ];
+    for case in cases {
+        assert!(case().stated().lost("the start face"));
+    }
+    let mut faced = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]);
+    faced.records.design_face_operands.push(face());
+    assert_eq!(names(hole(&faced.stated()).start.as_ref().unwrap()), [70]);
+}
+
 #[test]
 fn a_hole_without_its_direction_control_keeps_the_axis_under_the_mark() {
     let stated = document(DesignHoleExtent {
@@ -246,6 +363,75 @@ fn a_clearance_hole_states_its_standard_and_a_tapped_one_marks_its_thread() {
     .stated();
     assert!(stated.marked && stated.lost("the thread"));
     assert_eq!(hole(&stated).standard, None);
+}
+
+#[test]
+fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
+    let names = [
+        cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
+        cadmpeg_ir::codec_name!("f3d:external"),
+    ];
+    let options = |stated: &Stated| {
+        names
+            .each_ref()
+            .map(|name| hole(stated).native_options.contains_key(name))
+    };
+    let m4 = || hole_thread(0.41095, 0.3645, 0.3332);
+    let internal = tapped(HOLE_TAP_TAPPED, Some(m4()));
+    assert!(hole(&internal).thread.is_some());
+    assert_eq!(options(&internal), [false, false]);
+    assert!(!internal.native("f3d:hole_tap_type") && !internal.native("f3d:external"));
+
+    let mut external = m4();
+    external.extended.as_mut().unwrap().external = true;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPPED, Some(external))),
+        [false, true]
+    );
+
+    let mut unread_side = m4();
+    unread_side.extended = None;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPPED, Some(unread_side))),
+        [false, false]
+    );
+
+    assert_eq!(options(&tapped(HOLE_TAP_TAPPED, None)), [true, false]);
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(m4()))),
+        [true, false]
+    );
+    assert_eq!(options(&tapped(HOLE_TAP_CLEARANCE, None)), [false, false]);
+    for tap in [HOLE_TAP_SIMPLE, HOLE_TAP_CLEARANCE, 4] {
+        assert_eq!(options(&tapped(tap, Some(m4()))), [true, false], "{tap}");
+    }
+
+    let mut external = m4();
+    external.extended.as_mut().unwrap().external = true;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(external))),
+        [true, true]
+    );
+
+    let threaded = |word: Option<u32>, records: &[u32]| {
+        let mut document = document(DesignHoleExtent {
+            leading_word: word.map(located),
+            ..extent()
+        });
+        for &record in records {
+            document.records.design_parameter_scopes.push(scope_at(
+                crate::records::feature::scope::DesignScopePayload::Thread(Some(m4())),
+                record,
+            ));
+        }
+        document.stated()
+    };
+    let unworded = threaded(None, &[40]);
+    assert!(hole(&unworded).thread.is_some());
+    assert_eq!(options(&unworded), [false, false]);
+    let two = threaded(Some(HOLE_TAP_TAPPED), &[40, 50]);
+    assert!(hole(&two).thread.is_none());
+    assert_eq!(options(&two), [true, false]);
 }
 
 #[test]
@@ -823,39 +1009,39 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert_eq!(hole(&unread).extent, Some(Limit::Unread));
 }
 
+fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
+    let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
+        "form": "standard_extended", "designation_offset": 100,
+        "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+        "profile": "ISO Metric profile", "major_diameter": major,
+        "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+        "extended": {"class": "6H", "external": false, "right_handed": true}
+    }))
+    .unwrap();
+    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+        std::num::NonZeroU32::new(SCOPE).unwrap(),
+    ));
+    thread
+}
+
+fn tapped(tap: u32, thread: Option<DesignThreadConstruction>) -> Stated {
+    let mut document = document(DesignHoleExtent {
+        leading_word: Some(located(tap)),
+        ..extent()
+    });
+    if let Some(thread) = thread {
+        document.records.design_parameter_scopes.push(scope_at(
+            crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+            40,
+        ));
+    }
+    document.stated()
+}
+
 #[test]
 fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
-    let thread = |major: f64, pitch_diameter: f64, minor: f64| {
-        let mut thread: crate::records::feature::thread::DesignThreadConstruction =
-            json::from_value(cadmpeg_core::json!({
-                "form": "standard_extended", "designation_offset": 100,
-                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
-                "profile": "ISO Metric profile", "major_diameter": major,
-                "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
-                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-                "extended": {"class": "6H", "external": false, "right_handed": true}
-            }))
-            .unwrap();
-        thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-            std::num::NonZeroU32::new(SCOPE).unwrap(),
-        ));
-        thread
-    };
-    let tapped =
-        |tap, thread: Option<crate::records::feature::thread::DesignThreadConstruction>| {
-            let mut document = document(DesignHoleExtent {
-                leading_word: Some(located(tap)),
-                ..extent()
-            });
-            if let Some(thread) = thread {
-                document.records.design_parameter_scopes.push(scope_at(
-                    crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
-                    40,
-                ));
-            }
-            document.stated()
-        };
-    let m4 = || Some(thread(0.41095, 0.3645, 0.3332));
+    let m4 = || Some(hole_thread(0.41095, 0.3645, 0.3332));
     let drill = Some(Dimension::Parameter(
         ParameterId::mint("f3d:model:parameter#0").unwrap(),
     ));
@@ -879,7 +1065,10 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
 
     // Centimetre values whose millimetre values exceed the f64 range.
-    let unread_minor = tapped(HOLE_TAP_TAPPED, Some(thread(1.7e308, 1.6e308, 1.5e308)));
+    let unread_minor = tapped(
+        HOLE_TAP_TAPPED,
+        Some(hole_thread(1.7e308, 1.6e308, 1.5e308)),
+    );
     assert!(hole(&unread_minor).thread.is_some() && minor(&unread_minor).is_none());
     assert!(unread_minor.noted(F3dLossCode::HoleTappedDiameterStored));
 
@@ -887,6 +1076,105 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert_eq!(bore(&taper).diameter, drill);
     assert!(!taper.noted(F3dLossCode::HoleTappedDiameterStored));
     assert!(taper.noted(F3dLossCode::HoleTaperTappedBoreCylindrical));
+}
+
+#[test]
+fn a_hole_thread_length_is_its_thread_depth_parameter() {
+    use cadmpeg_ir::design::ops::dressup::ThreadLength;
+    let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+        json::from_value(cadmpeg_core::json!({
+            "form": "standard_extended", "designation_offset": 100,
+            "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+            "profile": "ISO Metric profile", "major_diameter": 0.41095,
+            "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
+            "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+            "extended": {"class": "6H", "external": false, "right_handed": true}
+        }))
+        .unwrap();
+    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+        std::num::NonZeroU32::new(SCOPE).unwrap(),
+    ));
+    let listed = |depth: Option<f64>, list: u32, role: &str| {
+        let mut document = document(DesignHoleExtent {
+            leading_word: Some(located(2)),
+            ..extent()
+        });
+        document
+            .records
+            .design_parameter_scopes
+            .push(crate::design_v11::body::tests::referring(
+                scope_at(
+                    crate::records::feature::scope::DesignScopePayload::Thread(Some(
+                        thread.clone(),
+                    )),
+                    40,
+                ),
+                &[41],
+            ));
+        document.records.design_parameter_owners.push(
+            crate::records::parameters::DesignParameterOwner::try_from(
+                crate::records::parameters::DesignParameterOwnerWire {
+                    id: format!("{STREAM}:design-parameter-owner#41"),
+                    byte_offset: 120,
+                    frame_length: 104,
+                    class_tag: "292".to_owned().try_into().unwrap(),
+                    record_index: 41,
+                    scope_record_index: 40,
+                    local_ordinal: 1,
+                    evaluated_value: 0.4,
+                    evaluated_value_offset: 160,
+                    parameter_record_index: 40,
+                    owned_ordinal: 0,
+                    variant: Some(0),
+                    companion_record_index: 42,
+                },
+            )
+            .unwrap(),
+        );
+        if let Some(depth) = depth {
+            document = document.parameter(role, LENGTH, number(depth));
+            let native = format!("{STREAM}:design-parameter#40");
+            document.parameters[3].native_ref =
+                cadmpeg_ir::native::native_record_id(native.clone());
+            document.places.insert(
+                native,
+                crate::design_v11::parameters::OwnerPlace {
+                    list: (STREAM.to_owned(), list),
+                    ordinal: 1,
+                    owner_index: 41,
+                    evaluated: FiniteReal::new(depth / 10.0).unwrap(),
+                },
+            );
+        }
+        let stated = document.stated();
+        let length = hole(&stated)
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.length.clone());
+        (
+            length,
+            stated.noted(F3dLossCode::HoleParametersIndependentAssumed),
+        )
+    };
+    let length = |depth: Option<f64>, list: u32| listed(depth, list, "ThreadDepth");
+    let literal = Some(ThreadLength::Blind(Dimension::Literal(
+        cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
+    )));
+    assert_eq!(
+        length(Some(4.0), 40),
+        (
+            Some(ThreadLength::Blind(Dimension::Parameter(
+                ParameterId::mint("f3d:model:parameter#3").unwrap()
+            ))),
+            false
+        )
+    );
+    assert_eq!(length(None, 40), (literal.clone(), false));
+    assert_eq!(length(Some(6.0), 40).0, literal);
+    assert_eq!(length(Some(-4.0), 40).0, literal);
+    assert_eq!(length(Some(4.0), SCOPE), (literal.clone(), true));
+    assert!(!listed(Some(4.0), 40, "ThreadOffset").1);
+    assert!(listed(Some(4.0), 40, "ThreadPitch").1);
 }
 
 #[test]

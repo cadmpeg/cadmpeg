@@ -3,7 +3,9 @@
 use super::admission::EvaluationRefusal;
 use super::decode;
 use crate::geometry::nurbs::NurbsPoleGrid;
-use crate::math::sum::{scaled_finite, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue};
+use crate::math::sum::{
+    scaled_finite, separable_product_sum, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue,
+};
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 
@@ -195,7 +197,7 @@ impl Homogeneous {
             pass.add(basis, weight, point);
         }
         let work = if charged { Some(traversal_work) } else { None };
-        pass.settle(scratch, work, &terms.flatten())
+        pass.settle(scratch, work, &terms.flatten(), None)
     }
 
     /// [`Self::sum`] over the poles of `grid` local to a span: rows from
@@ -261,7 +263,11 @@ impl Homogeneous {
                 }
             })
         });
-        pass.settle(scratch, work, &terms)
+        let separable = match grid {
+            NurbsPoleGrid::Polynomial { .. } => Some([u_values, v_values]),
+            NurbsPoleGrid::Rational { .. } => None,
+        };
+        pass.settle(scratch, work, &terms, separable)
     }
 
     /// Keep source weights when they remain normal. Otherwise choose one
@@ -420,11 +426,17 @@ impl LanePass {
     /// for each replay and one for the constant coordinates. `None` for
     /// `traversal_work` states an admission that charges nothing. `terms`
     /// are the terms again, for the replays.
+    ///
+    /// `separable` states unit weights and the blends of every term, `u`
+    /// values by `v` values. A replayed lane whose terms share one factor
+    /// besides the blends, the weight lane or a constant coordinate, is then
+    /// that factor times the product of the two blend sums, and is formed so.
     fn settle(
         self,
         scratch: &decode::Scratch<'_, '_>,
         traversal_work: Option<usize>,
         terms: &(impl Iterator<Item = ([f64; 2], f64, FinitePoint3)> + Clone),
+        separable: Option<[&[f64]; 2]>,
     ) -> Option<Homogeneous> {
         let lanes = self.lanes.finish();
         if let Some(traversal_work) = traversal_work {
@@ -445,16 +457,30 @@ impl LanePass {
             *value = match lane {
                 LaneSum::Settled(value) => value,
                 LaneSum::Replay => {
-                    let mut sum = ExactSignedSum::default();
-                    for (basis, weight, point) in terms.clone() {
-                        sum.add_factors([
-                            basis[0],
-                            basis[1],
-                            weight,
-                            [point.x, point.y, point.z, 1.0][axis],
-                        ]);
+                    let shared = if axis == 3 {
+                        Some(1.0)
+                    } else {
+                        self.constant[axis].map(FiniteReal::get)
+                    };
+                    let separated = separable
+                        .zip(shared)
+                        .map_or(LaneSum::Replay, |([u, v], shared)| {
+                            separable_product_sum(u, v, shared)
+                        });
+                    if let LaneSum::Settled(value) = separated {
+                        value
+                    } else {
+                        let mut sum = ExactSignedSum::default();
+                        for (basis, weight, point) in terms.clone() {
+                            sum.add_factors([
+                                basis[0],
+                                basis[1],
+                                weight,
+                                [point.x, point.y, point.z, 1.0][axis],
+                            ]);
+                        }
+                        sum.finish()
                     }
-                    sum.finish()
                 }
             };
         }
