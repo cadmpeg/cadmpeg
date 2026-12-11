@@ -708,8 +708,9 @@ witness = "code:crates/cadmpeg-codec-freecad/src/lib.rs:1115"
 #     read from the leading bytes. `looks_like_sldprt`
 #     (`crates/cadmpeg-codec-sldprt/src/container.rs`) takes the CFB
 #     branch when the prefix carries the compound-file magic AND a directory
-#     entry whose last component is `ISolidWorksInformation` (or a root
-#     `Header2` entry with a `Contents/*-ResolvedFeatures` entry), and the native block-envelope branch when the
+#     entry whose last component is `ISolidWorksInformation`, or a root
+#     `Header2` entry with a `Contents/*-ResolvedFeatures` entry or an
+#     `_MO_VERSION_<n>` storage, and the native block-envelope branch when the
 #     6-byte marker [0x14,0x00,0x06,0x00,0x08,0x00] appears from offset 8
 #     (`container::MARKER`, `layout::outer_hdr::VERSION`). `scan` then
 #     hard-sets the version word to 0 on the CFB branch and reads a big-endian
@@ -744,6 +745,7 @@ witness = "code:crates/cadmpeg-codec-freecad/src/lib.rs:1115"
 # published document.
 [format.sldprt]
 complete = false
+aliases = ["sldasm"]
 
 [[dialect]]
 # `SldprtDialect::from_declaration` owns the identity boundary and
@@ -1687,10 +1689,10 @@ witness = "code:crates/cadmpeg-asm/src/dialect.rs"
 # --------------------------------------------------------------------------
 # Parasolid kernel namespace (embedded layer)
 # --------------------------------------------------------------------------
-# `cadmpeg-parasolid` owns these rows. SLDPRT and NX emit them from their
-# host-local Parasolid carrier readers. Each layer records the complete schema
-# token and its source carrier. A host with several Parasolid streams uses the
-# carrier as the layer instance.
+# `cadmpeg-parasolid` owns these rows. SLDPRT and NX classify the streams their
+# containers carry against them. Each layer records the complete schema token
+# and its source carrier. A host with several Parasolid streams uses the carrier
+# as the layer instance.
 #
 # The discriminant is the schema token in the transmit-stream header, of the
 # form `SCH_<modeller>_<schema>_<format>`. `find_schema_token` applies one
@@ -1714,8 +1716,8 @@ complete = false
 
 [[dialect]]
 # The only token observed on the read side. Recorded as the
-# `parasolid_schema` attribute (crates/cadmpeg-codec-sldprt/src/decode.rs:3084,
-# :3367, container.rs:736) and pinned in all 20 SLDPRT golden decode
+# `parasolid_schema` attribute (crates/cadmpeg-codec-sldprt/src/decode.rs:4137,
+# :4525, container.rs:896) and pinned in all 20 SLDPRT golden decode
 # snapshots. The token sits inside a deflate-compressed block payload, so it
 # is not greppable in the fixture; it is verified post-inflate in
 # tests/golden/decode/document_envelope.json.
@@ -1726,29 +1728,29 @@ witness = "corpus:crates/cadmpeg-codec-sldprt/tests/golden/fixtures/document_env
 
 [[dialect]]
 # Emitted by the SLDPRT writer when any body in the scope is
-# `BodyKind::Sheet` (writer.rs:120-134 at the top level, writer.rs:747-761
-# inside `configuration_partitions`), so one file can carry both schemas. This
-# is a within-file emission rule, not an export-report field. The token is not
-# cosmetic: it changes emitted discriminants (face-list head 0x0015 vs
-# 0x0013 at writer.rs:2677; face attribute 0x001f vs 0x0015 at
-# writer.rs:2733-2736).
+# `BodyKind::Sheet` (`writer.rs:67-78`), and per subset inside
+# `configuration_partitions` (`writer.rs:953`), so one file can carry both
+# schemas. This is a within-file emission rule, not an export-report field.
+# The token is not cosmetic: it changes emitted discriminants, selected in
+# `crates/cadmpeg-parasolid/src/xt/encode/profile.rs:35-50` (face-list head
+# 0x0015 vs 0x0013; face attribute 0x001f vs 0x0015).
 # Per B3 the sheet-body test is a within-dialect emission rule, never a
 # selectable target. No read-side fixture carries this token.
 id = "parasolid:sch-sw-32001"
 title = "Parasolid SolidWorks schema 32001, transmit format 11000"
 discriminants = { schema = "SCH_SW_32001_11000" }
-witness = "code:crates/cadmpeg-codec-sldprt/src/writer.rs:127"
+witness = "code:crates/cadmpeg-codec-sldprt/src/writer.rs:67"
 
 [[dialect]]
 # The one token family the read path branches on: a case-insensitive `_13006`
 # format suffix gates mesh-polyline decoding
-# (parasolid.rs:338-341). Modeller-independent -- the in-tree example is
-# `SCH_3201255_32001_13006`.
+# (crates/cadmpeg-parasolid/src/lib.rs:208-212). Modeller-independent -- the
+# in-tree example is `SCH_3201255_32001_13006`.
 id = "parasolid:format-13006"
 title = "Parasolid mesh/tessellation transmit format 13006"
 discriminants = { schema_format_suffix = "_13006" }
 seam = "the mesh stream grammar; the only schema value the decoder tests"
-witness = "code:crates/cadmpeg-codec-sldprt/src/parasolid.rs:339"
+witness = "code:crates/cadmpeg-parasolid/src/lib.rs:208"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). There is no allowlist, match arm, or table of

@@ -1345,3 +1345,24 @@ fn an_off_edge_blend_boundary_maps_to_its_named_loss() {
     );
     assert!(note.message.starts_with("3 "), "{}", note.message);
 }
+
+#[test]
+fn an_absent_intersection_limit_maps_to_its_named_loss() {
+    let note = crate::loss::xt_loss(
+        &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionLimitAbsent {
+            stream: 1,
+            offset: 40,
+        },
+    );
+    assert_eq!(
+        note.code.local_code(),
+        crate::loss::NxLossCode::IntersectionLimitAbsentAssumed.code(),
+        "{note:?}"
+    );
+    assert!(
+        note.message
+            .starts_with("parasolid#1 intersection at byte 40 "),
+        "{}",
+        note.message
+    );
+}

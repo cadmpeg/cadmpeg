@@ -6,8 +6,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 
 use super::StreamHeader;
+use cadmpeg_parasolid::xt::emitted::spline::{ARRAY_HEADER_LEN, B_CURVE_SHORT_LEN};
+
 use crate::layout::{
-    bspline_array_header as array_header, parasolid_b_curve_short as curve_header,
     parasolid_construction_prefix as construction_prefix,
     parasolid_nurbs_curve_short as nurbs_header,
 };
@@ -312,9 +313,9 @@ fn node_at(bytes: &[u8], at: usize, kind: u16, first: bool, max_type: u16) -> Op
     }
     let frame_start = cursor.at;
     let min_size = match kind {
-        134 => curve_header::LEN,
+        134 => B_CURVE_SHORT_LEN,
         136 => nurbs_header::LEN,
-        45 | 127 | 128 => array_header::LEN,
+        45 | 127 | 128 => ARRAY_HEADER_LEN,
         _ => return None,
     };
     bytes.get(frame_start..frame_start.checked_add(min_size)?)?;

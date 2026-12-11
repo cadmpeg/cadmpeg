@@ -1,9 +1,50 @@
+//! Byte-level tests of the context rules.
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use crate::carchive::reader::Reader;
+use super::super::super::reader::{Reader, V};
+use crate::test_support::carchive::{inline_declaration, put_empty_cstring, put_u32, reader_over};
 
+/// A Unicode `CString` of `text`.
+fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
+    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")]);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+#[test]
+fn a_nested_external_feature_ends_with_its_minus_one() {
+    let mut bytes = inline_declaration("moCStringHandle_c");
+    put_cstring(&mut bytes, "path");
+    bytes.extend_from_slice(&0x8000_u16.to_le_bytes());
+    put_cstring(&mut bytes, "title");
+    bytes.extend_from_slice(&[3, 0, 0]);
+    put_u32(&mut bytes, 0x6a5e_4725);
+    for _ in 0..3 {
+        put_empty_cstring(&mut bytes);
+    }
+    bytes.push(0);
+    put_empty_cstring(&mut bytes);
+    put_u32(&mut bytes, u32::MAX);
+    bytes.push(0);
+    put_u32(&mut bytes, 0x18);
+    bytes.extend_from_slice(&0x8000_u16.to_le_bytes());
+    put_cstring(&mut bytes, "instance");
+    put_u32(&mut bytes, u32::MAX);
+    let end = bytes.len();
+    put_u32(&mut bytes, 0xa6);
+    put_cstring(&mut bytes, "Default");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, &bytes);
+    let value = super::extfeature(&mut reader).expect("external feature");
+    assert_eq!(value.get("b0"), &V::from(u32::MAX));
+    assert_eq!(reader.p, end);
+}
 /// An inline class declaration: the new-class tag, the schema word and the
 /// framed class name.
 fn declare(name: &str) -> Vec<u8> {
