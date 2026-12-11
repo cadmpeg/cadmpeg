@@ -171,6 +171,9 @@ impl DecodeContext<'_> {
         items: &'i [I],
         run: impl Fn(&DecodeContext<'_>, &'i I) -> R + Sync,
     ) -> Vec<R> {
+        if schedule.runs_serially() {
+            return items.iter().map(|item| run(self, item)).collect();
+        }
         let started = Instant::now();
         let mut done = Vec::with_capacity(items.len());
         while done.len() < items.len() && started.elapsed() < schedule.serial_span {

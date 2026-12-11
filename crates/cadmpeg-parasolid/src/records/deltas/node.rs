@@ -385,6 +385,3 @@ impl<'r> DeltasNode<'r> {
         Some(View::over_retained(self.source.get(range)?))
     }
 }
-
-#[cfg(test)]
-mod tests;

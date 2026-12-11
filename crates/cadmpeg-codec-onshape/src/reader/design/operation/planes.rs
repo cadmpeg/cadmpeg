@@ -5,6 +5,22 @@ use super::{
     Subject,
 };
 
+/// The `cPlane` parameters that size the display of the plane.
+const DISPLAY_EXTENT: [&str; 3] = ["size", "width", "height"];
+
+/// The display extent of a construction plane, as datum source settings.
+/// The extent does not affect the plane, so the datum accounts for it.
+pub(super) fn display_settings(source: &Source<'_>) -> NativeOptions {
+    let rows = crate::reader::rows(source.record, "parameters").unwrap_or_default();
+    let settings = super::super::options::stored(rows.iter().filter(|row| {
+        row["parameterId"]
+            .as_str()
+            .is_some_and(|key| DISPLAY_EXTENT.contains(&key))
+    }));
+    source.usage.account(&DISPLAY_EXTENT);
+    settings
+}
+
 /// Project the construction constraints without inventing an oriented frame.
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     super::distinct_parameters(source.record)?;
@@ -65,7 +81,7 @@ fn construction(
         }),
         link: None,
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings: display_settings(source),
     })))
 }
 

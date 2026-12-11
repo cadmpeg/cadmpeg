@@ -9,10 +9,15 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
-use super::super::{edge_alignment, Patch, SheetBoundaryRecovery, Use, GAP_MM};
+use super::super::{
+    edge_alignment, Patch, RuledWindowExtension, SheetBoundaryRecovery, Use, GAP_MM,
+};
 use super::{
     contains_hole, cycle, delta, det, Carrier, DecodedFace, Ring, Trim, TRIM_STEPS, UV_AREA,
 };
+
+// resource-cap: MAX_RULED_EXTENSION_MM = N
+const MAX_RULED_EXTENSION_MM: f64 = 0.005;
 
 pub(super) fn recover(face: &DecodedFace<'_>, edges: &BTreeMap<usize, &Use>) -> Option<Patch> {
     let carrier = &face.carrier;
@@ -25,6 +30,63 @@ pub(super) fn recover(face: &DecodedFace<'_>, edges: &BTreeMap<usize, &Use>) -> 
         return None;
     }
     let bounds = carrier.bounds()?;
+    recover_on_chart(face, edges, bounds).or_else(|| {
+        let extension = ruled_trim_bounds(face, bounds)?;
+        let mut patch = recover_on_chart(face, edges, [bounds[0], extension.recovered_v])?;
+        patch.recovery.ruled_extension = Some(extension);
+        Some(patch)
+    })
+}
+
+fn ruled_trim_bounds(
+    face: &DecodedFace<'_>,
+    bounds: [[f64; 2]; 2],
+) -> Option<RuledWindowExtension> {
+    if !matches!(face.carrier, Carrier::Ruled(_))
+        || !bounds.into_iter().flatten().all(f64::is_finite)
+    {
+        return None;
+    }
+    let [u_range, mut v_range] = bounds;
+    let mut max_extension_mm = 0.0_f64;
+    for ring in std::iter::once(&face.outer).chain(&face.inner) {
+        for trim in &ring.trims {
+            for step in 0..=TRIM_STEPS {
+                let [u, v] = trim.uv(trim.sample(step, true))?;
+                if (u_range[0]..=u_range[1]).contains(&u) {
+                    let boundary = v.clamp(bounds[1][0], bounds[1][1]);
+                    let extension = (v - boundary).abs();
+                    if extension > MAX_RULED_EXTENSION_MM {
+                        return None;
+                    }
+                    if extension > 0.0 {
+                        let point = face.carrier.evaluate(face.carrier.point([u, v]))?;
+                        let anchor = face.carrier.evaluate(face.carrier.point([u, boundary]))?;
+                        let gap = point.distance(anchor);
+                        if !gap.is_finite() || gap > MAX_RULED_EXTENSION_MM {
+                            return None;
+                        }
+                        max_extension_mm = max_extension_mm.max(extension).max(gap);
+                    }
+                    v_range[0] = v_range[0].min(v);
+                    v_range[1] = v_range[1].max(v);
+                }
+            }
+        }
+    }
+    (v_range != bounds[1]).then_some(RuledWindowExtension {
+        original_v: bounds[1],
+        recovered_v: v_range,
+        max_extension_mm,
+    })
+}
+
+fn recover_on_chart(
+    face: &DecodedFace<'_>,
+    edges: &BTreeMap<usize, &Use>,
+    bounds: [[f64; 2]; 2],
+) -> Option<Patch> {
+    let carrier = &face.carrier;
     let solved = if matches!(carrier, Carrier::Plane(_)) {
         carrier.solved([[0.0; 2]; 2], false)?
     } else {

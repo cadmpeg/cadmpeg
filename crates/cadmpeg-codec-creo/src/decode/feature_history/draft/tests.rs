@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    hole_face_selection, schema_operation, thicken_operation, unbounded_feature_plane_operation,
+    chamfer_setback, hole_face_selection, schema_operation, thicken_operation,
+    unbounded_feature_plane_operation,
 };
 use crate::decode::operation::{Operand, Operation, PlaneFrame, Thicken};
 use crate::feature::schema::SchemaClass;
@@ -678,4 +679,18 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
             .expect("admitted")
             .is_none()
     );
+}
+
+#[test]
+fn chamfer_cone_measurement_takes_precedence_over_the_stated_distance() {
+    let length = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive");
+    let (distance, from_dimension) = chamfer_setback(Some(length(2.0)), || Some(length(3.0)));
+    assert_eq!(distance, Some(length(2.0)));
+    assert!(!from_dimension);
+    let (distance, from_dimension) = chamfer_setback(None, || Some(length(3.0)));
+    assert_eq!(distance, Some(length(3.0)));
+    assert!(from_dimension);
+    let (distance, from_dimension) = chamfer_setback(None, || None);
+    assert_eq!(distance, None);
+    assert!(!from_dimension);
 }

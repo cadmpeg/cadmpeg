@@ -331,6 +331,18 @@ keep their declared JSON types. A sketch entity whose geometry the decoder
 cannot read or admit charges `sketch.geometry-not-supported`; the entity keeps
 a native geometry record with the refusal reason.
 
+A `BTMSketchTextEntity-1761` stores `text`, `fontName`, `baselineStartX`,
+`baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`.
+The decoder maps `text` to sketch text content, `fontName` to the font,
+the baseline start to an anchor point, and the baseline vector to rotation
+from the sketch x axis. It reads `ascent` in metres as cap height and charges
+`sketch.text-assumed` for the height, direction and font readings
+(ONSHAPE-043). `entityId` supplies the entity identity; `isConstruction`
+supplies its construction state. Nonempty `parameters` and `controlBoxIds`
+charge `history.parameter-not-projected`. Missing or blank `text` keeps a
+native entity with `sketch.geometry-not-supported`; other sketch entities
+remain decoded.
+
 Sketch plane queries can name built-in planes, created geometry or a
 historical face. A built-in plane has a conventional frame. A selected
 region carries connected, closed, directed boundary loops. A hole lies
@@ -419,8 +431,10 @@ perpendicular to the selected line through the selected point.
 `CURVE_POINT` defines a plane perpendicular to a selected curve at a
 selected point. `angle` is an angle quantity; its default is zero degrees.
 `flipNormal` and `flipAlignment` default to false.
-`width` and `height` are display length quantities with defaults of
-0.15 metres.
+`width`, `height` and `size` are display length quantities; `width` and `height`
+default to 0.15 metres. They size the displayed plane and do not change its
+geometry. The datum keeps each stored display quantity as a source setting
+named by the parameter, and no loss is charged for it.
 
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.
@@ -1113,3 +1127,19 @@ or isoHoleTableEx parameter carries the resolved table entry.
 
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row retains the
 operation as unresolved with hole.version-unsupported.
+
+### Sweep path sketch frames
+
+A sweep resolves its profile and path independently. Each selected path edge
+keeps its source sketch identity. Path connectivity uses endpoints in model
+coordinates from each source sketch frame. Connected edges form one open or
+closed chain. Repeated edges, construction curves, branches and disconnected
+chains retain the native operation. Each source sketch precedes the sweep.
+
+### Loft section order
+
+A solid loft stores sections in `sheetProfilesArray.items`, with queries in
+`sheetProfileEntities`. A surface loft uses `wireProfilesArray.items` and
+`wireProfileEntities`. Array order is section order. Each section resolves its
+own sketch and plane. Two or more sections form a loft design operation.
+Unsupported section controls retain a loss that names the control.

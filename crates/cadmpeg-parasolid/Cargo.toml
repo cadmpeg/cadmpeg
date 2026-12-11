@@ -25,3 +25,7 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "delta_replay"
+required-features = ["test-support"]
