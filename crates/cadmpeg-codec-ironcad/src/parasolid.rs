@@ -187,6 +187,7 @@ fn transmit(
     cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
         ctx,
         &mut decoded.ir,
+        &decoded.completed_rail_orders,
     )?;
     let mut given_up = std::mem::take(&mut decoded.given_up);
     let mut losses: Vec<String> = decoded

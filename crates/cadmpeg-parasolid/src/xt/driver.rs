@@ -530,6 +530,7 @@ struct DecodeState {
     /// The edges whose tolerance their intersection chart raised, with the
     /// tolerance each EDGE record states.
     chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
+    completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders,
 }
 
 /// The host facts and per-stream values every phase of one stream reads.
@@ -632,6 +633,7 @@ pub fn decode(
         model_endpoint_witnesses: EndpointWitnesses::new(),
         support_uv_lane_geometry_exhausted: false,
         chart_edges: BTreeMap::new(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
     };
     let part_streams = part_streams(host, streams)?;
     give_up_unread(
@@ -2598,6 +2600,7 @@ fn complete_stream_lanes(
         model_endpoint_witnesses,
         support_uv_lane_geometry_exhausted,
         chart_edges,
+        completed_rail_orders,
         ..
     } = state;
     let si = pass.si;
@@ -2647,6 +2650,10 @@ fn complete_stream_lanes(
     support_uv_geometry_budget.clear_blend_frame_cache();
     coupled_support_uv_geometry_budget.clear_blend_frame_cache();
     complete_parameterization_equivalent_support_uv(ir)?;
+    let stated_lanes = crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(
+        ir,
+        intersection_starts.procedural_curves,
+    );
     let mut completed_endpoint_witnesses = BTreeMap::new();
     let derive_lanes = projection_host.derive_intersection_lanes;
     *support_uv_lane_geometry_exhausted |= derive_lanes
@@ -2776,6 +2783,30 @@ fn complete_stream_lanes(
         annotations,
         attachment_geometry_budget,
     )?;
+    let completion_budgets = [
+        adaptive_geometry_budget,
+        completion_geometry_budget,
+        support_uv_geometry_budget,
+        coupled_support_uv_geometry_budget,
+        serialized_support_uv_geometry_budget,
+        attachment_geometry_budget,
+    ];
+    let mut read = BTreeMap::new();
+    for budget in completion_budgets {
+        for (surface, starts) in budget.take_blend_section_orders_read() {
+            read.entry(surface)
+                .or_insert_with(BTreeSet::new)
+                .extend(starts);
+        }
+    }
+    let mut assumed = assumed_section_orders;
+    assumed.extend(attachment_geometry_budget.take_blend_section_orders_assumed());
+    completed_rail_orders.record(
+        ir,
+        (intersection_starts.procedural_curves, &stated_lanes),
+        &assumed,
+        &read,
+    );
     Ok(())
 }
 
@@ -2937,6 +2968,7 @@ fn finish_decode(
         model_endpoint_witnesses: _,
         support_uv_lane_geometry_exhausted,
         chart_edges,
+        completed_rail_orders,
     } = state;
     let DecodeBudgets {
         transfer_limit,
@@ -2967,8 +2999,12 @@ fn finish_decode(
         return Ok(Err(XtRefused { given_up }));
     }
     if !host.hooks.completes_boundaries() {
-        crate::xt::carrier::blend::state_blend_supports_in_rail_order(ctx, &mut ir)
-            .map_err(CodecError::from)?;
+        crate::xt::carrier::blend::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &completed_rail_orders,
+        )
+        .map_err(CodecError::from)?;
     }
     let transfer_facts = transfer_stream_extras(
         &mut ir,
@@ -3092,6 +3128,7 @@ fn finish_decode(
         given_up,
         parts: Some(parts),
         chart_edges,
+        completed_rail_orders,
     }))
 }
 
