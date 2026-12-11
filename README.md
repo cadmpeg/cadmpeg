@@ -95,6 +95,7 @@ Each format carries an integer level on the support ladder (L0 to L9). Run `cadm
 | [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                    | L2    | Geometry       | No    |
 | [SolidWorks eDrawings `.eprt` and `.easm`](docs/format-support.md#solidworks-edrawings-eprt-and-easm)         | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                          | L1    | Opened         | No    |
+| [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                   | L0    | Parsed         | Yes   |
 
 <!-- /generated: capability-lines -->
 

@@ -1,0 +1,315 @@
+//! The favourite handle: its strings, its bit-7 tail, its short form and its view flag.
+
+use super::{display_known, flange_display, read_object, with_display_reader};
+use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::rules::favhandle::favhandle;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
+/// set), `tail` zero bytes after its last `CString`, then `next`.
+fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
+    const EMPTY: [u8; 4] = [0xff, 0xfe, 0xff, 0];
+    let mut bytes = vec![0; 206];
+    for _ in 0..4 {
+        bytes.extend(EMPTY);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(EMPTY);
+    bytes.extend(EMPTY);
+    bytes.extend([0; 12]);
+    bytes.extend(EMPTY);
+    bytes.extend([0; 40]);
+    bytes.extend(EMPTY);
+    bytes.extend(0x0038_0096u32.to_le_bytes());
+    bytes.extend([0; 50 + 52]);
+    bytes.extend(EMPTY);
+    bytes.extend(vec![0; tail]);
+    let end = bytes.len();
+    bytes.extend(next);
+    bytes.extend([0xaa; 24]);
+    (bytes, end)
+}
+
+/// The reader position after `favhandle` reads `bytes` at `version`.
+fn favhandle_end(bytes: &[u8], version: Option<u32>) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    favhandle(&mut reader).expect("the handle reads");
+    reader.p
+}
+
+#[test]
+fn a_bit_7_favourite_handle_tail_length_follows_the_version() {
+    for (version, tail) in [
+        (Some(12000), 14),
+        (Some(13000), 12),
+        (Some(13999), 12),
+        (Some(14000), 14),
+        (Some(15000), 14),
+        (Some(16000), 18),
+        (None, 18),
+    ] {
+        let (bytes, end) = bit7_handle(tail, &[]);
+        assert_eq!(favhandle_end(&bytes, version), end, "swVersion {version:?}");
+    }
+}
+
+#[test]
+fn a_swversion_13000_bit_7_tail_is_14_bytes_before_an_object_at_14() {
+    let declaration = [&[0xff, 0xff, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    let (bytes, end) = bit7_handle(14, &declaration);
+    assert_eq!(favhandle_end(&bytes, Some(13000)), end);
+    let (bytes, end) = bit7_handle(12, &declaration);
+    assert_eq!(favhandle_end(&bytes, Some(13000)), end);
+}
+
+/// A `moFavoriteHandle_c` body up to its tail: 206 bytes, four empty `CString` values, 92 bytes, two empty
+/// values, 12 bytes, an empty value, 40 bytes, `last` as the last value when it is `Some`, and a class
+/// declaration.
+fn favourite_handle(last: Option<&[u8]>) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0; 12]);
+    bytes.extend(empty);
+    bytes.extend([0; 40]);
+    if let Some(last) = last {
+        bytes.extend(last);
+    }
+    bytes.extend(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");
+    bytes
+}
+
+#[test]
+fn a_favourite_handle_before_11000_writes_no_string_after_its_last_40_bytes() {
+    for version in [9000, 10000] {
+        let bytes = favourite_handle(None);
+        let end = bytes.len() - b"\xff\xff\x01\x00\x0f\x00moCompFeature_c".len();
+        let (result, at) = read_object(&bytes, Some(version), favhandle);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(at, end, "{version}");
+    }
+}
+
+#[test]
+fn a_favourite_handle_from_11000_writes_a_string_after_its_last_40_bytes() {
+    let bytes = favourite_handle(Some(&[0xff, 0xfe, 0xff, 0x00]));
+    let end = bytes.len() - b"\xff\xff\x01\x00\x0f\x00moCompFeature_c".len();
+    let (result, at) = read_object(&bytes, Some(11000), favhandle);
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+}
+
+#[test]
+fn a_favourite_handle_from_11000_without_a_string_after_its_last_40_bytes_stops() {
+    let (result, _) = read_object(&favourite_handle(None), Some(11000), favhandle);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+/// The body of a favourite handle up to the block that precedes its flag word, `block` bytes long: 206 bytes, four
+/// empty `CString` values, 92 bytes, two empty values, 12 bytes and an empty value.
+pub(super) fn favourite_handle_head(block: usize) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0_u8; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0; 12]);
+    bytes.extend(empty);
+    bytes.extend(vec![0_u8; block]);
+    bytes
+}
+
+/// The position after the favourite handle `bytes` of a file of `version`, read with a sketch open when `in_sketch`.
+pub(super) fn favourite_handle_end_in(
+    bytes: &[u8],
+    version: u32,
+    in_sketch: bool,
+) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, Some(version));
+    reader.depth = 3;
+    if in_sketch {
+        reader.open.push((Arc::from("sgSketch"), 0));
+    }
+    favhandle(&mut reader).map(|_| reader.p)
+}
+
+#[test]
+fn a_favourite_handle_in_a_sketch_before_10000_writes_36_bytes_before_its_flag_word() {
+    let mut bytes = favourite_handle_head(36);
+    bytes.extend(0x204_u32.to_le_bytes());
+    let flag_end = bytes.len();
+    bytes.extend([0; 46]);
+    bytes.extend(flange_display());
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 9000, true),
+        Ok(flag_end + 46)
+    );
+    // Outside a sketch the nonzero word 36 bytes after the string selects the same form.
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 9000, false),
+        Ok(flag_end + 46)
+    );
+}
+
+#[test]
+fn a_favourite_handle_outside_a_sketch_before_10000_writes_40_bytes_when_the_word_at_36_is_zero() {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend(0x204_u32.to_le_bytes());
+    let flag_end = bytes.len();
+    bytes.extend([0; 46]);
+    bytes.extend(flange_display());
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 9000, false),
+        Ok(flag_end + 46)
+    );
+    assert_ne!(
+        favourite_handle_end_in(&bytes, 9000, true),
+        Ok(flag_end + 46)
+    );
+}
+
+#[test]
+fn a_favourite_handle_in_a_sketch_before_10000_writes_8_bytes_after_its_flagged_string() {
+    let mut bytes = favourite_handle_head(36);
+    bytes.extend(0x0018_0086_u32.to_le_bytes());
+    bytes.extend([0; 50 + 52]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 8]);
+    assert_eq!(favourite_handle_end_in(&bytes, 9000, true), Ok(bytes.len()));
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 9000, false),
+        Ok(bytes.len())
+    );
+}
+
+#[test]
+fn a_favourite_handle_in_a_sketch_from_10000_keeps_its_40_byte_block() {
+    for version in [10000, 11000] {
+        let mut bytes = favourite_handle_head(40);
+        if version >= 11000 {
+            bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+        }
+        let end = bytes.len();
+        bytes.extend(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");
+        assert_eq!(
+            favourite_handle_end_in(&bytes, version, true),
+            Ok(end),
+            "{version}"
+        );
+        assert_eq!(
+            favourite_handle_end_in(&bytes, version, false),
+            Ok(end),
+            "{version}"
+        );
+    }
+}
+
+/// The body of a favourite handle up to its flag word: 206 bytes, four empty `CString`s, 92 bytes, two empty
+/// `CString`s, 12 bytes, an empty `CString`, 40 bytes and an empty `CString`; then `flag`.
+fn favourite_handle_with_flag(flag: u32) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0_u8; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0; 12]);
+    bytes.extend(empty);
+    bytes.extend([0; 40]);
+    bytes.extend(empty);
+    bytes.extend(flag.to_le_bytes());
+    bytes
+}
+
+/// The position after the favourite handle `bytes` that `favhandle` reads.
+fn favourite_handle_end(bytes: &[u8]) -> Result<usize, Stop> {
+    with_display_reader(bytes, |r| favhandle(r).map(|_| r.p))
+}
+
+#[test]
+fn a_favourite_handle_with_the_view_flag_and_a_display_after_30_bytes_ends_at_the_display() {
+    for flag in [0x0001_0001_u32, 0x0001_0000, 0x0001_0080] {
+        let mut bytes = favourite_handle_with_flag(flag);
+        let flag_end = bytes.len();
+        bytes.extend([0; 30]);
+        bytes.extend(flange_display());
+        assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 30), "{flag:#x}");
+    }
+}
+
+#[test]
+fn a_favourite_handle_with_the_view_flag_and_no_display_after_30_bytes_reads_its_view_fields() {
+    let mut bytes = favourite_handle_with_flag(0x0001_0001);
+    let flag_end = bytes.len();
+    bytes.extend([0; 85]);
+    bytes.extend(flange_display());
+    assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 85));
+
+    let mut broken = favourite_handle_with_flag(0x0001_0001);
+    broken.extend([0; 30]);
+    let mut display = flange_display();
+    display[20] ^= 0x01;
+    broken.extend(display);
+    broken.extend([0; 85]);
+    assert_eq!(
+        favourite_handle_end(&broken),
+        Ok(favourite_handle_with_flag(0x0001_0001).len() + 85)
+    );
+}
+
+#[test]
+fn a_favourite_handle_without_the_view_flag_keeps_its_short_form() {
+    let mut bytes = favourite_handle_with_flag(1);
+    let flag_end = bytes.len();
+    bytes.extend([0; 30]);
+    bytes.extend(flange_display());
+    assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 30));
+}
+
+#[test]
+fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_an_object() {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend(0x204_u32.to_le_bytes());
+    let flag_end = bytes.len();
+    bytes.extend([0; 54]);
+    bytes.extend(flange_display());
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 20000, false),
+        Ok(flag_end + 54)
+    );
+    // The same bytes in a file of an earlier version are not the later form.
+    assert_ne!(
+        favourite_handle_end_in(&bytes, 19000, false),
+        Ok(flag_end + 54)
+    );
+    // Four nonzero bytes in their place are not.
+    let mut other = favourite_handle_head(40);
+    other.extend([0xff, 0xfe, 0xff, 0x00]);
+    other.extend(0x204_u32.to_le_bytes());
+    other.extend([0; 50]);
+    other.extend([1, 2, 3, 4]);
+    other.extend(flange_display());
+    assert_ne!(
+        favourite_handle_end_in(&other, 20000, false),
+        Ok(flag_end + 54)
+    );
+}

@@ -188,6 +188,19 @@ pub(crate) struct Sketch {
     pub(crate) constraints: Vec<Constraint>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SpatialSketch {
+    pub(crate) record: u32,
+    pub(crate) name: String,
+    pub(crate) entities: Vec<(u32, SpatialCurve)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SpatialCurve {
+    Point(Vec3),
+    Line { start: Vec3, end: Vec3 },
+}
+
 /// How a hole or an extrusion ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
@@ -212,6 +225,7 @@ pub(crate) enum Operation {
         frame: Frame,
     },
     Sketch(Box<Sketch>),
+    SpatialSketch(Box<SpatialSketch>),
     Extrude {
         sketch: usize,
         end: End,
@@ -225,7 +239,12 @@ pub(crate) enum Operation {
         angle: usize,
     },
     Fillet {
+        /// The radius of a constant fillet, or the radius at the start of the
+        /// edge chain of a variable one.
         radius: usize,
+        /// The radius at the end of the edge chain of a variable fillet. A
+        /// constant fillet has none.
+        end_radius: Option<usize>,
         /// The topology signature text of each edge, in list order.
         edge_signatures: Vec<String>,
     },
@@ -454,6 +473,127 @@ impl<'a> Reader<'a> {
                 "state {state} holds the operation record {name}, which the history does not map"
             )));
         Operation::Unmapped(name.to_owned())
+    }
+
+    fn spatial_sketch(&mut self, design: &Instance) -> Result<SpatialSketch, CodecError> {
+        let mut sketch = SpatialSketch {
+            record: design.id,
+            name: design
+                .arg(0)
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("a DESIGNSKETCHXYZ has no name"))?
+                .to_owned(),
+            entities: Vec::new(),
+        };
+        let source = self.get(
+            reference(design, 1, "a DESIGNSKETCHXYZ has no sketch")?,
+            "SKETCHXYZ",
+            "a spatial sketch is not a SKETCHXYZ",
+        )?;
+        let primitives = source
+            .arg(1)
+            .and_then(Value::refs)
+            .ok_or_else(|| bad("a SKETCHXYZ has no primitive list"))?;
+        let mut points = BTreeMap::new();
+        for id in primitives {
+            let primitive = self.get_any(id)?;
+            if primitive.name != "FIGUREPRIMITIVEXYZ" {
+                self.history
+                    .losses
+                    .push(AlibreLossCode::HistorySpatialGeometryUnmapped.note(format!(
+                        "spatial sketch primitive record {} is not mapped",
+                        primitive.name
+                    )));
+                continue;
+            }
+            let geometry = self.get_any(reference(
+                primitive,
+                2,
+                "a spatial primitive has no geometry",
+            )?)?;
+            match geometry.name.as_str() {
+                "LINEXYZ" => {
+                    let start = mm3(&point(
+                        self.part,
+                        reference(geometry, 1, "a LINEXYZ has no start")?,
+                        3,
+                    )?);
+                    let vector = self.get(
+                        reference(geometry, 2, "a LINEXYZ has no vector")?,
+                        "VECTOR",
+                        "a LINEXYZ vector has another class",
+                    )?;
+                    let direction = direction3(
+                        self.part,
+                        reference(vector, 1, "a VECTOR has no direction")?,
+                    )?;
+                    let length = vector
+                        .arg(2)
+                        .and_then(Value::as_real)
+                        .ok_or_else(|| bad("a VECTOR has no length"))?
+                        * CM_TO_MM;
+                    let end = std::array::from_fn(|i| start[i] + direction[i] * length);
+                    sketch
+                        .entities
+                        .push((id, SpatialCurve::Line { start, end }));
+                }
+                other => {
+                    self.history
+                        .losses
+                        .push(AlibreLossCode::HistorySpatialGeometryUnmapped.note(format!(
+                            "spatial sketch geometry record {other} is not mapped"
+                        )));
+                }
+            }
+            for id in primitive
+                .arg(1)
+                .and_then(Value::refs)
+                .ok_or_else(|| bad("a FIGUREPRIMITIVEXYZ has no point list"))?
+            {
+                let record = self.get_any(id)?;
+                if record.name == "REFERENCEPOINTXYZ" {
+                    let at = mm3(&point(
+                        self.part,
+                        reference(record, 2, "a REFERENCEPOINTXYZ has no point")?,
+                        3,
+                    )?);
+                    points.insert(id, at);
+                } else {
+                    self.history
+                        .losses
+                        .push(AlibreLossCode::HistorySpatialGeometryUnmapped.note(format!(
+                            "spatial sketch point record {} is not mapped",
+                            record.name
+                        )));
+                }
+            }
+        }
+        sketch.entities.extend(
+            points
+                .into_iter()
+                .map(|(id, at)| (id, SpatialCurve::Point(at))),
+        );
+        let context = self.get(
+            reference(source, 4, "a SKETCHXYZ has no constraint context")?,
+            "CONSTRAINTCONTEXTXYZ",
+            "a spatial constraint context has another class",
+        )?;
+        for id in context
+            .arg(0)
+            .and_then(Value::refs)
+            .ok_or_else(|| bad("a CONSTRAINTCONTEXTXYZ has no constraint list"))?
+        {
+            let record = self.get_any(id)?;
+            self.history
+                .losses
+                .push(
+                    AlibreLossCode::HistorySpatialConstraintUnmapped.note(format!(
+                        "spatial sketch constraint record {} is not mapped",
+                        record.name
+                    )),
+                );
+        }
+        Ok(sketch)
     }
 
     fn sketch(&mut self, sketch: &Instance) -> Result<Sketch, CodecError> {
@@ -1036,7 +1176,7 @@ impl<'a> Reader<'a> {
 
     /// Whether the state of `operation` holds a position among the states of
     /// modeling features and user datums, and not the index 0 of the origin,
-    /// the principal axes and planes, and the sketches.
+    /// the principal axes and planes, and the planar sketches.
     fn carries_index(&self, operation: &Instance) -> bool {
         if operation.name == "DEFINESKETCHOPERATION" {
             return false;
@@ -1126,6 +1266,14 @@ impl<'a> Reader<'a> {
                     other => self.unmapped(other, &name),
                 }
             }
+            "DEFINESKETCHXYZOPERATION" => {
+                let sketch = self.get(
+                    target.ok_or_else(|| bad("a spatial sketch operation has no sketch"))?,
+                    "DESIGNSKETCHXYZ",
+                    "a spatial sketch operation names another record",
+                )?;
+                Operation::SpatialSketch(Box::new(self.spatial_sketch(sketch)?))
+            }
             "DEFINESKETCHOPERATION" => {
                 let sketch = self.get(
                     target.ok_or_else(|| bad("a sketch operation has no sketch"))?,
@@ -1184,22 +1332,54 @@ impl<'a> Reader<'a> {
                 }
             }
             "FILLETOPERATION" => {
-                let radius = self.parameter(record(2, "a fillet has no radius")?)?;
-                let mut signatures = Vec::new();
-                for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
-                    let proxy = self.get(
-                        edge,
-                        "OPERATIONTARGETPROXY",
-                        "a fillet edge is not an OPERATIONTARGETPROXY",
-                    )?;
-                    let target = self.get_any(reference(proxy, 1, "a proxy has no target")?)?;
-                    if target.name == "TOPOLOGYSIGNATURE" {
-                        signatures.extend(target.arg(0).and_then(Value::as_str).map(str::to_owned));
+                // A constant fillet stores one radius in field 2. A variable
+                // fillet leaves field 2 empty and stores a list of one start
+                // radius in field 3 and a list of one end radius in field 4.
+                let list = |index: usize| {
+                    operation
+                        .arg(index)
+                        .and_then(Value::refs)
+                        .unwrap_or_default()
+                };
+                let (start, end) = (list(3), list(4));
+                let radii = match (
+                    operation.arg(2).and_then(Value::as_ref),
+                    &start[..],
+                    &end[..],
+                ) {
+                    (Some(radius), [], []) => Some((self.parameter(radius)?, None)),
+                    (None, [start], [end]) => {
+                        Some((self.parameter(*start)?, Some(self.parameter(*end)?)))
                     }
-                }
-                Operation::Fillet {
-                    radius,
-                    edge_signatures: signatures,
+                    _ => None,
+                };
+                match radii {
+                    None => self.unmapped(
+                        "FILLETOPERATION with a radius form other than one radius or one start radius and one end radius",
+                        &name,
+                    ),
+                    Some((radius, end_radius)) => {
+                        let mut signatures = Vec::new();
+                        for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                            let proxy = self.get(
+                                edge,
+                                "OPERATIONTARGETPROXY",
+                                "a fillet edge is not an OPERATIONTARGETPROXY",
+                            )?;
+                            let target =
+                                self.get_any(reference(proxy, 1, "a proxy has no target")?)?;
+                            if target.name == "TOPOLOGYSIGNATURE" {
+                                signatures.extend(
+                                    target.arg(0).and_then(Value::as_str).map(str::to_owned),
+                                );
+                            }
+                        }
+                        Operation::Fillet {
+                            radius,
+                            end_radius,
+                            edge_signatures: signatures,
+                        }
+                    }
                 }
             }
             "HOLEOPERATION" => {

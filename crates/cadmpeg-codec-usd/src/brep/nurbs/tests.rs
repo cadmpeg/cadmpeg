@@ -152,3 +152,28 @@ fn the_nearest_parameter_finds_a_curve_point() {
     let found = curve.nearest(target).expect("nearest");
     assert!((found - 0.63).abs() < PARAMETER_TOLERANCE);
 }
+
+#[test]
+fn within_matches_the_full_distance_search() {
+    let mut curves = vec![cubic()];
+    let mut signed = cubic();
+    signed.weights[1] = -0.01;
+    curves.push(signed);
+    let mut tiny = cubic();
+    tiny.weights[1] = f64::MIN_POSITIVE / 2.0;
+    curves.push(tiny);
+    for curve in curves {
+        let seeds = curve.seeds().expect("seeded curve");
+        for step in 0..=40 {
+            let point = curve.point_at(f64::from(step) / 40.0).unwrap();
+            for target in [point, [point[0] + 0.2, point[1] - 0.1]] {
+                for limit in [0.0, 1e-9, 0.01, 0.1, 1.0, f64::INFINITY] {
+                    assert_eq!(
+                        seeds.within(target, limit),
+                        seeds.distance(target).is_some_and(|gap| gap <= limit)
+                    );
+                }
+            }
+        }
+    }
+}

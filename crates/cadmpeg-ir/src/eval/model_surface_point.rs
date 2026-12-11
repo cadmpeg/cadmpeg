@@ -40,12 +40,13 @@ use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 
-pub(super) fn model_surface_point_by_id_inner(
+pub(super) fn model_surface_point_by_id_inner<'ir>(
     admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
+    index: &crate::index::ModelIndex<'ir>,
     surface: &crate::ids::SurfaceId,
     u: f64,
     v: f64,
+    selected: Option<&crate::index::SurfaceLookup<'ir>>,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     /// An arm's point, admitted where the arm computes it raw, and the
     /// support's oriented unit normal for an offset that reads it.
@@ -252,6 +253,21 @@ pub(super) fn model_surface_point_by_id_inner(
         })
     }
 
+    /// A stored cache evaluated to the order its reader needs.
+    fn cache_for_reader(
+        admission: admission::EvaluationAdmission<'_, '_>,
+        geometry: &SurfaceGeometry,
+        u: f64,
+        v: f64,
+        normal: bool,
+    ) -> Option<SurfaceEvaluation> {
+        if normal {
+            cache_evaluation(admission, geometry, u, v)
+        } else {
+            direct_evaluation(admission, geometry, u, v, false)
+        }
+    }
+
     /// The offset of a support whose normal has no value: a support point
     /// outside the finite range, and a normal outside it, reach no offset
     /// coordinate; a finite support point without a normal has no offset.
@@ -274,13 +290,14 @@ pub(super) fn model_surface_point_by_id_inner(
     /// The evaluation of `surface_id` at `(u, v)`, with the oriented normal
     /// where `normal` is set: an offset reads its support's normal, and a
     /// placement or subset passes its reader's need on to its support.
-    fn evaluate(
+    fn evaluate<'ir>(
         admission: admission::EvaluationAdmission<'_, '_>,
-        index: &crate::index::ModelIndex<'_>,
+        index: &crate::index::ModelIndex<'ir>,
         surface_id: &crate::ids::SurfaceId,
         u: f64,
         v: f64,
         normal: bool,
+        selected: Option<&crate::index::SurfaceLookup<'ir>>,
     ) -> Option<SurfaceEvaluation> {
         let depth_guard = match ModelEvaluationDepthGuard::enter(admission) {
             Ok(guard) => guard,
@@ -289,7 +306,7 @@ pub(super) fn model_surface_point_by_id_inner(
         if let Err(failure) = admission.model_step::<()>() {
             return failure.refusal().map(refused);
         }
-        let surface = match index.surfaces(surface_id.as_str(), admission) {
+        let surface = match super::selected_surface(admission, index, surface_id, selected) {
             Ok(Some(surface)) => surface,
             Ok(None) => return None,
             Err(limit) => return Some(refused(limit)),
@@ -300,11 +317,11 @@ pub(super) fn model_surface_point_by_id_inner(
         ) {
             return None;
         }
-        let procedural = match index.procedural_surface_for_surface(surface_id.as_str(), admission)
-        {
-            Ok(value) => value,
-            Err(limit) => return Some(refused(limit)),
-        };
+        let procedural =
+            match super::selected_procedural_surface(admission, index, surface_id, selected) {
+                Ok(value) => value,
+                Err(limit) => return Some(refused(limit)),
+            };
         let carrier_interval =
             procedural.and_then(|procedural| record_u_interval(procedural.record_bounds()));
         let result = match procedural.map(crate::geometry::ProceduralSurface::definition) {
@@ -402,7 +419,9 @@ pub(super) fn model_surface_point_by_id_inner(
                         Err(failure) => cache_fallback(
                             failure,
                             sweep_has_current_cache(construction)
-                                .then(|| cache_evaluation(admission, &surface.geometry, u, v))
+                                .then(|| {
+                                    cache_for_reader(admission, &surface.geometry, u, v, normal)
+                                })
                                 .flatten(),
                         ),
                     }
@@ -426,7 +445,7 @@ pub(super) fn model_surface_point_by_id_inner(
                     Err(failure) => cache_fallback(
                         failure,
                         variable_blend_has_current_cache(construction)
-                            .then(|| cache_evaluation(admission, &surface.geometry, u, v))
+                            .then(|| cache_for_reader(admission, &surface.geometry, u, v, normal))
                             .flatten(),
                     ),
                 }
@@ -470,7 +489,9 @@ pub(super) fn model_surface_point_by_id_inner(
                         Err(failure) => cache_fallback(
                             failure.map(|()| UNREACHED_POINT),
                             revision_surface_tail_has_current_cache(&native.cache)
-                                .then(|| cache_evaluation(admission, &surface.geometry, u, v))
+                                .then(|| {
+                                    cache_for_reader(admission, &surface.geometry, u, v, normal)
+                                })
                                 .flatten(),
                         ),
                     }
@@ -490,10 +511,10 @@ pub(super) fn model_surface_point_by_id_inner(
                 point_evaluation(rolling_ball_jet_point(definition, u, v))
             }
             Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) => {
-                evaluate(admission, index, support, u, v, normal)
+                evaluate(admission, index, support, u, v, normal, None)
             }
             Some(ProceduralSurfaceDefinition::Replica { source, transform }) => {
-                let mut evaluation = evaluate(admission, index, source, u, v, normal)?;
+                let mut evaluation = evaluate(admission, index, source, u, v, normal, None)?;
                 if evaluation.refusal.is_some() {
                     return Some(evaluation);
                 }
@@ -567,8 +588,9 @@ pub(super) fn model_surface_point_by_id_inner(
                             *u_sense,
                             *v_sense,
                         )?;
-                    let mut evaluation =
-                        evaluate(admission, index, support, support_u, support_v, normal)?;
+                    let mut evaluation = evaluate(
+                        admission, index, support, support_u, support_v, normal, None,
+                    )?;
                     if u_derivative * v_derivative < 0.0 {
                         evaluation.oriented_normal = evaluation
                             .oriented_normal
@@ -581,7 +603,7 @@ pub(super) fn model_surface_point_by_id_inner(
                 let support = definition_payload.support();
                 let distance = definition_payload.distance();
                 {
-                    let support = evaluate(admission, index, support, u, v, true)?;
+                    let support = evaluate(admission, index, support, u, v, true, None)?;
                     if support.refusal.is_some() {
                         return Some(support);
                     }
@@ -602,7 +624,7 @@ pub(super) fn model_surface_point_by_id_inner(
                 let support = definition_payload.support();
                 let distance = definition_payload.distance();
                 {
-                    let support = evaluate(admission, index, support, u, v, true)?;
+                    let support = evaluate(admission, index, support, u, v, true, None)?;
                     if distance.get() == 0.0 || support.refusal.is_some() {
                         return Some(support);
                     }
@@ -640,8 +662,8 @@ pub(super) fn model_surface_point_by_id_inner(
         })
     }
 
-    let evaluation =
-        evaluate(admission, index, surface, u, v, false).ok_or(EvaluationFailure::NoValue)?;
+    let evaluation = evaluate(admission, index, surface, u, v, false, selected)
+        .ok_or(EvaluationFailure::NoValue)?;
     if let Some(refusal) = evaluation.refusal {
         return Err(refusal.into());
     }

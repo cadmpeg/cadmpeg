@@ -411,6 +411,124 @@ fn fixture_text_style_gaps_have_a_distinct_loss_count() {
 }
 
 #[test]
+fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
+    use crate::design::sketches::{
+        OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchOffsetPair,
+    };
+    use crate::records::dimensions::{
+        DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
+        DesignDimensionAnnotationOperand,
+    };
+    use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+
+    let operand = |geometry_record_index, offset: u64| DesignDimensionAnnotationOperand {
+        geometry_record_index: std::num::NonZeroU32::new(geometry_record_index),
+        geometry_reference_offset: offset + 1,
+        role: 2,
+        role_offset: offset + 11,
+    };
+    let frame = |id: &str, operands: Vec<DesignDimensionAnnotationOperand>| {
+        let operand_bytes = 15 * u64::try_from(operands.len()).unwrap();
+        DesignDimensionAnnotationFrame::try_new(DesignDimensionAnnotationFrameDraft {
+            id: id.into(),
+            companion_record_index: Some(15),
+            governing_companion_record_index: 15,
+            byte_offset: 0,
+            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+                .unwrap(),
+            record_index: 14,
+            frame_length: 100,
+            operands,
+            entity_genesis: Some(0x80),
+            metadata_absent: false,
+            annotation_bytes: Vec::new(),
+            annotation_byte_offset: 81 + operand_bytes,
+            governing_owner_record_index: 13,
+            governing_owner_reference_offset: 82 + operand_bytes,
+            return_members: vec![crate::records::identity::Located {
+                value: std::num::NonZeroU32::new(10).unwrap(),
+                offset: 97 + operand_bytes,
+            }],
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
+            paired_byte_offset: 100,
+            owner_reference: 100,
+            owner_reference_offset: 120,
+        })
+        .unwrap()
+    };
+    let mut native = F3dNative::default();
+    native
+        .design_dimension_annotation_frames
+        .push(frame("native:frame-one", vec![operand(10, 24)]));
+    native.design_dimension_annotation_frames.push(frame(
+        "native:frame-two",
+        vec![operand(0, 24), operand(10, 39)],
+    ));
+
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let entity = |name: &str| SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap();
+    let parameter = ParameterId::mint("synthetic:test:id#parameter").unwrap();
+    let offset = || SketchConstraintDefinition::Offset {
+        pairs: vec![SketchOffsetPair {
+            source: entity("source"),
+            result: entity("result"),
+            source_reversed: false,
+        }],
+        distance: cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+        parameter: Some(OffsetParameter {
+            id: parameter.clone(),
+            negated: false,
+        }),
+    };
+    let distance = || SketchConstraintDefinition::Distance {
+        entities: vec![entity("source"), entity("result")],
+        parameter: parameter.clone(),
+    };
+    let mut sketches = Sketches::default();
+    for (index, (definition, native_ref)) in [
+        (offset(), "native:frame-one"),
+        (offset(), "native:frame-two"),
+        (distance(), "native:frame-one"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sketches.constraints.push(SketchConstraint {
+            id: SketchConstraintId::mint(format!("synthetic:test:id#constraint-{index}")).unwrap(),
+            sketch: sketch.clone(),
+            definition,
+            driving: None,
+            native_ref: Some(native_ref.into()),
+        });
+    }
+
+    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    assert_eq!(gaps.one_operand_offset_frames, 1);
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
+    super::super::report_design_projection_gaps(
+        &mut report,
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &native,
+        &sketches,
+    )
+    .unwrap();
+    let named = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchOffsetOneOperandAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(named.len(), 1);
+    assert!(named[0].message.starts_with("1 offset dimension(s)"));
+}
+
+#[test]
 fn design_projection_gaps_count_unresolved_body_map_pairs() {
     let mut native = F3dNative::default();
     native.design_body_bindings.push(
@@ -646,6 +764,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             native_sketch_relations: 1,
             native_equal_ellipses: 0,
             withheld_equal_ellipse_groups: 0,
+            one_operand_offset_frames: 0,
             native_dimensions: 1,
             unprojected_sketch_placements: 1,
             unprojected_sketch_points: 1,

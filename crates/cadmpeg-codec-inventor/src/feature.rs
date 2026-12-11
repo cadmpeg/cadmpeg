@@ -61,6 +61,7 @@ pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
 pub(crate) mod revolve;
+mod sheet_cut;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell;
 pub(crate) mod source_options;
@@ -1970,6 +1971,13 @@ const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
     ),
     (
         [
+            0x82, 0xdf, 0x98, 0x9f, 0xd3, 0x11, 0x00, 0x5b, 0x00, 0x08, 0x92, 0x8f, 0x8b, 0x1f,
+            0x0f, 0x69,
+        ],
+        "SheetMetalCornerSeam",
+    ),
+    (
+        [
             0x85, 0x5b, 0x33, 0xe7, 0x04, 0x45, 0xdf, 0x5c, 0x25, 0xb4, 0x8c, 0xb8, 0xa8, 0xb2,
             0x69, 0x22,
         ],
@@ -2096,7 +2104,7 @@ impl FeatureFamily {
     pub(crate) fn class_ids(self) -> &'static [ClassId] {
         match self {
             Self::Base => &[BASE_CLASS_ID, derived::CLASS_ID],
-            Self::Extrusion => &[EXTRUSION_CLASS_ID],
+            Self::Extrusion => &[EXTRUSION_CLASS_ID, sheet_cut::CLASS_ID],
             Self::SurfaceExtrusion => &[SURFACE_EXTRUSION_CLASS_ID],
             Self::Fillet => &[FILLET_CLASS_ID, CORNER_ROUND_CLASS_ID],
             Self::Chamfer => &[CHAMFER_CLASS_ID],
@@ -2123,6 +2131,7 @@ impl FeatureFamily {
     pub(crate) fn output_slot(self, source: &PmDcFeature) -> usize {
         match self {
             Self::Base => 1,
+            Self::Extrusion if source.properties.references().len() == 20 => 19,
             Self::Extrusion => 26,
             Self::SurfaceExtrusion => 16,
             Self::Fillet => 15,
@@ -2662,6 +2671,14 @@ pub(crate) fn project(
         };
         match value {
             Some(result) => {
+                if label.is_some_and(|label| label.class_id() == sheet_cut::CLASS_ID) {
+                    if let Some(result) = &result {
+                        feature_options.insert(
+                            result.output_of.clone(),
+                            sheet_cut::controls(feature, &index),
+                        );
+                    }
+                }
                 neutral += 1;
                 let mut node = node::Node::feature(
                     &feature.identity,
@@ -3401,7 +3418,9 @@ fn project_extrusion(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    if source.properties.references().get(23)? != source.properties.references().get(1)? {
+    let cut = label.class_id() == sheet_cut::CLASS_ID;
+    let compact_cut = cut && source.properties.references().len() == 20;
+    if !cut && source.properties.references().get(23)? != source.properties.references().get(1)? {
         return None;
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
@@ -3416,7 +3435,12 @@ fn project_extrusion(
         origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
-    let result = match versioned_result(ctx, source, ResultSlots::EXTRUSION, index)? {
+    let slots = if compact_cut {
+        ResultSlots::COMPACT_CUT
+    } else {
+        ResultSlots::EXTRUSION
+    };
+    let result = match versioned_result(ctx, source, slots, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4515,6 +4539,10 @@ struct ResultSlots {
 impl ResultSlots {
     const EXTRUSION: Self = Self {
         collection: 26,
+        body: 14,
+    };
+    const COMPACT_CUT: Self = Self {
+        collection: 19,
         body: 14,
     };
     const HOLE: Self = Self {
@@ -5801,6 +5829,16 @@ pub(crate) mod tests {
         generated_extrusion_at(16, 27, selections, policy)
     }
 
+    pub(super) fn generated_extrusion_with_class(
+        selections: &[u32],
+        policy: DecodePolicy,
+        class_id: ClassId,
+        slot_count: usize,
+    ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
+    {
+        generated_extrusion_for(16, slot_count, selections, policy, class_id)
+    }
+
     /// The generated extrusion as a feature record of segment major version
     /// `version` with `slot_count` property slots. From version 15 slot 26 is
     /// the result collection; in versions 10 and 13 slot 14 is the body
@@ -5810,6 +5848,17 @@ pub(crate) mod tests {
         slot_count: usize,
         selections: &[u32],
         policy: DecodePolicy,
+    ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
+    {
+        generated_extrusion_for(version, slot_count, selections, policy, EXTRUSION_CLASS_ID)
+    }
+
+    fn generated_extrusion_for(
+        version: u8,
+        slot_count: usize,
+        selections: &[u32],
+        policy: DecodePolicy,
+        class_id: ClassId,
     ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
     {
         let raw_length = raw_parameter(70);
@@ -5890,7 +5939,11 @@ pub(crate) mod tests {
                 PmDcFeaturePropertyKind::Enumeration {
                     family: PmDcFeatureEnumFamily::PartOperation,
                     type_value: 5,
-                    value: 1,
+                    value: if class_id == super::sheet_cut::CLASS_ID {
+                        2
+                    } else {
+                        1
+                    },
                 },
             ),
             test_property(
@@ -5948,7 +6001,7 @@ pub(crate) mod tests {
         let result = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             (14, 8)
         } else {
-            (26, 7)
+            (if slot_count == 20 { 19 } else { 26 }, 7)
         };
         let feature = test_feature_at(
             version,
@@ -5963,11 +6016,18 @@ pub(crate) mod tests {
                 (5, 71),
                 (6, 5),
                 (7, 6),
-                (23, 2),
+                (
+                    if class_id == super::sheet_cut::CLASS_ID {
+                        1
+                    } else {
+                        23
+                    },
+                    2,
+                ),
                 result,
             ],
         );
-        let label = test_label(100, 5, EXTRUSION_CLASS_ID, &[51]);
+        let label = test_label(100, 5, class_id, &[51]);
         let raw_parameters = vec![raw_length, raw_taper];
         let index = test_projection_index(
             &properties,

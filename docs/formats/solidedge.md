@@ -445,7 +445,11 @@ The decoder gives up a primary partition (CADIR §3.3) whose stream does not
 open, whose text header or binary signature is absent, or whose node framing
 does not read, with `record.unreadable`. It gives up a partition whose header
 names a schema version that it does not read, or whose projected topology does
-not validate, with `record.undecoded`.
+not validate, with `record.undecoded`. A direct schema token whose schema has
+no established field lists frames with the field lists that open item "Field
+lists of a direct schema without established lists" in
+[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
+charges `kernel.schema-fields-assumed`.
 
 ## 8. Geometry
 
@@ -456,7 +460,7 @@ schema named in the binary header. Kernel model-space lengths are in metres.
 Direction vectors are dimensionless. A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
-tolerances follow [`parasolid.md`](parasolid.md) §4 over
+tolerances follow [`parasolid.md`](parasolid.md) §8 over
 the bodies of every primary partition.
 
 A REGION node has a `type` character, `S` for a solid region or `V` for a

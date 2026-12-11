@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces on cylinders and cones whose coedges carry no pcurve, written with
 //! the parameter lines of their line and circle edges and the patch pcurves
-//! of their NURBS edges on a cylinder.
+//! of their NURBS edges on a cylinder or a cone of circular section.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -621,7 +621,17 @@ fn half_cylinder_under_a_cut(bulge: f64) -> CadIr {
 /// `top` over `range` from the top of the generator at angle zero to the
 /// top of the one at `end`.
 fn cylinder_under(end: f64, top: SolvedCurveGeometry, range: [f64; 2], heights: [f64; 2]) -> CadIr {
-    let support = Support::CYLINDER;
+    support_under(Support::CYLINDER, end, top, range, heights)
+}
+
+/// [`cylinder_under`] on `support`.
+fn support_under(
+    support: Support,
+    end: f64,
+    top: SolvedCurveGeometry,
+    range: [f64; 2],
+    heights: [f64; 2],
+) -> CadIr {
     let mut ir = sheet(support, Sense::Forward);
     let corners = [
         support.at(0.0, 0.0),
@@ -673,6 +683,108 @@ fn cylinder_under(end: f64, top: SolvedCurveGeometry, range: [f64; 2], heights: 
 #[test]
 fn a_half_cylinder_under_a_tilted_cut_is_written() {
     assert_round_trip("half cylinder under a cut", &half_cylinder_under_a_cut(1.0));
+}
+
+/// The cut of the cone [`Support::cone`] by the plane
+/// `z = height + tilt x` over the angles `[lo, hi]`, as a rational quadratic
+/// NURBS curve of `spans` equal arcs, at the parameter `[lo, hi]`. With
+/// `c = RADIUS + slope height` and `e = slope tilt`, its distance from the
+/// axis at the angle `φ` is `c / (1 - e cos φ)`.
+fn cone_cut(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> SolvedCurveGeometry {
+    let slope = Support::cone().slope;
+    let half = (hi - lo) / (2.0 * f64::from(spans));
+    let (scale, eccentricity) = (RADIUS + slope * height, slope * tilt);
+    let point = |angle: f64, arc_weight: f64| {
+        let (cos, sin) = (angle.cos(), angle.sin());
+        let weight = arc_weight - eccentricity * cos;
+        let x = scale * cos / weight;
+        (
+            Point3::new(x, scale * sin / weight, height + tilt * x),
+            weight,
+        )
+    };
+    let mut knots = vec![lo; 3];
+    let mut points = Vec::new();
+    let mut weights = Vec::new();
+    for span in 0..spans {
+        let start = lo + 2.0 * half * f64::from(span);
+        for (at, arc_weight) in [(start, 1.0), (start + half, half.cos())] {
+            let (position, weight) = point(at, arc_weight);
+            points.push(position);
+            weights.push(weight);
+        }
+        if span + 1 < spans {
+            knots.extend([start + 2.0 * half; 2]);
+        }
+    }
+    let (last, weight) = point(hi, 1.0);
+    points.push(last);
+    weights.push(weight);
+    knots.extend([hi; 3]);
+    SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(2, knots, points, Some(weights), false).expect("a NURBS curve"),
+    )
+}
+
+/// A half cone whose top edge is a tilted cut of the cone in three arcs.
+fn half_cone_under_a_cut(support: Support) -> CadIr {
+    let (height, tilt) = CUT;
+    let slope = Support::cone().slope;
+    let top = |angle: f64| {
+        let cos = f64::cos(angle);
+        height + tilt * cos * (RADIUS + slope * height) / (1.0 - slope * tilt * cos)
+    };
+    support_under(
+        support,
+        PI,
+        cone_cut(height, tilt, 3, [0.0, PI]),
+        [0.0, PI],
+        [top(0.0), top(PI)],
+    )
+}
+
+/// A half cone under a tilted cut, which only its NURBS edge's patch pcurve
+/// lets the writer write.
+#[test]
+fn a_half_cone_under_a_tilted_cut_is_written() {
+    assert_round_trip(
+        "half cone under a cut",
+        &half_cone_under_a_cut(Support::cone()),
+    );
+}
+
+/// On an elliptic cone a NURBS edge gets no patch pcurve, and the face keeps
+/// its loss with that reason. The base is a NURBS circle, and the
+/// generators at the angles zero and π lie on both cones.
+#[test]
+fn a_nurbs_edge_on_an_elliptic_cone_keeps_its_loss() {
+    let mut ir = half_cone_under_a_cut(Support::cone());
+    let low = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id == id::<EdgeId>("edge", "low"))
+        .and_then(|edge| edge.curve().cloned())
+        .expect("the base edge's curve");
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == low)
+        .expect("the base curve");
+    curve.geometry = CurveGeometry::Solved(cone_cut(0.0, 0.0, 3, [0.0, PI]));
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(
+        Support {
+            ratio: 2.0,
+            ..Support::cone()
+        }
+        .surface(),
+    );
+    assert_kept_out(
+        "elliptic cone under a cut",
+        &ir,
+        ": its cone has an elliptic section",
+    );
 }
 
 /// A NURBS edge whose ends lie on the cylinder and whose middle leaves it

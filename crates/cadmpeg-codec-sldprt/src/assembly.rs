@@ -16,10 +16,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, UnorderedKind};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
@@ -80,6 +81,9 @@ pub(crate) struct AssemblyProjection {
     given_up: Vec<GivenUpPart>,
     /// The mate records, which the native namespace keeps.
     mates: Vec<mates::MateRecord>,
+    /// The joint features of the active configuration's mates, in list
+    /// order.
+    joints: Vec<Feature>,
     /// Whether a section outside the embedded documents carries a Parasolid
     /// stream, or a capped probe left that open.
     carries_parasolid: bool,
@@ -178,13 +182,8 @@ impl AssemblyProjection {
         if let Some(root) = root {
             state_mirrors(ctx, &mut decoded.ir, root, self.mirrors)?;
         }
-        let stated = joints::project(ctx, &mut decoded.ir, &self.mates)?;
-        if stated > 0 {
-            self.losses
-                .push(SldprtLossCode::AssemblyJointFacesUnresolved.note(format!(
-                "{stated} joint(s) pick each face by the surface string that its mate stores, in \
-                     the occurrence of its component. No face of a decoded body is resolved."
-            )));
+        if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
+            state_joints(decoded, std::mem::take(&mut self.joints))?;
         }
         decoded.body.losses.extend(self.losses);
         for part in self.given_up {
@@ -252,6 +251,11 @@ impl AssemblyProjection {
     #[cfg(test)]
     fn mates(&self) -> &[mates::MateRecord] {
         &self.mates
+    }
+
+    #[cfg(test)]
+    fn joints(&self) -> &[Feature] {
+        &self.joints
     }
 
     #[cfg(test)]
@@ -518,16 +522,40 @@ pub(crate) fn read(
             )),
         );
     }
+    let active = crate::container::active_configuration_index(scan)
+        .and_then(|index| u32::try_from(index).ok())
+        .or_else(|| sole_index(&mate_sections));
+    let walked = match active.and_then(|index| {
+        mate_sections
+            .iter()
+            .find(|(listed, _)| *listed == index)
+            .map(|(_, payload)| (index, *payload))
+    }) {
+        Some((index, payload)) if ctx.depth() != DecodeDepth::Geometry => {
+            walk_mate_list(ctx, scan, index, payload)?
+        }
+        _ => None,
+    };
     let mates = read_mates(ctx, mate_sections, &native.root_instance_names())?;
-    if !mate_lists.is_empty() {
+    let unwalked = mate_lists
+        .iter()
+        .filter(|name| {
+            walked.as_ref().is_none_or(|walk| {
+                mate_list_index(name) != active || walk.status != crate::carchive::Status::End
+            })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if !unwalked.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMatesNotTransferred.note(format!(
-            "{} configuration mate list(s) hold mate records: {}. Only a mate between one face \
-             of each of two components, of a class that has a joint kind, is transferred as a \
-             joint. The {} record(s) read are kept as native records with the component, face and \
-             feature strings of their sides, without a link from those strings to the geometry \
-             they name.",
-            mate_lists.len(),
-            named(&mate_lists),
+            "{} configuration mate list(s) hold mate objects that are not walked to their end: \
+             {}. Their reference geometry is not transferred; the mates of the active \
+             configuration are joint features with what their mate records state, and the \
+             {} record(s) read are kept as native records with the component, face and feature \
+             strings of their sides, without a link from those strings to the geometry they \
+             name.",
+            unwalked.len(),
+            named(&unwalked),
             mates.records.len()
         )));
     }
@@ -547,6 +575,17 @@ pub(crate) fn read(
         )));
     }
     let mut projection = native.into_projection();
+    if ctx.depth() != DecodeDepth::Geometry {
+        if let Some(active) = active {
+            project_joints(
+                ctx,
+                &mut projection,
+                &mates.records,
+                active,
+                walked.as_ref(),
+            )?;
+        }
+    }
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
     projection.state_listed_mirrors(
@@ -554,6 +593,219 @@ pub(crate) fn read(
         mirror_streams(&configuration_payloads, active_configuration_index(scan)),
     );
     Ok(Some(projection))
+}
+
+/// The index of the one configuration whose mate lists `sections` hold.
+fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {
+    let mut indices = sections.iter().map(|(index, _)| *index);
+    let first = indices.next()?;
+    indices.all(|index| index == first).then_some(first)
+}
+
+/// State the joint features of the mate records of configuration `active`,
+/// and charge what their mapping leaves open.
+fn project_joints(
+    ctx: &DecodeContext<'_>,
+    projection: &mut AssemblyProjection,
+    records: &[mates::MateRecord],
+    active: u32,
+    walked: Option<&crate::carchive::MateWalk>,
+) -> Result<(), CodecError> {
+    let listed = records
+        .iter()
+        .filter(|record| record.configuration == active)
+        .collect::<Vec<_>>();
+    let Some(root) = projection
+        .definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map(|definition| definition.id.clone())
+    else {
+        return Ok(());
+    };
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let tree = joints::Tree::new(ctx, &root, &projection.definitions, &projection.occurrences)?;
+    let projected = joints::project(&listed, walked.map(|walk| walk.mates.as_slice()), &tree);
+    if !projected.unresolved.is_empty() {
+        projection.losses.push(
+            SldprtLossCode::AssemblyMateConnectorUnresolved.note(format!(
+                "{} joint feature(s) of the active configuration's mates have a connector \
+                 that picks no resolved entity of an occurrence, and keep the stored names: \
+                 {}.",
+                projected.unresolved.len(),
+                named(&projected.unresolved)
+            )),
+        );
+    }
+    if !projected.faces_by_string.is_empty() {
+        projection
+            .losses
+            .push(SldprtLossCode::AssemblyJointFacesUnresolved.note(format!(
+                "{} joint(s) pick each face by the surface string that its mate stores, in the \
+                 occurrence of its component. No face of a decoded body is resolved.",
+                projected.faces_by_string.len()
+            )));
+    }
+    if !projected.assumed.is_empty() {
+        projection
+            .losses
+            .push(SldprtLossCode::AssemblyMateReadingAssumed.note(format!(
+                "{} joint feature(s) apply an assumed reading of their mate: {}.",
+                projected.assumed.len(),
+                named(&projected.assumed)
+            )));
+    }
+    if !projected.limits_unread.is_empty() {
+        projection
+            .losses
+            .push(SldprtLossCode::AssemblyMateLimitsUnread.note(format!(
+                "{} limit mate joint feature(s) state no bounds: the record fields that hold \
+                 the bounds are not read: {}.",
+                projected.limits_unread.len(),
+                named(&projected.limits_unread)
+            )));
+    }
+    if !projected.values_unread.is_empty() {
+        projection
+            .losses
+            .push(SldprtLossCode::AssemblyMateValueUnread.note(format!(
+                "{} joint feature(s) state no value for a stored mate value that is not read: \
+                 {}.",
+                projected.values_unread.len(),
+                named(&projected.values_unread)
+            )));
+    }
+    projection.joints = projected.features;
+    Ok(())
+}
+
+/// Add the scope of the root definition that holds `joints`: one ordered
+/// timeline whose members are the joints, in one mates folder. The scope
+/// states no other member of the assembly's history, so it is marked
+/// `unstated`, and every body of the root definition is unproduced. A scope
+/// of the root that already exists takes the timeline as one more root.
+fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), CodecError> {
+    let Some(root) = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map(|definition| definition.id.clone())
+    else {
+        return Ok(());
+    };
+    let held = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| definition.id != root)
+        .flat_map(|definition| &definition.bodies)
+        .collect::<BTreeSet<_>>();
+    let unproduced = decoded
+        .ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .filter(|body| !held.contains(body))
+        .cloned()
+        .collect();
+    let Some(last) = joints.len().checked_sub(1) else {
+        return Ok(());
+    };
+    let last = u32::try_from(last)
+        .map_err(|_| CodecError::malformed("SolidWorks mate count exceeds u32"))?;
+    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "container"),
+        cadmpeg_ir::identity_key!("timeline"),
+    ));
+    let container = Container::Ordered {
+        id: id.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: joints
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+        folders: vec![Folder {
+            name: None,
+            first: 0,
+            last,
+        }],
+        rollback: None,
+        placement: None,
+    };
+    let design = &mut decoded.ir.design;
+    // A scope that the component mirrors of the root already state takes this
+    // timeline as one more root; a definition holds at most one scope.
+    if let Some(scope) = design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition == root)
+    {
+        scope.roots.push(id);
+        scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        design.containers.push(container);
+        design.features.extend(joints);
+        return Ok(());
+    }
+    design.scopes.push(DesignScope {
+        definition: root,
+        roots: vec![id],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced,
+        unstated: Some(cadmpeg_ir::topology::Unstated::Members),
+    });
+    design.containers.push(container);
+    design.features.extend(joints);
+    Ok(())
+}
+
+/// The walk of the mate objects of configuration `index`'s mate list
+/// `payload`, where the configuration's `Config-N` and `ResolvedFeatures`
+/// streams give the class map that the list continues.
+fn walk_mate_list(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    index: u32,
+    payload: &[u8],
+) -> Result<Option<crate::carchive::MateWalk>, CodecError> {
+    let section = |wanted: &str| {
+        scan.sections().find_map(|other| {
+            other
+                .name()
+                .filter(|name| {
+                    unwrapped_name(name)
+                        .replace('\\', "/")
+                        .eq_ignore_ascii_case(wanted)
+                })
+                .map(|_| other.payload())
+        })
+    };
+    let stem = format!("Contents/Config-{index}");
+    let (Some(config), Some(resolved)) =
+        (section(&stem), section(&format!("{stem}-ResolvedFeatures")))
+    else {
+        return Ok(None);
+    };
+    let Some(version) =
+        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
+    else {
+        return Ok(None);
+    };
+    let Some(Ok((map, _))) =
+        crate::carchive::configuration_map(ctx, config, resolved, Some(version))?
+    else {
+        return Ok(None);
+    };
+    crate::carchive::walk_mates(ctx, &map, resolved, payload, Some(version))
 }
 
 /// `N` of a `Contents/Config-N-MatesList` section name, or `None` for another

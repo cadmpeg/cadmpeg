@@ -12,7 +12,7 @@ mod tests;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -32,12 +32,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 use super::{
     admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
     Scope,
 };
-use crate::brep::replay_solves::{lock, ReplaySolves};
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
@@ -933,6 +933,11 @@ impl Ahead<'_, '_, '_> {
             self.queue.signal.notify_all();
         }
     }
+}
+
+/// The value behind `mutex`, also after a thread panicked while it held it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A state written for a worker to read.

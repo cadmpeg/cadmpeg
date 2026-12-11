@@ -297,7 +297,19 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     }
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
-        Some(record) => Some(source.records([record], "the start face")),
+        Some(record) => {
+            if source
+                .read
+                .hole_start_face(source.scope, record)
+                .is_some_and(|(_, placed)| placed)
+            {
+                source.assume(
+                    F3dLossCode::HoleStartFaceAssumed,
+                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; the identity of its face selection binds no face",
+                );
+            }
+            Some(source.records([record], "the start face"))
+        }
         None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
     }

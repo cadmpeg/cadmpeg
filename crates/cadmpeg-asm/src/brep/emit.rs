@@ -149,9 +149,9 @@ use super::attributes::{
 };
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, is_asm_stream_delimiter, is_coedge_record,
-    is_edge_record, is_known_record_head, is_vertex_record, norm3, pcurve_inline_tail_flags,
+    is_edge_record, is_known_record_head, is_vertex_record, pcurve_inline_tail_flags,
     pcurve_uv_offset, record_reversed, reverse_curve_geometry, scale_point, sense_at,
-    tolerant_coedge_extension, vertex_point_ref,
+    straight_parameter_scale, tolerant_coedge_extension, vertex_point_ref,
 };
 use super::topology::{
     loop_chain, region_chain, ring_coedges, shell_chain, shell_faces, subshell_ancestor_shells,
@@ -4634,13 +4634,13 @@ pub(super) fn emit_edges(
                             }
                         } else if curve_record.head() == "straight" {
                             // Native line parameters are multiples of the
-                            // stored direction vector, whose length is the
-                            // parameter scale; the IR carrier's unit direction
-                            // lives in millimeter space.
-                            let scale = collect_carrier(curve_record)
-                                .vectors
-                                .first()
-                                .map_or(1.0, |vector| norm3(*vector));
+                            // stored direction vector, scaled by the explicit
+                            // parameter scale that follows it where one is
+                            // stored (a variable-radius blend boundary has a
+                            // unit direction and a scale above 1); the IR
+                            // carrier's unit direction lives in millimeter
+                            // space.
+                            let scale = straight_parameter_scale(curve_record);
                             a *= scale * LEN_TO_MM;
                             b *= scale * LEN_TO_MM;
                         }

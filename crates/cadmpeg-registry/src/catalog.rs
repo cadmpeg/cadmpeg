@@ -263,6 +263,7 @@ impl InputCatalog {
                             feature = "step",
                             feature = "iges",
                             feature = "sat",
+                            feature = "xt",
                             feature = "pvz",
                             feature = "edrawings",
                             feature = "alibre",

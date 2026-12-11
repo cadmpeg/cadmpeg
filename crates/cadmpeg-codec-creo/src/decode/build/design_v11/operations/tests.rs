@@ -371,6 +371,34 @@ fn a_round_picks_its_edges_by_their_producing_feature() {
 }
 
 #[test]
+fn a_round_with_edges_the_geometry_lacks_picks_each_edge_it_can() {
+    let projected = project(Operation::Round(Round {
+        edges: Operand::Partial {
+            ids: vec![9, 12],
+            native: NonBlankString::new("creo:allfeatur:edgs_affected#50:9,12".to_owned())
+                .expect("record"),
+        },
+        radius: Some(positive(2.0)),
+    }));
+    let FeatureOperation::Fillet(fillet) = projected.operation else {
+        panic!("fillet");
+    };
+    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!("edge set");
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("named edges");
+    };
+    let picks = picks.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0].target, from_feature_10(NameKind::Edge));
+    assert_eq!(picks[0].native, Some(super::super::names::native(9)));
+    assert_eq!(picks[1].target, PickTarget::Native { within: None });
+    assert_eq!(picks[1].native, Some(super::super::names::native(12)));
+    assert!(edges.native.is_some());
+}
+
+#[test]
 fn an_edge_treatment_whose_size_is_not_read_is_marked() {
     let round = project(Operation::Round(Round {
         edges: Operand::Unread,

@@ -442,3 +442,46 @@ fn native_corners_report_in_record_order() {
     let reported: Vec<_> = losses.into_iter().map(|loss| loss.message).collect();
     assert_eq!(reported, expected);
 }
+
+#[test]
+fn seam_has_the_sheet_metal_operation_family() {
+    assert_eq!(
+        Operation::CornerSeam {
+            edges: crate::feature::operation::operands::EdgeRead::Native("synthetic".into())
+        }
+        .family(),
+        Some(cadmpeg_ir::design::feature::OperationFamily::SheetMetal)
+    );
+}
+
+#[test]
+fn seam_controls_use_the_separate_feature_slots() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+    let (_, _, properties) = fixture();
+    let mut slots = [0; 20];
+    slots[0] = 13;
+    slots[1] = 10;
+    slots[13] = 12;
+    let source = feature(80, &slots);
+    let operation = Operation::CornerSeam {
+        edges: EdgeRead::Native("synthetic".into()),
+    };
+    let controls = crate::feature::source_options::controls(&operation, &source, |ordinal| {
+        properties
+            .iter()
+            .find(|property| property.identity.record_ordinal == ordinal)
+    });
+    assert!(matches!(
+        controls.get(&cadmpeg_ir::codec_name!("inventor:seam_option")),
+        Some(NativeOption::Integer(Dimension::Literal(9)))
+    ));
+    assert!(matches!(
+        controls.get(&cadmpeg_ir::codec_name!("inventor:relief_shape")),
+        Some(NativeOption::Integer(Dimension::Literal(7)))
+    ));
+    assert!(matches!(
+        controls.get(&cadmpeg_ir::codec_name!("inventor:overlap_side")),
+        Some(NativeOption::Bool(Dimension::Literal(false)))
+    ));
+}

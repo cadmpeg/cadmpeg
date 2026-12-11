@@ -262,3 +262,276 @@ fn the_bound_history_of_the_scope_holds_its_states() {
     );
     assert_eq!(bound(scope(), &[], histories(), &HashMap::new()), []);
 }
+
+fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParameterScope {
+    use crate::records::feature::hole::{
+        DesignHoleConstruction, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleLocation,
+    };
+    use crate::records::identity::Located;
+    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use crate::records::topology::entity_selection::{
+        DesignEntitySelectionFaceCandidate, SelectionSerializationForm,
+    };
+    use crate::records::topology::fillet::HistoricalBinding;
+
+    let selection = DesignHoleFaceSelection {
+        record_index: 100,
+        byte_offset: 0,
+        class_tag: "333".to_owned().try_into().unwrap(),
+        asset_id: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 0,
+        context_id: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 0,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: 103,
+        identity_record_offset: 0,
+        primary_identity: 18044,
+        primary_identity_offset: 0,
+        secondary: None,
+        historical_face_candidates: proven_slots
+            .iter()
+            .map(|slot| DesignEntitySelectionFaceCandidate {
+                history_id: "f3d:one:history#0".to_owned(),
+                historical: HistoricalBinding {
+                    kind: AsmHistoricalEntityKind::Face,
+                    entity_ref: *slot,
+                    state_ids: vec![4],
+                },
+                face_slot: *slot,
+            })
+            .collect(),
+        placement_face_slot: None,
+        next_record_index: 104,
+        next_byte_offset: 0,
+    };
+    let construction = DesignHoleConstruction {
+        point_record_index: 55,
+        point_record_byte_offset: 0,
+        position: crate::test_support::reals([0.0; 3]),
+        position_offset: 0,
+        direction: crate::test_support::reals([0.0, 0.0, 1.0]),
+        direction_offset: 0,
+        point_parameters: crate::test_support::reals([0.0; 2]),
+        point_parameter_offsets: [0, 0],
+        reference_type: 13,
+        reference_type_offset: 0,
+        tangent_point_data: None,
+        input_records: vec![Located {
+            value: 55,
+            offset: 0,
+        }],
+        face_selection: Some(selection),
+        plane_selection: None,
+        locations: vec![DesignHoleLocation {
+            record_index: 56,
+            position: crate::test_support::reals(point),
+            position_offset: 0,
+            reference_type: 10,
+            vertex_input: None,
+            plane: None,
+        }],
+    };
+    let extent = DesignHoleExtent {
+        leading_word: None,
+        extent_control: Some(1),
+        saved_non_distance_depth: None,
+        direction_control: Some(Located {
+            value: control,
+            offset: 0,
+        }),
+        standard: None,
+        hole_type: None,
+    };
+    let mut scope = scope(DesignFeatureKind::Hole, Some(4));
+    if let crate::records::feature::scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
+        slot.point = Some(construction);
+        slot.extent = Some(extent);
+    }
+    scope
+}
+
+fn hole_bound(scope: DesignParameterScope) -> DesignParameterScope {
+    let mut scopes = [scope];
+    let mut states = Vec::new();
+    for (id, previous, record_ref) in [(5, Some(4), 31), (4, None, 30)] {
+        let (mut state, _, _) = crate::test_support::history::linked_state(id, previous);
+        state.parent = "f3d:one:history#0".to_owned();
+        state.id = format!("{}:state#{id}", state.parent);
+        states.push((
+            state,
+            Some(topology()),
+            vec![crate::history_records::AsmEntityVersion {
+                entity_ref: 3,
+                record_ref,
+            }],
+        ));
+    }
+    let mut histories = vec![crate::test_support::history::history(
+        "f3d:one:history#0".to_owned(),
+        0,
+        None,
+        false,
+        states,
+    )];
+    let sources = Sources {
+        groups: &[],
+        faces: &[],
+        edges: &[],
+        identities: &[],
+        entities: &[],
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        bind(&mut scopes, &sources, &mut histories, &HashMap::new(), ctx).unwrap();
+    });
+    let [scope] = scopes;
+    scope
+}
+
+fn placement(scope: &DesignParameterScope) -> Option<i64> {
+    scope
+        .hole_construction()?
+        .face_selection
+        .as_ref()?
+        .placement_face_slot
+}
+
+/// The plane face of the fixture is at 8 mm and faces down; points are in centimetres.
+#[test]
+fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() {
+    let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[]));
+    assert_eq!(placement(&scope), Some(3));
+    assert_eq!(hole_start_face(&scope, &HashMap::new()), Some((3, true)));
+    let slots = |scope: &DesignParameterScope| {
+        scope
+            .input_states
+            .iter()
+            .flat_map(|state| state.entities.iter().map(|entity| entity.slot))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(slots(&scope), [3]);
+}
+
+#[test]
+fn a_placement_face_must_face_against_the_drilling_direction() {
+    let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 0, &[]));
+    assert_eq!(placement(&scope), None);
+    assert_eq!(hole_start_face(&scope, &HashMap::new()), None);
+    assert!(scope.input_states.is_empty());
+}
+
+#[test]
+fn a_placement_face_must_hold_every_point() {
+    let scope = hole_bound(hole_scope([0.1, 0.1, 0.9], 1, &[]));
+    assert_eq!(placement(&scope), None);
+}
+
+#[test]
+fn a_face_proof_replaces_the_placement_face() {
+    let proven = hole_bound(hole_scope([0.1, 0.1, 0.9], 1, &[3]));
+    assert_eq!(placement(&proven), None);
+    assert_eq!(hole_start_face(&proven, &HashMap::new()), Some((3, false)));
+    let conflicting = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[3, 5]));
+    assert_eq!(hole_start_face(&conflicting, &HashMap::new()), None);
+}
+
+/// The transition that drills a Hole updates the face that the Hole starts on.
+#[test]
+fn a_placement_face_must_be_updated_by_the_drilling_transition() {
+    use crate::history_records::AsmHistoricalTransition;
+    let drilled = |changed: bool| {
+        let scope = hole_scope([0.1, 0.1, 0.8], 1, &[]);
+        let state = |state_id, transition: Option<AsmHistoricalTransition>| AsmDeltaState {
+            id: format!("f3d:one:history#0:state#{state_id}"),
+            parent: "f3d:one:history#0".to_owned(),
+            byte_offset: 0,
+            state_id,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: None,
+            next_ref: None,
+            node_index: state_id,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition,
+        };
+        let version = |record_ref| {
+            vec![crate::history_records::AsmEntityVersion {
+                entity_ref: 3,
+                record_ref,
+            }]
+        };
+        let history = crate::test_support::history::history(
+            "f3d:one:history#0".to_owned(),
+            0,
+            None,
+            false,
+            vec![
+                (
+                    state(5, None),
+                    Some(topology()),
+                    version(30 + i64::from(changed)),
+                ),
+                (state(4, None), Some(topology()), version(30)),
+            ],
+        );
+        let mut scopes = [scope];
+        let sources = Sources {
+            groups: &[],
+            faces: &[],
+            edges: &[],
+            identities: &[],
+            entities: &[],
+        };
+        let mut histories = vec![history];
+        crate::test_support::with_decode_context(|ctx| {
+            bind(&mut scopes, &sources, &mut histories, &HashMap::new(), ctx).unwrap();
+        });
+        let [scope] = scopes;
+        placement(&scope)
+    };
+    assert_eq!(drilled(true), Some(3));
+    assert_eq!(drilled(false), None);
+}
+
+#[test]
+fn a_hole_face_proof_must_name_the_preceding_state() {
+    let scope = hole_scope([0.1, 0.1, 0.8], 1, &[3]);
+    let selection = scope
+        .hole_construction()
+        .unwrap()
+        .face_selection
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), Some(4)),
+        Some((3, false))
+    );
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), Some(5)),
+        None
+    );
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), Some(3)),
+        None
+    );
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), None),
+        None
+    );
+}
+
+#[test]
+fn a_placement_face_requires_a_drilling_transition() {
+    let scope = hole_scope([0.1, 0.1, 0.8], 1, &[]);
+    let history = history("f3d:one:history#0", topology());
+    assert!(history.topology(&history.states()[0]).is_some());
+    assert_eq!(placement_face(&scope, &[history]), None);
+}

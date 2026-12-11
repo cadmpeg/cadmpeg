@@ -20,9 +20,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
+use crate::reason::UnavailableReason;
 use crate::report::{FaceMeasures, MeasureReport};
 use crate::select::Selection;
 use crate::test_support::builders::{assert_measured, measure, Builder, Circle, Frame};
+use crate::value::Quantity;
 
 const RADIUS: f64 = 10.0;
 const TOP_RADIUS: f64 = 4.0;
@@ -512,7 +514,9 @@ fn a_rejected_canal_point_computes_no_column() {
 /// `ρ(cos θ, sin θ, cos θ)` with `ρ = RADIUS − BALL`, and the face spans
 /// `θ ∈ [π/2, π]`, where the signed section angle has the opposite sign to
 /// that at `θ = 0`.
-fn crossed_rod_round() -> CadIr {
+/// The round between crossed rods, with its spine moved by `spine_offset`
+/// along the normal of the centre ellipse.
+fn crossed_rod_round(spine_offset: f64) -> CadIr {
     let rho = RADIUS - BALL;
     let rail_radius = RADIUS.hypot(rho);
     let mut builder = Builder::new();
@@ -582,7 +586,7 @@ fn crossed_rod_round() -> CadIr {
         "centre-ellipse",
         SolvedCurveGeometry::Ellipse(
             cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(-half * spine_offset, 0.0, half * spine_offset),
                 Vector3::new(-half, 0.0, half),
                 Vector3::new(half, 0.0, half),
                 rho * std::f64::consts::SQRT_2,
@@ -610,19 +614,40 @@ fn crossed_rod_round() -> CadIr {
 
 #[test]
 fn a_round_whose_section_angle_changes_sign_along_its_spine_takes_the_sense_of_its_own_span() {
-    let ir = crossed_rod_round();
+    let ir = crossed_rod_round(0.0);
     let report = measure(&ir, &faces());
     let face = only_face(&report);
     assert_eq!(*face.orientation().consistent(), Some(true));
 }
 
+/// The integral of `|B_t × B_s|` of the closed-form chart of the round between
+/// crossed rods, to 30 digits.
+const CROSSED_ROD_AREA: f64 = 50.458_607_706_934_24;
+
 #[test]
 fn the_area_of_a_round_between_crossed_rods_is_its_closed_form_quadrature() {
-    // The integral of |B_t × B_s| of the closed-form chart, to 30 digits.
-    const AREA: f64 = 50.458_607_706_934_24;
-    let ir = crossed_rod_round();
+    let ir = crossed_rod_round(0.0);
     let report = measure(&ir, &faces());
-    assert_measured(only_face(&report).measures().area(), AREA, AREA);
+    assert_measured(
+        only_face(&report).measures().area(),
+        CROSSED_ROD_AREA,
+        CROSSED_ROD_AREA,
+    );
+}
+
+#[test]
+fn a_round_whose_spine_lies_off_its_ball_centres_where_its_contacts_turn_parallel_measures_its_closed_form_area(
+) {
+    // The ball centres, and so the surface and the edges, do not depend on
+    // the spine. Toward the apex the contact directions turn parallel while
+    // the spine point stays off the ball centre.
+    let ir = crossed_rod_round(1.0e-3);
+    let report = measure(&ir, &faces());
+    assert_measured(
+        only_face(&report).measures().area(),
+        CROSSED_ROD_AREA,
+        CROSSED_ROD_AREA,
+    );
 }
 
 pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
@@ -763,7 +788,7 @@ fn the_spine_partial_of_a_canal_is_the_derivative_of_its_point() {
         (plane_fillet(), vec![0.1, 0.5, 0.9], 1.0e-4),
         (floor_wall_fillet(), vec![0.2, 0.7, 1.3], 1.0e-4),
         (
-            crossed_rod_round(),
+            crossed_rod_round(0.0),
             vec![quarter + 0.3, quarter + 0.9, quarter + 1.4],
             1.0e-4,
         ),
@@ -786,4 +811,15 @@ fn the_spine_partial_of_a_fillet_between_planes_is_the_spine_speed() {
             }
         }
     });
+}
+
+#[test]
+fn a_round_whose_section_degenerates_on_its_boundary_reports_no_section_range() {
+    let ir = crossed_rod_round(0.0);
+    let report = measure(&ir, &faces());
+    let measures = only_face(&report).measures();
+    let Some(Quantity::Unavailable(range)) = measures.v_range() else {
+        panic!("the section parameter is not determined where the section degenerates");
+    };
+    assert_eq!(range.reason(), UnavailableReason::EvaluationNoValue);
 }

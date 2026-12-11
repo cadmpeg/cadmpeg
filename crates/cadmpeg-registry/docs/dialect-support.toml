@@ -1438,3 +1438,37 @@ reason = """
 a container with any other marker, a design format past 57, or a nonempty
 format_pending list is read on the residual path, and decode charges
 solidcraft/source.dialect-unverified"""
+
+# --------------------------------------------------------------------------
+# xt
+# --------------------------------------------------------------------------
+
+[format.xt]
+level = 0
+scored = ["xt:transmit-binary"]
+
+[[support]]
+dialect = "xt:transmit-binary"
+read = "detected"
+write = "emitted"
+reason = """
+the shared Parasolid driver decodes the stream after the preamble. The golden
+that pins the row is code-built. The writer synthesizes the preamble and one
+neutral-binary transmit stream from neutral IR (encode.rs)"""
+
+[[support]]
+dialect = "xt:transmit-text"
+read = "detected"
+write = "none"
+reason = """
+the text tokens are read into the neutral-binary stream they state, and the
+shared Parasolid driver decodes that stream as for `xt:transmit-binary`"""
+
+[[support]]
+dialect = "xt:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`xt:unknown` means the preamble names no stream form and the stream does not
+open with the PS signature; decode returns UnsupportedDialect"""

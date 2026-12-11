@@ -1333,7 +1333,8 @@ pub(crate) fn axis_in_plane(
     let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
     Some(
         (direction.dot(normal) / length).abs() <= EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9
-            && (offset.dot(normal) / length).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM,
+            && (offset.dot(normal) / length).abs()
+                <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
     )
 }
 

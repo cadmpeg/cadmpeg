@@ -4,8 +4,9 @@
 
 #![no_main]
 
+use cadmpeg_codec_nx::fuzz::{xt_kind, xt_layout};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    cadmpeg_codec_nx::fuzz::topology(data);
+    cadmpeg_fuzz::xt::topology(data, xt_layout(), xt_kind(data));
 });

@@ -31,6 +31,7 @@ cadmpeg_core::named_optional_field!(
     "plane_selection"
 );
 cadmpeg_core::named_optional_field!(deserialize_secondary_identity, u64, "secondary_identity");
+cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
 cadmpeg_core::named_optional_field!(
     deserialize_secondary_identity_offset,
     u64,
@@ -652,10 +653,38 @@ pub(crate) struct DesignHoleFaceSelection {
     /// History-qualified face proofs for the primary identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    /// Face slot of the state before the Hole that its stored placement selects
+    /// where the primary identity binds no face.
+    pub(crate) placement_face_slot: Option<i64>,
     /// Indexed record immediately following the selection envelope.
     pub(crate) next_record_index: u32,
     /// Byte offset of the following indexed record.
     pub(crate) next_byte_offset: u64,
+}
+
+impl DesignHoleFaceSelection {
+    /// The face slot that the selection names in the state before its Hole of
+    /// the history `history_id`: the one face that every identity proof of that
+    /// history gives, else the face that the stored placement selects. The flag
+    /// is set for the placement face.
+    pub(crate) fn input_face_slot(
+        &self,
+        history_id: Option<&str>,
+        previous_state_id: Option<i64>,
+    ) -> Option<(i64, bool)> {
+        let mut proven = self
+            .historical_face_candidates
+            .iter()
+            .filter(|candidate| history_id.is_none_or(|id| candidate.history_id == id))
+            .filter(|candidate| {
+                previous_state_id.is_some_and(|id| candidate.historical.state_ids.contains(&id))
+            })
+            .map(|candidate| candidate.face_slot);
+        match proven.next() {
+            Some(first) => proven.all(|slot| slot == first).then_some((first, false)),
+            None => self.placement_face_slot.map(|slot| (slot, true)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -715,6 +744,13 @@ struct DesignHoleFaceSelectionWire {
     /// History-qualified face proofs for the primary identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    /// Face slot that the stored placement selects where the identity binds no face.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement_face_slot"
+    )]
+    placement_face_slot: Option<i64>,
     /// Indexed record immediately following the selection envelope.
     next_record_index: u32,
     /// Byte offset of the following indexed record.
@@ -750,6 +786,7 @@ impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
                 )?,
             )?,
             historical_face_candidates: wire.historical_face_candidates,
+            placement_face_slot: wire.placement_face_slot,
             next_record_index: wire.next_record_index,
             next_byte_offset: wire.next_byte_offset,
         })
@@ -781,6 +818,8 @@ struct HoleFaceSelectionView<'a> {
     curve_secondary_identity_offset: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     historical_face_candidates: &'a Vec<DesignEntitySelectionFaceCandidate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placement_face_slot: Option<i64>,
     next_record_index: u32,
     next_byte_offset: u64,
 }
@@ -807,6 +846,7 @@ impl Serialize for DesignHoleFaceSelection {
             curve_secondary_identity: curve.map(|value| value.value),
             curve_secondary_identity_offset: curve.map(|value| value.offset),
             historical_face_candidates: &self.historical_face_candidates,
+            placement_face_slot: self.placement_face_slot,
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
         }

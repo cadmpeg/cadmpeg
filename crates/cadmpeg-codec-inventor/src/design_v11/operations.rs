@@ -82,13 +82,14 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (mut operation, reason, partial) = recorded::stated(
+        let (mut operation, reason, partial) = recorded::stated_with_nodes(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
                 entities: &reads.sketches.entities,
                 arrangements: Some(&arrangements),
             },
+            reads.nodes,
         );
         if withhold_planes(&mut operation, &tolerances) {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
@@ -160,6 +161,33 @@ pub(super) fn project(
                                 *amount = Some(Dimension::Parameter(id));
                             }
                         }
+                    }
+                }
+            }
+            if matches!(recorded, Operation::CornerSeam { .. }) {
+                if let FeatureOperation::SheetMetal(sheet) = &mut definition.operation {
+                    for (key, slot) in [
+                        (cadmpeg_ir::codec_name!("inventor:gap"), 3),
+                        (cadmpeg_ir::codec_name!("inventor:thickness"), 2),
+                        (cadmpeg_ir::codec_name!("inventor:auxiliary_length"), 4),
+                        (cadmpeg_ir::codec_name!("inventor:relief_size"), 12),
+                    ] {
+                        if let Some(id) = binding(slot) {
+                            sheet.native_options.insert(
+                                key,
+                                cadmpeg_ir::design::options::NativeOption::Length(
+                                    Dimension::Parameter(id),
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(id) = binding(18) {
+                        sheet.native_options.insert(
+                            cadmpeg_ir::codec_name!("inventor:overlap_ratio"),
+                            cadmpeg_ir::design::options::NativeOption::Real(Dimension::Parameter(
+                                id,
+                            )),
+                        );
                     }
                 }
             }

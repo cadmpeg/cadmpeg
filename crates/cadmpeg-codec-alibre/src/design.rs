@@ -19,19 +19,20 @@ use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
-    SketchId,
+    SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
 use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Bore, Fillet, FilletSection, FilletSet, FilletSize, Hole, HolePositions,
-    HoleShape,
+    Along, BlendControls, Bore, Fillet, FilletSection, FilletSet, FilletSize, Hole, HolePositions,
+    HoleShape, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
-    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
+    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial,
+    SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
@@ -52,8 +53,14 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::scalar::{
+    Angle, FiniteReal, Fraction, NonNegativeLength, NonNegativeReal, PositiveLength,
+};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::autograph::Autograph;
 use crate::history::{
@@ -430,6 +437,12 @@ impl Projection<'_> {
                 resolved: Some(plane_value(frame)?),
                 ..empty_construction()
             })),
+            Operation::SpatialSketch(sketch) => {
+                FeatureOperation::SpatialSketch(mint::<SpatialSketchId>(
+                    "spatial-sketch",
+                    sketch.record,
+                )?)
+            }
             Operation::Sketch(_) => FeatureOperation::Sketch(
                 self.sketches
                     .get(&at)
@@ -497,6 +510,7 @@ impl Projection<'_> {
             }
             Operation::Fillet {
                 radius,
+                end_radius,
                 edge_signatures,
             } => FeatureOperation::Fillet(Box::new(Fillet {
                 sets: vec![FilletSet::Edges {
@@ -511,7 +525,29 @@ impl Projection<'_> {
                         }
                     },
                     section: FilletSection {
-                        size: Some(FilletSize::Radius(self.dimension(*radius))),
+                        size: Some(match end_radius {
+                            None => FilletSize::Radius(self.dimension(*radius)),
+                            Some(end) => FilletSize::Variable(Stations {
+                                points: [(0.0, *radius), (1.0, *end)]
+                                    .into_iter()
+                                    .map(|(at, parameter)| {
+                                        Ok(ValueStation {
+                                            at: StationAt::Parameter {
+                                                along: Along::Chain {},
+                                                fraction: Some(Dimension::Literal(
+                                                    Fraction::new(at).ok_or_else(|| {
+                                                        invalid("a station lies outside the chain")
+                                                    })?,
+                                                )),
+                                            },
+                                            value: Some(self.dimension(parameter)),
+                                        })
+                                    })
+                                    .collect::<Result<_, CodecError>>()?,
+                                law: None,
+                                chain_start: None,
+                            }),
+                        }),
                         profile: None,
                         weight: None,
                     },
@@ -928,7 +964,9 @@ fn uses(operation: &Operation, parameter: usize) -> bool {
         Operation::OffsetPlane { offset, .. } => *offset == parameter,
         Operation::Extrude { end: e, .. } => end(e),
         Operation::Revolve { angle, .. } => *angle == parameter,
-        Operation::Fillet { radius, .. } => *radius == parameter,
+        Operation::Fillet {
+            radius, end_radius, ..
+        } => *radius == parameter || *end_radius == Some(parameter),
         Operation::Hole {
             diameter, end: e, ..
         } => *diameter == parameter || end(e),
@@ -990,6 +1028,26 @@ pub(crate) fn project(
         notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
             "the logical of a blind end condition is read as the reversal of the sketch normal",
         ));
+    }
+    let variable = history
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.operation,
+                Operation::Fillet {
+                    end_radius: Some(_),
+                    ..
+                }
+            )
+        })
+        .map(|feature| feature.name.as_str())
+        .collect::<Vec<_>>();
+    if !variable.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
+            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
+            variable.join(", ")
+        )));
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
         "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
@@ -1058,10 +1116,71 @@ pub(crate) fn project(
     )?;
     let mut features = Vec::new();
     let mut sketches = Vec::new();
+    let mut spatial_sketches = Vec::new();
+    let mut spatial_entities = Vec::new();
     let mut sketch_entities = Vec::new();
     let mut sketch_constraints = Vec::new();
     let mut parameters = Vec::new();
     for (at, feature) in history.features.iter().enumerate() {
+        if let Operation::SpatialSketch(sketch) = &feature.operation {
+            let id = mint::<SpatialSketchId>("spatial-sketch", sketch.record)?;
+            let source_name = match NonBlankString::new(sketch.name.clone()) {
+                Some(name) => NativeOption::Text(Dimension::Literal(name)),
+                None => NativeOption::Blank(
+                    cadmpeg_ir::design::options::BlankText::new(sketch.name.clone())
+                        .ok_or_else(|| invalid("a spatial sketch name has invalid text"))?,
+                ),
+            };
+            spatial_sketches.push(SpatialSketch {
+                id: id.clone(),
+                owner: projection.features[at].clone(),
+                name: None,
+                solve: SketchSolve {
+                    state: None,
+                    status: EvaluationStatus::Current,
+                },
+                native_options: BTreeMap::from([(
+                    cadmpeg_ir::codec_name!("alibre:sketch-name"),
+                    source_name,
+                )]),
+                source_settings: BTreeMap::new(),
+                native_ref: None,
+            });
+            ctx.charge_entities(
+                cadmpeg_core::decode::u64_from_index(sketch.entities.len() + 1),
+                "project Alibre spatial sketch records",
+            )?;
+            for (record, curve) in &sketch.entities {
+                let curve = match curve {
+                    crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
+                    crate::history::SpatialCurve::Line { start, end } => {
+                        let along =
+                            Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+                        let range = IncreasingParameterInterval::new([0.0, along.norm()])
+                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?;
+                        SpatialCurve::Bounded(BoundedCurve {
+                            carrier: InlineCurve::Line(LineCurve::new(
+                                point3(*start)?,
+                                unit3([along.x, along.y, along.z])?,
+                            )),
+                            range: Some(range),
+                        })
+                    }
+                };
+                spatial_entities.push(SketchEntity::<Spatial> {
+                    id: mint::<SpatialSketchEntityId>("spatial-sketch-entity", record)?,
+                    sketch: id.clone(),
+                    definition: EntityDefinition::Free(curve),
+                    roles: Vec::new(),
+                    construction: None,
+                    centerline: None,
+                    native: None,
+                    native_options: BTreeMap::new(),
+                    source_settings: BTreeMap::new(),
+                    native_ref: None,
+                });
+            }
+        }
         if let Operation::Sketch(sketch) = &feature.operation {
             let id = &projection.sketches[&at];
             sketches.push(projection.sketch(sketch, id, &projection.features[at])?);
@@ -1121,6 +1240,8 @@ pub(crate) fn project(
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
     losses.append(&mut notes);
+    ir.design.spatial_sketches.extend(spatial_sketches);
+    ir.design.spatial_sketch_entities.extend(spatial_entities);
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(sketch_entities);
     ir.design.sketch_constraints.extend(sketch_constraints);

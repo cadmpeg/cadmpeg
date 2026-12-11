@@ -54,6 +54,12 @@ pub(super) enum Operand<I> {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
+    /// Geometry ids in source order, of which the current geometry holds some
+    /// and no producer's result names the others.
+    Partial {
+        ids: Vec<u32>,
+        native: NonBlankString,
+    },
     /// The source's record of a selection whose entities are in no one state.
     Native(String),
     Unread,
@@ -79,7 +85,7 @@ impl<I> Operand<I> {
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
-            Self::Current { .. } | Self::Native(_) | Self::Unread => &[],
+            Self::Current { .. } | Self::Partial { .. } | Self::Native(_) | Self::Unread => &[],
         }
         .iter()
         .map(|(feature, _)| feature)

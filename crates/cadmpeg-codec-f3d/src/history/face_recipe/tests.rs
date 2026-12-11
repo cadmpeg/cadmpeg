@@ -887,3 +887,24 @@ fn prior_feature_references_require_bound_face_lanes() {
         None
     );
 }
+
+#[test]
+fn only_a_counted_bounded_face_recipe_reads_the_index() {
+    let topology = topology();
+    let index = FaceRecipeIndex::new(&topology);
+    let operand = operand();
+    assert!(FaceRecipeIndex::reads(&operand));
+    assert_eq!(index.resolve(&operand), Some(100));
+    let mut uncounted = operand.clone();
+    uncounted.recipe_nodes.pop();
+    let mut unstructured = operand.clone();
+    unstructured.recipe_nodes[0].recipe_structure = None;
+    let mut other_kind = operand;
+    other_kind.recipe_kind = crate::records::recipes::ConstructionRecipeKind::Face;
+    for operand in [uncounted, unstructured, other_kind] {
+        assert!(!FaceRecipeIndex::reads(&operand));
+        assert_eq!(index.resolve(&operand), None);
+        assert_eq!(index.resolve_loop(&operand), None);
+        assert_eq!(index.resolve_prior_feature(&operand), None);
+    }
+}

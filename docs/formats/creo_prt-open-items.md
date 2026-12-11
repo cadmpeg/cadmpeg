@@ -1800,3 +1800,11 @@ use, and what does it reference?
 part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
+
+### DE-41. Round edges that a later feature consumes
+
+**Question.** Which edge does an `edgs_affected` identifier select when the transferred body holds no edge with it and no `crv_array` topology row carries it?
+
+**Known.** A round's `edgs_affected` roster can list an identifier that no edge of the transferred body carries and that no `crv_array` topology row carries. The roster stores that identifier in its source order beside identifiers that the body or a topology row carries.
+
+**Need.** A stored state of the selected feature's input, or a stated join from the identifier to a face pair of the input body, that establishes each consumed edge without choosing by adjacency or order.

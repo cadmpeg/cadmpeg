@@ -75,6 +75,7 @@ Per-value exactness tags (`byte_exact`, `derived`, `inferred`, `unknown`) state 
 | Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
 | IronCAD `.ics`                                    | L3    |
 | Onshape bundle                                    | L4    |
+| Parasolid transmit files                          | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -287,16 +288,16 @@ Connected Parasolid B-rep together with typed feature operations, sketch geometr
 ### Read profile
 
 - **Container and versions (Partial):** Validates CRC-framed native blocks, enumerates cache cells and tail directory, reads legacy OLE2 compound parts, groups Parasolid `partition`/`deltas` streams by site (excluding ghost and ResolvedFeatures sections), and selects the active configuration's partition while merging alternates as configuration-specific bodies.
-- **Geometry and topology (Partial):** Transfers analytic and NURBS carriers, swept/spun surfaces resolving to NURBS, recursive offset surfaces, constant-radius rolling-ball blends, variable-radius blend result faces, validated intersection curves, and connected body/region/shell/face/loop/coedge/edge/vertex graphs with pcurves and periodic seams. Unsupported carriers stay opaque with source bytes.
+- **Geometry and topology (Partial):** Body streams are Parasolid transmit streams read by the shared XT reader (`parasolid.md` §5, §6). Transfers analytic and NURBS carriers, swept, spun, and offset surfaces, constant-radius rolling-ball blends with solved caches, variable-radius blend result faces, trimmed, surface-parameter, and surface-intersection curves, and connected body/region/shell/face/loop/coedge/edge/vertex graphs with pcurves. A body stream without a transmit header is reported and not read. Unsupported carriers stay opaque with source bytes.
 - **Tessellation (Partial):** Display-list geometry transfers into tessellation arenas; face-to-triangle ownership remains open.
 - **Design intent (Partial):** Transfers configurations, Keywords XML feature trees, evaluated parameter expressions, semantic PMI dimensions, reference datums, planar profile sketches from feature-input lanes, and typed boss/cut extrude, revolve, split-line, sweep, loft, rib, flex, draft, combine, body scale/delete, face move/offset/delete, dome, pattern, mirror, fillet, chamfer, shell, thicken, and hole features. Sketch constraints and remaining feature families stay open. Legacy cadmpeg-written `Contents/Keywords` summaries are ignored (`history.summary-ignored`).
-- **Product structure (Partial):** `.sldasm` component trees transfer as product definitions and placed occurrences with external references; a suppressed instance transfers as a suppressed occurrence, and an instance states its bill-of-materials exclusion. The component placements that the assembly solves inside a flexible sub-assembly instance transfer from the display data of the active configuration (`sldprt.md` §11.6); a flexible instance whose display data does not give each component placement is reported as not transferred (`assembly.flexible-placements-not-transferred`). Mate lists retain typed native records with class, name, suppression, alignment, component occurrences, distance or angle value, dimension flip, and concentric rotation lock. A coincident, concentric, parallel, perpendicular, tangent, distance, or angle mate of one configuration between one face of each of two components transfers as an assembly joint whose faces are picked by the stored surface string in the occurrence of their component; the string resolves to no face of a decoded body, and `assembly.joint-faces-unresolved` reports it. Every other mate stays a native record without its reference geometry.
+- **Product structure (Partial):** `.sldasm` component trees transfer as product definitions and placed occurrences with external references; a suppressed instance transfers as a suppressed occurrence, and an instance states its bill-of-materials exclusion. An unchanged assembly writes back byte for byte. The component placements that the assembly solves inside a flexible sub-assembly instance transfer from the display data of the active configuration (`sldprt.md` §11.6); a flexible instance whose display data does not give each component placement is reported as not transferred (`assembly.flexible-placements-not-transferred`). Mate lists retain typed native records with class, name, suppression, alignment, component occurrences, distance or angle value, dimension flip, and concentric rotation lock. In the active configuration, mates whose entities decode (concentric, coincident, parallel, perpendicular, distance, angle, width, gear, point, and line mates, in-place mates, and mates on assembly planes) transfer as joint features whose connectors are plane, axis, and point constructions on picks of the mated entities (`sldprt.md` §11.8). A coincident, concentric, parallel, perpendicular, tangent, distance, or angle mate whose entities do not decode and whose record states one face of each of two components picks each face by the stored surface string in the occurrence of its component; the string resolves to no face of a decoded body, and `assembly.joint-faces-unresolved` reports it. Gear ratios and the bounds of limit mates do not transfer (`assembly.mate-value-unread`, `assembly.mate-limits-unread`). Mate lists whose records do not decode, mates of other configurations, embedded component documents, and other configurations' component trees are reported as not transferred.
 - **Presentation and metadata (Partial):** Parasolid face colors, DisplayLists body defaults, VisualStates feature appearances, and face overrides transfer with body -> feature -> face precedence; previews, XML metadata, units, and selected attributes transfer.
 
 ### Write and round trip
 
 - **Native write (Partial):** Unchanged documents with retained source replay byte for byte. Retained edits diff `design` against the decoded source and patch parameter expressions, feature names/suppression, cleared extrusion reversals, planar/spatial sketch curves, and configuration names/values/active state in place, validating via readback. Solid-shaping edits mark the configuration `swConfigurationNeedsUpdate="YES"` (`export:evaluation.stale`). Declined patches fall back to history-less synthesis (or original bytes with error-level `export:edit.dropped`). Source-less writing emits native blocks, DisplayLists, one active configuration, sketches, and blind one-sided extrusions, reporting omitted design records.
-- **Synthesis limits:** Up to 5 regions per body, 6 shells per solid region, 1 shell per sheet region; analytic and non-periodic NURBS (surface degree 1 to 8); right-handed rigid body transforms; up to 65,535 members and 32-bit offsets.
+- **Synthesis limits:** Up to 5 regions per body, 6 shells per solid region, 1 shell per sheet region; analytic and NURBS carriers (surface degree 1 to 8); right-handed rigid body transforms; up to 65,535 members and 32-bit offsets.
 - **Round trip (Partial):** Byte-exact replay and semantic synthesis are covered by generated fixtures.
 
 See [`formats/sldprt.md`](formats/sldprt.md) and [`formats/sldprt-open-items.md`](formats/sldprt-open-items.md).
@@ -500,7 +501,7 @@ See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-
 Connected B-rep from `SAB_DATA` together with typed feature operations, sketch geometry, ordering, and dependencies from `STEP_DATA` (including `.AD_SMP` sheet-metal rules) set L4. Open skinning carriers (`ALB-01`) and body or face colors block L5. Unreadable `STEP_DATA` retains the body and reports `alibre/history.stream-unread`. An `.AD_ASM` assembly becomes a root assembly definition whose occurrences place the parts and subassemblies it names, decoded from the files beside it.
 
 - **Read profile (Partial):** Requires `SAB_DATA` and `STEP_DATA` directory entries for a part, or `CONSTITUENTS` and `STEP_DATA` without `SAB_DATA` for an assembly; decodes planes, cylinders, cones, tori, and B-splines through `cadmpeg-asm` into one body under a root product definition in millimetres, places the components of an assembly as occurrences, and transfers its constraints on origin datums and on named planar and cylindrical faces as joints and its configurations as design configurations.
-- **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), sheet-metal relief codes, flat patterns, and flanges (`ALB-04`), assembly constraints on edges or on faces other than named planar and cylindrical faces (`ALB-09`), the component configuration an inclusion selects, and flexible subassemblies (`ALB-11`, `ALB-12`).
+- **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), sheet-metal relief codes, flat patterns, and flanges (`ALB-04`), assembly constraints on edges or on faces other than named planar and cylindrical faces (`ALB-09`), the component configuration an inclusion selects, and suppressed nested components and moved components of flexible subassemblies (`ALB-11`, `ALB-12`).
 - **Write:** None.
 
 See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`](formats/alibre-open-items.md).
@@ -714,6 +715,157 @@ Typed features with operation semantics, sketch geometry, ordering, and dependen
 - **Write:** None.
 
 See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.md`](formats/onshape-open-items.md).
+
+## Parasolid transmit files
+
+**Model:** Text preamble followed by one Parasolid transmit stream
+
+<!-- generated: dialects xt -->
+
+**Ladder: L0.**
+
+| Dialect              | Read     | Write   |
+| -------------------- | -------- | ------- |
+| `xt:transmit-binary` | detected | emitted |
+| `xt:transmit-text`   | detected | none    |
+| `xt:unknown`         | refused  | none    |
+
+<!-- /generated: dialects xt -->
+
+The preamble frames under LF and CR LF line ends, and its entries transfer as
+source attributes keyed `preamble.<n>.<KEY>`, where `<n>` is the number of
+the `**PART<n>;` section that holds the entry. A key that repeats in one
+section keeps each value: the `k`-th entry from the second on takes the key
+`preamble.<n>.<KEY>#<k>`. A neutral-binary stream, or a bare-binary stream
+through its neutral-binary form (`parasolid.md` §1.1), decodes through the
+shared Parasolid driver into bodies, shells, faces, loops, coedges, edges, vertices,
+analytic and NURBS carriers, attributes, and groups. ASSEMBLY and INSTANCE
+records transfer as product definitions and occurrences: each root ASSEMBLY
+places one root occurrence, and each INSTANCE places its BODY or ASSEMBLY part
+by its TRANSFORM, with the translation converted from metres to millimetres. A
+root ASSEMBLY whose one INSTANCE places a BODY by the identity, that BODY
+placed by no other INSTANCE, is one root part that holds that body and charges
+`xt:assembly.root-part-assumed`. A root ASSEMBLY whose one INSTANCE places its
+part by a TRANSFORM is the root occurrence of that part at that placement and
+charges `xt:assembly.root-placement-assumed`. In any other ASSEMBLY, the
+leading INSTANCEs that each place a BODY by the null TRANSFORM, each BODY
+placed by no other INSTANCE, are bodies of the ASSEMBLY's part and charge
+`xt:assembly.part-bodies-assumed`. A stream that states part records and no
+geometry decodes to its product definitions and occurrences. An INSTANCE that
+places no occurrence charges `xt:assembly.instance-unplaced`. A FIN pcurve
+whose ends miss the vertices of its curved edge does not attach and charges
+`xt:topology.fin-pcurve-rejected`. An edge whose trim limits evaluate to ends
+that miss its vertices takes the range that its vertices give on its curve and
+charges `xt:topology.edge-interval-reanchored`. An edge on an intersection
+chart whose trim limits evaluate to the chart points closest to vertices that
+lie on both supports off the chart keeps those limits with an edge tolerance
+that covers the vertex distance and charges
+`xt:topology.edge-interval-off-chart`. An edge whose trim limits bind under no
+reading keeps its curve without a parameter range and charges
+`xt:topology.edge-interval-dropped`. A stream whose schema has no field lists
+of its own frames with the field lists of a nearby schema (`parasolid.md` §2)
+and charges `xt:kernel.schema-fields-assumed`. A stream without a readable
+transmit header charges `xt:topology.not-transferred`. A text stream
+(`xt:transmit-text`) reads into the neutral-binary stream that its tokens
+state and decodes through the same driver. A bare-binary stream in a
+`FORMAT=binary` file whose node sequence does not convert to the
+neutral-binary form charges `xt:source.bare-stream-unframed` at the file byte
+where the conversion stops, and its nodes are not transferred. A text stream
+that stops before its terminator charges `xt:source.text-stream-stopped`; a
+stop at a schema base with no established field lists also charges
+`xt:kernel.schema-base-unestablished`, and a token that reads
+with an assumed encoding charges `xt:kernel.text-reading-assumed`.
+
+- **Write:** `--to xt` synthesizes `xt:transmit-binary`. The writer states the
+  preamble with `FORMAT=binary`, then one neutral-binary transmit stream that
+  holds every body in one partition through the shared Parasolid transmit
+  writer. The occurrence tree states ASSEMBLY, INSTANCE, and TRANSFORM records
+  that the reader places back as the same tree: a root occurrence states an
+  unreferenced ASSEMBLY, a child occurrence states an INSTANCE that places its
+  BODY or ASSEMBLY, and equal subtrees share one ASSEMBLY. A root occurrence
+  of a part with bodies and no child occurrence states an ASSEMBLY whose
+  INSTANCEs place those bodies by the identity, a placed root occurrence
+  states an ASSEMBLY with one INSTANCE that places its part, and an occurrence
+  of an empty part states an INSTANCE of an empty ASSEMBLY. An identity root
+  occurrence without bodies whose one child is a placed part or a one-body
+  part at the identity states an ASSEMBLY with one INSTANCE that places its
+  part by an identity TRANSFORM. A root part that names one body twice reads
+  back in another tree shape and charges `xt:writer.occurrence-assumed`. A
+  parameter-space line, conic, or harmonic curve use with no range states the
+  interval whose ends reach its edge vertices within the reader's endpoint
+  allowance: the edge, vertex, and pcurve fit tolerances, and at least the
+  modeller linear resolution. A use whose ends miss its edge vertices beyond
+  that allowance over the interval its FIN states, or over every interval, is
+  omitted and charges `xt:writer.pcurve-ends-unreached`. A placement or a
+  definition that the records state under an assumption charges
+  `xt:writer.occurrence-assumed`. A procedural carrier stated as its solved
+  cache charges `xt:writer.procedural-reduced-to-carrier`; an unreferenced
+  cacheless blend, sweep, revolution, or offset over written supports and
+  curves is written; an omitted unreferenced carrier with no XT record family,
+  and an omitted unreferenced cacheless surface curve, which an SP_CURVE
+  states only on its EDGE or FIN, charge
+  `xt:writer.unreferenced-carrier-omitted`. The angle coordinate of a polar
+  parameter-space curve is a non-rational function of the curve parameter, and
+  no B-curve states it exactly. A polar harmonic or polar NURBS whose uses are
+  all on coedges whose edge states a 3D curve is written as a non-rational
+  B-curve fitted on the same parameter over the extent of its use intervals,
+  with a relative residual of at most `1e-11` in each parameter lane at
+  sixteen test points of each Bézier span, and charges
+  `xt:writer.pcurve-fitted`; any other omitted polar parameter-space curve use
+  charges `xt:writer.pcurve-omitted`. A blend whose radius sign disagrees with
+  its first support's offset side states the radius with that side's sign and
+  charges `xt:writer.blend-radius-sign-restated`. An edge on a degenerate
+  curve states no curve and charges `xt:writer.degenerate-curve-omitted`. A
+  polyline curve with no source parameters states the parameter `i` at
+  position `i` and charges `xt:writer.polyline-parameter-assumed`. A linear
+  sweep whose sweep vector `D` has a length `L` other than one states the unit
+  direction `D/L` and the sweep parameter `L·v` on its parameter-space curves,
+  and charges `xt:writer.sweep-vector-restated`. An offset that ends a
+  B-spline support at its knot rectangle states an OFFSET_SURF, which
+  continues the support linearly outside the rectangle, and charges
+  `xt:writer.offset-extension-restated`. A face whose surface is opaque, or
+  whose cacheless construction names an opaque carrier, is omitted with its
+  loops and coedges and the edges and vertices that only it uses, and charges
+  `xt:writer.face-omitted`; a solid body that loses a face states a sheet body
+  and charges `xt:writer.body-kind-restated`, and a body that loses every face
+  is omitted and charges `xt:writer.body-omitted`. An edge whose curve is
+  opaque, or whose cacheless construction names an opaque carrier, states no
+  curve and charges `xt:writer.edge-curve-omitted`. A surface intersection
+  with a constant-radius circular blend support stays an INTERSECTION when its
+  solved cache would drop an edge interval; an edge interval that the solved
+  cache of another reduced carrier drops charges
+  `xt:writer.edge-interval-dropped`. An XT EDGE bounds its curve by its
+  vertices, so an edge with no interval on a degree-1 B-curve whose domain
+  ends are not the edge vertices reads back with the interval between the
+  control-polyline points nearest the vertices and charges
+  `xt:writer.edge-interval-from-vertices`. A body with no region that a
+  tessellation names states one region, one shell, and one loopless face per
+  tessellation on a MESH record with the tessellation's positions, triangles,
+  and per-vertex normals, and keeps its occurrences. The body states solid
+  when every mesh is a closed triangle set and sheet otherwise; a source kind
+  that differs charges `xt:writer.body-kind-restated`, and an open or
+  non-manifold mesh stated as a loopless face charges
+  `xt:writer.open-mesh-assumed`. A tessellation property that a MESH record
+  holds no field for (corner normals, a strip partition, a chordal deflection,
+  a source object, feature edges, triangle groups, texture assignments or
+  coordinates, channels) charges `xt:writer.mesh-detail-omitted`, and a
+  tessellation that no MESH record states, such as the tessellation of a B-Rep
+  body, charges `xt:writer.tessellation-omitted`. Any other body with no
+  region is omitted and charges `xt:writer.body-omitted`. A surface-curve trim
+  interval that leaves its B-curve domain is written as decoded. Occurrence,
+  definition, body, and face names charge `xt:writer.names-omitted`. An
+  occurrence whose prototype is an external or unresolved reference states an
+  INSTANCE of an empty ASSEMBLY, which the occurrences of one external
+  document share, and charges `xt:writer.prototype-reference-omitted`. A model
+  with no body states only its part records. A model with no body and no
+  occurrence states a node sequence that holds only the terminator and reads
+  back as an empty model; its product definitions charge
+  `xt:writer.product-definition-omitted`. A model with bodies and no B-Rep
+  topology or mesh bodies, and a model with a carrier family that has no
+  transmit writer, are refused.
+
+See [`formats/parasolid.md`](formats/parasolid.md) §3.1 and §3.2, and
+[`formats/parasolid-open-items.md`](formats/parasolid-open-items.md).
 
 ## Maintaining these profiles
 

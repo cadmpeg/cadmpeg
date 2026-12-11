@@ -1428,13 +1428,21 @@ fn extent_quantities(
                 )? {
                     Ok(ranges) => {
                         let [u, v] = ranges.map(|range| {
-                            measured(
-                                Range::new(range.min, range.max),
-                                Unit::One,
-                                Method::BoundaryExtremum,
-                                Errors::new(range.numeric_error, 0.0),
-                                id,
-                            )
+                            if range.numeric_error.is_finite() {
+                                measured(
+                                    Range::new(range.min, range.max),
+                                    Unit::One,
+                                    Method::BoundaryExtremum,
+                                    Errors::new(range.numeric_error, 0.0),
+                                    id,
+                                )
+                            } else {
+                                Quantity::Unavailable(Unavailable::new(
+                                    UnavailableReason::EvaluationNoValue,
+                                    Some(id),
+                                    "a boundary point's parameter is not determined where its section degenerates",
+                                ))
+                            }
                         });
                         extents.u_range = Some(u);
                         extents.v_range = Some(v);

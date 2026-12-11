@@ -4582,6 +4582,19 @@ An agreed `edgs_affected` identifier selects the B-rep edge with the same
 When that global edge is absent, the unique `crv_array` topology row with the
 same identifier selects the feature-local edge in the regenerated result of
 the row's `feat_id` feature.
+A roster can hold edges that the transferred body has beside edges that it does
+not have. Each member then selects the feature-local edge of its unique
+`crv_array` topology row, present in the body or not, and the roster is one
+generated edge selection. The selection requires that every identifier occurs
+once in the roster and in the topology rows, that each row's `feat_id` is a
+model feature, and that the rows of that feature list the identifier. Without
+that proof, a roster whose identifiers occur once and that has at least one edge
+in the body is a partial edge selection: it keeps its source order, names each
+member through its unique topology row when that row's `feat_id` feature
+precedes the selecting feature, whether or not the body holds the edge, and
+leaves each other member as a native pick of its identifier. A roster that has a
+repeated identifier, or no edge in the body, stays a native selection. A
+member with no topology row has no join to a model edge.
 The bodies containing those selected edges are the feature's modified outputs.
 In the legacy ASCII feature graph, the unique Sld_Features root owns direct
 first_feat_ptr and next_feat_ptr feature nodes. A feature node has one scalar

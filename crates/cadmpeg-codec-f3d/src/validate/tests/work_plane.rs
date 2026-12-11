@@ -543,3 +543,244 @@ fn work_plane_validator_refuses_an_unresolved_construction_on_a_typed_frame() {
         ));
     });
 }
+
+/// A resolved three-point construction on a typed frame is valid only when its
+/// placement is the scope's first reference, has `refType` 12, and has empty
+/// plane, edge, and value lists.
+#[test]
+fn work_plane_validator_admits_a_typed_three_point_construction_only_under_its_placement_guards() {
+    use crate::design::decode::operands::work_constructions::placement_reference;
+    use crate::design::decode::placement_construction::work_planes::{bind, solved_frame};
+    use crate::records::decal::DesignRecordHeader;
+    use crate::records::feature::scope::DesignParameterScope;
+    use crate::records::feature::work_geometry::{
+        DesignVertexRecipe, DesignVertexRecipeDraft, DesignVertexResolution,
+        DesignWorkPlaneConstruction,
+    };
+    use crate::records::identity::RecordedValue;
+    use crate::records::parameters::{
+        DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
+        DesignParameterSource,
+    };
+    use crate::records::placement_construction::{
+        DesignPlacementConstruction, PlacementReference, PlacementReferenceList,
+    };
+    use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+    use crate::records::references::DesignClassTag;
+
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    const VERTICES: [u32; 3] = [501, 507, 513];
+    const EXTRA: u32 = 520;
+    const PARAMETER: u32 = 521;
+    let local = |record: u32| {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&u64::from(record).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        PlacementReference::new(0, bytes).unwrap()
+    };
+    let list = |members: Vec<PlacementReference>| PlacementReferenceList {
+        count: crate::records::identity::Located {
+            value: u32::try_from(members.len()).unwrap(),
+            offset: 0,
+        },
+        members,
+    };
+    let vertex = |ordinal: usize| {
+        let recipe_offset = 2_000 + 100 * u64::try_from(ordinal).unwrap();
+        let program_offset = recipe_offset + 18;
+        let mut recipe = DesignVertexRecipe::try_new(DesignVertexRecipeDraft {
+            record_index: VERTICES[ordinal],
+            byte_offset: recipe_offset - 47,
+            class_tag: DesignClassTag::try_from("306".to_owned()).unwrap(),
+            paired_byte_offset: recipe_offset - 31,
+            paired_class_tag: DesignClassTag::try_from("261".to_owned()).unwrap(),
+            recipe_record_index: VERTICES[ordinal] + 3,
+            recipe_record_byte_offset: recipe_offset - 15,
+            recipe_id: format!("{STREAM}:construction-recipe#{ordinal}"),
+            recipe_prefix_offset: recipe_offset - 4,
+            recipe_prefix_bytes: Vec::new(),
+            recipe_references: Vec::new(),
+            recipe_program_offset: program_offset,
+            recipe_program: vec![0],
+            resolution: None,
+            next_record_index: VERTICES[ordinal] + 5,
+            next_byte_offset: program_offset + 4,
+        })
+        .unwrap();
+        recipe.resolution = DesignVertexResolution::new(4, i64::try_from(ordinal).unwrap() + 1);
+        let header = DesignRecordHeader {
+            id: format!("{STREAM}:header#{}", VERTICES[ordinal]),
+            record_index: VERTICES[ordinal],
+            class_tag: recipe.class_tag.clone(),
+            byte_offset: recipe.byte_offset(),
+        };
+        let construction_recipe = ConstructionRecipe {
+            id: recipe.recipe_id.clone(),
+            byte_offset: recipe_offset,
+            kind: ConstructionRecipeKind::Vertex,
+            design: None,
+            recipe_index: 0,
+            record_index: None,
+        };
+        (recipe, header, construction_recipe)
+    };
+    let typed = |placement: &DesignPlacementConstruction, members: Vec<u32>| {
+        let mut scope = crate::test_support::work_plane::scope_referencing(
+            &members
+                .iter()
+                .map(|index| u64::from(*index))
+                .collect::<Vec<_>>(),
+        );
+        assert!(bind(
+            std::slice::from_mut(&mut scope),
+            std::slice::from_ref(placement)
+        )
+        .is_empty());
+        scope
+    };
+    crate::test_support::with_decode_context(|service_ctx| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut placement = crate::test_support::work_plane::placements().remove(0);
+        placement.fields.ref_type.value = 12;
+        placement.fields.plane_references = list(Vec::new());
+        placement.fields.values = list(Vec::new());
+        if let Some(edges) = &mut placement.fields.edge_references {
+            *edges = list(Vec::new());
+        }
+        placement.fields.extra_offset = Some(local(EXTRA));
+        let placement_index = u32::try_from(placement.record_index).unwrap();
+        let members = vec![
+            placement_index,
+            VERTICES[0],
+            VERTICES[1],
+            VERTICES[2],
+            EXTRA,
+        ];
+        let vertices = [vertex(0), vertex(1), vertex(2)];
+        let construction = DesignWorkPlaneConstruction::try_new(
+            placement_index,
+            Box::new(vertices.clone().map(|(recipe, _, _)| recipe)),
+        )
+        .unwrap();
+        let owner = DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            id: format!("{STREAM}:design-parameter-owner#{EXTRA}"),
+            byte_offset: 120,
+            frame_length: 104,
+            class_tag: "292".to_owned().try_into().unwrap(),
+            record_index: EXTRA,
+            scope_record_index: 1,
+            local_ordinal: 0,
+            evaluated_value: 0.0,
+            evaluated_value_offset: 160,
+            parameter_record_index: PARAMETER,
+            owned_ordinal: 0,
+            variant: Some(0),
+            companion_record_index: PARAMETER + 1,
+        })
+        .unwrap();
+        let parameter = DesignParameter::try_from(DesignParameterDraft {
+            id: format!("{STREAM}:parameter#{PARAMETER}"),
+            byte_offset: 0,
+            class_tag: "000".to_owned().try_into().unwrap(),
+            record_index: PARAMETER,
+            source_ordinal: 0,
+            source: DesignParameterSource::new("ExtraOffset".into(), Some(EXTRA), None).unwrap(),
+            expression: "0".into(),
+            expression_offset: 40,
+            source_kind_offset: 60,
+            unit: Some(RecordedValue {
+                value: "cm".to_owned(),
+                offset: 70,
+            }),
+            name: "ExtraOffset".into(),
+            name_offset: 80,
+            evaluated_value: 0.0,
+            evaluated_value_offset: 90,
+        })
+        .unwrap();
+        let mut state = crate::test_support::history::linked_state(4, None);
+        state.1 = Some(crate::test_support::history::box_topology());
+        let native = |placement: &DesignPlacementConstruction| crate::native::F3dNative {
+            design_placement_constructions: vec![placement.clone()],
+            design_record_headers: std::iter::once(DesignRecordHeader {
+                id: format!("{STREAM}:header#{placement_index}"),
+                record_index: placement_index,
+                class_tag: "322".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+            })
+            .chain(vertices.iter().map(|(_, header, _)| header.clone()))
+            .collect(),
+            construction_recipes: vertices
+                .iter()
+                .map(|(_, _, recipe)| recipe.clone())
+                .collect(),
+            design_parameter_owners: vec![owner.clone()],
+            design_parameters: vec![parameter.clone()],
+            asm_histories: vec![crate::test_support::history::history(
+                "f3d:test:asm-history#0000000000".into(),
+                0,
+                None,
+                false,
+                vec![state.clone()],
+            )],
+            ..Default::default()
+        };
+        let valid = |placement: &DesignPlacementConstruction, scope: &DesignParameterScope| {
+            let native = native(placement);
+            let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+            super::super::work_geometry::valid_work_plane_construction(&ctx, scope, STREAM)
+        };
+        let with_construction = |mut scope: DesignParameterScope| {
+            scope
+                .work_plane_frame_mut()
+                .unwrap()
+                .work_plane_construction = Some(construction.clone());
+            scope
+        };
+
+        let scope = with_construction(typed(&placement, members.clone()));
+        assert_eq!(
+            placement_reference(&scope, std::slice::from_ref(&placement)),
+            Some(EXTRA)
+        );
+        assert!(valid(&placement, &scope));
+
+        let mut refused: Vec<(&str, DesignPlacementConstruction, Vec<u32>)> = Vec::new();
+        let mut other_rule = placement.clone();
+        other_rule.fields.ref_type.value = 11;
+        refused.push(("refType", other_rule, members.clone()));
+        let mut planed = placement.clone();
+        planed.fields.plane_references = list(vec![local(VERTICES[0])]);
+        refused.push(("plane list", planed, members.clone()));
+        let mut valued = placement.clone();
+        valued.fields.values = list(vec![local(VERTICES[0])]);
+        refused.push(("value list", valued, members.clone()));
+        let mut edged = placement.clone();
+        edged.fields.edge_references = Some(list(vec![local(VERTICES[0])]));
+        refused.push(("edge list", edged, members.clone()));
+        refused.push((
+            "first reference",
+            placement.clone(),
+            vec![
+                VERTICES[0],
+                placement_index,
+                VERTICES[1],
+                VERTICES[2],
+                EXTRA,
+            ],
+        ));
+        for (guard, placement, members) in refused {
+            let scope = with_construction(typed(&placement, members));
+            assert!(
+                solved_frame(&scope, std::slice::from_ref(&placement)).is_some(),
+                "{guard}"
+            );
+            assert_eq!(
+                placement_reference(&scope, std::slice::from_ref(&placement)),
+                None,
+                "{guard}"
+            );
+            assert!(!valid(&placement, &scope), "{guard}");
+        }
+    });
+}

@@ -151,3 +151,69 @@ fn ruled_shell_recovery_rejects_window_overruns_above_the_numeric_bound() {
         assert!(face.recover_from_shell_edges(&by_edge).is_none());
     }
 }
+
+#[test]
+fn ruled_shell_recovery_uses_the_stated_face_window_and_model_bounds() {
+    let v = [-2.0, 3.0];
+    let mut face = ruled_face(v);
+    face.outer.bounds = Some(RingBounds {
+        chart: [[0.2, 0.8], v],
+        model: [[0.2, 0.8], v, [0.25, 0.25]],
+    });
+    let edges = shell_edges(v);
+    let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
+    let patch = face
+        .recover_from_shell_edges(&by_edge)
+        .expect("stated face window");
+    let extension = patch.recovery.ruled_extension.expect("window selection");
+    assert_eq!(extension.original_v, [0.0, 1.0]);
+    assert_eq!(extension.recovered_v, v);
+    assert_eq!(extension.max_extension_mm, 2.0);
+    assert!(extension.from_face_bounds);
+    for u in [0.2, 0.5, 0.8] {
+        for v in [-2.0, 0.5, 3.0] {
+            let point = eval::decode::surface_point_solved(
+                EvaluationAdmission::Standard,
+                &patch.surface,
+                u,
+                v,
+            )
+            .expect("face chart point")
+            .get();
+            assert!(point.distance(Point3::new(u, v, 0.25)) <= GAP_MM);
+        }
+    }
+    let (ir, notes) = transfer(patch);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert!(notes.iter().any(|note| {
+        note.code == CatiaLossCode::GeometryRuledSheetExtended.kind()
+            && note
+                .message
+                .contains("selected the outer-loop ruled V window [-2, 3]")
+    }));
+}
+
+#[test]
+fn ruled_shell_recovery_rejects_face_windows_that_contradict_the_shared_edges() {
+    let v = [-2.0, 3.0];
+    let edges = shell_edges(v);
+    let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
+    for stated in [
+        RingBounds {
+            chart: [[0.2, 0.8], v],
+            model: [[0.2, 0.8], v, [0.5, 0.5]],
+        },
+        RingBounds {
+            chart: [[0.2, 0.8], [0.0, 1.0]],
+            model: [[0.2, 0.8], v, [0.25, 0.25]],
+        },
+        RingBounds {
+            chart: [[-0.2, 0.8], v],
+            model: [[0.2, 0.8], v, [0.25, 0.25]],
+        },
+    ] {
+        let mut face = ruled_face(v);
+        face.outer.bounds = Some(stated);
+        assert!(face.recover_from_shell_edges(&by_edge).is_none());
+    }
+}

@@ -8231,6 +8231,95 @@ fn curve_pair(
 }
 
 /// Evaluate a surface carrier selected by arena id.
+pub struct ModelSurfaceEvaluator<'index, 'ir> {
+    index: &'index crate::index::ModelIndex<'ir>,
+    id: &'index crate::ids::SurfaceId,
+    selected: crate::index::SurfaceLookup<'ir>,
+}
+
+impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
+    /// Selects one surface in `index` for repeated evaluation.
+    pub fn new(
+        index: &'index crate::index::ModelIndex<'ir>,
+        id: &'index crate::ids::SurfaceId,
+    ) -> Option<Self> {
+        Some(Self {
+            index,
+            id,
+            selected: index.resolve_surface(id.as_str())?,
+        })
+    }
+
+    /// The selected surface record.
+    pub fn surface(&self) -> &'ir crate::geometry::Surface {
+        self.selected.record()
+    }
+
+    /// Evaluates the point under `admission`.
+    pub fn point(
+        &self,
+        admission: admission::EvaluationAdmission<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+        admission.within_model(|admission| {
+            model_surface_point::model_surface_point_by_id_inner(
+                admission,
+                self.index,
+                self.id,
+                u,
+                v,
+                Some(&self.selected),
+            )
+        })
+    }
+
+    /// Evaluates the point and first partial derivatives under `admission`.
+    pub fn partials(
+        &self,
+        admission: admission::EvaluationAdmission<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+        admission.within_model(|admission| {
+            model_surface_first_order_selected(
+                admission,
+                self.index,
+                self.id,
+                u,
+                v,
+                Some(&self.selected),
+            )
+            .and_then(SurfaceFirstOrder::partials)
+        })
+    }
+}
+
+fn selected_surface<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    id: &crate::ids::SurfaceId,
+    selected: Option<&crate::index::SurfaceLookup<'ir>>,
+) -> Result<Option<&'ir crate::geometry::Surface>, admission::EvaluationRefusal> {
+    match selected {
+        Some(selected) => selected.surface(&admission).map(Some),
+        None => index.surfaces(id.as_str(), admission),
+    }
+}
+
+fn selected_procedural_surface<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    id: &crate::ids::SurfaceId,
+    selected: Option<&crate::index::SurfaceLookup<'ir>>,
+) -> Result<Option<&'ir crate::geometry::ProceduralSurface>, admission::EvaluationRefusal> {
+    match selected {
+        Some(selected) => selected.procedural(&admission),
+        None => index.procedural_surface_for_surface(id.as_str(), admission),
+    }
+}
+
+/// Evaluate a surface carrier selected by arena id.
 pub fn model_surface_point_by_id(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -8239,7 +8328,7 @@ pub fn model_surface_point_by_id(
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     admission.within_model(|admission| {
-        model_surface_point::model_surface_point_by_id_inner(admission, index, surface, u, v)
+        model_surface_point::model_surface_point_by_id_inner(admission, index, surface, u, v, None)
     })
 }
 
@@ -8282,10 +8371,20 @@ fn model_surface_first_order_by_id(
     u: f64,
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
+    model_surface_first_order_selected(admission, index, surface, u, v, None)
+}
+
+fn model_surface_first_order_selected<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    surface: &crate::ids::SurfaceId,
+    u: f64,
+    v: f64,
+    selected: Option<&crate::index::SurfaceLookup<'ir>>,
+) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let _depth =
         ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
-    let cacheless = match index
-        .procedural_surface_for_surface(surface.as_str(), admission)
+    let cacheless = match selected_procedural_surface(admission, index, surface, selected)
         .map_err(EvaluationFailure::from)?
         .map(crate::geometry::ProceduralSurface::definition)
     {
@@ -8329,8 +8428,16 @@ fn model_surface_first_order_by_id(
         _ => None,
     };
     let cached = || {
-        model_surface_jet_by_id(admission, index, surface, u, v, PartialOrder::First)
-            .map(SurfaceJet::first_order)
+        model_surface_jet_selected(
+            admission,
+            index,
+            surface,
+            u,
+            v,
+            PartialOrder::First,
+            selected,
+        )
+        .map(SurfaceJet::first_order)
     };
     let complete = |order: &Result<SurfaceFirstOrder, EvaluationFailure<Point3>>| match order {
         Ok(order) => match &order.first {
@@ -8393,7 +8500,19 @@ fn model_surface_jet_by_id(
     v: f64,
     order: PartialOrder,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    let mapping = model_surface_mapping(admission, index, surface, u, v, order)?;
+    model_surface_jet_selected(admission, index, surface, u, v, order, None)
+}
+
+fn model_surface_jet_selected<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    surface: &crate::ids::SurfaceId,
+    u: f64,
+    v: f64,
+    order: PartialOrder,
+    selected: Option<&crate::index::SurfaceLookup<'ir>>,
+) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
+    let mapping = model_surface_mapping_selected(admission, index, surface, u, v, order, selected)?;
     let jet = if mapping.offset_distance == 0.0 {
         mapping.base
     } else {
@@ -8445,12 +8564,23 @@ fn model_surface_mapping(
     v: f64,
     order: PartialOrder,
 ) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
+    model_surface_mapping_selected(admission, index, surface, u, v, order, None)
+}
+
+fn model_surface_mapping_selected<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    surface: &crate::ids::SurfaceId,
+    u: f64,
+    v: f64,
+    order: PartialOrder,
+    selected: Option<&crate::index::SurfaceLookup<'ir>>,
+) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
     let depth_guard =
         ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
     let no_value = EvaluationFailure::NoValue;
     admission.model_step()?;
-    let carrier = index
-        .surfaces(surface.as_str(), admission)
+    let carrier = selected_surface(admission, index, surface, selected)
         .map_err(EvaluationFailure::from)?
         .ok_or(no_value)?;
     if !depth_guard.bind(
@@ -8459,8 +8589,7 @@ fn model_surface_mapping(
     ) {
         return Err(no_value);
     }
-    let procedural = index
-        .procedural_surface_for_surface(surface.as_str(), admission)
+    let procedural = selected_procedural_surface(admission, index, surface, selected)
         .map_err(EvaluationFailure::from)?;
     let carrier_interval =
         procedural.and_then(|procedural| record_u_interval(procedural.record_bounds()));

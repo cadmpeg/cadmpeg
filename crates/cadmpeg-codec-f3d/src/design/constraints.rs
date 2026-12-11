@@ -260,6 +260,20 @@ pub(crate) fn project_sketch_constraints(
             }))
         };
     let mut constraints = Vec::new();
+    for (point, entity) in fixed_points(points, entities) {
+        let Some(entity) = entity else {
+            continue;
+        };
+        constraints.push(SketchConstraint {
+            id: crate::ids::neutral_sketch_constraint_id(&point.id, point.record_index),
+            sketch: entity.sketch.clone(),
+            definition: Definition::Fixed {
+                entity: entity.id().clone(),
+            },
+            driving: None,
+            native_ref: Some(point.id.clone()),
+        });
+    }
     for relation in relations {
         if let Some(constraint) = project_relation(relation)? {
             constraints.push(constraint);
@@ -988,6 +1002,72 @@ fn nurbs_poles_match(
         }
         _ => false,
     }
+}
+
+/// Each point of `points` that has the form of a fixed point, with the planar
+/// sketch entity of `entities` that it projects to.
+fn fixed_points<'a>(
+    points: &'a [SketchPoint],
+    entities: &'a [crate::design::sketches::SketchEntity],
+) -> impl Iterator<
+    Item = (
+        &'a SketchPoint,
+        Option<&'a crate::design::sketches::SketchEntity>,
+    ),
+> {
+    points
+        .iter()
+        .filter(|point| point.fixed_form())
+        .map(move |point| {
+            let entity = native_stream(&point.id).and_then(|_| {
+                entities
+                    .iter()
+                    .find(|entity| entity.native_ref.as_deref() == Some(point.id.as_str()))
+            });
+            (point, entity)
+        })
+}
+
+/// The losses of the points of `points` that set flag lane 3, per stream: one
+/// for the points of the fixed form that project to a planar sketch entity of
+/// `entities` and state a Fixed relation, one for the other points of that
+/// form, and one for the points that set lane 3 and clear lane 5 outside it.
+pub(crate) fn fixed_point_losses(
+    points: &[SketchPoint],
+    entities: &[crate::design::sketches::SketchEntity],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    fn stream(point: &SketchPoint) -> &str {
+        native_stream(&point.id).unwrap_or(crate::ids::DEFAULT_STREAM)
+    }
+    let mut counts = std::collections::BTreeMap::<&str, [usize; 3]>::new();
+    for (point, entity) in fixed_points(points, entities) {
+        counts.entry(stream(point)).or_default()[usize::from(entity.is_none())] += 1;
+    }
+    for point in points
+        .iter()
+        .filter(|point| point.fixed_lane_outside_form())
+    {
+        counts.entry(stream(point)).or_default()[2] += 1;
+    }
+    let mut losses = Vec::new();
+    for (stream, [projected, unprojected, outside]) in counts {
+        if projected != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note(format!(
+                "{projected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, is read as a fixed point, and states a Fixed relation."
+            )));
+        }
+        if unprojected != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note(format!(
+                "{unprojected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity; the reader emits no Fixed relation for them."
+            )));
+        }
+        if outside != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note(format!(
+                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point; the reader emits no Fixed relation for them, and their native flags keep lane 3."
+            )));
+        }
+    }
+    losses
 }
 
 #[cfg(test)]

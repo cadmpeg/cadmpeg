@@ -208,16 +208,46 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_referenced_rolling_construction(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRollingConstructionReadingInferred.note(format!(
+                "At source offset {source_offset}, inferred a rolling chart from the eight resolved construction references; construction controls and reference roles remain unassigned."
+            )),
+        );
+    }
+
+    pub(crate) fn push_rolling_offset_reading(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRollingOffsetReadingInferred.note(format!(
+                "At source offset {source_offset}, inferred offset signs from the native rolling result rails at each support layer."
+            )),
+        );
+    }
+
+    pub(crate) fn push_pcurve_terminal_reading(&mut self, source_offset: usize, control: u32) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPcurveTerminalReadingInferred.note(format!(
+                "At source offset {source_offset}, retained the stored padded single-span pcurve with terminal control {control}; the control's geometric role remains unassigned."
+            )),
+        );
+    }
+
     pub(crate) fn push_ruled_sheet_extension(
         &mut self,
         face: usize,
         original: [f64; 2],
         recovered: [f64; 2],
         max_extension_mm: f64,
+        from_face_bounds: bool,
     ) {
+        let reading = if from_face_bounds {
+            "selected the outer-loop"
+        } else {
+            "inferred"
+        };
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryRuledSheetExtended.note(format!(
-                "For emitted sheet face at source offset {face}, inferred ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
+                "For emitted sheet face at source offset {face}, {reading} ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
                 recovered[0], recovered[1], original[0], original[1],
             )),
         );
@@ -428,10 +458,16 @@ impl LaneRefusals {
         result: [f64; 2],
         ring_bounds: Option<[[f64; 2]; 2]>,
         extended_base: bool,
+        identity_continuation: bool,
     ) {
+        let reading = if identity_continuation {
+            "identity continuation"
+        } else {
+            "affine source/result correspondence"
+        };
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
-                "Inferred the class-14 offset-extrusion affine source/result correspondence \
+                "Inferred the class-14 offset-extrusion {reading} \
                  {from:?} to {result:?} at offset {source}; included face-ring rectangle \
                  {ring_bounds:?} in the retained chart; evaluated beyond the declared \
                  base chart: {extended_base}"
@@ -569,7 +605,9 @@ impl LaneRefusals {
     ) {
         let choice = match code {
             crate::loss::CatiaLossCode::GeometryRollingSheetExtended => "Extended the stored transverse rolling section within 0.01 in parameter space and 0.005 mm in model space",
+            crate::loss::CatiaLossCode::GeometrySplineEndpointReadingInferred => "Paired a primary spline station with its neighboring mapped full-domain endpoint and bounded the common vertex against both lifted ends at the model fit tolerance",
             crate::loss::CatiaLossCode::TopologyAffineVertexReconciled => "Chose corroborated affine stations and reconciled incident fitted vertex positions",
+            crate::loss::CatiaLossCode::GeometrySphericalStationReadingInferred => "Chose independently witnessed split vertices over indirect reflected-circle endpoints while retaining explicit primary stations",
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred => "Interpreted the parameter-map fit tolerance as a model-space bound in mm for corroborated planar shared-edge lifts, added the model gap, and retained the inferred bound as edge accuracy",
             _ => return,
         };

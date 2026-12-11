@@ -9,6 +9,7 @@ use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::agreed_feature_affected_ids;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
@@ -90,38 +91,42 @@ pub(in super::super) fn feature_edge_selection(
             seen.insert(*id);
         }
     }
-    if unique
-        && edges.iter().all(|edge| {
+    let present = edges
+        .iter()
+        .filter(|edge| {
             ir.geometry
                 .edges
                 .iter()
-                .any(|candidate| candidate.id == *edge)
+                .any(|candidate| candidate.id == **edge)
         })
-    {
-        Ok(Some(Edges::Current {
+        .count();
+    if unique && present == edges.len() {
+        return Ok(Some(Edges::Current {
             entities: edges,
             native,
-        }))
-    } else if edges.iter().any(|edge| {
-        ir.geometry
-            .edges
-            .iter()
-            .any(|candidate| candidate.id == *edge)
-    }) {
-        // A typed generated selection names one result namespace. A roster
-        // that mixes current B-rep edges with absent edges has no neutral
-        // mixed identity, so retain the exact native selection.
-        Ok(Some(Edges::Native(native)))
-    } else if let Some(edges) = generated_curve_edge_refs(
-        ids,
-        &scan.curves.topology_rows,
-        &model_feature_ids(scan)?,
-        &feature_result_edge_ids_by_feature(&scan.curves.topology_rows),
-    )? {
-        Ok(Some(Edges::generated(edges, native)))
-    } else {
-        Ok(Some(Edges::Native(native)))
+        }));
     }
+    // A roster that mixes edges of the transferred body with edges absent
+    // from it, or that has no edge in it, names each member by the unique
+    // curve row that generates it, whether the edge survives or not.
+    Ok(Some(
+        match generated_curve_edge_refs(
+            ids,
+            &scan.curves.topology_rows,
+            &model_feature_ids(scan)?,
+            &feature_result_edge_ids_by_feature(&scan.curves.topology_rows),
+        )? {
+            Some(edges) => Edges::generated(edges, native),
+            None if unique && present > 0 => match NonBlankString::new(native.clone()) {
+                Some(native) => Edges::Partial {
+                    ids: ids.to_vec(),
+                    native,
+                },
+                None => Edges::Native(native),
+            },
+            None => Edges::Native(native),
+        },
+    ))
 }
 
 pub(in super::super) fn generated_curve_edge_refs(

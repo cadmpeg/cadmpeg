@@ -116,13 +116,26 @@ pub(crate) fn entry_record(
     crate::native::EntryRecord::new(id, name, role, references, data).expect("valid entry fixture")
 }
 
+pub(crate) fn non_component_losses(
+    report: &cadmpeg_ir::report::decode::DecodeReport,
+) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
+    report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() != "design.component-unstated")
+        .collect()
+}
+
 pub(crate) fn non_placement_losses(
     report: &cadmpeg_ir::report::decode::DecodeReport,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
     report
         .losses
         .iter()
-        .filter(|loss| loss.code.local_code() != "feature.primitive-placement-unresolved")
+        .filter(|loss| {
+            loss.code.local_code() != "feature.primitive-placement-unresolved"
+                && loss.code.local_code() != "design.component-unstated"
+        })
         .collect()
 }
 
@@ -149,7 +162,9 @@ pub(crate) fn assert_native_feature_losses(
         .losses
         .iter()
         .filter(|loss| {
-            !ignore_placement || loss.code.local_code() != "feature.primitive-placement-unresolved"
+            loss.code.local_code() != "design.component-unstated"
+                && (!ignore_placement
+                    || loss.code.local_code() != "feature.primitive-placement-unresolved")
         })
         .collect::<Vec<_>>();
     for feature in &features {

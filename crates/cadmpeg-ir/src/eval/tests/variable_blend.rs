@@ -355,6 +355,20 @@ fn current_variable_blend_uses_the_solved_cache_for_points_and_partials() {
     });
 
     let index = crate::index::ModelIndex::build(&ir);
+    // A point-only reader does not spend its allowance on an unused normal.
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for admission in [
+        crate::eval::admission::EvaluationAdmission::Decode(&ctx),
+        crate::eval::admission::EvaluationAdmission::Write(&ctx),
+    ] {
+        let work = cadmpeg_core::decode::WorkBudget::new(195);
+        let point = admission
+            .within_work_slice(&work, |admission| {
+                model_surface_point_by_id(admission, &index, &blend_surface, 0.25, 0.5)
+            })
+            .expect("the cached point fits the work allowance");
+        assert_eq!(point.get(), Point3::new(0.25, 0.5, 0.0));
+    }
     assert_eq!(
         model_surface_point_by_id(
             crate::eval::admission::EvaluationAdmission::Standard,
