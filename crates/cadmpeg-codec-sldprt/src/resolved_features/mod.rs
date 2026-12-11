@@ -138,6 +138,8 @@ pub(crate) mod feature_sources;
 
 pub(crate) mod scalars;
 
+pub(crate) mod scale_tail;
+
 pub(crate) mod selections;
 
 mod sketch_edges;
