@@ -149,6 +149,9 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// A `Linear Dimension*` annotation frame that stores one curve operand
+    /// and no null locus is read as the single-source offset form.
+    SketchOffsetOneOperandAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -1412,6 +1415,7 @@ impl F3dLossCode {
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
             Self::ChamferReferenceFaceAssumed => "feature.chamfer-reference-face-assumed",
@@ -2361,6 +2365,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2948,6 +2953,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -3656,6 +3662,7 @@ mod tests {
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
                 "feature.chamfer-reference-face-assumed",
