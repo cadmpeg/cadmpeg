@@ -30,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CLIS = [
+    Path.home() / ".local" / "bin" / "solidcraft-cli",
     Path.home() / "Dev" / "solidcraft" / "target" / "ci" / "solidcraft-cli.exe",
     Path("C:/Program Files/SolidCraft/solidcraft-cli.exe"),
 ]
@@ -54,6 +55,15 @@ def errors(result: dict) -> list:
     return found
 
 
+def warnings(result: dict) -> list:
+    found = []
+    for section in ("params", "timeline"):
+        for item in result.get(section, []):
+            if item.get("warning") or item.get("warnings") or item.get("skipped") or item.get("stale"):
+                found.append(item)
+    return found
+
+
 def extent_x(result: dict) -> float:
     box = result["bodies"][0]["bbox"]
     return box["max"][0] - box["min"][0]
@@ -70,6 +80,8 @@ def check(cli: Path, folder: Path, stem: str) -> list[str]:
     for label, result in (("source", source), ("edited", edited)):
         if errors(result):
             failures.append(f"{stem or 'container'} {label}: errors {errors(result)}")
+        if warnings(result):
+            failures.append(f"{stem or 'container'} {label}: warnings {warnings(result)}")
     if abs(extent_x(source) - 20.0) > 1e-6:
         failures.append(f"{stem or 'container'} source: x extent {extent_x(source)}")
     if abs(extent_x(edited) - 35.0) > 1e-6:
@@ -89,6 +101,8 @@ def check_generated(cli: Path, folder: Path, stem: str) -> list[str]:
     label = f"generated{stem or ' container'}"
     result = evaluate(cli, folder / f"generated{stem}.sc", folder / f"generated{stem}.json")
     failures = [f"{label}: errors {errors(result)}"] if errors(result) else []
+    if warnings(result):
+        failures.append(f"{label}: warnings {warnings(result)}")
     box = result["bodies"][0]["bbox"]
     size = [high - low for low, high in zip(box["min"], box["max"])]
     if any(abs(a - b) > 1e-6 for a, b in zip(size, [20.0, 10.0, 5.0])):
@@ -106,6 +120,10 @@ def main() -> int:
     cli = args.cli or Path(os.environ.get("SOLIDCRAFT_CLI", DEFAULT_CLI))
     if not cli.exists():
         print(f"solidcraft-cli not found at {cli}", file=sys.stderr)
+        return 2
+    version = subprocess.run([str(cli), "--version"], check=True, capture_output=True, text=True)
+    if version.stdout.strip() != "solidcraft-cli 0.60.2":
+        print(f"unexpected solidcraft-cli version: {version.stdout.strip()}", file=sys.stderr)
         return 2
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)

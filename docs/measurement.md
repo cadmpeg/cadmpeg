@@ -162,6 +162,7 @@ Codes explaining why an ID-free geometric comparison is inconclusive or omits a 
 | `compare.no-lower-bound` | Neither box in a `containment` row has a lower bound. |
 | `compare.signature-unplaced` | Signature pair has no vertices on either side (position-independent). |
 | `compare.signature-pair` | A pair matched by signature has no disagreeing row. |
+| `compare.incomplete-decode` | A decode report records omitted geometry, topology, components, or placements. |
 
 ## Rings and boundaries
 

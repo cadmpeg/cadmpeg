@@ -351,6 +351,16 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    /// Record a cause that prevents an otherwise agreeing comparison from deciding.
+    pub fn add_inconclusive_cause(&mut self, cause: CompareCause) {
+        self.inconclusive_causes.push(cause);
+        self.inconclusive_causes.sort();
+        self.inconclusive_causes.dedup();
+        if self.verdict == Verdict::Agree {
+            self.verdict = Verdict::Inconclusive;
+        }
+    }
+
     /// The verdict.
     #[must_use]
     pub const fn verdict(&self) -> Verdict {

@@ -236,7 +236,11 @@ fn geometry_diff_self_comparison() {
             "core_operations.FCStd",
             "inconclusive",
             &["#Sweep:"][..],
-            &["compare.unavailable", "compare.unmeasured-body"][..],
+            &[
+                "compare.unavailable",
+                "compare.unmeasured-body",
+                "compare.incomplete-decode",
+            ][..],
         ),
         ("geometry_topology.FCStd", "agree", &[][..], &[][..]),
         ("core_design_product.FCStd", "agree", &[][..], &[][..]),
