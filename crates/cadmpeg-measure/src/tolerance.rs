@@ -97,6 +97,12 @@ pub(crate) const JACOBI_RELATIVE_RESIDUAL: f64 = f64::EPSILON;
 /// each triangle term of a mesh flux.
 pub(crate) const MESH_FLUX_ROUNDING_UNITS: f64 = 16.0;
 
+/// Rounding units of `f64::EPSILON` charged against the intermediate and
+/// final magnitudes of an inner integral that an affine span integrates in
+/// closed form. The quotient of the antiderivative difference by the
+/// magnitude it was formed from is small, so the units cover that quotient.
+pub(crate) const ANALYTIC_INNER_ROUNDING_UNITS: f64 = 64.0;
+
 /// Largest of the inputs, ignoring absent ones.
 fn largest(values: impl IntoIterator<Item = f64>) -> f64 {
     values.into_iter().fold(0.0, f64::max)

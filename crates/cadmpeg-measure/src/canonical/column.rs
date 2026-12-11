@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -15,7 +16,7 @@ use super::surface::canal::CanalColumn;
 use super::surface::{Chart, Partials};
 use crate::context::Eval;
 use crate::failure::Measure;
-use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
+use crate::tolerance::{ANALYTIC_INNER_ROUNDING_UNITS, DOMAIN_ROUNDOFF_RELATIVE};
 
 /// The highest degree a column evaluates with stack basis buffers.
 // resource-cap: MAX_COLUMN_DEGREE = N
@@ -152,6 +153,14 @@ impl<'a, 'ir> Column<'a, 'ir> {
         } else {
             self.chart.partials(eval, self.at, s)
         }
+    }
+
+    /// The isoline as affine spans, when it is a degree-one NURBS isoline
+    /// whose weight lane does not vary along it.
+    pub(crate) fn affine(&self) -> Option<AffineColumn<'_, '_>> {
+        let isoline = self.isoline.as_ref()?;
+        (isoline.degree == 1 && isoline.twice_across.is_none() && isoline.offset_distance.is_none())
+            .then_some(AffineColumn { isoline })
     }
 }
 
@@ -665,6 +674,334 @@ impl<'a> Isoline<'a> {
             dv: self.placement.vector(dv),
         }))
     }
+}
+
+/// `1 / sqrt(3)`, the positive node of the 2-point Gauss-Legendre rule,
+/// which is exact up to degree 3.
+const GAUSS2_NODE: f64 = 0.577_350_269_189_625_7;
+
+/// A degree-one NURBS isoline whose weight lane is constant in each of its
+/// knot spans, on those spans: the placed point and the placed partial
+/// across the isoline are affine in the span's parameter fraction, and the
+/// placed partial along it is constant.
+pub(crate) struct AffineColumn<'a, 'b> {
+    isoline: &'b Isoline<'a>,
+}
+
+/// One knot span of an affine isoline.
+struct AffineSpan {
+    /// The span's parameter interval.
+    low: f64,
+    high: f64,
+    /// The placed point at `low` and its increment over the span.
+    point: Point3,
+    rise: Vector3,
+    /// The placed partial across the isoline at `low` and its increment.
+    across: Vector3,
+    turn: Vector3,
+    /// The placed partial along the isoline, which does not vary.
+    along: Vector3,
+    /// Whether the isoline runs along `u`.
+    along_u: bool,
+}
+
+impl AffineColumn<'_, '_> {
+    /// The spans `[low, high]` covers, each with the fraction range of the
+    /// span it covers.
+    fn covering(
+        &self,
+        low: f64,
+        high: f64,
+    ) -> impl Iterator<Item = Option<(AffineSpan, f64, f64)>> + '_ {
+        let isoline = self.isoline;
+        let [domain_low, domain_high] = isoline.domain;
+        (1..isoline.controls.len()).filter_map(move |index| {
+            let (start, end) = (*isoline.knots.get(index)?, *isoline.knots.get(index + 1)?);
+            if start >= end || end <= domain_low || start >= domain_high {
+                return None;
+            }
+            let (span_low, span_high) = (start.max(domain_low), end.min(domain_high));
+            let (from, to) = (low.max(span_low), high.min(span_high));
+            if to <= from {
+                return None;
+            }
+            let wide = span_high - span_low;
+            Some(
+                AffineSpan::of(
+                    isoline,
+                    &[isoline.controls[index - 1], isoline.controls[index]],
+                    &[isoline.across[index - 1], isoline.across[index]],
+                    [span_low, span_high],
+                )
+                .map(|span| (span, (from - span_low) / wide, (to - span_low) / wide)),
+            )
+        })
+    }
+
+    /// `∫_from^to |S_u × S_v| ds` and its rounding estimate, or `None` where
+    /// the isoline is not affine throughout.
+    pub(crate) fn area(&self, from: f64, to: f64) -> Option<(f64, f64)> {
+        let (low, high, sign) = if to < from {
+            (to, from, -1.0)
+        } else {
+            (from, to, 1.0)
+        };
+        let mut value = 0.0_f64;
+        let mut error = 0.0_f64;
+        let mut covered = false;
+        for span in self.covering(low, high) {
+            let (span, first, last) = span?;
+            let (part, estimate) = span.area(first, last)?;
+            value += part;
+            error += estimate;
+            covered = true;
+        }
+        if !covered && low != high {
+            return None;
+        }
+        Some((sign * value, error))
+    }
+
+    /// `∫_from^to f ds` of a density that is polynomial in the fraction and
+    /// its rounding estimate, or `None` where the isoline is not affine
+    /// throughout.
+    pub(crate) fn polynomial<const K: usize>(
+        &self,
+        from: f64,
+        to: f64,
+        density: impl Fn(&Partials) -> [f64; K],
+    ) -> Option<([f64; K], [f64; K])> {
+        let (low, high, sign) = if to < from {
+            (to, from, -1.0)
+        } else {
+            (from, to, 1.0)
+        };
+        let mut value = [0.0; K];
+        let mut magnitude = [0.0; K];
+        let mut covered = false;
+        for span in self.covering(low, high) {
+            let (span, first, last) = span?;
+            let (mid, half) = (0.5 * (first + last), 0.5 * (last - first));
+            let factor = half * (span.high - span.low);
+            for node in [-GAUSS2_NODE, GAUSS2_NODE] {
+                let sampled = density(&span.partials(mid + half * node));
+                for k in 0..K {
+                    let term = factor * sampled[k];
+                    value[k] += term;
+                    magnitude[k] += term.abs();
+                }
+            }
+            covered = true;
+        }
+        if !covered && low != high {
+            return None;
+        }
+        let error =
+            std::array::from_fn(|k| ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * magnitude[k]);
+        Some((value.map(|entry| sign * entry), error))
+    }
+}
+
+impl AffineSpan {
+    /// The span's affine pieces, from the two homogeneous controls of the
+    /// isoline and their `u` partials. `None` when a weight lane differs
+    /// across the span or a value is not finite.
+    fn of(
+        isoline: &Isoline<'_>,
+        controls: &[[f64; 4]; 2],
+        across: &[[f64; 4]; 2],
+        [low, high]: [f64; 2],
+    ) -> Option<Self> {
+        let [control, next] = controls;
+        let [near, far] = across;
+        if control[3].to_bits() != next[3].to_bits() || near[3].to_bits() != far[3].to_bits() {
+            return None;
+        }
+        let weight = control[3];
+        let partial_weight = near[3];
+        let wide = high - low;
+        if !(weight.is_finite() && weight != 0.0 && partial_weight.is_finite() && wide > 0.0) {
+            return None;
+        }
+        let point = Point3::new(
+            control[0] / weight,
+            control[1] / weight,
+            control[2] / weight,
+        );
+        let rise = Vector3::new(
+            (next[0] - control[0]) / weight,
+            (next[1] - control[1]) / weight,
+            (next[2] - control[2]) / weight,
+        );
+        let across_at = Vector3::new(
+            (near[0] - point.x * partial_weight) / weight,
+            (near[1] - point.y * partial_weight) / weight,
+            (near[2] - point.z * partial_weight) / weight,
+        );
+        let turn = Vector3::new(
+            (far[0] - near[0] - rise.x * partial_weight) / weight,
+            (far[1] - near[1] - rise.y * partial_weight) / weight,
+            (far[2] - near[2] - rise.z * partial_weight) / weight,
+        );
+        let along = Vector3::new(rise.x / wide, rise.y / wide, rise.z / wide);
+        let placed = isoline.placement;
+        let span = Self {
+            low,
+            high,
+            point: placed.point(point),
+            rise: placed.vector(rise),
+            across: placed.vector(across_at),
+            turn: placed.vector(turn),
+            along: placed.vector(along),
+            along_u: isoline.along_u,
+        };
+        (span.point.is_finite()
+            && span.rise.is_finite()
+            && span.across.is_finite()
+            && span.turn.is_finite()
+            && span.along.is_finite())
+        .then_some(span)
+    }
+
+    /// The placed point and partials at a fraction of the span.
+    fn partials(&self, fraction: f64) -> Partials {
+        let across = self.across + self.turn.scale(fraction);
+        let (du, dv) = if self.along_u {
+            (self.along, across)
+        } else {
+            (across, self.along)
+        };
+        Partials {
+            point: self.point.translated(self.rise, fraction),
+            du,
+            dv,
+        }
+    }
+
+    /// `S_u × S_v` at fraction `0` and its increment per unit of the
+    /// fraction.
+    fn normal(&self) -> (Vector3, Vector3) {
+        if self.along_u {
+            (self.along.cross(self.across), self.along.cross(self.turn))
+        } else {
+            (self.across.cross(self.along), self.turn.cross(self.along))
+        }
+    }
+
+    /// The area density integrated over the fraction range `[first, last]`
+    /// and its rounding estimate.
+    ///
+    /// With `c(λ) = c₀ + λ c₁` the cross product and `q = c·c`, the integral
+    /// is `∫ √q dλ`. Its constant term `c₀·c₀` dominates when the cross
+    /// product barely turns along the isoline, and the difference of two
+    /// antiderivative values then loses digits; there the density is
+    /// `√c · √(1 + 2βλ + αλ²)` with `β = c₀·c₁/c` and `α = c₁·c₁/c`, whose
+    /// power series in `λ` converges while `2|β| + α` stays below one.
+    /// Elsewhere write `a = c₁·c₁`, `b = 2 c₀·c₁`, `u = 2aλ + b` and
+    /// `D = 4|c₀ × c₁|²`: `u² + D = 4a·q`, so
+    ///
+    /// `∫ √q dλ = [u√(u² + D) + D·asinh(u/√D)] / (8 a³ᐟ²)`
+    ///
+    /// has derivative `√q` for `D > 0`, and tends to `u|u|/(8a³ᐟ²)` at
+    /// `D = 0`. `D` is a sum of squares of `c₀ × c₁`, so a nearly parallel
+    /// pair leaves it small without cancellation, and the estimate charges
+    /// the rounding of each antiderivative value against their sum, which
+    /// covers the digits their difference loses.
+    fn area(&self, first: f64, last: f64) -> Option<(f64, f64)> {
+        let (start, increment) = self.normal();
+        let wide = self.high - self.low;
+        let constant = start.dot(start);
+        let quadratic = increment.dot(increment);
+        if quadratic == 0.0 {
+            let value = wide * (last - first) * constant.sqrt();
+            let error = ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * value.abs();
+            return (value.is_finite() && error.is_finite()).then_some((value, error));
+        }
+        let linear = 2.0 * start.dot(increment);
+        if constant > 0.0 {
+            let beta = linear / (2.0 * constant);
+            let alpha = quadratic / constant;
+            if 2.0 * beta.abs() + alpha <= SERIES_REACH {
+                let (shape, tail, magnitude) = shape_series(beta, alpha, first, last)?;
+                let root = wide * constant.sqrt();
+                let value = root * shape;
+                let error =
+                    ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * root * (magnitude + shape.abs())
+                        + root * tail;
+                return (value.is_finite() && error.is_finite()).then_some((value, error));
+            }
+        }
+        let crossed = start.cross(increment);
+        let discriminant = 4.0 * crossed.dot(crossed);
+        let antiderivative = |fraction: f64| {
+            let u = (2.0 * quadratic).mul_add(fraction, linear);
+            if discriminant > 0.0 {
+                u * u.mul_add(u, discriminant).sqrt()
+                    + discriminant * (u / discriminant.sqrt()).portable_asinh()
+            } else {
+                u * u.abs()
+            }
+        };
+        let denominator = 8.0 * quadratic * quadratic.sqrt();
+        if !(denominator.is_finite() && denominator > 0.0) {
+            return None;
+        }
+        let (from, to) = (antiderivative(first), antiderivative(last));
+        let value = wide * (to - from) / denominator;
+        let intermediate = wide * (to.abs() + from.abs()) / denominator;
+        let error = ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * (intermediate + value.abs());
+        (value.is_finite() && error.is_finite()).then_some((value, error))
+    }
+}
+
+/// The reach `2|β| + α` of the variation of a quadratic area density,
+/// relative to its constant term, up to which the series converges fast
+/// enough to be worth more than the closed form.
+const SERIES_REACH: f64 = 1.0 / 32.0;
+
+/// The largest number of coefficients the series forms.
+const SERIES_TERMS: usize = 16;
+
+/// The coefficient magnitude at which the series stops.
+const SERIES_FLOOR: f64 = 1.0e-18;
+
+/// `∫_first^last √(1 + 2βλ + αλ²) dλ`, the bound of its tail, and the sum
+/// of the magnitudes of its terms.
+///
+/// With `√P = Σ cₘ λᵐ` and `P = 1 + 2βλ + αλ²`, `2√P (√P)′ = P′` gives
+/// `c₀ = 1`, `c₁ = β` and `(m+1) cₘ₊₁ = Pₘ − Σ_{j≥1} cⱼ (m−j+1) cₘ₋ⱼ₊₁`,
+/// where `Pₘ` is the coefficient of `λᵐ` in `P′/2`. The terms fall by at
+/// least the factor `1/32` when the caller's reach test holds.
+fn shape_series(beta: f64, alpha: f64, first: f64, last: f64) -> Option<(f64, f64, f64)> {
+    let mut coefficients = [0.0; SERIES_TERMS + 1];
+    coefficients[0] = 1.0;
+    let (mut to_power, mut from_power) = (last, first);
+    let mut magnitude = last - first;
+    let mut value = last - first;
+    for m in 0..SERIES_TERMS {
+        let mut total = 0.0;
+        for j in 1..=m {
+            total += coefficients[j] * f64_from_index(m - j + 1)? * coefficients[m - j + 1];
+        }
+        let source = if m == 0 {
+            beta
+        } else if m == 1 {
+            alpha
+        } else {
+            0.0
+        };
+        let coefficient = (source - total) / f64_from_index(m + 1)?;
+        coefficients[m + 1] = coefficient;
+        to_power *= last;
+        from_power *= first;
+        let term = coefficient * (to_power - from_power) / f64_from_index(m + 2)?;
+        value += term;
+        magnitude += term.abs();
+        if coefficient.abs() * to_power.abs() <= SERIES_FLOOR {
+            return Some((value, 2.0 * term.abs(), magnitude));
+        }
+    }
+    None
 }
 
 /// The knot span of `t` in a clamped knot vector, or `None` outside the
@@ -1210,6 +1547,122 @@ mod tests {
                     assert!(fast.point.distance(exact.point) < 1.0e-13, "{u} {s}");
                     assert!((fast.du - exact.du).norm() < 1.0e-12, "{u} {s}");
                     assert!((fast.dv - exact.dv).norm() < 1.0e-12, "{u} {s}");
+                }
+            }
+        }
+    }
+
+    /// The placed partials of a degree-one affine isoline follow the
+    /// chart's own, and its closed forms of the area density and of a
+    /// polynomial density follow a fine quadrature of them, whether the
+    /// density barely turns along the isoline or turns a lot.
+    #[test]
+    fn an_affine_isoline_integrates_in_closed_form() {
+        for weights_vary in [false, true] {
+            for ruling_varies in [false, true] {
+                let mut builder = Builder::new();
+                let rows: Vec<Vec<([f64; 3], f64)>> = (0..3)
+                    .map(|i| {
+                        (0..2)
+                            .map(|j| {
+                                let (i, j) = (f64::from(i), f64::from(j));
+                                let spread = if ruling_varies { i * i } else { 1.0 };
+                                let point = [
+                                    1.7 * i + 0.4 * i * i + (0.3 + 0.5 * spread) * j,
+                                    0.6 * i - (1.2 + 0.7 * spread) * j,
+                                    (0.9 * i).sin() + (0.8 + 0.3 * spread) * j,
+                                ];
+                                let weight = if weights_vary {
+                                    1.0 + 0.25 * j
+                                } else {
+                                    1.0 + 0.5 * i
+                                };
+                                (point, weight)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let patch = builder.nurbs(
+                    (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+                    (1, vec![0.0, 0.0, 1.0, 1.0]),
+                    &rows,
+                );
+                builder.face(&patch, Sense::Forward, &[], false);
+                let ir = builder.finish(BodyKind::Sheet);
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                    &ir.geometry.surfaces[0].geometry
+                else {
+                    panic!("a NURBS surface");
+                };
+                let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+                let ctx = service_context();
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+                let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &slice,
+                };
+                let reference = |from: f64, to: f64, density: &dyn Fn(f64) -> f64| {
+                    let count: i32 = 20_000;
+                    let width = (to - from) / f64::from(count);
+                    let mut sum = density(from) + density(to);
+                    for index in 1..count {
+                        let weight = if index % 2 == 0 { 2.0 } else { 4.0 };
+                        sum += weight * density(from + width * f64::from(index));
+                    }
+                    sum * width / 3.0
+                };
+                for u in [0.0, 0.3, 1.0] {
+                    let column = Column::new(&eval, &chart, u).unwrap();
+                    let affine = column.affine().expect("an isoline of degree one");
+                    if weights_vary {
+                        assert!(affine.area(0.0, 1.0).is_none());
+                        continue;
+                    }
+                    let (span, _, _) = affine.covering(0.0, 1.0).next().unwrap().unwrap();
+                    for fraction in [0.0, 0.25, 0.6, 1.0] {
+                        let full = column.partials(&eval, fraction).unwrap();
+                        let fast = span.partials(fraction);
+                        assert!(full.point.distance(fast.point) < 1.0e-13);
+                        assert!((full.du - fast.du).norm() < 1.0e-12);
+                        assert!((full.dv - fast.dv).norm() < 1.0e-12);
+                    }
+                    for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.25, 0.75), (0.0, 0.4)] {
+                        let area = |s: f64| column.normal(&eval, s).unwrap().norm();
+                        let expected = reference(from, to, &area);
+                        let (value, error) = affine.area(from, to).expect("a closed form");
+                        assert!(
+                            (value - expected).abs() <= 1.0e-10 * expected.abs().max(1.0),
+                            "{value} against {expected}"
+                        );
+                        assert!(error.is_finite() && error >= 0.0);
+                        assert!(error <= 1.0e-12 * expected.abs().max(1.0));
+                        let component = |s: f64| {
+                            let partials = column.partials(&eval, s).unwrap();
+                            partials.du.cross(partials.dv)
+                        };
+                        let expected = [
+                            reference(from, to, &|s| component(s).x),
+                            reference(from, to, &|s| component(s).y),
+                            reference(from, to, &|s| component(s).z),
+                        ];
+                        let (value, error) = affine
+                            .polynomial(from, to, |partials| {
+                                let normal = partials.du.cross(partials.dv);
+                                [normal.x, normal.y, normal.z]
+                            })
+                            .expect("a closed form");
+                        for axis in 0..3 {
+                            assert!(
+                                (value[axis] - expected[axis]).abs()
+                                    <= 1.0e-10 * expected[axis].abs().max(1.0),
+                                "{value:?} against {expected:?}"
+                            );
+                            assert!(error[axis].is_finite() && error[axis] >= 0.0);
+                        }
+                    }
                 }
             }
         }

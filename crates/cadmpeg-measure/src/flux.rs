@@ -441,6 +441,26 @@ fn analytic_inner_polynomial<const K: usize>(
     Some((sum, err))
 }
 
+/// `∫_from^to f_orient ds` on a column whose isoline is affine in its
+/// parameter. The volume component is a product of two functions that are
+/// affine in the parameter and each closure component one of them, so the
+/// 2-point Gauss-Legendre rule is exact up to rounding.
+fn affine_orientation(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    [from, to]: [f64; 2],
+    origin: Point3,
+) -> Measure<Option<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])>> {
+    let Some(affine) = column.affine() else {
+        return Ok(None);
+    };
+    let integral = affine.polynomial(from, to, |partials| orientation_density(partials, origin));
+    if integral.is_some() {
+        eval.charge(2)?;
+    }
+    Ok(integral)
+}
+
 impl FluxFrame<'_, '_> {
     fn is_orientation_only(&self) -> bool {
         self.active == ORIENTATION_COMPONENTS
@@ -472,6 +492,9 @@ impl FluxFrame<'_, '_> {
             return Ok(exact);
         }
         let column = Column::new(eval, self.chart, u)?;
+        if let Some((value, error)) = affine_orientation(eval, &column, interval, self.origin)? {
+            return Ok((value, error));
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
             Ok(orientation_density(&column.partials(eval, s)?, self.origin))
@@ -502,6 +525,9 @@ impl FluxFrame<'_, '_> {
         [from, to]: [f64; 2],
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         let row = Column::across(eval, self.chart, v)?;
+        if let Some((value, error)) = affine_orientation(eval, &row, [from, to], self.origin)? {
+            return Ok((value, error));
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
             Ok(orientation_density(&row.partials(eval, s)?, self.origin))
