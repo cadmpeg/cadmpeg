@@ -94,7 +94,7 @@ The y axis of a placement is the cross product of the z axis and the x axis. A `
 
 ### 4.2 States and operations
 
-`DESIGNPARTSTATECONTEXT` attribute 0 lists the `DESIGNSTATE` entities in feature order, and attribute 1 references the last state. A `DESIGNSTATE` holds nine attributes: the name (0), the index (1), the operation entity (2), a logical (3), and attributes 4 to 8, whose meaning ALB-06 records as unknown. The decoder reads the name (0), the index (1), and the operation (2). The index is 0 for the states of the origin, the principal axes, the principal planes, and sketches. A state of a modeling feature or a user datum holds its 1-based position among such states. The decoder checks the index against that rule, counting the states of modeling features and user datums in list order, and reports `alibre/history.state-index-mismatch` for each state that disagrees. The feature order is the order of the state list in every case; the index does not reorder it.
+`DESIGNPARTSTATECONTEXT` attribute 0 lists the `DESIGNSTATE` entities in feature order, and attribute 1 references the last state. A `DESIGNSTATE` holds nine attributes: the name (0), the index (1), the operation entity (2), a logical (3), and attributes 4 to 8, whose meaning ALB-06 records as unknown. The decoder reads the name (0), the index (1), and the operation (2). The index is 0 for the states of the origin, the principal axes, the principal planes, and planar sketches. A state of a modeling feature or a user datum holds its 1-based position among such states. The decoder checks the index against that rule, counting the states of modeling features and user datums in list order, and reports `alibre/history.state-index-mismatch` for each state that disagrees. The feature order is the order of the state list in every case; the index does not reorder it.
 
 | Operation entity | Attributes |
 |---|---|
@@ -132,6 +132,12 @@ The reference entities of a primitive are:
 | 6 | `REFERENCEAXISUV` of a line, `REFERENCEPOINTUV` of an end point of that line | The point is an end point of the line. |
 | 2 | `REFERENCECIRCLEUV`, `REFERENCEPOINTUV` of its centre | The point is the centre of the circle. |
 | 4 | sketch axis, `REFERENCEAXISUV` of a line | The line is parallel to the sketch axis. |
+
+#### 4.3.1 Spatial sketches
+
+A spatial sketch state has a position in the modeling feature index sequence (§4.2). `DEFINESKETCHXYZOPERATION` attribute 1 references `DESIGNSKETCHXYZ`. The design sketch holds its name at attribute 0 and a `SKETCHXYZ` at attribute 1. `SKETCHXYZ` holds its ordered `FIGUREPRIMITIVEXYZ` list at attribute 1 and a `CONSTRAINTCONTEXTXYZ` at attribute 4. A figure primitive holds its `REFERENCEPOINTXYZ` list at attribute 1 and its geometry at attribute 2. `REFERENCEPOINTXYZ` attribute 2 references a three-coordinate `CARTESIAN_POINT`.
+
+`LINEXYZ` holds its start `CARTESIAN_POINT` at attribute 1 and its `VECTOR` at attribute 2. The vector holds its `DIRECTION` at attribute 1 and its length at attribute 2. The end is the start plus the direction times the length. Coordinates and lengths are in centimetres. Spatial sketch coordinates use the definition frame. The decoder projects the lines and reference points into a spatial sketch in millimetres. The owning feature carries the state name; the native option `alibre:sketch-name` preserves the design-sketch name. Other geometry records charge `alibre/history.spatial-sketch-geometry-unmapped` with their record class. The constraint context holds its constraint list at attribute 0; each constraint charges `alibre/history.spatial-sketch-constraint-unmapped` with its record class.
 
 ### 4.4 Parameters
 
