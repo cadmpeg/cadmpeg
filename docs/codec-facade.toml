@@ -96,7 +96,7 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "solidcraft"
-names = ["SolidcraftCodec"]
+names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter"]
 fuzz = "required"
 
 [[crate]]
