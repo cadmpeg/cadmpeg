@@ -26,6 +26,23 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
+    FeatureHelixThinWallNative,
+    FeatureHelixPitchInvalid,
+    FeatureHelixTaperSideAssumed,
+    FeatureHelixTaperSideUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    AssemblyOccurrenceUnread,
+    AssemblyReferenceUnread,
+    AssemblyVisibilityUnread,
+    SheetMetalRuleUnread,
+    SheetMetalBendMethodUnread,
+    SheetMetalBendValueUnstated,
+    SheetMetalBaseTabUnread,
+    SheetMetalFlangeFieldUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -97,6 +114,55 @@ impl SolidEdgeLossCode {
             Self::FeatureSuppressionUnread => (
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureHelixThinWallNative => (
+                "feature.helix-thin-wall-native",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixPitchInvalid => (
+                "feature.helix-pitch-invalid",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureHelixTaperSideAssumed => (
+                "feature.helix-taper-side-assumed",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixTaperSideUnread => (
+                "feature.helix-taper-side-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::AssemblyOccurrenceUnread => {
+                ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyReferenceUnread => {
+                ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyVisibilityUnread => (
+                "assembly.visibility-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalRuleUnread => ("sheet-metal.rule-unread", LossTaxonomy::RecordNotTyped),
+            Self::SheetMetalBendMethodUnread => (
+                "sheet-metal.bend-method-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalBendValueUnstated => (
+                "sheet-metal.bend-value-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalBaseTabUnread => {
+                ("sheet-metal.base-tab-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::SheetMetalFlangeFieldUnread => (
+                "sheet-metal.flange-field-unread",
+                LossTaxonomy::RecordNotTyped,
             ),
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
