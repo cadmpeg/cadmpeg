@@ -92,6 +92,12 @@ pub(crate) struct Sample {
     /// parameters there; infinite for a parameter the chart does not
     /// determine at the sample's point.
     pub(crate) uncertainty: [f64; 2],
+    /// The surface area per unit of the piece parameter that the remaining
+    /// Gauss–Newton step sweeps: `|N|` times the parameter-plane area the
+    /// step spans with `duv`, leaving out the parts of the step that leave
+    /// the domain. A step along the path only moves the point along it, and
+    /// to first order sweeps nothing.
+    pub(crate) swept: f64,
 }
 
 /// One piece of a loop, in traversal order from `t0` to `t1`.
@@ -438,16 +444,7 @@ impl<'ir> Piece<'ir> {
         point: Point3,
     ) -> Measure<([f64; 2], bool, Option<Partials>)> {
         let reference = self.reference_at(t);
-        let seed = domain_seed(chart, self.periods, reference);
-        let Some((raw, maybe_partials)) =
-            chart.invert_with_partials(eval, point, Some(seed), self.alpha)?
-        else {
-            return Err(MeasureFailure::unavailable(
-                UnavailableReason::BoundaryInversionFailed,
-                None,
-                "a boundary point does not invert onto the surface",
-            ));
-        };
+        let (raw, maybe_partials) = self.inversion(eval, chart, reference, point)?;
         Ok(if let Some(u) = self.held_u(t) {
             let partials = maybe_partials.filter(|_| u == raw[0]);
             ([u, raw[1]], true, partials)
@@ -457,6 +454,68 @@ impl<'ir> Piece<'ir> {
         } else {
             (nearest(self.periods, raw, reference), false, maybe_partials)
         })
+    }
+
+    /// The parameters the chart inverts `point` to from the seed of the
+    /// `reference` lift, and the surface partials there when computed.
+    fn inversion(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        reference: [f64; 2],
+        point: Point3,
+    ) -> Measure<([f64; 2], Option<Partials>)> {
+        let seed = domain_seed(chart, self.periods, reference);
+        chart
+            .invert_with_partials(eval, point, Some(seed), self.alpha)?
+            .ok_or_else(|| {
+                MeasureFailure::unavailable(
+                    UnavailableReason::BoundaryInversionFailed,
+                    None,
+                    "a boundary point does not invert onto the surface",
+                )
+            })
+    }
+
+    /// The magnitude of the Gauss–Newton step, per parameter, that remains
+    /// from the inversion of the curve point at `t` to that point; zero on
+    /// a synthesized or pcurve piece, whose parameters are not inverted.
+    /// Where the partials have no full rank, each parameter takes the
+    /// projection onto its own partial. A `u` held at a singular point is
+    /// not inverted and takes none.
+    pub(crate) fn inversion_step(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        t: f64,
+    ) -> Measure<[f64; 2]> {
+        let Source::Curve(curve) = &self.source else {
+            return Ok([0.0; 2]);
+        };
+        let point = curve.point(eval, t)?;
+        let (raw, maybe_partials) = self.inversion(eval, chart, self.reference_at(t), point)?;
+        let partials = match maybe_partials {
+            Some(partials) => partials,
+            None => chart.partials(eval, raw[0], raw[1])?,
+        };
+        let residual = point.vector_from(partials.point);
+        let step = parameter_velocity(partials.du, partials.dv, residual).unwrap_or_else(|_| {
+            [
+                projection(residual, partials.du),
+                projection(residual, partials.dv),
+            ]
+        });
+        let [du, dv] = boxed(
+            chart.domain(),
+            self.periods,
+            raw,
+            step,
+            [partials.du, partials.dv],
+            residual,
+        )
+        .map(f64::abs);
+        let held = self.held_u(t).is_some() || chart.singular_at(point, self.alpha);
+        Ok([if held { 0.0 } else { du }, dv])
     }
 
     /// The lifted parameters of a curve point at `t`, and whether the point
@@ -479,6 +538,7 @@ impl<'ir> Piece<'ir> {
                 uv: self.segment_uv(*from, *to, t),
                 duv: [to[0] - from[0], to[1] - from[1]],
                 uncertainty: [0.0; 2],
+                swept: 0.0,
             }),
             Source::Pcurve { span, .. } => {
                 let (uv, duv) = span.uv_duv(eval, t)?;
@@ -487,6 +547,7 @@ impl<'ir> Piece<'ir> {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
                     duv,
                     uncertainty: [0.0; 2],
+                    swept: 0.0,
                 })
             }
             Source::Curve(curve) => {
@@ -495,6 +556,7 @@ impl<'ir> Piece<'ir> {
                         uv: [cached.uv[0] + self.shift[0], cached.uv[1] + self.shift[1]],
                         duv: cached.duv,
                         uncertainty: cached.uncertainty,
+                        swept: cached.swept,
                     });
                 }
                 let (point, tangent) = curve.point_and_tangent(eval, t)?;
@@ -527,6 +589,19 @@ impl<'ir> Piece<'ir> {
                     remaining[0].abs() + chart_uncertainty[0],
                     remaining[1].abs() + chart_uncertainty[1],
                 ];
+                let swept = if remaining.iter().all(|step| step.is_finite()) {
+                    let [du, dv] = boxed(
+                        chart.domain(),
+                        self.periods,
+                        lifted,
+                        remaining,
+                        [partials.du, partials.dv],
+                        residual,
+                    );
+                    partials.du.cross(partials.dv).norm() * (du * duv[1] - dv * duv[0]).abs()
+                } else {
+                    f64::INFINITY
+                };
                 {
                     let mut cache = self.sample_cache.borrow_mut();
                     if cache.len() < 512 {
@@ -536,6 +611,7 @@ impl<'ir> Piece<'ir> {
                                 uv: lifted,
                                 duv,
                                 uncertainty,
+                                swept,
                             },
                         );
                     }
@@ -544,6 +620,7 @@ impl<'ir> Piece<'ir> {
                     uv: [lifted[0] + self.shift[0], lifted[1] + self.shift[1]],
                     duv,
                     uncertainty,
+                    swept,
                 })
             }
         }
@@ -899,6 +976,54 @@ fn domain_seed(chart: &Chart<'_>, periods: [Option<f64>; 2], uv: [f64; 2]) -> [f
     }
 }
 
+/// The remaining inversion step from `uv` to the point `residual` away,
+/// with surface partials `[du, dv]` there, for an inversion that keeps the
+/// parameters of an open axis inside `domain`: where `step` would take such
+/// a parameter out through the bound it lies on, the parameter stays and
+/// the other one takes its own projection step, and no parameter of an
+/// open axis steps past a bound.
+fn boxed(
+    domain: Option<[[f64; 2]; 2]>,
+    periods: [Option<f64>; 2],
+    uv: [f64; 2],
+    step: [f64; 2],
+    [du, dv]: [Vector3; 2],
+    residual: Vector3,
+) -> [f64; 2] {
+    let Some(domain) = domain else {
+        return step;
+    };
+    let pinned = |axis: usize, step: f64| {
+        let [low, high] = domain[axis];
+        periods[axis].is_none()
+            && ((uv[axis] <= low && step < 0.0) || (uv[axis] >= high && step > 0.0))
+    };
+    let step = match [pinned(0, step[0]), pinned(1, step[1])] {
+        [false, false] => step,
+        [true, true] => [0.0; 2],
+        [true, false] => [0.0, projection(residual, dv)],
+        [false, true] => [projection(residual, du), 0.0],
+    };
+    std::array::from_fn(|axis| {
+        let [low, high] = domain[axis];
+        match periods[axis] {
+            Some(_) => step[axis],
+            None => step[axis].max(low - uv[axis]).min(high - uv[axis]),
+        }
+    })
+}
+
+/// The parameter step along `partial` alone that best reaches `residual`;
+/// zero where the partial vanishes.
+fn projection(residual: Vector3, partial: Vector3) -> f64 {
+    let norm = partial.dot(partial);
+    if norm.is_finite() && norm > 0.0 {
+        residual.dot(partial) / norm
+    } else {
+        0.0
+    }
+}
+
 /// The entry parameter and lifted `u` for each end of an inverted piece
 /// whose reference samples there lie within `alpha` of a singular point.
 /// The piece and its reference samples keep that `u` from the entry to the
@@ -1156,7 +1281,8 @@ fn parameter_velocity(du: Vector3, dv: Vector3, tangent: Vector3) -> Measure<[f6
 
 #[cfg(test)]
 mod tests {
-    use super::unwrap;
+    use super::{boxed, unwrap};
+    use cadmpeg_ir::math::Vector3;
 
     const TAU: f64 = std::f64::consts::TAU;
     const PI: f64 = std::f64::consts::PI;
@@ -1197,5 +1323,59 @@ mod tests {
         assert!(unwrap([Some(TAU), None], &samples).is_err());
         let all_singular = [(0.0, [0.0, 0.0], true), (1.0, [0.0, 0.0], true)];
         assert!(unwrap([Some(TAU), None], &all_singular).is_err());
+    }
+
+    /// Skewed partials, so that the joint step's `v` part differs from the
+    /// projection onto `dv` alone.
+    fn skewed() -> [Vector3; 2] {
+        [Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 1.0, 0.0)]
+    }
+
+    #[test]
+    fn a_step_out_through_a_bound_leaves_the_other_parameter_its_own_projection() {
+        let domain = Some([[0.0, 1.0], [0.0, 1.0]]);
+        let residual = Vector3::new(-0.2, 0.1, 0.0);
+        let joint = [-0.3, 0.1];
+        let step = boxed(domain, [None, None], [0.0, 0.5], joint, skewed(), residual);
+        assert_eq!(step[0], 0.0);
+        assert!((step[1] + 0.05).abs() < 1.0e-15);
+        let inward = boxed(domain, [None, None], [1.0, 0.5], joint, skewed(), residual);
+        assert_eq!(inward, joint);
+        let periodic = boxed(
+            domain,
+            [Some(1.0), None],
+            [0.0, 0.5],
+            joint,
+            skewed(),
+            residual,
+        );
+        assert_eq!(periodic, joint);
+    }
+
+    #[test]
+    fn a_step_stops_at_the_bound_it_would_pass() {
+        let domain = Some([[0.0, 1.0], [0.0, 1.0]]);
+        let residual = Vector3::new(0.0, 0.0, 0.0);
+        let step = boxed(
+            domain,
+            [None, None],
+            [0.9, 0.05],
+            [0.5, -0.5],
+            skewed(),
+            residual,
+        );
+        assert!((step[0] - 0.1).abs() < 1.0e-15);
+        assert!((step[1] + 0.05).abs() < 1.0e-15);
+        assert_eq!(
+            boxed(
+                None,
+                [None, None],
+                [0.9, 0.05],
+                [0.5, -0.5],
+                skewed(),
+                residual
+            ),
+            [0.5, -0.5]
+        );
     }
 }
