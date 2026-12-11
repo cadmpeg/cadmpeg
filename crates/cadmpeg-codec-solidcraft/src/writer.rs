@@ -15,8 +15,6 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions,
     WritePath,
 };
-use cadmpeg_ir::design::dimension::RefTarget;
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Node};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
@@ -27,6 +25,7 @@ use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use crate::dialect::FORMAT;
 
 mod builder;
+mod expr;
 mod semantic;
 
 /// The identity of the retained source image record.
@@ -114,52 +113,18 @@ fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, St
     let ParameterDefinition::Expression(expression) = &parameter.definition else {
         return Err(refuse("has no expression"));
     };
-    let text = match expression {
-        Expression::Source { tokens, .. } => {
-            let mut text = String::new();
-            for token in tokens {
-                match token {
-                    ExpressionToken::Text(literal) => text.push_str(literal),
-                    ExpressionToken::Reference(reference) => {
-                        let RefTarget::Parameter(id) = &reference.target else {
-                            return Err(refuse("refers outside the design"));
-                        };
-                        let target = ir
-                            .design
-                            .parameters
-                            .iter()
-                            .find(|other| other.id == *id)
-                            .and_then(|other| other.name.as_ref())
-                            .ok_or_else(|| refuse("refers to an unnamed parameter"))?;
-                        text.push_str(target.as_str());
-                    }
-                }
-            }
-            text
-        }
-        Expression::Neutral(neutral) => match &neutral.0 {
-            Node::Number { value, unit } if unit.0.is_empty() => value.get().to_string(),
-            Node::Number { value, unit } => format!(
-                "{} {}",
-                value.get(),
-                single_unit(unit).ok_or_else(|| refuse("has a compound unit"))?
-            ),
-            Node::Reference(reference) => {
-                let RefTarget::Parameter(id) = &reference.target else {
-                    return Err(refuse("refers outside the design"));
-                };
-                ir.design
-                    .parameters
-                    .iter()
-                    .find(|other| other.id == *id)
-                    .and_then(|other| other.name.as_ref())
-                    .ok_or_else(|| refuse("refers to an unnamed parameter"))?
-                    .as_str()
-                    .to_owned()
-            }
-            _ => return Err(refuse("has a computed neutral expression")),
-        },
-    };
+    let names = ir
+        .design
+        .parameters
+        .iter()
+        .filter_map(|other| {
+            other
+                .name
+                .as_ref()
+                .map(|name| (other.id.clone(), name.as_str().to_owned()))
+        })
+        .collect();
+    let text = expr::translate(expression, &names)?;
     Ok((name, text))
 }
 

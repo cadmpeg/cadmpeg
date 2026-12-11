@@ -1873,3 +1873,49 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
     let d2 = params.iter().find(|p| p["name"] == "d2").unwrap();
     assert_eq!(d2["expr"], "n");
 }
+
+#[test]
+fn generated_primitive_keeps_its_parameter_binding() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+
+    let document = box_document("solidcraft/87");
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let mut decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(&bytes),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let parameter = decoded.ir().design.parameters[0].id.clone();
+    {
+        let mut ir = decoded.ir_mut();
+        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("expected primitive")
+        };
+        let cadmpeg_ir::design::ops::swept::PrimitiveShape::Box { size } = &mut primitive.shape
+        else {
+            panic!("expected box")
+        };
+        size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(
+            parameter,
+        ));
+    }
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(decoded.ir(), None)
+                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut generated = Vec::new();
+    plan.write_to(&mut generated).unwrap();
+    let result: serde_json::Value =
+        cadmpeg_core::serde_erase::json::from_slice(&generated).unwrap();
+    assert_eq!(result["features"][0]["length"], "w");
+}

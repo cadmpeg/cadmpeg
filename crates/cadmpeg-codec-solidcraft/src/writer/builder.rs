@@ -7,7 +7,7 @@
 //! `cache/`: `SolidCraft` evaluates the history on open and rebuilds it. Any
 //! other feature, and geometry that no feature builds, has no serializer yet
 //! and is refused by name instead of dropped. A feature's dimensions are
-//! numbers in millimetres, so they do not follow a parameter.
+//! expression strings that preserve parameter bindings.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
@@ -55,11 +55,6 @@ fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
 }
 
-/// A length as the expression text `SolidCraft` reads.
-fn mm(value: f64) -> Value {
-    Value::String(format!("{value} mm"))
-}
-
 fn near(value: f64, target: f64) -> bool {
     (value - target).abs() <= FULL_RANGE_ROUNDING
 }
@@ -68,43 +63,20 @@ fn point(values: [f64; 3]) -> Value {
     json!([values[0], values[1], values[2]])
 }
 
-/// The value of a dimension: its literal, or the value of its parameter.
-fn amount<T: Copy>(
-    ir: &CadIr,
-    dimension: Option<&Dimension<T>>,
-    literal: impl Fn(T) -> f64,
-    what: &str,
-) -> Result<f64, CodecError> {
-    let number = |id: &cadmpeg_ir::design::ids::ParameterId| {
-        ir.design
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == *id)
-            .and_then(|parameter| match parameter.value.as_ref()? {
-                cadmpeg_ir::design::parameter::ParameterValue::Number(value) => Some(value.get()),
-                _ => None,
-            })
-    };
-    match dimension {
-        Some(Dimension::Literal(value)) => Some(literal(*value)),
-        Some(Dimension::Parameter(id)) => number(id),
-        Some(Dimension::Negated(id)) => number(id).map(|value| -value),
-        None => None,
-    }
-    .ok_or_else(|| refuse(format!("a primitive has no numeric {what}")))
-}
-
-/// The value of a radius stated as a radius or a diameter.
-fn radius<T: Copy>(
-    ir: &CadIr,
+fn radius_expression<T: Copy>(
     dimension: Option<&RadialDimension<T>>,
+    names: &super::expr::Names,
     literal: impl Fn(T) -> f64,
-    what: &str,
-) -> Result<f64, CodecError> {
+) -> Result<String, CodecError> {
     match dimension {
-        Some(RadialDimension::Radius(value)) => amount(ir, Some(value), literal, what),
-        Some(RadialDimension::Diameter(value)) => Ok(amount(ir, Some(value), literal, what)? / 2.0),
-        None => Err(refuse(format!("a primitive has no numeric {what}"))),
+        Some(RadialDimension::Radius(value)) => {
+            super::expr::dimension(Some(value), names, literal, " mm")
+        }
+        Some(RadialDimension::Diameter(value)) => Ok(format!(
+            "({}) / 2",
+            super::expr::dimension(Some(value), names, literal, " mm")?
+        )),
+        None => Err(refuse("a primitive has no radius")),
     }
 }
 
@@ -134,7 +106,12 @@ fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecEr
 }
 
 /// The `SolidCraft` feature record of one neutral feature.
-fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value, CodecError> {
+fn feature(
+    names: &super::expr::Names,
+    neutral: &Feature,
+    id: u64,
+    index: usize,
+) -> Result<Value, CodecError> {
     let name = neutral.name.as_deref();
     let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
@@ -188,8 +165,11 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
         ("type".to_owned(), json!(kind)),
         ("operation".to_owned(), json!(operation(primitive, &label)?)),
     ]);
-    let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| {
-        amount(ir, value, cadmpeg_ir::scalar::Angle::get, "angle").map(|value| near(value, target))
+    let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| match value {
+        Some(Dimension::Literal(value)) => Ok(near(value.get(), target)),
+        _ => Err(refuse(
+            "a primitive has an unresolved or parameterized angular range",
+        )),
     };
     let partial = || {
         refuse(format!(
@@ -210,13 +190,13 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("corner".into(), point(origin));
             for (key, side) in ["length", "width", "height"].iter().zip(size) {
-                let side = amount(
-                    ir,
+                let side = super::expr::dimension(
                     side.as_ref(),
+                    names,
                     cadmpeg_ir::scalar::PositiveLength::get,
-                    key,
+                    " mm",
                 )?;
-                fields.insert((*key).into(), mm(side));
+                fields.insert((*key).into(), Value::String(side));
             }
         }
         PrimitiveShape::Cylinder {
@@ -229,20 +209,15 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("base".into(), point(origin));
             fields.insert("axis".into(), point(z));
-            let height = amount(
-                ir,
+            let height = super::expr::dimension(
                 height.as_ref(),
+                names,
                 cadmpeg_ir::scalar::PositiveLength::get,
-                "height",
+                " mm",
             )?;
-            fields.insert("height".into(), mm(height));
-            let r = radius(
-                ir,
-                r.as_ref(),
-                cadmpeg_ir::scalar::PositiveLength::get,
-                "radius",
-            )?;
-            fields.insert("radius".into(), mm(r));
+            fields.insert("height".into(), Value::String(height));
+            let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+            fields.insert("radius".into(), Value::String(r));
         }
         PrimitiveShape::Cone {
             radii,
@@ -254,21 +229,20 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("base".into(), point(origin));
             fields.insert("axis".into(), point(z));
-            let height = amount(
-                ir,
+            let height = super::expr::dimension(
                 height.as_ref(),
+                names,
                 cadmpeg_ir::scalar::PositiveLength::get,
-                "height",
+                " mm",
             )?;
-            fields.insert("height".into(), mm(height));
+            fields.insert("height".into(), Value::String(height));
             for (key, r) in ["radius", "top_radius"].iter().zip(radii) {
-                let r = radius(
-                    ir,
+                let r = radius_expression(
                     r.as_ref(),
+                    names,
                     cadmpeg_ir::scalar::NonNegativeLength::get,
-                    key,
                 )?;
-                fields.insert((*key).into(), mm(r));
+                fields.insert((*key).into(), Value::String(r));
             }
         }
         PrimitiveShape::Sphere {
@@ -287,13 +261,8 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
                 return Err(tilted());
             }
             fields.insert("center".into(), point(origin));
-            let r = radius(
-                ir,
-                r.as_ref(),
-                cadmpeg_ir::scalar::PositiveLength::get,
-                "radius",
-            )?;
-            fields.insert("radius".into(), mm(r));
+            let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+            fields.insert("radius".into(), Value::String(r));
         }
         PrimitiveShape::Torus {
             radii,
@@ -312,8 +281,9 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("center".into(), point(origin));
             for (key, r) in ["major", "minor"].iter().zip(radii) {
-                let r = radius(ir, r.as_ref(), cadmpeg_ir::scalar::PositiveLength::get, key)?;
-                fields.insert((*key).into(), mm(r));
+                let r =
+                    radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+                fields.insert((*key).into(), Value::String(r));
             }
         }
         _ => {}
@@ -371,10 +341,21 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
              cannot generate a SolidCraft feature from a B-rep alone",
         ));
     }
+    let names = ir
+        .design
+        .parameters
+        .iter()
+        .filter_map(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .map(|name| (parameter.id.clone(), name.as_str().to_owned()))
+        })
+        .collect();
     let records = features
         .iter()
         .enumerate()
-        .map(|(index, neutral)| feature(ir, neutral, u64_from_index(index) + 1, index))
+        .map(|(index, neutral)| feature(&names, neutral, u64_from_index(index) + 1, index))
         .collect::<Result<Vec<_>, _>>()?;
     let name = ir
         .source
