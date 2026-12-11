@@ -667,6 +667,8 @@ pub(crate) enum Member2d {
     Constraint,
     /// The identifier `0xFFFFFFFF`, which names no object.
     None,
+    /// A hole position by x and y.
+    Hole([f64; 2]),
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
 }
@@ -768,6 +770,11 @@ pub(crate) fn profile_group(
             Member2d::Arc(values) => (10, arc_body(values)),
             Member2d::Keypoint => (11, vec![0; 8]),
             Member2d::Constraint => (12, vec![0; 8]),
+            Member2d::Hole(values) => {
+                let mut bytes = vec![0_u8; 24 - 8];
+                put_reals(&mut bytes, 8, &values[..]);
+                (17, bytes)
+            }
         };
         stored.push(Object {
             id,
@@ -827,6 +834,16 @@ pub(crate) fn sketch_document(
     named: u32,
     groups: Vec<Vec<Object>>,
 ) -> Vec<u8> {
+    feature_with_groups(
+        part_body_with_profile(function, after, named),
+        groups.into_iter().flatten().collect(),
+        &SKETCH_CLASSES,
+    )
+}
+
+/// A document with one base-plane triple, the feature object 10 with body
+/// `body`, the objects `extra` and a navigator that lists the feature.
+fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -840,7 +857,7 @@ pub(crate) fn sketch_document(
         id: 10,
         form: 1,
         flags: 0,
-        body: part_body_with_profile(function, after, named),
+        body,
     });
     objects.push(Object {
         id: 7,
@@ -860,15 +877,291 @@ pub(crate) fn sketch_document(
         flags: 0,
         body: vec![0; 8],
     });
-    objects.extend(groups.into_iter().flatten());
+    objects.extend(extra);
     objects.sort_by_key(|object| object.id);
     let (cluster, map) = cluster_and_map(&objects);
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
-        ("PSMtypetable", type_table(&SKETCH_CLASSES, &[])),
+        ("PSMtypetable", type_table(classes, &[])),
     ])
 }
+
+/// The class names of [`extent_document`], by form.
+pub(crate) const EXTENT_CLASSES: [&str; 17] = [
+    "ReferencePlaneObject",
+    "CLSID_JMPart",
+    "CLSID_JMGroup",
+    "CLSID_JMPartOwner",
+    "FeatureNavigatorObject",
+    "CLSID_JProfileSet",
+    "CLSID_JProfile",
+    "CLSID_JProfile2d",
+    "CLSID_JLine2d",
+    "CLSID_JCircle2d",
+    "CLSID_JArc2d",
+    "CLSID_JKeyPoint2d",
+    "CLSID_JConstraint2d",
+    "CLSID_JPatternProfile",
+    "Double Value Object",
+    "CLSID_JDim",
+    "CLSID_JMRefAxis",
+];
+
+/// An object a feature's parameter slot names.
+#[derive(Clone, Copy)]
+pub(crate) enum Slot {
+    /// The slot holds `0`.
+    Empty,
+    /// A `Double Value Object` with this value.
+    Double(f64),
+    /// A `CLSID_JDim` with this value, in the layout with `p` = 148.
+    Dim(f64),
+    /// A `CLSID_JDim` with this value, in the layout with `p` = 144.
+    DimCompact(f64),
+    /// A `CLSID_JDim` whose repeated target differs from its target.
+    DimBroken(f64),
+    /// A `CLSID_JMRefAxis` through `point` along `direction`.
+    Axis {
+        point: [f64; 3],
+        direction: [f64; 3],
+    },
+}
+
+/// The four parameter slots of a feature (§6.1).
+#[derive(Clone, Copy)]
+pub(crate) struct Slots {
+    pub(crate) kind: Slot,
+    pub(crate) side: Slot,
+    /// The depth or the axis.
+    pub(crate) third: Slot,
+    pub(crate) angle: Slot,
+}
+
+/// The first identifier of the slot objects of [`extent_document`].
+const SLOT_OBJECT: u32 = 400;
+/// The profile set of [`extent_document`].
+pub(crate) const EXTENT_SET: u32 = 100;
+
+/// The bytes after the frame of a `CLSID_JDim` with `p`, the target and its
+/// repeat, and the value (§7.1).
+fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
+    let mut body = vec![0_u8; p + 62 - 8];
+    put_words(&mut body, p - 4, &[1, target]);
+    put_words(&mut body, p + 50, &[repeat]);
+    put_reals(&mut body, p + 54, &[value]);
+    body
+}
+
+fn slot_object(id: u32, slot: Slot) -> Option<Object> {
+    let (form, body) = match slot {
+        Slot::Empty => return None,
+        Slot::Double(value) => (14, value.to_le_bytes().to_vec()),
+        Slot::Dim(value) => (15, dim_body(148, 7, 7, value)),
+        Slot::DimCompact(value) => (15, dim_body(144, 7, 7, value)),
+        Slot::DimBroken(value) => (15, dim_body(148, 7, 8, value)),
+        Slot::Axis { point, direction } => {
+            let mut body = vec![0_u8; 61 - 8];
+            body[12 - 8] = 3;
+            put_reals(&mut body, 13, &point);
+            put_reals(&mut body, 37, &direction);
+            (16, body)
+        }
+    };
+    Some(Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    })
+}
+
+/// A document with one feature of `function` whose profile is a group of
+/// `members` on `frame` and whose slots hold `slots`. The feature is object
+/// 10.
+pub(crate) fn extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+) -> Vec<u8> {
+    let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
+    let end = body.len() - 72 - 4;
+    body.resize(end + 216 + 4, 0);
+    let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    let table = [
+        (100, slots.kind),
+        (128, slots.side),
+        (184, slots.third),
+        (212, slots.angle),
+    ];
+    for (index, (after, slot)) in table.into_iter().enumerate() {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        if let Some(object) = slot_object(id, slot) {
+            let at = end + after;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
+        }
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
+}
+
+/// The class names of [`dressup_document`], by form.
+pub(crate) const DRESSUP_CLASSES: [&str; 20] = [
+    "ReferencePlaneObject",
+    "CLSID_JMPart",
+    "CLSID_JMGroup",
+    "CLSID_JMPartOwner",
+    "FeatureNavigatorObject",
+    "CLSID_JProfileSet",
+    "CLSID_JProfile",
+    "CLSID_JProfile2d",
+    "CLSID_JLine2d",
+    "CLSID_JCircle2d",
+    "CLSID_JArc2d",
+    "CLSID_JKeyPoint2d",
+    "CLSID_JConstraint2d",
+    "CLSID_JPatternProfile",
+    "Double Value Object",
+    "CLSID_JDim",
+    "CLSID_JMRefAxis",
+    "CLSID_JHole2d",
+    "CLSID_JMHolePropData",
+    "CLSID_JMTopologyProxy",
+];
+
+/// The parameters of a `CLSID_JMHolePropData` object (§7.2).
+#[derive(Clone, Copy)]
+pub(crate) struct HoleProps {
+    pub(crate) kind: u32,
+    pub(crate) diameter: f64,
+    pub(crate) head_diameter: f64,
+    pub(crate) head_depth: f64,
+    pub(crate) sink_degrees: f64,
+    pub(crate) depth: f64,
+}
+
+/// An object a hole, round or chamfer slot names.
+#[derive(Clone, Copy)]
+pub(crate) enum Dress {
+    /// A slot object of [`Slot`].
+    Value(Slot),
+    /// A `CLSID_JMTopologyProxy` without geometry.
+    Proxy,
+    /// A `CLSID_JMTopologyProxy` that holds a straight edge, in metres.
+    Edge {
+        start: [f64; 3],
+        direction: [f64; 3],
+        length: f64,
+    },
+    /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
+    Vertex([f64; 3]),
+    /// A `CLSID_JMHolePropData`.
+    Props(HoleProps),
+}
+
+/// The body of a synthetic topology proxy up to its geometry record: leading
+/// bytes and the end of the geometry class identifier.
+fn proxy_geometry_prefix() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 16];
+    bytes.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+    bytes
+}
+
+/// Bytes after the function name that every synthetic hole, round or chamfer
+/// block holds, so that an empty slot reads as `0`.
+const MIN_BLOCK: usize = 264;
+
+/// A document with one feature of `function` whose slots hold `slots`, each
+/// by its byte count after the function name. A `profile` is stored 68 bytes
+/// after the name, as a hole stores it. The feature is object 10.
+pub(crate) fn dressup_document(
+    function: &str,
+    profile: Option<(&ProfileFrame, &[Member2d])>,
+    slots: &[(usize, Dress)],
+) -> Vec<u8> {
+    let mut body = part_body(function);
+    let end = body.len();
+    let last = slots.iter().map(|(after, _)| *after).max().unwrap_or(0);
+    body.resize(end + last.max(MIN_BLOCK) + 4, 0);
+    let mut extra = Vec::new();
+    if let Some((frame, members)) = profile {
+        body[end + 68..end + 72].copy_from_slice(&(EXTENT_SET + 1).to_le_bytes());
+        extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    }
+    for (index, (after, dress)) in slots.iter().enumerate() {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        let object = match dress {
+            Dress::Value(slot) => slot_object(id, *slot),
+            Dress::Proxy => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: vec![0; 8],
+            }),
+            Dress::Edge {
+                start,
+                direction,
+                length,
+            } => {
+                let mut bytes = proxy_geometry_prefix();
+                bytes.push(3);
+                for value in start.iter().chain(direction.iter()) {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                for value in [0.0, *length, 0.0] {
+                    bytes.extend_from_slice(&f64::to_le_bytes(value));
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Vertex(point) => {
+                let mut bytes = proxy_geometry_prefix();
+                for value in point {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Props(props) => {
+                let mut bytes = vec![0_u8; 80 - 8];
+                put_words(&mut bytes, 8, &[props.kind]);
+                put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
+                put_reals(&mut bytes, 28, &[props.head_depth, props.sink_degrees]);
+                put_reals(&mut bytes, 72, &[props.depth]);
+                Some(Object {
+                    id,
+                    form: 18,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+        };
+        if let Some(object) = object {
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
+        }
+    }
+    feature_with_groups(body, extra, &DRESSUP_CLASSES)
+}
+
+mod patterns;
+pub(crate) use patterns::{mirror_document, pattern_document, MirrorSpec, PatternSpec};
+
+mod assembly;
+pub(crate) use assembly::{
+    assembly_document, assembly_document_unprefixed, assembly_document_with_list,
+    assembly_document_with_relations, assembly_document_with_structure, link_stream,
+    plane_pick_bytes, relation_list_body, structure_stream, OccurrenceSpec, RelationSpec, SiteSpec,
+};
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
     let fat = 2 + 8 * streams.len();
@@ -1073,6 +1366,10 @@ pub(crate) fn role_partition_with_identifier(
 }
 
 /// A `PartsLiteData` body entry (`solidedge.md` §7.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §9.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §10.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §11.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §12.2) with the given flag
 /// word, entry kind, body identifier and feature name.
 pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
     let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
@@ -1560,4 +1857,40 @@ pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
     }
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes
+}
+
+pub(crate) fn drawing_sheet(id: u32, dimension_form: u32, name_form: u8, text: &str) -> Object {
+    let d = 12 + if dimension_form == 0 { 20 } else { 110 };
+    let n = d + if name_form == 0 { 57 } else { 75 };
+    let units: Vec<_> = text.encode_utf16().collect();
+    let mut bytes = vec![0; n + 4 + units.len() * 2];
+    put_u32(&mut bytes, 8, u32::MAX);
+    put_u32(&mut bytes, 16, dimension_form);
+    bytes[d..d + 8].copy_from_slice(&0.297_f64.to_le_bytes());
+    bytes[d + 8..d + 16].copy_from_slice(&0.420_f64.to_le_bytes());
+    bytes[d + 48] = name_form;
+    put_u32(&mut bytes, n, u32::try_from(units.len()).unwrap());
+    for (i, unit) in units.iter().enumerate() {
+        put_u16(&mut bytes, n + 4 + i * 2, *unit);
+    }
+    Object {
+        id,
+        form: 1,
+        flags: 0,
+        body: bytes[8..].to_vec(),
+    }
+}
+
+pub(crate) fn drawing_group(targets: &[u32]) -> Object {
+    let mut body = Vec::new();
+    body.extend_from_slice(&u32::try_from(targets.len()).unwrap().to_le_bytes());
+    for target in targets {
+        body.extend_from_slice(&target.to_le_bytes());
+    }
+    Object {
+        id: 3,
+        form: 2,
+        flags: 0,
+        body,
+    }
 }

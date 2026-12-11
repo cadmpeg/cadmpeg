@@ -34,21 +34,184 @@
 
 ### DR-1017. Group feature kind and feature operands
 
-**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where does a feature store its extent and direction?
+**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where do swept, lofted, hole, round, chamfer and thin-wall features store their operands?
 
-**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
+**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save extrude documents with only depth or direction changed. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
+**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 ### DR-1097. Body role values and the position of body records
 
 **Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet body or a design wire body carry, which field locates the first body record in a `CLSID_JMPartOwner` object, and what do the other bits of the flag word of a body entry state?
 
-**Known.** The role numbers 86 and 96 are stated in §8.1. Body records and body entries are stated in §8.2 and §8.3. The position of the first body record differs between objects of different content.
+**Known.** The role numbers 86 and 96 are stated in §12.1. Body records and body entries are stated in §12.2 and §12.3. The position of the first body record differs between objects of different content.
 
 **Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
+
+### DR-1021. Thin wall faces after the first
+
+**Question.** Where does a thin wall with several open faces store the faces after the first?
+
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+
+**Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
+
+**Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
+
+### DR-1022. Tapped hole thread data
+
+**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
+
+**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
+
+**Need.** Tapped holes of two thread sizes, with and without a counterbore.
+
+### DR-1025. Round set kinds
+
+**Question.** What do the blend shape and the setback of a round set store?
+
+**Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
+
+**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+
+### DR-1023. Swept, lofted and thin-wall operands
+
+**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
+
+**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
+
+**Need.** Documents of each of these feature kinds that differ in one parameter.
+
+### DR-1024. Circular pattern sense and mirrors of several seeds
+
+**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
+
+**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
+
+**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
+
+### DR-1098. Relation pick objects
+
+**Question.** Which fields identify cylinder face and edge selections, and which fields link a plane pick to persistent topology?
+
+**Known.** A plane pick has marker `0x4B02280C` at offset 8, byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
+
+**Need.** Cylinder face and circular edge selection pairs that change one operand at a time, with independent repeats and occurrence translation and rotation controls. Compare the picks and companion objects with the referenced document topology.
+
+**Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
+
+### DR-1099. Axial normal sense and driven dimensions
+
+**Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
+
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions.
+
+**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save axial relations with opposed and aligned axes and read the solved axes. Compare the dimension and operand records.
+
+### DR-1065. Further relation layouts and controls
+
+**Question.** Which non-state fields control rigid sets, coordinate-system alignment and centre planes, which layouts store cam and path relations, and which fields select gear modes and point relation states?
+
+**Known.** A point connect relation has class `CLSID_JAsmPointConstraint`, length 62, operand groups at offsets 8 and 17, and flags at offset 30. Each group holds a `u32` occurrence identifier, a `u32` pick identifier and a selector byte. A change of only the first key point from start to end changes only the selector byte at offset 16. A range limit on a point relation changes byte 33, the high byte of the flags, in the relation object. With the range on, one `CLSID_JDim` object grows from 466 to 486 bytes and bytes 105, 412, 414 and 426 through 434 of its first 466 bytes change. A change of only one range limit changes bytes 426 through 432 of the 486-byte `CLSID_JDim` object and no byte of the relation object. Two saves with identical inputs and a range limit differ in byte 57 of the relation object and in no `CLSID_JDim` byte. The decoder reads a nonzero byte 33 as a range limit with a loss note. A gear relation has class `CLSID_JAsmGearConstraint`, length 41, occurrence identifiers at offsets 8 and 12, pick identifiers at 16 and 20, ratio value references at 24 and 28, `u32` `1` at 32, flags at 36 and a mode byte at 40. Each ratio reference names a `CLSID_JDoubleValue` with a dimensionless `f64` at offset 8. For each of the three gear modes, a change of only the sense changes only byte 36, and a change of only one ratio changes only bytes of the `f64` of one ratio value object. The three modes store three different values at byte 40. Rigid sets use `CLSID_SEAssemblyRigidSetConstraint`, length 28; coordinate-system alignment uses `CLSID_JAsmCoordinateSystemConstraint`, length 180; centre planes use `CLSID_SECenterPlaneConstraint`, length 52. An axial relation stores its parallel-axis offset as an `f64` in metres at offset 40. Rigid sets have two occurrence references at offsets 20 and 24. Coordinate-system records have three groups at offsets 8, 60 and 124; each holds two occurrence references followed by two pick identifiers. Centre-plane records have four occurrence references at offsets 8 through 20 and four pick identifiers at offsets 24 through 36. The association between pick slots and reference slots is read in stored order with a loss note. Two saves with identical inputs differ in coordinate-system bytes 36 through 39 in one pair and in no relation byte in the other pairs. A change of only the suppression state changes bytes 0, 1 and 3 of the `u32` at offset 8 of a rigid set and of the `u32` at offset 24 of a coordinate-system record, and no other byte of either record. These are the bytes in which the §9.7 relation state values differ; the decoder reads both words as relation states. A replacement of one coordinate-system pick with a coincident coordinate system changes no byte of the relation record; for each of two replaced picks it changes three `CLSID_JMembassy` objects at the same offsets. Centre-plane suppression changes only bytes 40, 41 and 43 of the relation record; its state word starts at offset 40. Saves with the relation active store `1` in this word, and saves with the relation suppressed store `0x80000200`; these are the §9.7 relation state values.
+
+**Need.** The stored values of the gear mode byte for each mode, the flag bit of the gear sense, and the ratio reference slot whose value object changes. The stored state values of rigid sets and coordinate-system relations. For rigid sets and coordinate-system relations, paired saves with one changed non-state control and unchanged operands. For centre planes, repeat each placement-order and target-order change with assembly-plane targets and with a second independent face pair; compare the relation and linked pick and occurrence records. Repeat the face-to-assembly-plane target change with a second independent pair. Change one pick at a time to establish the association between reference slots and pick slots; name the pick identifiers of the `CLSID_JMembassy` objects that a pick replacement changes. The bit of byte 33 that a range limit sets and its value without a range. The field that links a point relation to its `CLSID_JDim` object. The layout of the 486-byte `CLSID_JDim` form: the value `p` of §7.1, whether bytes 426 through 433 are one `f64` limit, and the place of the other limit. A point connect pair with a changed lower limit and a pair that changes the key point of the second operand. Valid cam and path relations with a changed operand.
+
+**Note.** The automation interface rejects the cam and path operand combinations used for these controls. It accepts rotary/linear and linear/linear gear relations on straight edges. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
+
+### DR-1198. Older references collection layout
+
+**Question.** How does the older `References Collection Object` store occurrence identifiers?
+
+**Known.** Older type tables name the classes `JAsmReference` and `JSite`; newer type tables name them `CLSID_JAsmReference` and `CLSID_JSite`. Four older assembly documents contain four references collections, 17 reference objects and 12 site objects, with root `JSite<N>` storages and an `Attach` stream. At the current collection identifier offset, three of 17 identifiers resolve to reference objects. No single identifier offset from 0 through 16 resolves all identifiers. In eight newer assembly documents, every listed identifier resolves at the current offset, and all 158 reference site fields name site-class objects.
+
+**Need.** Save an assembly with two occurrences, then add one occurrence while keeping the first two unchanged. Compare the references collection bytes, type table and object table to establish the count, identifier framing and order.
+
+### DR-1247. Drawing active sheet and property blocks
+
+**Question.** Does the later collection reference select the active sheet?
+What fields do the opaque sheet property blocks store, and what frames the
+five-byte collection list?
+
+**Known.** The sheet reference run ends at a zero word; empty slots use
+`0xffffffff`. Its following selector gives a 20-byte or 110-byte prefix
+through the start of the dimensions. The byte 48 bytes after the dimensions
+selects a name count 57 or 75 bytes after the dimensions. The longer form
+adds 18 bytes before the count. A same-length rename changes only text;
+a longer rename moves the suffix by twice the code-unit count change.
+The collection has counted background and view-section lists, then five-byte
+sheet entries whose fifth byte is zero. The working-sheet group stores tab
+order. In the three-working-sheet form, the collection reference at offset
+173 and the view-set reference at offset 8 change together from the third
+working sheet to the first when tab order changes. Active selection has not
+been isolated. The five-byte list starts at 43 with no view sections, 47
+with one, and 56 with three and three working sheets.
+
+**Need.** Keep three working sheets and their tab order fixed. Save once
+with each sheet active. Compare all changed bytes and resolve candidate
+references to sheet rank and tab position. Compare the collection header
+across view-section counts. Change each sheet property separately to assign
+the opaque prefix and name-extension fields.
+
+### DR-1260. Drawing view frame and document reference
+
+**Question.** Which fields store view scale, sheet position, direction,
+x direction, projection angle, derivation and model reference?
+
+**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
+593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
+can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
+0.05 metres. Nine consecutive doubles starting at body offset
+50 form an identity matrix, including in projected and isometric views.
+The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
+the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
+160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
+`CLSID_ViewTable` are companion classes. Their counts need not equal the
+view count. Local object-reference candidates do not establish the document
+link. GUID matches to reference streams have count zero.
+`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
+has body lengths 442, 690 and 960. The projection-angle pair has four
+relation records and four table records; the relation bodies stay equal
+while table bytes change. These changes do not select a projection-angle
+flag or a model-axis frame. Cross-cluster candidates do not establish a
+unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
+scale text. The unshifted label byte count is zero. The numeric base is
+42 plus both byte counts. Identity diagonal values at relative offsets
+0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
+and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. Direction and model reference remain unresolved. The identity frame permits
+both row-vector and column-vector readings. Each reading gives local x as
+`(1, 0, 0)` and local z as `(0, 0, 1)`. It does not select the view-normal
+sign or establish a model-axis frame for projected and isometric views.
+The initial sheet reference list settles view ownership: 12 of 12 views
+have exactly one owner, with zero views named by two sheet lists.
+Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
+1 and 3 for one-sheet groups.
+
+**Need.** Keep the model and placement controls fixed. Record the orientation
+control, view vector, local x vector and rotation for each view. Export a table
+of every companion record reachable from each view, with source scope, source
+cluster, source class, reference field offset, target scope, target cluster,
+target class, target body length and target body bytes. Include the view
+definition and view table classes, reference streams and unresolved references.
+Give each reference its candidate count. Include an unchanged save to separate
+save changes from control changes. Compare the principal, oblique, projected
+and rotated views in the same table. Read candidate vectors at every byte
+alignment and test both matrix orders and both signs. Test the rotation as an
+angle and as matrix components. Compare the projection-angle control
+separately. Record parent and model references separately.
+
+**Note.** A complete view-body candidate scan covers 10 views. The oblique
+and isometric views have zero matches for either contiguous direction or
+contiguous local x vectors. Both rotated views have zero matches for the
+positive direction, positive local x, rotation in radians and rotation in
+degrees. The orientation-code sequence has zero common byte offsets for
+one-, two- and four-byte unsigned little-endian readings. The numeric prefix identity
+diagonal remains unchanged. These results leave the frame encoding and its
+record owner unresolved. The IR drawing view has direction and x direction
+fields; it has no named principal-view field.
 
 ### DR-1258. Type declaration relation word
 
