@@ -465,6 +465,41 @@ impl<'ir> CanalChart<'ir> {
         Ok(Self::resolution(&self.spine()?))
     }
 
+    /// The uncertainty of the parameters `(t, s)` of the surface point with
+    /// partials `partials`; infinite for a parameter the point does not
+    /// determine, and for either once it exceeds the parameter's span.
+    ///
+    /// The ball centre solves its distances to the resolution `ε` of a centre
+    /// within `r` of the point, which fixes it in the section plane only to
+    /// `δ = 2ε / |sin β|` for the contact angle `β`, `|B_s| = r·|β|`. A centre
+    /// moved by `δ` turns the directions to the point and to both feet by up
+    /// to `δ/r` each, so `s` moves by up to `2(1 + |s|)·δ / |B_s|`. It turns
+    /// the section axis by up to `2δ / (r·|sin β|)` about the spine point `A`,
+    /// which moves the section plane at the point by that times `|P − A|`
+    /// along the axis, where the section advances at `|B_t × B_s| / |B_s|`
+    /// per unit `t`.
+    pub(crate) fn parameter_uncertainty(
+        &self,
+        eval: &Eval<'_, '_>,
+        [t, s]: [f64; 2],
+        partials: &Partials,
+    ) -> Measure<[f64; 2]> {
+        let spine_chart = self.spine()?;
+        let anchor = spine_chart.point(eval, t)?;
+        let speed = partials.dv.norm();
+        let r = self.radius;
+        let sine = (speed / r).sin().abs();
+        let point = partials.point;
+        let magnitude = point.x.abs().max(point.y.abs()).max(point.z.abs());
+        let resolution = CANAL_CENTRE_RELATIVE_RESOLUTION * (2.0 * r + magnitude);
+        let spread = 2.0 * resolution / sine;
+        let section = 2.0 * (1.0 + s.abs()) * spread / speed;
+        let advance = partials.du.cross(partials.dv).norm() / speed;
+        let spine = point.distance(anchor) * 2.0 * spread / (r * sine) / advance;
+        let bound = |value: f64, span: f64| if value <= span { value } else { f64::INFINITY };
+        Ok([bound(spine, Self::span(&spine_chart)), bound(section, 1.0)])
+    }
+
     /// Whether the foot point on support `index` reads its seed.
     fn seeded(&self, index: usize) -> bool {
         match &self.supports[index] {
