@@ -115,6 +115,17 @@ type Section = [[f64; 4]; 3];
 /// A solved exact spine, keyed by the indices of its side candidates.
 type ExactSpineEntry = ((usize, usize), Option<Arc<ExactSpine>>);
 
+/// How far [`BlendGeometry::nearest_on`] searches once its residual lies
+/// within the rounding bound of the curve's differences.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NearestSearch {
+    /// Every step, keeping the last iterate within the bound.
+    Full,
+    /// Until a step within the bound does not halve the residual, keeping
+    /// the iterate within the bound with the smallest residual.
+    Early,
+}
+
 /// A constant-radius rolling ball: its spine, the candidate support
 /// surfaces of each side (one surface, or the two members of a support
 /// pair), and its radius.
@@ -139,6 +150,11 @@ pub(super) struct BlendGeometry<'a, 'ctx> {
     failure: Cell<Option<FitFailure>>,
     /// The side whose foot the last centre solve did not find.
     foot_miss: Cell<Option<usize>>,
+    /// How far a nearest-point search goes within the rounding bound.
+    search: Cell<NearestSearch>,
+    /// Whether an early search returned other than the full search would,
+    /// or stopped before it.
+    diverged: Cell<bool>,
 }
 
 /// A stored spine chart that is a polyline: one polynomial degree-one piece
@@ -339,6 +355,7 @@ struct BlendState {
     exact_spines: Vec<ExactSpineEntry>,
     failure: Option<FitFailure>,
     foot_miss: Option<usize>,
+    diverged: bool,
 }
 
 impl BlendState {
@@ -350,6 +367,7 @@ impl BlendState {
             exact_spines: blend.exact_spines.borrow().clone(),
             failure: blend.failure.get(),
             foot_miss: blend.foot_miss.get(),
+            diverged: blend.diverged.get(),
         })
     }
 
@@ -362,6 +380,7 @@ impl BlendState {
             .clone_from(&self.exact_spines);
         blend.failure.set(self.failure);
         blend.foot_miss.set(self.foot_miss);
+        blend.diverged.set(self.diverged);
     }
 }
 
@@ -619,6 +638,9 @@ const MAX_CENTER_STEPS: usize = 32;
 /// Centre solves one use of a blend may spend.
 // resource-cap: MAX_CENTER_SOLVES = 4
 const MAX_CENTER_SOLVES: usize = 1 << 20;
+/// Centre solves of one blend that an early search spends before it stops
+/// and leaves the query to the full search.
+const EARLY_SEARCH_CENTER_SOLVES: usize = 1 << 16;
 /// Smallest `|n1 × n2|²` of two transversal support offsets.
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 /// Separation of two parallel support offsets at which they coincide, so a
@@ -703,8 +725,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             polyline: _,
             failure,
             foot_miss,
+            search,
+            diverged,
         } = self;
         if center_solves.get() != 0
+            || diverged.get()
             || last_parameter.borrow().is_some()
             || !exact_spines.borrow().is_empty()
             || refusal.borrow().is_some()
@@ -720,7 +745,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             }
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(next);
-                key.add([1].into_iter())?;
+                key.add([1, u64::from(search.get() == NearestSearch::Early)].into_iter())?;
                 key.curve(spine)?;
                 key.numbers(&[*radius])?;
                 for sides in sides {
@@ -768,6 +793,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             polyline: SpinePolyline::of(spine),
             failure: Cell::new(None),
             foot_miss: Cell::new(None),
+            search: Cell::new(NearestSearch::Full),
+            diverged: Cell::new(false),
         }
     }
 
@@ -784,6 +811,34 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     pub(super) fn reset_seed(&self) {
         *self.last_parameter.borrow_mut() = None;
         self.center_solves.set(0);
+        self.diverged.set(false);
+    }
+
+    /// Search for nearest points with `search` from now on.
+    pub(super) fn set_search(&self, search: NearestSearch) {
+        self.search.set(search);
+    }
+
+    /// The centre solves this blend may spend: all [`MAX_CENTER_SOLVES`]
+    /// for the full search, [`EARLY_SEARCH_CENTER_SOLVES`] for the early
+    /// one.
+    fn center_solve_limit(&self) -> usize {
+        match self.search.get() {
+            NearestSearch::Full => MAX_CENTER_SOLVES,
+            NearestSearch::Early => EARLY_SEARCH_CENTER_SOLVES,
+        }
+    }
+
+    /// Whether an early search of this blend or of a blend among its sides
+    /// went where the full search would not, so that what they solved may
+    /// differ from the full search's.
+    pub(super) fn diverged(&self) -> bool {
+        self.diverged.get()
+            || self
+                .sides
+                .iter()
+                .flatten()
+                .any(|side| matches!(side, Side::Blend(blend) if blend.diverged()))
     }
 
     /// The first resource refusal an evaluation met.
@@ -947,12 +1002,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         };
         let mut previous: Option<(f64, f64)> = None;
         let step = TRACK_DIFFERENCE_STEP;
-        // The iterate within the rounding bound with the smallest residual,
-        // and the residual of the iterate before the current one.
+        // The iterate within the rounding bound that the search keeps, and
+        // the residual of the iterate before the current one.
         let mut rounded: Option<(f64, (f64, Point3, cadmpeg_ir::math::Vector3))> = None;
         let mut last_tangential = f64::INFINITY;
+        // The steps of the iterate the early search keeps and of the last
+        // iterate within the rounding bound, which the full search keeps.
+        let mut kept_step = None;
+        let mut last_rounded = None;
         let mut within_curve: Option<(f64, (f64, Point3, cadmpeg_ir::math::Vector3))> = None;
-        for _ in 0..MAX_NEAREST_STEPS {
+        for nearest_step in 0..MAX_NEAREST_STEPS {
             let at = curve(s)?;
             let (ahead, behind) = ((s + step).min(upper), (s - step).max(lower));
             let (after, before) = (curve(ahead)?, curve(behind)?);
@@ -989,13 +1048,22 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 return Some((s, at, derivative));
             }
             if tangential <= uncertainty {
-                if rounded.as_ref().is_none_or(|(best, _)| tangential < *best) {
-                    rounded = Some((tangential, (s, at, derivative)));
-                }
-                // Within the rounding bound, a step that does not halve the
-                // residual moves the point by rounding alone.
-                if tangential > 0.5 * last_tangential {
-                    break;
+                match self.search.get() {
+                    NearestSearch::Full => rounded = Some((tangential, (s, at, derivative))),
+                    NearestSearch::Early => {
+                        if rounded.as_ref().is_none_or(|(best, _)| tangential < *best) {
+                            rounded = Some((tangential, (s, at, derivative)));
+                            kept_step = Some(nearest_step);
+                        }
+                        last_rounded = Some(nearest_step);
+                        // Within the rounding bound, a step that does not
+                        // halve the residual moves the point by rounding
+                        // alone.
+                        if tangential > 0.5 * last_tangential {
+                            self.diverged.set(true);
+                            break;
+                        }
+                    }
                 }
             }
             last_tangential = tangential;
@@ -1049,6 +1117,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             };
             previous = Some((s, projected));
             s = (s + delta).clamp(lower, upper);
+        }
+        if kept_step != last_rounded {
+            self.diverged.set(true);
         }
         // The curve's own points are held only to the cached spine's
         // departure from solved centres, so a residual within it is as near
@@ -1467,7 +1538,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if clean && unrefused() && self.ctx.resource_refusal().is_none() {
             let center_solves = after
                 .checked_sub(before)
-                .filter(|_| after <= MAX_CENTER_SOLVES);
+                .filter(|_| after <= self.center_solve_limit());
             let side_blends = side_blends(members)
                 .iter()
                 .map(|blend| BlendState::of(blend))
@@ -1495,7 +1566,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             .center_solves
             .get()
             .checked_add(solved.center_solves)
-            .filter(|spent| *spent <= MAX_CENTER_SOLVES)
+            .filter(|spent| *spent <= self.center_solve_limit())
         else {
             return false;
         };
@@ -1519,6 +1590,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// candidates has been used.
     fn spine_key(&self, members: [&Side<'a, 'ctx>; 2]) -> Option<InputKey> {
         let mut key = InputKey::default();
+        key.add([u64::from(self.search.get() == NearestSearch::Early)].into_iter())?;
         key.curve(self.spine)?;
         key.numbers(&[self.radius])?;
         let mut aliases = KeyAliases::new();
@@ -1641,7 +1713,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.foot_miss.set(None);
         let solves = self.center_solves.get() + 1;
         self.center_solves.set(solves);
-        if solves > MAX_CENTER_SOLVES {
+        if solves > self.center_solve_limit() {
+            if self.search.get() == NearestSearch::Early {
+                self.diverged.set(true);
+            }
             return None;
         }
         let mut current = self.spine_point(s)?;
@@ -2113,6 +2188,7 @@ mod tests {
             1.0,
             &solved_spines,
         );
+        geometry.set_search(super::NearestSearch::Early);
         for angle in [0.123_456_789_f64, 0.734_567_891, 1.345_678_912] {
             let evaluations = std::cell::Cell::new(0_usize);
             let point = Point3::new(
@@ -2142,6 +2218,8 @@ mod tests {
                 evaluations.get()
             );
         }
+        // The early search stopped where the full search would go on.
+        assert!(geometry.diverged());
     }
 
     #[test]

@@ -23,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
 use super::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
-use super::chart_refine::{self, RefinedChart, Support};
+use super::chart_refine::{self, ChartFit, RefinedChart, Support};
 use super::graph::{
     self, IntersectionPcurve, IntersectionPcurveInputs, IntersectionPcurveSinks,
     NurbsPcurveFailure, NurbsPcurveResolution,
@@ -53,7 +53,7 @@ const KEY_WORDS: usize = 32 * 1024;
 pub(crate) struct ReplaySolves {
     sections: Mutex<Memo<Option<SolvedBlend>>>,
     rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
-    charts: Mutex<Memo<Option<RefinedChart>>>,
+    charts: Mutex<Memo<ChartFit>>,
     /// The budget of the blend and chart fits. The other solves have their
     /// own budget, so the edges that a state solves before its blend faces
     /// cannot take the entries of the fits.
@@ -392,8 +392,13 @@ impl ReplaySolves {
         ctx: &DecodeContext<'_>,
         chart: &CurveGeometry,
         supports: [Support<'_, '_, '_>; 2],
-    ) -> Result<Option<RefinedChart>, CodecError> {
-        let run = || chart_refine::refine(chart, supports);
+    ) -> Result<ChartFit, CodecError> {
+        let run = || {
+            Ok(ChartFit::of(
+                chart_refine::refine(chart, supports)?,
+                supports,
+            ))
+        };
         let Some(solves) = solves else {
             return run();
         };
@@ -404,8 +409,8 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.fit(ctx, &solves.charts, key, run, |chart| {
-            chart_bytes(chart.as_ref())
+        solves.fit(ctx, &solves.charts, key, run, |fit| {
+            chart_bytes(fit.chart.as_ref())
         })
     }
 
@@ -414,8 +419,8 @@ impl ReplaySolves {
         ctx: &DecodeContext<'_>,
         ends: [Point3; 2],
         supports: [Support<'_, '_, '_>; 2],
-    ) -> Result<Option<RefinedChart>, CodecError> {
-        let run = || chart_refine::trace(supports, ends);
+    ) -> Result<ChartFit, CodecError> {
+        let run = || Ok(ChartFit::of(chart_refine::trace(supports, ends)?, supports));
         let Some(solves) = solves else {
             return run();
         };
@@ -426,8 +431,8 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.fit(ctx, &solves.charts, key, run, |chart| {
-            chart_bytes(chart.as_ref())
+        solves.fit(ctx, &solves.charts, key, run, |fit| {
+            chart_bytes(fit.chart.as_ref())
         })
     }
 

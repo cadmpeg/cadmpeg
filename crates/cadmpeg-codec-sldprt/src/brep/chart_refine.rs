@@ -69,6 +69,27 @@ pub(super) struct RefinedChart {
     pub(super) chord_error_mm: f64,
 }
 
+/// A chart refined, or not, by one search of its supports, and whether that
+/// search diverged from the full search ([`BlendGeometry::diverged`]).
+///
+/// [`BlendGeometry::diverged`]: super::blend_fit::BlendGeometry::diverged
+#[derive(Clone)]
+pub(super) struct ChartFit {
+    pub(super) chart: Option<RefinedChart>,
+    pub(super) diverged: bool,
+}
+
+impl ChartFit {
+    /// `chart`, with whether a blend among `supports` diverged.
+    pub(super) fn of(chart: Option<RefinedChart>, supports: [Support<'_, '_, '_>; 2]) -> Self {
+        let diverged = supports.iter().any(|support| match support {
+            Support::Analytic(_) => false,
+            Support::Pipe(blend) | Support::Track(blend, _) => blend.diverged(),
+        });
+        Self { chart, diverged }
+    }
+}
+
 /// One node of the refined chart: its parameter, its intersection point and
 /// the unit tangent of the intersection, oriented along increasing parameter.
 #[derive(Clone, Copy)]

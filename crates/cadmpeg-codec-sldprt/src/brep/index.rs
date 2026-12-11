@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::blend_fit::NearestSearch;
 use super::replay_solves::ReplaySolves;
 use super::{
     blend, intersection, offset, parse_carrier, parse_carrier_for_role, sp_curve, spline, subset,
@@ -44,6 +45,16 @@ struct TracedWrapper {
     end: usize,
     supports: [u32; 2],
     ends: [cadmpeg_ir::math::Point3; 2],
+}
+
+/// The outcome of refining one chart with one nearest-point search.
+enum ChartAttempt {
+    Refined(super::chart_refine::RefinedChart),
+    /// The chart was not refined; `diverged` when the search went where the
+    /// full search would not, so that the full search might refine it.
+    Failed {
+        diverged: bool,
+    },
 }
 
 /// Rolling balls already resolved for one face, keyed by blend attribute and
@@ -379,12 +390,22 @@ impl CarrierIndex {
                 })
                 .collect::<Vec<_>>();
             charts.sort_unstable_by_key(|(attr, _)| *attr);
+            // The early search is cheaper. A chart it does not refine after
+            // going where the full search would not is refined again with
+            // the full search, so that every chart the full search refines
+            // is refined.
             let refine = |ctx: &DecodeContext<'_>,
                           &(attr, intersection): &(u32, &intersection::IntersectionCarrier)| {
-                Ok::<_, cadmpeg_core::CodecError>(
-                    self.refined_chart(ctx, solves, intersection)?
-                        .map(|refined| (attr, refined)),
-                )
+                let attempt = |search| self.refined_chart(ctx, solves, intersection, search);
+                let refined = match attempt(NearestSearch::Early)? {
+                    ChartAttempt::Refined(refined) => Some(refined),
+                    ChartAttempt::Failed { diverged: false } => None,
+                    ChartAttempt::Failed { diverged: true } => match attempt(NearestSearch::Full)? {
+                        ChartAttempt::Refined(refined) => Some(refined),
+                        ChartAttempt::Failed { .. } => None,
+                    },
+                };
+                Ok::<_, cadmpeg_core::CodecError>(refined.map(|refined| (attr, refined)))
             };
             let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
             let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
@@ -395,20 +416,27 @@ impl CarrierIndex {
             }
             for traced in &self.traced {
                 let [first, second] = traced.supports;
-                let memo: BlendMemo<'_, '_> = RefCell::new(HashMap::new());
-                let blends = [
-                    self.blend_geometry(ctx, first, &traced.ends, &memo)?,
-                    self.blend_geometry(ctx, second, &traced.ends, &memo)?,
-                ];
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
+                let mut refined = None;
+                for search in [NearestSearch::Early, NearestSearch::Full] {
+                    let memo: BlendMemo<'_, '_> = RefCell::new(HashMap::new());
+                    let blends = [
+                        self.blend_geometry(ctx, first, &traced.ends, &memo)?,
+                        self.blend_geometry(ctx, second, &traced.ends, &memo)?,
+                    ];
+                    for blend in memo.borrow().values().flatten() {
+                        blend.reset_seed();
+                        blend.set_search(search);
+                    }
+                    let Some(supports) = self.chart_supports(traced.supports, &blends) else {
+                        break;
+                    };
+                    let fit = ReplaySolves::trace_chart(solves, ctx, traced.ends, supports)?;
+                    refined = fit.chart;
+                    if refined.is_some() || !fit.diverged {
+                        break;
+                    }
                 }
-                let Some(supports) = self.chart_supports(traced.supports, &blends) else {
-                    continue;
-                };
-                if let Some(refined) =
-                    ReplaySolves::trace_chart(solves, ctx, traced.ends, supports)?
-                {
+                if let Some(refined) = refined {
                     traced_curves.push((
                         traced.attr,
                         traced.offset,
@@ -474,7 +502,8 @@ impl CarrierIndex {
         ctx: &DecodeContext<'_>,
         solves: Option<&ReplaySolves>,
         intersection: &intersection::IntersectionCarrier,
-    ) -> Result<Option<super::chart_refine::RefinedChart>, cadmpeg_core::CodecError> {
+        search: NearestSearch,
+    ) -> Result<ChartAttempt, cadmpeg_core::CodecError> {
         let [first, second] = intersection.support_data.supports;
         let ends = match &intersection.carrier.geometry {
             cadmpeg_ir::geometry::CurveGeometry::Solved(
@@ -490,18 +519,23 @@ impl CarrierIndex {
         ];
         for blend in memo.borrow().values().flatten() {
             blend.reset_seed();
+            blend.set_search(search);
         }
+        let failed = ChartAttempt::Failed { diverged: false };
         let Some(supports) = self.chart_supports(intersection.support_data.supports, &blends)
         else {
-            return Ok(None);
+            return Ok(failed);
         };
         let Some(tolerance) = intersection.support_data.fit_tolerance_mm else {
-            return Ok(None);
+            return Ok(failed);
         };
-        let Some(refined) =
-            ReplaySolves::refine_chart(solves, ctx, &intersection.carrier.geometry, supports)?
-        else {
-            return Ok(None);
+        let fit =
+            ReplaySolves::refine_chart(solves, ctx, &intersection.carrier.geometry, supports)?;
+        let failed = ChartAttempt::Failed {
+            diverged: fit.diverged,
+        };
+        let Some(refined) = fit.chart else {
+            return Ok(failed);
         };
         let reaches = match &intersection.carrier.geometry {
             cadmpeg_ir::geometry::CurveGeometry::Solved(
@@ -515,7 +549,11 @@ impl CarrierIndex {
             },
             _ => false,
         };
-        Ok((reaches && refined.chord_error_mm <= tolerance).then_some(refined))
+        Ok(if reaches && refined.chord_error_mm <= tolerance {
+            ChartAttempt::Refined(refined)
+        } else {
+            failed
+        })
     }
 
     /// The two supports of an intersection: a surface carrier, the pipe of a
