@@ -52,6 +52,13 @@ fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
 }
 
+fn name_refusal(error: CodecError, name: &str) -> CodecError {
+    match error {
+        CodecError::NotImplemented(reason) => refuse(format!("{name}: {reason}")),
+        error => error,
+    }
+}
+
 fn near(value: f64, target: f64) -> bool {
     (value - target).abs() <= FULL_RANGE_ROUNDING
 }
@@ -357,26 +364,51 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
                 lowered.lineage.sketches.insert(sketch.clone(), entities);
                 return Ok(record);
             }
-            let record =
-                if let FeatureOperation::Extrude(extrude) = &item.feature.definition.operation {
-                    let name = item.feature.name.as_deref().unwrap_or("Extrude");
-                    super::extrude::record(
-                        ir,
-                        &lowered.lineage,
-                        extrude,
-                        item.id,
-                        name,
-                        item.suppressed,
-                    )?
-                } else {
-                    feature(
-                        &lowered.lineage.parameters,
-                        &item.feature,
-                        item.id,
-                        index,
-                        item.suppressed,
-                    )?
-                };
+            let record = if let FeatureOperation::Extrude(extrude) =
+                &item.feature.definition.operation
+            {
+                let name = item.feature.name.as_deref().unwrap_or("Extrude");
+                super::extrude::record(
+                    ir,
+                    &lowered.lineage,
+                    extrude,
+                    item.id,
+                    name,
+                    item.suppressed,
+                )?
+            } else if let FeatureOperation::Fillet(fillet) = &item.feature.definition.operation {
+                super::dressup::fillet(
+                    ir,
+                    &lowered.lineage,
+                    fillet,
+                    item.id,
+                    item.feature.name.as_deref().unwrap_or("Fillet"),
+                    item.suppressed,
+                )
+                .map_err(|error| {
+                    name_refusal(error, item.feature.name.as_deref().unwrap_or("Fillet"))
+                })?
+            } else if let FeatureOperation::Chamfer(chamfer) = &item.feature.definition.operation {
+                super::dressup::chamfer(
+                    ir,
+                    &lowered.lineage,
+                    chamfer,
+                    item.id,
+                    item.feature.name.as_deref().unwrap_or("Chamfer"),
+                    item.suppressed,
+                )
+                .map_err(|error| {
+                    name_refusal(error, item.feature.name.as_deref().unwrap_or("Chamfer"))
+                })?
+            } else {
+                feature(
+                    &lowered.lineage.parameters,
+                    &item.feature,
+                    item.id,
+                    index,
+                    item.suppressed,
+                )?
+            };
             let body = if record["operation"] == "new_body" {
                 lowered.lineage.body_counter += 1;
                 let body = format!("Body{}", lowered.lineage.body_counter);

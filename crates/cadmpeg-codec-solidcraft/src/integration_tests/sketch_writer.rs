@@ -428,6 +428,14 @@ fn inactive_unsupported_constraint_is_skipped_and_active_is_refused() {
 }
 
 pub(super) fn scenario_c1_ir() -> cadmpeg_ir::document::CadIr {
+    scenario_c_ir_inner(false)
+}
+
+pub(super) fn scenario_c_ir() -> cadmpeg_ir::document::CadIr {
+    scenario_c_ir_inner(true)
+}
+
+fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
     use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
@@ -452,6 +460,15 @@ pub(super) fn scenario_c1_ir() -> cadmpeg_ir::document::CadIr {
         json!({"id":3,"name":"Sketch2","type":"sketch","plane":{"type":"custom","plane":{"origin":[0,0,45],"x_dir":[1,0,0],"y_dir":[0,1,0]}},"sketch":{"points":[{"id":"origin","pos":[0,0],"fixed":true},{"id":"center","pos":[5,5],"fixed":true}],"curves":[{"id":"circle","type":"circle","c":1,"r":3}],"constraints":[{"id":"radius","type":"radius","c":0,"value":3,"param":"pocket_r"}]} }),
         json!({"id":4,"name":"Extrude2","type":"extrude","sketch":3,"profiles":{"type":"all"},"extent":{"distance":"pocket_d","direction":"negative"},"operation":"cut"})
     ]);
+    if fillet {
+        source["params"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"fillet_r","expr":"1 mm","unit":"mm","model":false}));
+        source["features"].as_array_mut().unwrap().push(
+            json!({"id":5,"name":"Fillet1","type":"fillet","edges":[[8,5,45]],"radius":"fillet_r"}),
+        );
+    }
     let decoded = EditableDecodeResult::from(
         SolidcraftCodec
             .decode(
@@ -514,6 +531,128 @@ pub(super) fn scenario_c1_ir() -> cadmpeg_ir::document::CadIr {
         value: None,
         reversed: None,
     });
+    if fillet {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::names::Generator;
+        use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
+        use cadmpeg_ir::design::selection::Witness;
+        let radius = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == "fillet_r"))
+            .unwrap()
+            .id
+            .clone();
+        let circle = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|e| {
+                e.sketch == ir.design.sketches[1].id
+                    && matches!(
+                        e.definition,
+                        cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                            cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { .. }
+                        )
+                    )
+            })
+            .unwrap()
+            .id
+            .clone();
+        let end = TopoName::Generated {
+            kind: NameKind::Face,
+            feature: ir.design.features[1].id.clone(),
+            role: Some(GenerationRole::End),
+            generator: None,
+            index: None,
+        };
+        let side = TopoName::Generated {
+            kind: NameKind::Face,
+            feature: ir.design.features[3].id.clone(),
+            role: Some(GenerationRole::Side),
+            generator: Some(Generator::SketchEntity(circle)),
+            index: None,
+        };
+        let pick = Picked {
+            target: PickTarget::Entity(TopoName::Bounded {
+                faces: [end.clone(), side].into_iter().collect(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            }),
+            context: None,
+            native: None,
+            domain: None,
+            witness: Some(Witness {
+                point: Some(
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        8.0, 5.0, 45.0,
+                    ))
+                    .unwrap(),
+                ),
+                ..Witness::default()
+            }),
+            resolved: None,
+        };
+        let outer_line = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|e| {
+                e.sketch == ir.design.sketches[0].id
+                    && matches!(
+                        e.definition,
+                        cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                            cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
+                        )
+                    )
+            })
+            .nth(1)
+            .unwrap()
+            .id
+            .clone();
+        let outer_side = TopoName::Generated {
+            kind: NameKind::Face,
+            feature: ir.design.features[1].id.clone(),
+            role: Some(GenerationRole::Side),
+            generator: Some(Generator::SketchEntity(outer_line)),
+            index: None,
+        };
+        let outer = Picked {
+            target: PickTarget::Entity(TopoName::Bounded {
+                faces: [end, outer_side].into_iter().collect(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            }),
+            context: None,
+            native: None,
+            domain: None,
+            witness: Some(Witness {
+                point: Some(
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        20.0, 5.0, 45.0,
+                    ))
+                    .unwrap(),
+                ),
+                ..Witness::default()
+            }),
+            resolved: None,
+        };
+        let cadmpeg_ir::design::feature::FeatureOperation::Fillet(value) =
+            &mut ir.design.features[4].definition.operation
+        else {
+            panic!()
+        };
+        let FilletSet::Edges { edges, section, .. } = &mut value.sets[0] else {
+            panic!()
+        };
+        *edges = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick, outer]).unwrap()),
+            native: None,
+        };
+        section.size = Some(FilletSize::Radius(Dimension::Parameter(radius)));
+    }
     ir
 }
 
@@ -538,4 +677,158 @@ fn face_attached_sketch_uses_live_lineage() {
     );
     assert_eq!(plane["anchor"]["target"]["body"], "Body1");
     assert_eq!(plane["anchor"]["target"]["origin_feature"], 2);
+}
+
+#[test]
+fn fillet_on_pocket_rim_keeps_lineage_and_parameter() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let ir = scenario_c_ir();
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let fillet = &document["features"][4];
+    assert_eq!(
+        fillet["edge_names"],
+        json!(["F2:top|F4:side:c1", "F2:side:c2|F2:top"])
+    );
+    assert_eq!(fillet["radius"], "fillet_r");
+    assert_eq!(fillet["body"], "Body1");
+}
+
+pub(super) fn scenario_chamfer_ir() -> cadmpeg_ir::document::CadIr {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::{Chamfer, ChamferSet, ChamferSize, FilletSet};
+    use cadmpeg_ir::design::selection::{Members, Picks, Selection};
+    let mut ir = scenario_c_ir();
+    let FeatureOperation::Fillet(fillet) = &ir.design.features[4].definition.operation else {
+        panic!()
+    };
+    let FilletSet::Edges { edges, section, .. } = &fillet.sets[0] else {
+        panic!()
+    };
+    let cadmpeg_ir::design::ops::dressup::FilletSize::Radius(radius) =
+        section.size.as_ref().unwrap()
+    else {
+        panic!()
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!()
+    };
+    let edges = Selection {
+        at: edges.at.clone(),
+        picks: Picks::Named(Members::new(picks.as_slice().to_vec()).unwrap()),
+        native: None,
+    };
+    let chamfer = Chamfer {
+        sets: vec![ChamferSet {
+            edges,
+            size: Some(ChamferSize::Distance(radius.clone())),
+            reference: None,
+            flip: None,
+            measure: None,
+        }],
+        controls: fillet.controls.clone(),
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    };
+    ir.design.features[4].name = Some("Chamfer1".into());
+    ir.design.features[4].definition.operation = FeatureOperation::Chamfer(Box::new(chamfer));
+    ir
+}
+
+#[test]
+fn chamfer_size_forms_are_written() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::ChamferSize;
+    use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength};
+    let mut ir = scenario_chamfer_ir();
+    for size in [
+        ChamferSize::Distance(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
+        ChamferSize::Distances {
+            first: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
+            second: Some(Dimension::Literal(PositiveLength::new(2.0).unwrap())),
+        },
+        ChamferSize::DistanceAngle {
+            distance: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
+            angle: Some(Dimension::Literal(InteriorAngle::new(0.5).unwrap())),
+        },
+    ] {
+        let FeatureOperation::Chamfer(chamfer) = &mut ir.design.features[4].definition.operation
+        else {
+            panic!()
+        };
+        chamfer.sets[0].size = Some(size.clone());
+        let plan = SolidcraftCodec
+            .plan(
+                EncodeInput::new(&ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let document: serde_json::Value =
+            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let result = &document["features"][4];
+        assert_eq!(result["distance"], "1 mm");
+        match size {
+            ChamferSize::Distances { .. } => assert_eq!(result["distance2"], "2 mm"),
+            ChamferSize::DistanceAngle { .. } => assert_eq!(result["angle"], "0.5 rad"),
+            _ => {
+                assert!(result.get("angle").is_none());
+                assert!(result.get("distance2").is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn fillet_sets_write_one_radius_per_edge() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
+    use cadmpeg_ir::design::selection::{Members, Picks};
+    use cadmpeg_ir::scalar::PositiveLength;
+    let mut ir = scenario_c_ir();
+    let FeatureOperation::Fillet(fillet) = &mut ir.design.features[4].definition.operation else {
+        panic!()
+    };
+    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!()
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!()
+    };
+    let picks = picks.as_slice().to_vec();
+    let mut first = fillet.sets[0].clone();
+    let mut second = first.clone();
+    for (set, pick, radius) in [(&mut first, &picks[0], 1.0), (&mut second, &picks[1], 2.0)] {
+        let FilletSet::Edges { edges, section, .. } = set else {
+            panic!()
+        };
+        edges.picks = Picks::Named(Members::new(vec![pick.clone()]).unwrap());
+        section.size = Some(FilletSize::Radius(Dimension::Literal(
+            PositiveLength::new(radius).unwrap(),
+        )));
+    }
+    fillet.sets = vec![first, second];
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let result = &document["features"][4];
+    assert_eq!(result["radius"], "1 mm");
+    assert_eq!(result["edge_radii"], json!(["1 mm", "2 mm"]));
+    assert_eq!(result["tangent_chain"], false);
 }

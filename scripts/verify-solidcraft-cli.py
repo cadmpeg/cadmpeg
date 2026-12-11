@@ -289,6 +289,42 @@ def verify_scenario_c1(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_scenario_c(cli: Path, folder: Path) -> list[str]:
+    source = folder / "scenario-c.sc"
+    failures = []
+    results = {}
+    for label, width, depth, radius, edit in (("cold", 20, 45, 1, None), ("up", 30, 65, 1, "w=30 mm"), ("down", 15, 35, 1, "w=15 mm"), ("radius", 20, 45, 2, "fillet_r=2 mm")):
+        saved = folder / f"scenario-c-{label}.sc"
+        result = evaluate(cli, source, folder / f"scenario-c-{label}.json", save=saved, edit=edit)
+        failures += check_report(result, f"scenario C {label}")
+        if len(result.get("bodies", [])) != 1:
+            failures.append(f"scenario C {label}: expected one body")
+            continue
+        box = result["bodies"][0]["bbox"]
+        if any(abs(actual - expected) > 1e-6 for actual, expected in zip(box["min"] + box["max"], [0, 0, 0, width, 10, depth])):
+            failures.append(f"scenario C {label}: bounding box {box}")
+        delta = math.pi * (6 * radius**2 + 5 * radius**3 / 3 - math.pi * (3 + radius) * radius**2 / 2)
+        expected = width * 10 * depth - math.pi * 90 - delta - 10 * radius**2 * (1 - math.pi / 4)
+        if abs(volume(result) - expected) > 1e-4:
+            failures.append(f"scenario C {label}: volume {volume(result)}, expected {expected}")
+        results[label] = volume(result)
+        failures += cold_reopen(cli, saved, folder, f"scenario-c-{label}", result, exact=True)
+        print(f"scenario C {label}: bbox {box['min']} to {box['max']} mm, volume {volume(result):.6f} mm3")
+    if "cold" in results and "radius" in results and abs(results["cold"] - results["radius"]) < 1e-4:
+        failures.append("scenario C radius edit did not change volume")
+    return failures
+
+
+def verify_chamfer(cli: Path, folder: Path) -> list[str]:
+    saved = folder / "chamfer-saved.sc"
+    result = evaluate(cli, folder / "scenario-chamfer.sc", folder / "chamfer.json", save=saved)
+    failures = check_report(result, "chamfer")
+    if len(result.get("bodies", [])) != 1 or not volume(result) < 9000 - math.pi * 90:
+        failures.append("chamfer: expected a reduced pocket volume")
+    failures += cold_reopen(cli, saved, folder, "chamfer", result, exact=True)
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -332,6 +368,8 @@ def main() -> int:
                 + check_scenario_a(cli, folder)
                 + check_scenario_b(cli, folder)
                 + verify_scenario_c1(cli, folder)
+                + verify_scenario_c(cli, folder)
+                + verify_chamfer(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"
