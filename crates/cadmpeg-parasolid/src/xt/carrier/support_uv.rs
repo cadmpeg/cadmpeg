@@ -3276,12 +3276,19 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     }
     let mut edge_curves = BTreeMap::new();
     let mut edge_tolerances = BTreeMap::new();
+    let mut edge_intervals = BTreeMap::new();
     for edge in &ir.geometry.edges {
         if let Some(curve) = edge.curve() {
             edge_curves.insert(&edge.id, curve);
         }
         if let Some(tolerance) = edge.tolerance {
             edge_tolerances.insert(&edge.id, tolerance.get());
+        }
+        if let Some(interval) = edge
+            .param_range()
+            .and_then(|range| super::pcurves::ordered_parameter_range(range.get()))
+        {
+            edge_intervals.insert(edge.id.clone(), interval);
         }
     }
     let mut coedge_candidates = Vec::new();
@@ -3520,26 +3527,50 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     continue;
                 }
             }
+            // The pcurve of a coedge whose edge interval lies inside the lane
+            // range spans that interval.
+            let interval = edge_intervals
+                .get(&edge_id)
+                .copied()
+                .filter(|interval| {
+                    let [lower, upper] = candidate.1;
+                    interval[0] >= lower.min(upper) && interval[1] <= lower.max(upper)
+                })
+                .unwrap_or(candidate.1);
+            let mut fit_ends = candidate_endpoints.get(&key).copied().flatten();
+            if interval != candidate.1 {
+                let first = pcurve_surface_point(
+                    &model_index,
+                    &key.1,
+                    &candidate.0,
+                    interval[0],
+                    geometry_budget,
+                )?;
+                let last = pcurve_surface_point(
+                    &model_index,
+                    &key.1,
+                    &candidate.0,
+                    interval[1],
+                    geometry_budget,
+                )?;
+                fit_ends = first.zip(last).map(|(first, last)| [first, last]);
+            }
             // A lane completed against a blend admits its spine's tolerance
             // at the ends; the pcurve states its own departure from the edge
             // curve and from the edge's vertices, at least the edge tolerance.
-            let end_miss = candidate_endpoints
-                .get(&key)
-                .and_then(Option::as_ref)
-                .map(|ends| {
-                    let along = Point3::distance(ends[0], edge_endpoints[0])
-                        .max(Point3::distance(ends[1], edge_endpoints[1]));
-                    let across = Point3::distance(ends[0], edge_endpoints[1])
-                        .max(Point3::distance(ends[1], edge_endpoints[0]));
-                    along.min(across)
-                });
+            let end_miss = fit_ends.map(|ends| {
+                let along = Point3::distance(ends[0], edge_endpoints[0])
+                    .max(Point3::distance(ends[1], edge_endpoints[1]));
+                let across = Point3::distance(ends[0], edge_endpoints[1])
+                    .max(Point3::distance(ends[1], edge_endpoints[0]));
+                along.min(across)
+            });
             let fit_tolerance = match (candidate.2, end_miss) {
                 (Some(_), Some(end_miss)) => completed_pcurve_departure(
                     &model_index,
-                    &key.0,
-                    &key.1,
+                    (&key.0, &key.1),
                     &candidate.0,
-                    candidate.1,
+                    (interval, interval != candidate.1),
                     geometry_budget,
                 )?
                 .map(|departure| {
@@ -3552,8 +3583,8 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 _ => fit_tolerance,
             };
             let parameter_range = (super::pcurves::pcurve_parameter_range(&candidate.0)
-                != Some(candidate.1))
-            .then_some(candidate.1);
+                != Some(interval))
+            .then_some(interval);
             let metadata = (|| {
                 Some(cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
@@ -3655,20 +3686,49 @@ const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
 /// lane's parameter range.
 const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
 
-/// The largest distance from the image of `pcurve` on `surface` to `curve`,
-/// sampled over the pcurve's range; each sample's foot on `curve` is searched
-/// from the same parameter in `range`, the lane's parameter range. `None` when
-/// a sample does not evaluate.
-fn completed_pcurve_departure(
+/// The point of `surface` at the parameters of `pcurve` at `parameter`.
+fn pcurve_surface_point(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
-    curve: &CurveId,
     surface: &SurfaceId,
     pcurve: &PcurveGeometry,
-    range: [f64; 2],
+    parameter: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+        geometry_budget.ctx,
+        pcurve,
+        parameter,
+    ))?
+    else {
+        return Ok(None);
+    };
+    super::blend::decoded_surface_point_inner_with_budget(
+        index,
+        surface,
+        uv.u,
+        uv.v,
+        0,
+        geometry_budget,
+    )
+}
+
+/// The largest distance from the image of `pcurve` on `surface` to `curve`,
+/// sampled over the pcurve's range, or over `range` when the pcurve spans an
+/// edge interval inside its lane; each sample's foot on `curve` is searched
+/// from the same parameter in `range`. `None` when a sample does not evaluate.
+fn completed_pcurve_departure(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    (curve, surface): (&CurveId, &SurfaceId),
+    pcurve: &PcurveGeometry,
+    (range, edge_interval): ([f64; 2], bool),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
     let [lower, upper] = range;
-    let Some([low, high]) = super::pcurves::pcurve_parameter_range(pcurve) else {
+    let Some([low, high]) = (if edge_interval {
+        Some(range)
+    } else {
+        super::pcurves::pcurve_parameter_range(pcurve)
+    }) else {
         return Ok(None);
     };
     let step = (upper - lower) * COMPLETED_PCURVE_DIFFERENCE;
