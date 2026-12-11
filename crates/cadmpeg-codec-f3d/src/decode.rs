@@ -4563,6 +4563,9 @@ fn populate_annotations(
                     }
                 }
             }
+            if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
+                note_projected!(*projected, &entity.id, "sketch_constraint");
+            }
         }
         for entity in &native.sketch_surfaces {
             note!(&entity.id, "sketch_surface");

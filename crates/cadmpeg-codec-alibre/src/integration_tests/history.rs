@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleShape};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
-use cadmpeg_ir::design::ops::swept::SectionForm;
+use cadmpeg_ir::design::ops::swept::{SectionForm, SweepSection};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::refs::Member;
@@ -24,7 +24,9 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::Severity;
 
-use super::{decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, SMP_BOX};
+use super::{
+    decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P10A, P10B, SMP_BOX,
+};
 use crate::loss::AlibreLossCode;
 
 const TOLERANCE_MM: f64 = 1.0e-9;
@@ -421,6 +423,111 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
         panic!("sketch features");
     };
     assert_eq!(sections, [first.as_str(), second.as_str()]);
+}
+
+/// The arcs of a sketch as `(centre, radius, start angle, end angle)`.
+fn arcs(curves: &[PlanarCurve]) -> Vec<([f64; 2], f64, f64, f64)> {
+    curves
+        .iter()
+        .filter_map(|curve| match curve {
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => Some((
+                [center.get().u, center.get().v],
+                radius.get(),
+                start.get(),
+                end.get(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The sweep of a circle of the given diameter on the YZ plane along a path of
+/// two lines and an arc on the XY plane.
+fn assert_swept_circle(bytes: &[u8], diameter: f64) {
+    let result = decode(bytes);
+    let ir = result.ir();
+    let kinds: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    for code in [
+        AlibreLossCode::HistoryStreamUnread,
+        AlibreLossCode::HistoryOperationUnmapped,
+        AlibreLossCode::HistoryConstraintUnmapped,
+        AlibreLossCode::HistorySketchGeometryUnmapped,
+        AlibreLossCode::HistoryStateUnread,
+    ] {
+        assert!(!kinds.contains(&code.kind()), "{code:?}");
+    }
+    // The records of the sweep are not all mapped, and the decode says so.
+    assert!(kinds.contains(&AlibreLossCode::HistorySweepSettingsUnmapped.kind()));
+    assert_eq!(names(ir), expected_names(&["Sketch1", "Sketch2", "Sweep3"]));
+    let path = sketch_curves(ir, "Sketch1");
+    let mut segments = lines(&path);
+    segments.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+    let [first, last] = segments.as_slice() else {
+        panic!("two lines");
+    };
+    for (actual, expected) in [
+        (first.0, [0.0, 0.0]),
+        (first.1, [30.0, 0.0]),
+        (last.0, [40.0, 10.0]),
+        (last.1, [40.0, 30.0]),
+    ] {
+        close(actual[0], expected[0]);
+        close(actual[1], expected[1]);
+    }
+    let found = arcs(&path);
+    let [(center, radius, start, end)] = found.as_slice() else {
+        panic!("one arc");
+    };
+    close(center[0], 30.0);
+    close(center[1], 10.0);
+    close(*radius, 10.0);
+    close(*start, -PI / 2.0);
+    close(*end, 0.0);
+    let (circle_center, circle_radius) = circle(ir, "Sketch2");
+    close(circle_center[0], 0.0);
+    close(circle_center[1], 0.0);
+    close(circle_radius, diameter / 2.0);
+    let FeatureOperation::Sweep(sweep) = operation(ir, "Sweep3") else {
+        panic!("sweep");
+    };
+    let SweepSection::Profile(profile) = &sweep.section else {
+        panic!("profile section");
+    };
+    let [FeatureOperation::Sketch(path_sketch), FeatureOperation::Sketch(profile_sketch_id)] =
+        [operation(ir, "Sketch1"), operation(ir, "Sketch2")]
+    else {
+        panic!("sketch features");
+    };
+    assert_eq!(profile_sketch(profile), profile_sketch_id.as_str());
+    assert_eq!(profile_sketch(&sweep.path), path_sketch.as_str());
+    let Picks::Named(members) = &sweep.path.picks else {
+        panic!("named path");
+    };
+    assert_eq!(members.as_slice().len(), 1);
+    assert!(sweep.guides.is_empty());
+    assert!(sweep.controls.orientation.is_none());
+    close(sketch_origin(ir, "Sketch1")[2], 0.0);
+    close(sketch_origin(ir, "Sketch2")[2], 0.0);
+}
+
+#[test]
+fn a_sweep_reads_its_profile_and_a_path_with_an_arc() {
+    assert_swept_circle(P10A, 4.0);
+}
+
+#[test]
+fn the_larger_swept_circle_changes_only_its_radius() {
+    assert_swept_circle(P10B, 5.0);
 }
 
 pub(super) fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {

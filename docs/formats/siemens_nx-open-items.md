@@ -6,7 +6,7 @@ Each item has these parts:
 
 - **Question** — what we must find.
 - **Known** — what the specification gives now.
-- **Need** — why we must find the answer.
+- **Need** — the save that settles the question: the model to build, the control to change, and the records to compare.
 - **Conflict** — a disagreement between two documents, or between a document and the decoder. An item with this part needs a decision.
 - **Note** — a defect in the item or in the specification.
 
@@ -22,7 +22,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** How does a terminal type-38 procedural intersection select a finite branch when it has no usable support-parameter lane or paired FIN-carried `SP_CURVE` witnesses?
 
-**Known.** `siemens_nx.md` §6.3 "NX stores freeform edges and blend rails as construction relations with branch witnesses." `siemens_nx.md` §6.3 "The chart/start-term/end-term witness slots" and `siemens_nx.md` §6.3 "A FIN-carried SP_CURVE is a serialized terminal-branch witness" define procedural-intersection framing, support relations, endpoint witnesses, and accepted exact branches.
+**Known.** `parasolid.md` §6.3 "A type-38 record states a freeform edge curve or a blend rail as a construction relation with branch witnesses." `parasolid.md` §6.3 "The chart/start-term/end-term witness slots" and `parasolid.md` §6.3 "A FIN-carried SP_CURVE is a serialized terminal-branch witness" define procedural-intersection framing, support relations, endpoint witnesses, and accepted exact branches.
 
 **Need.** We must know the selection rule to construct the terminal curve as exact geometry.
 
@@ -30,17 +30,17 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which branch does a terminal procedural intersection use when distinct endpoints map to one procedural-curve parameter?
 
-**Known.** `siemens_nx.md` §6.3 "The chart/start-term/end-term witness slots" and `siemens_nx.md` §6.3 "A FIN-carried SP_CURVE is a serialized terminal-branch witness" define endpoint witnesses and ordered procedural-curve branches. They do not define this folded terminal case.
+**Known.** `parasolid.md` §6.3 "The chart/start-term/end-term witness slots" and `parasolid.md` §6.3 "A FIN-carried SP_CURVE is a serialized terminal-branch witness" define endpoint witnesses and ordered procedural-curve branches. They do not define this folded terminal case.
 
-**Need.** We must know the branch to preserve both endpoints and the curve orientation. The count-1 `H?` and `T?` forms and the count-2 `T?` form also need ownership and branch-admission rules; a complete finite Hvec lane alone does not establish either relation.
+**Need.** We must know the branch to preserve both endpoints and the curve orientation. The count-1 and count-2 `T?` forms also need ownership and branch-admission rules; a complete finite Hvec lane alone does not establish either relation.
 
-**Conflict.** A terminal singularity and its nearby branch selector have distinct serialized native parameters. Accumulated chart chords can fall on either side of the selector parameter and do not establish the singularity parameter. Complete physical LIMIT field roles are defined in `siemens_nx.md` §6.3 "**LIMIT (`0x29`, inserted field `term_use`)** records contain a leading count,".
+**Conflict.** A terminal singularity and its nearby branch selector have distinct serialized native parameters. Accumulated chart chords can fall on either side of the selector parameter and do not establish the singularity parameter. Complete physical LIMIT field roles are defined in `parasolid.md` §6.3 "**LIMIT (`0x29`, inserted field `term_use`)** records contain a leading count,".
 
 ### PS-04. Degenerate procedural-support correction
 
 **Question.** How does correction select terminal folds and multiple corrected branches for a degenerate support-0 array or a sentinel-truncated marker-4 plane-support array?
 
-**Known.** `siemens_nx.md` §6.3 "When independent support inversion still leaves a procedural support lane incomplete" and `siemens_nx.md` §6.3 "Each CHART_s point first maps independently through one support carrier's inverse parameterization." define predictor inversion and correction for complete supported procedural curves. The paragraph beginning "When completing a support lane" defines complete serialized-lane precedence and structural refusal of a constant pcurve for spatially distinct chart points.
+**Known.** `parasolid.md` §6.3 "When independent support inversion still leaves a procedural support lane incomplete" and `parasolid.md` §6.3 "Each CHART_s point first maps independently through one support carrier's inverse parameterization." define predictor inversion and correction for complete supported procedural curves. The paragraph beginning "When completing a support lane" defines complete serialized-lane precedence and structural refusal of a constant pcurve for spatially distinct chart points.
 
 **Need.** We must know the correction rule to construct these curves without an arbitrary branch choice.
 
@@ -55,7 +55,7 @@ inverse or indistinguishable corrected branches remain unassigned.
 
 **Question.** Which saved carrier owns a NURBS-offset spine when its graph-only offset support has no established saved-carrier identity?
 
-**Known.** `siemens_nx.md` §6.5 "A BLEND_SURF used by a FACE transfers as a procedural surface carrier." `siemens_nx.md` §6.5 "`values[0:2]` are nonzero signed support offsets `range[2]` in meters." and `siemens_nx.md` §6.5 "For an offset-intersection spine, each complete spine-side pcurve maps the spine parameter directly" define procedural support graphs, blend spines, and saved-carrier relations.
+**Known.** `parasolid.md` §6.5 "A BLEND_SURF used by a FACE transfers as a procedural surface carrier." `parasolid.md` §6.5 "`values[0:2]` are the signed support offsets `range[2]` in meters." and `parasolid.md` §6.5 "For an offset-intersection spine, each complete spine-side pcurve maps the spine parameter directly" define procedural support graphs, blend spines, and saved-carrier relations.
 
 **Need.** We must know the identity relation to evaluate and transfer the spine as exact geometry.
 
@@ -63,7 +63,7 @@ inverse or indistinguishable corrected branches remain unassigned.
 
 **Question.** What complete record grammar and semantics does each deltas node family that the specification does not define use?
 
-**Known.** `siemens_nx.md` §4.2 defines sequential schema ownership and exact retained suffixes. The section grammar encloses ordinary nodes, map prefixes, and primary PMARKs. Unsupported productions retain the suffix from their enclosing section's start.
+**Known.** `parasolid.md` §4.2 defines sequential schema ownership and exact retained suffixes. The section grammar encloses ordinary nodes, map prefixes, and primary PMARKs. Unsupported productions retain the suffix from their enclosing section's start.
 
 **Need.** We must know each grammar to delimit and transfer the remaining deltas records as typed data.
 
@@ -83,11 +83,11 @@ inverse or indistinguishable corrected branches remain unassigned.
 
 **Question.** What change-state role does the final reference status of a status-framed type-90 GROUP carry, and what semantic role does the integer in a type-91 MEMBER_OF_GROUP carry?
 
-**Known.** `siemens_nx.md` §4.2 defines the GROUP's five pointer roles, member-family enum 1 through 10, and separate primary and supported Deltas field framing. A primary GROUP ends after `first_member` without a status byte. Its source boundary follows the effective schema cursor.
+**Known.** `parasolid.md` §4.2 defines the GROUP's five pointer roles, member-family enum 1 through 10, and separate primary and supported Deltas field framing. A primary GROUP ends after `first_member` without a status byte. Its source boundary follows the effective schema cursor.
 
 **Need.** Establish the reference-status semantics for section-owned GROUP instances. Establish the change-state meaning of Deltas MEMBER_OF_GROUP reference statuses independently of its four-byte integer field and the primary grammar. Establish whether that integer is a label, state, or another control; its storage width does not assign its role.
 
-**Conflict.** Primary GROUP and MEMBER_OF_GROUP records have schema-owned boundaries and distinct member and entity chains. Those primary relations do not establish a Deltas update's identity key or revision lifetime. A Deltas GROUP image is the GROUP node of the replayed state that holds it (`siemens_nx.md` §4.2 "**Main-line replay.**").
+**Conflict.** Primary GROUP and MEMBER_OF_GROUP records have schema-owned boundaries and distinct member and entity chains. Those primary relations do not establish a Deltas update's identity key or revision lifetime. A Deltas GROUP image is the GROUP node of the replayed state that holds it (`parasolid.md` §4.2 "**Main-line replay.**").
 
 **Note.** Valid pointer domains alone do not establish a Deltas record start
 or update lifetime. Preserve unsupported layouts and unassigned status roles
@@ -105,15 +105,15 @@ until their enclosing sequence is established.
 
 **Question.** What field structure and meaning do the four terminal bytes of a deltas reference/type map have?
 
-**Known.** `siemens_nx.md` §4.2 defines map-section ownership, canonical nonnull XMT/kind pairs, the null XMT, the four terminal bytes, and transactional section closure. `siemens_nx.md` §4.2 "**Delta assignment.**" and the main-line replay rule assign each map to its mark's delta and its entries to the nodes the change into that mark creates. Terminal bytes `00 03 69 e7` and `00 00 b8 60` frame under a single big-endian u32, under two big-endian u16 fields, and under an opaque four-byte field. The reader retains the four bytes in stream order.
+**Known.** `parasolid.md` §4.2 defines map-section ownership, canonical nonnull XMT/kind pairs, the null XMT, the four terminal bytes, and transactional section closure. `parasolid.md` §4.2 "**Delta assignment.**" binds each map section to the delta of one mark. Terminal bytes `00 03 69 e7` and `00 00 b8 60` frame as one big-endian u32, as two big-endian u16 fields, and as four opaque bytes.
 
-**Need.** Establish whether the terminal bytes are one 32-bit value, two 16-bit fields, or another structure, and their namespace.
+**Need.** Save a part, add one feature that creates, deletes, and modifies a known set of faces, and save again. Repeat with a second feature. For each map, compare the terminal bytes with its entry count, with the node counts of its delta, and with the XMT and PMARK fields of its mark.
 
 ### PS-25. Inline type-12 `BODY` instance state
 
 **Question.** What are the dynamic roles and constraints of the BODY fields `attributes_features`, `lattice`, `mesh`, `polyline`, `boundary_lattice`, `boundary_mesh`, `boundary_polyline`, `child`, `lowest_node_id`, and `mesh_offset_data`?
 
-**Known.** `siemens_nx.md` §4.2 "The BODY effective field order with both lattice fields is:" defines the complete effective-field order and the 27-, 29-, 34-, 35-, and 36-field lists. The following paragraphs define pointer cardinalities, complete instance length, geometry and topology chain heads, resolution scalars, body and nominal-geometry enums, and indexed-transmit roles. Section 3.2 defines field extent and the first-instance count and index. Field names, pointer classes, XMT identities, and status bytes define the storage of the remaining fields. In a plain stream of `corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt`, a 35-field BODY stores a non-null `child` that names another BODY. That BODY heads a `next`/`previous` chain of three BODY nodes, and the `owner` of each names the first BODY. The `[lowest_node_id, highest_node_id]` ranges of the three nodes cover `[1, highest_node_id]` of the first BODY without a gap or an overlap. Each of the three is the `owner` of one REGION whose `body` is the first BODY, and its `shell` is the shell of that REGION. The REGION chain of the first BODY visits these regions in the order of the list. The `node_id` of each FACE of such a REGION lies in the range of the BODY that owns the REGION. The decoder reads a 34-, 35-, or 36-field BODY only when a SHELL that it reads names the BODY, or when the BODY is a member of the `child` list of such a BODY. It reads that list only when all of these are true: the listing BODY, each member, and the REGION of each member are nodes that it reads; no member is the listing BODY or a BODY that a SHELL names; the list runs from `child` through `next` to null with no repeat; each member names the listing BODY as `owner` and the member before it, or null, as `previous`; and the `region` of each member names a REGION whose `owner` is the member, whose `body` is the listing BODY, and whose non-null `shell` is the member's `shell`. It reads each member as the part of the listing BODY in that REGION, and projects no child body; `nx/topology.body-child-parts-assumed` states this reading for each listing BODY that a SHELL it reads names. It projects no field that this item lists. For a BODY that it emits, it states a non-null `lattice`, `mesh`, `polyline`, `boundary_lattice`, `boundary_mesh`, `boundary_polyline`, `mesh_offset_data`, or `child`, and a nonzero `lowest_node_id`, with `nx/topology.body-fields-unprojected`.
+**Known.** `parasolid.md` §4.2 "The BODY effective field order with both lattice fields is:" defines the complete effective-field order and the 27-, 29-, 34-, 35-, and 36-field lists. The following paragraphs define pointer cardinalities, complete instance length, geometry and topology chain heads, resolution scalars, body and nominal-geometry enums, and indexed-transmit roles. `parasolid.md` §2 defines field extent and the first-instance count and index. Field names, pointer classes, XMT identities, and status bytes define the storage of the remaining fields. In a plain stream of `corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt`, a 35-field BODY stores a non-null `child` that names another BODY. That BODY heads a `next`/`previous` chain of three BODY nodes, and the `owner` of each names the first BODY. The `[lowest_node_id, highest_node_id]` ranges of the three nodes cover `[1, highest_node_id]` of the first BODY without a gap or an overlap. Each of the three is the `owner` of one REGION whose `body` is the first BODY, and its `shell` is the shell of that REGION. The REGION chain of the first BODY visits these regions in the order of the list. The `node_id` of each FACE of such a REGION lies in the range of the BODY that owns the REGION. The decoder reads a 34-, 35-, or 36-field BODY only when a SHELL that it reads names the BODY, or when the BODY is a member of the `child` list of such a BODY. It reads that list only when all of these are true: the listing BODY, each member, and the REGION of each member are nodes that it reads; no member is the listing BODY or a BODY that a SHELL names; the list runs from `child` through `next` to null with no repeat; each member names the listing BODY as `owner` and the member before it, or null, as `previous`; and the `region` of each member names a REGION whose `owner` is the member, whose `body` is the listing BODY, and whose non-null `shell` is the member's `shell`. It reads each member as the part of the listing BODY in that REGION, and projects no child body; `nx/topology.body-child-parts-assumed` states this reading for each listing BODY that a SHELL it reads names. It projects no field that this item lists. For a BODY that it emits, it states a non-null `lattice`, `mesh`, `polyline`, `boundary_lattice`, `boundary_mesh`, `boundary_polyline`, `mesh_offset_data`, or `child`, and a nonzero `lowest_node_id`, with `nx/topology.body-fields-unprojected`.
 
 **Need.** We must know how the remaining links and the lower node-id field constrain the body and its referenced nodes to assign their semantic roles.
 
@@ -121,7 +121,7 @@ until their enclosing sequence is established.
 
 **Question.** What do the PMARK fields `n_new_nodes`, `n_del_nodes`, and `n_copy_mod_nodes` count?
 
-**Known.** `siemens_nx.md` §4.2 "**Delta assignment.**" gives each mark's delta its PMARK-section images, map entries, and map-section images. In a backward main-line delta, `n_new_nodes` can be smaller or greater than the number of map entries, and `n_del_nodes` can be smaller or greater than the number of restored images. `n_copy_mod_nodes` can be smaller or greater than the number of older images. The older images of a backward delta can include an image of the kind-101 node. In a forward delta (§4.2 "**Forward deltas.**"), `n_new_nodes`, `n_del_nodes`, and `n_copy_mod_nodes` are equal to or greater than the numbers of PMARK-section images, map entries, and map-section images. The mark of a forward delta is off the main line; its `preceding` names a main-line mark or the mark of another forward delta.
+**Known.** `parasolid.md` §4.2 "**Delta assignment.**" gives each mark's delta its PMARK-section images, map entries, and map-section images. In a backward main-line delta, `n_new_nodes` can be smaller or greater than the number of map entries, and `n_del_nodes` can be smaller or greater than the number of restored images. `n_copy_mod_nodes` can be smaller or greater than the number of older images. The older images of a backward delta can include an image of the kind-101 node. In a forward delta (§4.2 "**Forward deltas.**"), `n_new_nodes`, `n_del_nodes`, and `n_copy_mod_nodes` are equal to or greater than the numbers of PMARK-section images, map entries, and map-section images. The mark of a forward delta is off the main line; its `preceding` names a main-line mark or the mark of another forward delta.
 
 **Need.** Save a part with a feature history. Roll back to an earlier feature, add a feature there, and save again with the rollback active; the Deltas stream may then hold a forward delta. Make the added feature create, delete, and modify a known set of faces, edges, and vertices. For each delta, compare the three counts with its entries and images.
 
@@ -139,17 +139,23 @@ until their enclosing sequence is established.
 
 **Question.** Which values in a counted multiplicity or knot node belong to a descriptor's active basis when the storage count exceeds its distinct-knot count?
 
-**Known.** `siemens_nx.md` §9.3 defines four-byte variable-node counts and the 16-bit degree and multiplicity fields. §6.2 gives the degree, pole-count, and expanded-knot cardinality constraints. A complete counted storage lane can extend beyond the number of values selected by a descriptor. Periodic storage can include imaginary knots outside its active interval.
+**Known.** `parasolid.md` §6.7 defines four-byte variable-node counts and the 16-bit degree and multiplicity fields. §6.2 gives the degree, pole-count, and expanded-knot cardinality constraints. A complete counted storage lane can extend beyond the number of values selected by a descriptor. Periodic storage can include imaginary knots outside its active interval.
 
 **Need.** Establish the active range and the role of excess stored values before applying basis cardinality or individual multiplicity bounds to an entire storage node. Distinguish active basis values from padding and other retained values through the owning descriptor and schema.
 
-### PS-38. Supported release and schema envelope
+### PS-38. UGII payload version byte
 
-**Question.** Which NX releases, SPLMSSTR container versions, UGII payload versions, and Parasolid schema tokens does the decoder accept, and which does it reject?
+**Question.** Which values does the UGII payload version byte at `0x08` take,
+and which NX release does each name?
 
-**Known.** `siemens_nx.md` §2 admits only container version tag `0x06`; `container.rs` rejects every other version byte. `siemens_nx.md` §2.4 retains the UGII version byte at `0x08`; its values are unlisted. `parasolid.md` §1 "`SCH_<modeller>_<schema>_<base>` selects embedded schema edits" names base schema `13006`; the shared reader admits base schemas `11004` and `13006`. `dialect.rs` declares `VERIFIED_PARASOLID_GRAMMARS` empty; unverified kernel carriers report `source.kernel-dialect-unverified`.
+**Known.** `siemens_nx.md` §2 gives container version tag `0x06`.
+`siemens_nx.md` §2.4 places the UGII version byte at `0x08` and gives no
+release for its values. `parasolid.md` §1 states the base-schema envelope of
+the embedded streams.
 
-**Need.** We must record the envelope to distinguish an out-of-support release from a malformed file, and to assign each embedded schema token a verified grammar or a residual recovery.
+**Need.** Save one part in each of several NX releases. Compare the byte at
+`0x08` of each `UG_PART/UG_PART` payload with the release that saved it and
+with the schema token of its Parasolid streams.
 
 ### PS-39. SPLMSSTR header `file_tag` and gap bytes
 
@@ -181,25 +187,9 @@ until their enclosing sequence is established.
 
 **Question.** In a stream that the shared node reader does not frame to its terminator, where does the type-45 node that a type-126 or type-136 `bspline_vertices` field names begin? What is the width and encoding of `bspline_vertices` in the compact type-136 and short type-126 layouts?
 
-**Known.** `siemens_nx.md` §6.2 "Types 45, 125, 126, 135, and 136 may place" gives the `bspline_vertices` reference. A terminated node sequence resolves that reference to a framed node. In an unterminated stream the decoder reads the count, XMT, and values at a fixed offset after a type-125 or type-135 node, and admits the values only when that XMT equals the descriptor's `bspline_vertices` reference. The status-framed type-136 and type-126 layouts and the long type-126 layout encode `bspline_vertices` as an XMT. In the compact type-136 layout the field starts at `+21`, and the multiplicity reference starts at `+23`. In the short type-126 layout the field starts at `+34`, and the U multiplicity reference starts at `+36`. The decoder gives up a compact or short carrier as a `record.undecoded` part (`siemens_nx.md` §10).
+**Known.** `parasolid.md` §6.2 "Types 45, 125, 126, 135, and 136 may place" gives the `bspline_vertices` reference. A terminated node sequence resolves that reference to a framed node. In an unterminated stream a type-45 node can start at a fixed offset after a type-125 or type-135 node; its XMT then equals the descriptor's `bspline_vertices` reference. The status-framed type-136 and type-126 layouts and the long type-126 layout encode `bspline_vertices` as an XMT. In the compact type-136 layout the field starts at `+21`, and the multiplicity reference starts at `+23`. In the short type-126 layout the field starts at `+34`, and the U multiplicity reference starts at `+36`. The bytes from `+21` to `+23` and from `+34` to `+36` hold one field of unknown width and encoding.
 
-**Need.** We must know the node boundary to decode a B-spline carrier whose type-45 node does not follow its type-125 or type-135 node. We must know the compact and short `bspline_vertices` field width and encoding to resolve the control values of a compact or short carrier.
-
-### PS-43. TORUS with a negative major radius
-
-**Question.** Can an NX TORUS record store a negative major radius, and what surface and face sense does it then describe?
-
-**Known.** `siemens_nx.md` §6.1 "Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive." gives positive TORUS radii. `sldprt.md` §7.1 gives a negative major radius for SLDPRT that reverses the surface parameter frame. The NX decoder gives up a TORUS record with a negative major radius as a `record.undecoded` part (`siemens_nx.md` §10).
-
-**Need.** We must know the surface and its face sense before an NX TORUS with a negative major radius can transfer as exact geometry.
-
-### PS-44. SWEPT_SURF surface parameterization
-
-**Question.** What is the role of `scale` in the SWEPT_SURF parameterization, and what are the pcurve parameters when the section is a LINE or another analytic curve?
-
-**Known.** `siemens_nx.md` §6.2.1 defines the record and the linear sweep along `sweep × scale`. A pcurve at constant `v` across the full `u` range of a B-curve section is the section moved along the sweep. The decoder keeps pcurve parameters unchanged on this surface.
-
-**Need.** We must know the parameterization to evaluate a pcurve on every swept surface.
+**Need.** Save a part whose stream holds a compact type-136 or short type-126 B-spline surface. Move one control point and save again. Compare the two streams to locate the type-45 node that holds the moved value, and compare its XMT with the bytes at `+21` or `+34`.
 
 ## 2. Object model and body composition
 
@@ -822,10 +812,9 @@ A part can hold one partition solid and ten plain-stream sheets; the partition s
 
 **Question.** What is the field grammar and semantics of `/Root/FastLoad/Structure`?
 
-**Known.** `siemens_nx.md` §2.3 "`/Root/FastLoad/Structure` begins with the twelve-byte envelope" and `siemens_nx.md` §7.1 "UG_PART begins with a 12-byte row table" define the big-endian bounded OM envelope and typed class and member declarations. The typed component roster defines two exact candidate anchors, ordered named prototypes and a one-based prototype index for each distinct occurrence. A second counted table stores UUID identities, and a parallel one-based index associates every occurrence with one UUID. Other payload fields remain uninterpreted.
+**Known.** `siemens_nx.md` §2.3 "`/Root/FastLoad/Structure` begins with the twelve-byte envelope" and `siemens_nx.md` §7.1 "UG_PART begins with a 12-byte row table" define the big-endian bounded OM envelope and typed class and member declarations. The typed component roster defines two exact candidate anchors, ordered named prototypes and a one-based prototype index for each distinct occurrence. A second counted table stores UUID identities, and a parallel one-based index associates every occurrence with one UUID. The other payload fields have no assigned role. A roster can have an identity table that holds persistent NX identifiers, a metadata table that holds more than one value, or an occurrence-state lane longer than two bytes; the specification gives no grammar for these forms.
 
-**Need.** We must know the remaining payload grammar, including hierarchy,
-placement, and state fields.
+**Need.** Save an assembly of two components. Save it again after each of these changes: add a component, add a subassembly, move a component, and suppress a component. Compare the `/Root/FastLoad/Structure` payloads to locate the hierarchy, placement, and state fields.
 
 ### AM-02. Fast-load JT stream
 
@@ -854,25 +843,21 @@ member as a neutral suppression or visibility state.
 
 **Need.** We must know the row roles to relate each indexed value to the correct display object or segment.
 
-### AM-05. Assembly placement parent, prototype, and unit selectors
+### AM-05. Assembly placement parent, unit, and child-order selectors
 
-**Question.** Which serialized relation binds a placement to its parent component and to its prototype when one placement UUID covers several prototypes, and which field selects the length unit of an assembly part?
+**Question.** Which serialized relation binds a placement to its parent component, which field selects the length unit of an assembly part, and which rule removes `O` children from the part-reference order?
 
-**Known.** `siemens_nx.md` §2.3 "The matrix maps the child part frame into the frame of the assembly part" defines the pose, and "A placement UUID that occurs once in the FastLoad UUID table" defines the single-prototype UUID binding. The decoder emits placements bound by that rule when every numeric length expression of the part declares millimetres, and charges `assembly.placement-unit-from-expressions`. It withholds the other placements with `assembly.placement-frame-unresolved`. The decoder attaches every emitted placement to the assembly root and charges `assembly.placement-parent-assumed`. In a flat assembly with a STEP export, every STEP occurrence is a direct child of the root, and the root-attached placements give the STEP positions. Placement owners have zero recognized `RecordOrdinal16` parent edges under the bounded same-section ordinal parser; unrecognized reference encodings remain possible.
+**Known.** `siemens_nx.md` §2.3 "The matrix maps the child part frame into the frame of the assembly part" defines the pose and the fourth-row weight. "Equal part references select one child part" defines the child selection by part-reference rank, and "A placement UUID that occurs once in the FastLoad UUID table" defines the single-prototype UUID binding.
 
-In placement-record order, the first trailer byte can descend from `0x3f` to `0x1c` across the 36 placements of an assembly. The first trailer byte plus the placement's record ordinal in its record directory can have one value for every placement of an assembly; the value 65 occurs across 22 placements.
+The specification gives no field of a placement owner that names a parent component. The first trailer byte decreases from `0x3f` in placement-record order. The first trailer byte plus the record ordinal of the placement in its record directory can have one value for all placements of an assembly.
 
-The third trailer byte has one value for all placements of one child part and distinct values for distinct child parts, also inside one UUID group. Its values increase in the order of the first placement of each child part. Most values are even. Placements whose trailer second byte is not `f0` carry other values in that position.
+Part references take numbers in first-reference order of the placement records: a reference-set object that a placement names after its identity frame takes the next number after the part reference. `O` children that have no `R` entry can precede the last placed `O` child; the number of distinct part references is then smaller than the number of `O` children.
 
-Numeric expressions declare their own unit. OM length values of drafting preferences take inch values in parts with inch expressions and millimetre values in parts with millimetre expressions. These values do not select a unit.
+Numeric expressions declare their own unit. OM length values of drafting preferences follow the unit of the length expressions and do not select a unit. No byte at a fixed position after a shared class or member name in the SPLMSSTR header, the `hostglobalvariables` name table, `/Root/FastLoad/Structure`, `/Root/FastLoad/RMFastLoad`, `/Root/UG_PART/UG_PART`, `/Root/part/attrs`, or an `ExternalReferences` stream, and no binary64 or placement-atom form of 25.4, 0.0254, 1/0.0254, 0.001, or 1000, has one value in all inch parts and another value in all millimetre parts.
 
-**Need.** Identify the serialized parent relation of a placement, and confirm the root reading on an assembly with a nested subassembly. Identify the record that the third trailer byte addresses and its relation to a FastLoad prototype or external reference. Identify the serialized part-unit selector, including for parts without length expressions.
+**Need.** Save an assembly that holds a subassembly, and compare the placement records of the subassembly components with those of the top-level components. Save one assembly in inches and again in millimetres with no other change, also with no length expression, and compare the two files to locate the unit selector. Save an assembly that has `O` children without placements, then place one of them and save again; compare the part references and the object table that they index.
 
-**Conflict.** The third trailer byte does not equal the FastLoad prototype ordinal, the FastLoad or UG_PART external-reference ordinal, or the half of either ordinal. Read as a reversed record ordinal in the placement record directory, it selects records that are not part objects. Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group assigns wrong prototypes to more than half of the placements in a mixed UUID group.
-
-No byte of the SPLMSSTR header, the `hostglobalvariables` name table, or the streams `/Root/FastLoad/Structure`, `/Root/FastLoad/RMFastLoad`, `/Root/UG_PART/UG_PART`, `/Root/part/attrs`, and both `ExternalReferences` streams has one constant value for inch parts and another constant value for millimetre parts at a fixed position after a shared class or member name. No binary64 or placement-atom form of 25.4, 0.0254, 1/0.0254, 0.001, or 1000 occurs in every part of one unit and in no part of the other unit.
-
-**Note.** Matrix equality between an NX placement and a STEP occurrence written by another system is not a pose test: the child parts can use different frames. Compare placed child geometry.
+**Conflict.** Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group disagrees with the part-reference child selection of `siemens_nx.md` §2.3 for a UUID group that covers several child parts.
 
 ### AM-06. Assembly pattern dimensions
 
@@ -890,20 +875,21 @@ No byte of the SPLMSSTR header, the `hostglobalvariables` name table, or the str
 
 **Need.** We must know the mapping to preserve multiple occurrences of the same child part.
 
-**Conflict.** A complete external-reference record now provides a child name,
+**Conflict.** A complete external-reference entry provides a child name,
 child directory, ordered handle lane, and record identity. The FastLoad roster
-provides prototype and UUID indices for its occurrence lane. No serialized
-field joins an external-reference record or handle to one FastLoad occurrence
-ordinal. Equal child names, repeated handles, and equal UUID groups do not
+provides prototype and UUID indices for its occurrence lane. The part reference
+of a placement selects its child part. No serialized field joins an
+external-reference handle set to one FastLoad occurrence ordinal or to one
+placement. Equal child names, repeated handles, and equal UUID groups do not
 establish that instance-level relation.
 
-### AM-08. Residual `EXTREFSTREAM` tail fields
+### AM-08. `EXTREFSTREAM` entry tail tokens
 
-**Question.** What are the field boundaries and roles of the residual bytes in an indexed `EXTREFSTREAM` record tail?
+**Question.** What are the roles of the tail tokens of an `EXTREFSTREAM` entry?
 
-**Known.** `siemens_nx.md` §9.1 "An `EXTREFSTREAM` record region begins at byte 24 with" and `siemens_nx.md` §9.1 "Slot zero names the child `.prt`, slot one is the reference code," define the indexed-record boundary, handle-set prefix, persistent-handle pairs, tagged references, string uses, and child binding. Other tail bytes remain opaque.
+**Known.** `siemens_nx.md` §9.1 "An `EXTREFSTREAM` record region begins at byte 24 with" defines the record and entry grammar, the handle-set prefix, the token lengths, and the tagged references. `siemens_nx.md` §9.1 "Slot zero names the child `.prt`, slot one is the reference code," defines the string slots. Tail tokens with lead bytes `80..9f`, `a0..bf`, and `c0..df` other than the retained tagged pairs remain opaque. Entry handles do not occur in `/Root/UG_PART/UG_PART`.
 
-**Need.** We must know the fields to decode complete occurrence and external-reference state.
+**Need.** We must know the token roles to decode complete occurrence and external-reference state.
 
 ### AM-09. SDL/TYSA attribute values
 

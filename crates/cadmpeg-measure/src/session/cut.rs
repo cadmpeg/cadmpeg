@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::topology::Face;
@@ -57,7 +57,8 @@ impl<I, T> Cut<I, T> for Every {
 /// items before it. Up to `workers` forks of the context therefore measure
 /// the items under copies of the pass and stop once their total work leaves
 /// less than a full slice, or once a copy of `cut`, read over the items they
-/// have finished, ends before an item; the results commit in item order
+/// have finished, ends before an item. A fork measuring an item after that
+/// end has its charges refused and drops the item. The results commit in item order
 /// ([`DecodeContext::commit_fork`]) until `cut` ends, and the items after the
 /// committed ones are measured in order on this thread until it ends. No
 /// item after the end reaches the pass or the context.
@@ -90,8 +91,12 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
             if ahead.past_end(position) {
                 return None;
             }
-            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit)
+                .wanted_up_to(position, Arc::clone(&ahead.last));
             let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
+            if ahead.past_end(position) {
+                return None;
+            }
             let item_used = local_pass.used();
             used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
                 total.checked_add(item_used).filter(|total| *total <= spare)
@@ -124,7 +129,7 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
 /// finished, which tells the forks the first item it no longer needs.
 struct Ahead<C, M> {
     /// The position of the last item the cut needs; every item once unknown.
-    last: AtomicUsize,
+    last: Arc<AtomicUsize>,
     state: Mutex<AheadState<C, M>>,
 }
 
@@ -138,7 +143,7 @@ struct AheadState<C, M> {
 impl<C, M: Copy> Ahead<C, M> {
     fn new<I>(items: &[I], cut: C) -> Self {
         Self {
-            last: AtomicUsize::new(usize::MAX),
+            last: Arc::new(AtomicUsize::new(usize::MAX)),
             state: Mutex::new(AheadState {
                 marks: vec![None; items.len()],
                 read: 0,
@@ -415,4 +420,77 @@ fn edge_neighbours<'a, 'ir>(
         .flat_map(|coedge| owners.edge_coedges(coedge.edge.as_str()))
         .filter_map(|coedge| owners.coedge_face(coedge))
         .filter(move |other| *other != face)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::{measured_until, Cut};
+    use crate::budget::{ItemKind, PassAllowance};
+    use crate::test_support::builders::service_context;
+    use crate::MIN_PARALLEL_ITEMS;
+
+    /// A decision that needs only the first item.
+    #[derive(Clone, Copy)]
+    struct First {
+        read: bool,
+    }
+
+    impl Cut<usize, ()> for First {
+        type Mark = ();
+
+        fn mark(&self, _: &usize, (): &()) {}
+
+        fn read(&mut self, (): ()) {
+            self.read = true;
+        }
+
+        fn ended(&self) -> bool {
+            self.read
+        }
+    }
+
+    #[test]
+    fn a_fork_measuring_an_item_past_the_end_stops_charging() {
+        let ctx = service_context();
+        let items: Vec<usize> = (0..MIN_PARALLEL_ITEMS).collect();
+        let pass = PassAllowance::new(1 << 40);
+        let started = AtomicBool::new(false);
+        let charged = AtomicUsize::new(0);
+        let measured = measured_until(
+            &ctx,
+            &pass,
+            ItemKind::Face,
+            2,
+            &items,
+            |_, slice, &item| {
+                match item {
+                    0 => {
+                        let since = Instant::now();
+                        while !started.load(Ordering::Acquire)
+                            && since.elapsed() < Duration::from_secs(10)
+                        {
+                            std::hint::spin_loop();
+                        }
+                    }
+                    1 => {
+                        started.store(true, Ordering::Release);
+                        let mut units = 0;
+                        while slice.charge(1).is_ok() {
+                            units += 1;
+                        }
+                        charged.store(units, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+            First { read: false },
+        )
+        .unwrap();
+        assert_eq!(measured.len(), 1);
+        assert!(charged.load(Ordering::Relaxed) < pass.face_limit());
+    }
 }

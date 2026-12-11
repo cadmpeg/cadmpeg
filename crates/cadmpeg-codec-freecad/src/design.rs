@@ -38,7 +38,7 @@ use self::v11::sketches::{
 };
 use crate::brep::ShapePayloadRecord;
 use crate::loss::FreecadLossCode;
-use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
+use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 
 macro_rules! required {
     ($value:expr) => {
@@ -1431,14 +1431,7 @@ fn append_operation_parameters(
         let Some(value) = scalar_value(ctx, property)? else {
             continue;
         };
-        let binding = expression_binding(properties, &property.name);
-        let (engine, expression) = match binding {
-            Some((engine, expression)) => (Some(engine), expression),
-            None => match scalar_text(ctx, property, str::to_owned)? {
-                Some(text) => (None, text),
-                None => (None, format!("{}", value.get())),
-            },
-        };
+        let (engine, expression) = stored_expression(ctx, properties, property, value)?;
         let mut parameter =
             property_parameter(object, owner.clone(), property, value, expression, engine)?;
         if matches!(
@@ -1453,7 +1446,72 @@ fn append_operation_parameters(
         }
         reads.push(parameter);
     }
+    if is_property_bag(object, properties) {
+        for property in properties.iter().copied().filter(|property| {
+            matches!(
+                property.type_name.as_str(),
+                "App::PropertyLength" | "App::PropertyDistance" | "App::PropertyAngle"
+            ) && matches!(
+                property.body,
+                PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        }) {
+            if reads.iter().any(|parameter| {
+                parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
+            }) {
+                continue;
+            }
+            let Some(value) = scalar_value(ctx, property)? else {
+                continue;
+            };
+            let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+            reads.push(property_parameter(
+                object,
+                owner.clone(),
+                property,
+                value,
+                expression,
+                engine,
+            )?);
+        }
+    }
     Ok(())
+}
+
+/// The expression of scalar property `property` with stored value `value`:
+/// the `ExpressionEngine` expression that binds it, with that engine's native
+/// reference, or else its stored text.
+fn stored_expression(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    property: &PropertyRecord,
+    value: FiniteReal,
+) -> Result<(Option<String>, String), CodecError> {
+    Ok(match expression_binding(properties, &property.name) {
+        Some((engine, expression)) => (Some(engine), expression),
+        None => match scalar_text(ctx, property, str::to_owned)? {
+            Some(text) => (None, text),
+            None => (None, format!("{}", value.get())),
+        },
+    })
+}
+
+/// Whether `object` is a CAM property bag: an `App::FeaturePython` object
+/// whose `App::PropertyPythonObject` `Proxy` names class `PropertyBag` of
+/// module `Path.Base.PropertyBag`.
+fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    object.type_name == "App::FeaturePython"
+        && property(properties, "Proxy").is_some_and(|proxy| {
+            proxy.type_name == "App::PropertyPythonObject"
+                && proxy.values().iter().any(|value| {
+                    value.attributes.get("class").map(String::as_str) == Some("PropertyBag")
+                        && value.attributes.get("module").map(String::as_str)
+                            == Some("Path.Base.PropertyBag")
+                })
+        })
 }
 
 /// Whether a class stores its `Angle` in degrees in a property that states no
