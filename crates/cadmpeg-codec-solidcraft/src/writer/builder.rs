@@ -385,6 +385,8 @@ fn serialize_features(
                     name,
                     item.suppressed,
                 )?
+            } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
+                super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
             } else if let FeatureOperation::Fillet(fillet) = &item.feature.definition.operation {
                 super::dressup::fillet(
                     ir,

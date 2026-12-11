@@ -32,6 +32,7 @@ mod extrude;
 mod import;
 mod lower;
 mod references;
+mod revolve;
 mod semantic;
 mod sketch;
 

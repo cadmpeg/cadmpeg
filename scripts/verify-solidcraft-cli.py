@@ -331,6 +331,22 @@ def verify_scenario_c(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_revolve(cli: Path, folder: Path) -> list[str]:
+    failures = []
+    for label, factor, edit in (("cold", 0.5, None), ("edited", 1.0, "a=360 deg")):
+        saved = folder / f"revolve-{label}-saved.sc"
+        result = evaluate(cli, folder / "revolve.sc", folder / f"revolve-{label}.json", save=saved, edit=edit)
+        failures += check_report(result, f"revolve {label}")
+        bodies = result.get("bodies", [])
+        expected = math.pi * (100 - 25) * 10 * factor
+        if len(bodies) != 1 or not math.isclose(bodies[0].get("volume_mm3", 0), expected, rel_tol=1e-6, abs_tol=1e-4):
+            failures.append(f"revolve {label}: expected volume {expected}, got {bodies}")
+        else:
+            print(f"revolve {label}: volume {bodies[0]['volume_mm3']:.6f} mm3, bbox {bodies[0]['bbox']}")
+        failures += cold_reopen(cli, saved, folder, f"revolve-{label}", result, exact=True)
+    return failures
+
+
 def verify_chamfer(cli: Path, folder: Path) -> list[str]:
     saved = folder / "chamfer-saved.sc"
     result = evaluate(cli, folder / "scenario-chamfer.sc", folder / "chamfer.json", save=saved)
@@ -458,6 +474,7 @@ def main() -> int:
                 + verify_scenario_c1(cli, folder)
                 + verify_scenario_c(cli, folder)
                 + verify_chamfer(cli, folder)
+                + verify_revolve(cli, folder)
                 + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
                 + verify_step_blob_import(cli, args.cadmpeg, folder)
                 + verify_dependency_cut_live_downstream(cli, folder)

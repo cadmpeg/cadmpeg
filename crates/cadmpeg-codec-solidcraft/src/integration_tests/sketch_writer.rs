@@ -968,3 +968,161 @@ fn dependency_cut_preserves_live_downstream() {
     assert_eq!(features[2]["targets"], json!(["Body1"]));
     assert_eq!(document["params"][0]["name"], "r");
 }
+
+pub(super) fn revolve_ir() -> cadmpeg_ir::document::CadIr {
+    use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::Revolve;
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::selection::{
+        Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    };
+    let source = json!({"format":"solidcraft/87", "name":"Revolve", "units":"mm",
+        "params":[{"name":"a","expr":"180 deg","unit":"deg","model":false}],
+        "features":[
+            {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},
+             "sketch":{"points":[{"id":"p1","pos":[5.0,0.0]}, {"id":"p2","pos":[10.0,0.0]}, {"id":"p3","pos":[10.0,10.0]}, {"id":"p4","pos":[5.0,10.0]}],
+             "curves":[{"id":"l1","type":"line","a":0,"b":1},{"id":"l2","type":"line","a":1,"b":2},{"id":"l3","type":"line","a":2,"b":3},{"id":"l4","type":"line","a":3,"b":0}],"constraints":[]}},
+            {"id":2,"name":"Extrude","type":"extrude","sketch":1,"profiles":{"type":"all"},"extent":{"distance":"5 mm","direction":"positive"},"operation":"new_body"}]});
+    let decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let parameter = ir.design.parameters[0].id.clone();
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    let axis = Construction {
+        inputs: vec![ConstructionInput {
+            role: None,
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Input,
+                picks: Picks::Named(
+                    Members::new(vec![Picked {
+                        target: PickTarget::Principal {
+                            entity: PrincipalEntity::YAxis,
+                            container: None,
+                        },
+                        context: None,
+                        native: None,
+                        domain: None,
+                        witness: None,
+                        resolved: None,
+                    }])
+                    .unwrap(),
+                ),
+                native: None,
+            })),
+            value: None,
+            reversed: None,
+        }],
+        after: vec![],
+        solution: None,
+        mode: None,
+        resolved: None,
+        resolved_in: std::collections::BTreeMap::new(),
+    };
+    ir.design.features[1].definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
+        profile: extrude.profile.clone(),
+        loops: None,
+        axis: Some(axis),
+        span: Some(Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Amount(Dimension::Parameter(parameter))),
+        }),
+        fit: None,
+        output: extrude.output.clone(),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }));
+    ir
+}
+
+#[test]
+fn generated_revolve_preserves_spans() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::SymmetricMeasure;
+    let mut ir = revolve_ir();
+    let param = ir.design.parameters[0].id.clone();
+    let amount = Dimension::Parameter(param);
+    let spans = [
+        (
+            Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::ThroughAll),
+            },
+            "360 deg",
+            None,
+            false,
+        ),
+        (
+            Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::Amount(amount.clone())),
+            },
+            "a",
+            None,
+            false,
+        ),
+        (
+            Span::Symmetric {
+                amount: Some(amount.clone()),
+                measure: Some(SymmetricMeasure::Total),
+            },
+            "a",
+            None,
+            true,
+        ),
+        (
+            Span::Between {
+                start: Box::new(Limit::Amount(amount.clone())),
+                end: Box::new(Limit::Amount(amount)),
+            },
+            "a",
+            Some("a"),
+            false,
+        ),
+    ];
+    for (span, expected, second, symmetric) in spans {
+        let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation
+        else {
+            panic!()
+        };
+        revolve.span = Some(span);
+        let plan = SolidcraftCodec
+            .plan(
+                EncodeInput::new(&ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let document: serde_json::Value =
+            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let feature = &document["features"][1];
+        assert_eq!(feature["angle"], expected);
+        assert_eq!(feature.get("angle2").and_then(|v| v.as_str()), second);
+        assert_eq!(
+            feature
+                .get("symmetric")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            symmetric
+        );
+        assert_eq!(feature["axis"], json!({"type":"world","axis":"Y"}));
+    }
+}

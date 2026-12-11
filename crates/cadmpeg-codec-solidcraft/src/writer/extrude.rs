@@ -42,59 +42,8 @@ pub(super) fn record(
     if !matches!(extrude.output.body, None | Some(BodyForm::Solid)) {
         return Err(refuse("has a non-solid output"));
     }
-    let Picks::Named(picks) = &extrude.profile.picks else {
-        return Err(refuse("has an unsupported profile"));
-    };
-    let sketch = picks
-        .as_slice()
-        .first()
-        .and_then(|pick| match &pick.target {
-            PickTarget::Sketch(id) | PickTarget::SketchRegion { sketch: id, .. } => Some(id),
-            PickTarget::SketchEntity(id) => ir
-                .design
-                .sketch_entities
-                .iter()
-                .find(|e| &e.id == id)
-                .map(|e| &e.sketch),
-            _ => None,
-        })
-        .ok_or_else(|| refuse("has an unsupported profile"))?;
-    let entity_map = lineage
-        .sketches
-        .get(sketch)
-        .ok_or_else(|| refuse("sketch feature has not been written"))?;
-    let profiles = if let [pick] = picks.as_slice() {
-        if matches!(&pick.target, PickTarget::Sketch(id) if id == sketch)
-            && pick.context.is_none()
-            && pick.domain.is_none()
-        {
-            json!({"type": "all"})
-        } else {
-            profile_selection(ir, sketch, entity_map, &extrude.profile)?
-        }
-    } else {
-        profile_selection(ir, sketch, entity_map, &extrude.profile)?
-    };
-    let sketch = ir
-        .design
-        .sketches
-        .iter()
-        .find(|s| &s.id == sketch)
-        .ok_or_else(|| refuse("sketch is missing"))?;
-    let sketch_id = lineage
-        .features
-        .get(&sketch.owner)
-        .ok_or_else(|| refuse("sketch feature is missing"))?;
-    let operation = match &extrude.output.boolean {
-        Some(Boolean::NewBody) => "new_body",
-        Some(Boolean::Apply { op, .. }) => match op {
-            BooleanOp::Join => "join",
-            BooleanOp::Cut => "cut",
-            BooleanOp::Intersect => "intersect",
-            _ => return Err(refuse("has an unsupported boolean")),
-        },
-        _ => return Err(refuse("has an unsupported boolean")),
-    };
+    let (sketch, sketch_id, profiles) = profile(ir, lineage, &extrude.profile)?;
+    let operation = operation(extrude.output.boolean.as_ref())?;
     let reversed = match &extrude.direction {
         None
         | Some(ExtrudeDirection::ProfileNormal {
@@ -210,10 +159,84 @@ pub(super) fn record(
         }
     }
     let mut result = json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": profiles, "extent": extent, "operation": operation});
+    set_targets(&mut result, lineage, extrude.output.boolean.as_ref())?;
+    Ok(result)
+}
+
+pub(super) fn profile<'a>(
+    ir: &'a CadIr,
+    lineage: &Lineage,
+    profile: &cadmpeg_ir::design::options::ProfileRef,
+) -> Result<(&'a cadmpeg_ir::design::ops::sketch::Sketch, u64, Value), CodecError> {
+    let Picks::Named(picks) = &profile.picks else {
+        return Err(refuse("has an unsupported profile"));
+    };
+    let sketch = picks
+        .as_slice()
+        .first()
+        .and_then(|pick| match &pick.target {
+            PickTarget::Sketch(id) | PickTarget::SketchRegion { sketch: id, .. } => Some(id),
+            PickTarget::SketchEntity(id) => ir
+                .design
+                .sketch_entities
+                .iter()
+                .find(|e| &e.id == id)
+                .map(|e| &e.sketch),
+            _ => None,
+        })
+        .ok_or_else(|| refuse("has an unsupported profile"))?;
+    let entity_map = lineage
+        .sketches
+        .get(sketch)
+        .ok_or_else(|| refuse("sketch feature has not been written"))?;
+    let profiles = if let [pick] = picks.as_slice() {
+        if matches!(&pick.target, PickTarget::Sketch(id) if id == sketch)
+            && pick.context.is_none()
+            && pick.domain.is_none()
+        {
+            json!({"type": "all"})
+        } else {
+            profile_selection(ir, sketch, entity_map, profile)?
+        }
+    } else {
+        profile_selection(ir, sketch, entity_map, profile)?
+    };
+    let sketch = ir
+        .design
+        .sketches
+        .iter()
+        .find(|s| &s.id == sketch)
+        .ok_or_else(|| refuse("sketch is missing"))?;
+    let sketch_id = *lineage
+        .features
+        .get(&sketch.owner)
+        .ok_or_else(|| refuse("sketch feature is missing"))?;
+    Ok((sketch, sketch_id, profiles))
+}
+
+pub(super) fn operation(boolean: Option<&Boolean>) -> Result<&'static str, CodecError> {
+    let operation = match boolean {
+        Some(Boolean::NewBody) => "new_body",
+        Some(Boolean::Apply { op, .. }) => match op {
+            BooleanOp::Join => "join",
+            BooleanOp::Cut => "cut",
+            BooleanOp::Intersect => "intersect",
+            _ => return Err(refuse("has an unsupported boolean")),
+        },
+        _ => return Err(refuse("has an unsupported boolean")),
+    };
+    Ok(operation)
+}
+
+pub(super) fn set_targets(
+    result: &mut Value,
+    lineage: &Lineage,
+    boolean: Option<&Boolean>,
+) -> Result<(), CodecError> {
     if let Some(Boolean::Apply {
         targets: Some(targets),
         ..
-    }) = &extrude.output.boolean
+    }) = boolean
     {
         if *targets != Targets::unread(Anchor::Input) {
             let Targets::Selected(selection) = targets else {
@@ -234,10 +257,10 @@ pub(super) fn record(
             result["targets"] = json!(names);
         }
     }
-    Ok(result)
+    Ok(())
 }
 
-fn profile_selection(
+pub(super) fn profile_selection(
     ir: &CadIr,
     sketch: &cadmpeg_ir::design::ids::SketchId,
     map: &super::sketch::SketchEntityMap,

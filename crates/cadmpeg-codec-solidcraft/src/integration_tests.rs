@@ -1508,6 +1508,7 @@ mod replay {
             ),
             ("scenario-a.sc", super::sketch_writer::scenario_a_ir()),
             ("scenario-b.sc", super::sketch_writer::scenario_b_ir()),
+            ("revolve.sc", super::sketch_writer::revolve_ir()),
             ("scenario-c1.sc", super::sketch_writer::scenario_c1_ir()),
             ("scenario-c.sc", super::sketch_writer::scenario_c_ir()),
             (
