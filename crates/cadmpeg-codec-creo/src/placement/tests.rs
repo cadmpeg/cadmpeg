@@ -1940,3 +1940,55 @@ fn complete_saved_section_frame_keeps_its_axes_with_reference_flips() {
         assert!(resolve(&[definition], &sources, &[]).is_empty());
     }
 }
+
+#[test]
+fn left_handed_saved_section_frame_falls_back_to_reconstruction() {
+    let payload = b"feat_defs_40\0\xe0\x00gsec3d_ptr\0\
+        plane_id\0\x09plane_flip\0\x01\xe0\x01flip\0\x01\
+        \xe0\x00p_saved_result\0\xe0\x02local_sys\0\xf9\x04\x03\
+        \xe4\x0f\x0f\x0f\x0f\x0d\x0f\x0d\x0f\x0f\x0f\x0f\
+        \xe0\x00rigid_data\0"
+        .to_vec();
+    let scan = container::scan_bytes_ok(build_prt("c", &[("FeatDefs", payload)]));
+    let mut definition = scan
+        .features
+        .definitions
+        .first()
+        .expect("definition")
+        .clone();
+    definition.identity = blank_definition().identity;
+    let frame = definition.parameter_frames.first().expect("frame");
+    assert_eq!(
+        frame.decoded_values.expect("decoded left-handed frame").get(),
+        [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0]
+    );
+    let section = definition.section_3d.as_ref().expect("section");
+    assert!(super::complete_section_frame(&definition, section).is_none());
+    let stored_axes = FeatureSectionTransform::new(
+        definition.identity.id(),
+        definition.identity.owner_feature_id(),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        section.offset,
+    )
+    .expect("stored in-plane axes");
+    let sources = PlacementSources {
+        datums: &[],
+        surface_rows: &[],
+        model_planes: &[],
+        outline_planes: &[],
+        plane_envelopes: &[],
+        surface_parameters: &[],
+        geometry_tables: &[],
+        affected_ids: &[],
+    };
+    let resolved = resolve(&[definition], &sources, &[]);
+    let [fallback] = resolved.as_slice() else {
+        panic!("reconstructed section frame");
+    };
+    assert_ne!(fallback, &stored_axes);
+    assert_eq!(fallback.u_axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(fallback.v_axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(fallback.normal(), [0.0, -1.0, 0.0]);
+}
