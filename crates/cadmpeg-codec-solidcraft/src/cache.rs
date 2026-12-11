@@ -366,11 +366,10 @@ fn body_record(slice: View<'_>) -> Result<brep::Saved, CodecError> {
     }
     let saved: brep::Saved = cadmpeg_core::serde_erase::json::from_value(value::read(slice)?)
         .map_err(|error| CodecError::malformed(format_args!("body slice record: {error}")))?;
-    if saved.solid.version != brep::SCHEMA {
+    if !brep::SCHEMAS.contains(&saved.solid.version) {
         return Err(CodecError::malformed(format_args!(
-            "B-rep schema {} is not schema {}",
-            saved.solid.version,
-            brep::SCHEMA
+            "unsupported B-rep schema {}",
+            saved.solid.version
         )));
     }
     Ok(saved)

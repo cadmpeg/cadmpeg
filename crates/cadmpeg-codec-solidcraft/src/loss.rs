@@ -66,6 +66,8 @@ pub(crate) enum SolidcraftLossCode {
     /// A blend face keeps its net as its carrier; its definition stays in
     /// the retained cache.
     BlendReduced,
+    /// A sweep face keeps its net as its carrier; its definition stays in the cache.
+    SweepReduced,
     /// A face that two shells use is written in the first shell only.
     FaceShared,
     /// A sketch curve has no neutral sketch entity.
@@ -111,6 +113,7 @@ impl SolidcraftLossCode {
         Self::SurfaceUntyped,
         Self::PcurveOmitted,
         Self::BlendReduced,
+        Self::SweepReduced,
         Self::FaceShared,
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
@@ -147,6 +150,7 @@ impl SolidcraftLossCode {
             Self::SurfaceUntyped => "geometry.surface-untyped",
             Self::PcurveOmitted => "geometry.pcurve-omitted",
             Self::BlendReduced => "geometry.blend-reduced",
+            Self::SweepReduced => "geometry.sweep-reduced",
             Self::FaceShared => "topology.face-shared",
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
@@ -165,7 +169,8 @@ impl SolidcraftLossCode {
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::PcurveOmitted
-            | Self::BlendReduced => Severity::Info,
+            | Self::BlendReduced
+            | Self::SweepReduced => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -225,7 +230,9 @@ impl SolidcraftLossCode {
             | Self::BodyUndecoded
             | Self::CurveUntyped
             | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
-            Self::CurveApproximated | Self::BlendReduced => LossTaxonomy::ProceduralReduced,
+            Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -282,6 +289,7 @@ mod tests {
                 "geometry.surface-untyped",
                 "geometry.pcurve-omitted",
                 "geometry.blend-reduced",
+                "geometry.sweep-reduced",
                 "topology.face-shared",
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",
