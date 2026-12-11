@@ -675,3 +675,18 @@ fn a_flat_wall_keeps_unread_thickness() {
         }
     ));
 }
+
+#[test]
+fn flange_projects_angle_with_unread_attachment_and_dimensions() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    let angle = cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).expect("angle");
+    let projected = project(Operation::Flange { angle: Some(angle) });
+    assert!(projected.partial);
+    let FeatureOperation::SheetMetal(sheet) = projected.operation else { panic!("sheet metal") };
+    let SheetMetalKind::Flange(flange) = sheet.kind else { panic!("flange") };
+    assert_eq!(flange.angle, Some(cadmpeg_ir::design::dimension::Dimension::Literal(angle)));
+    assert!(flange.height.is_none());
+    assert!(flange.bend.radius.is_none());
+    assert!(flange.bend.relief.is_none());
+    assert!(flange.height_datum.is_none());
+}

@@ -1808,3 +1808,13 @@ use, and what does it reference?
 part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
+
+## Pending identifier
+
+### DE-49. Flange wall operand references
+
+**Question.** Which references bind flange attachment edges and dimension roles?
+
+**Known.** Class `952` form `0` defines a flange wall. Owner-bound dimensions can include unequal type-`1` lengths and unequal type-`9` distances. A type alone does not select height or relief. The affected-edge array states a roster, with no established attachment role. A type-`10` angle supplies the assumed bend sweep in degrees.
+
+**Need.** Save a flat wall with one flange. Change only its height, then only its attachment edge. Compare the dimension references in the feature production and the edge references against the affected-edge roster. Repeat with a sketched flange section and with a second attachment edge. Change only corner-relief size and compare its dimension reference. Change only bend radius, height datum, and bend direction in separate saves.

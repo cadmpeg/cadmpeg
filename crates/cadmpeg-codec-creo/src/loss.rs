@@ -247,6 +247,10 @@ pub(crate) enum CreoLossCode {
     FeatureConstructionUnresolved,
     /// Flat-wall material side or construction operands are unread.
     FeatureWallOperandsUnresolved,
+    /// Flange attachment and dimensional operands have unresolved reference roles.
+    FeatureFlangeOperandsUnresolved,
+    /// An owner-bound type-10 dimension supplies the assumed flange sweep.
+    FeatureFlangeAngleAssumed,
     /// Parameters whose text names a parameter that closes a cycle of their
     /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
@@ -449,6 +453,8 @@ impl CreoLossCode {
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
             Self::FeatureWallOperandsUnresolved => "feature.wall-operands-unresolved",
+            Self::FeatureFlangeOperandsUnresolved => "feature.flange-operands-unresolved",
+            Self::FeatureFlangeAngleAssumed => "feature.flange-angle-assumed",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignParameterKindUnresolved => "design.parameter-kind-unresolved",
             Self::SectionSegmentMissing => "section.segment-missing",
@@ -599,6 +605,8 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureWallOperandsUnresolved
+            | Self::FeatureFlangeOperandsUnresolved
+            | Self::FeatureFlangeAngleAssumed
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -751,6 +759,8 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureWallOperandsUnresolved
+            | Self::FeatureFlangeOperandsUnresolved
+            | Self::FeatureFlangeAngleAssumed
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing

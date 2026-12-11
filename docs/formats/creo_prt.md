@@ -7298,3 +7298,13 @@ Repeated thickness dimensions must agree in signed value. An unread, zero,
 or conflicting value leaves thickness unread. Other owners and dimension
 types do not supply wall thickness. The signed value is retained separately
 from the positive IR thickness. The material side remains unread (DE-46).
+
+### Flange wall form
+
+A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
+flange wall. All rows for the feature must agree on the class and form.
+The owner-bound type-`10` dimension is read as the bend sweep in degrees.
+This interpretation charges `creo/feature.flange-angle-assumed`. Repeated
+values must agree. An unread or conflicting value leaves the angle unread.
+The attachment, height, radius, relief, height datum, and direction remain
+unread and charge `creo/feature.flange-operands-unresolved` (DE-49).
