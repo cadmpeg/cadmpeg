@@ -252,6 +252,21 @@ pub(super) fn model_surface_point_by_id_inner(
         })
     }
 
+    /// A stored cache evaluated to the order its reader needs.
+    fn cache_for_reader(
+        admission: admission::EvaluationAdmission<'_, '_>,
+        geometry: &SurfaceGeometry,
+        u: f64,
+        v: f64,
+        normal: bool,
+    ) -> Option<SurfaceEvaluation> {
+        if normal {
+            cache_evaluation(admission, geometry, u, v)
+        } else {
+            direct_evaluation(admission, geometry, u, v, false)
+        }
+    }
+
     /// The offset of a support whose normal has no value: a support point
     /// outside the finite range, and a normal outside it, reach no offset
     /// coordinate; a finite support point without a normal has no offset.
@@ -402,7 +417,9 @@ pub(super) fn model_surface_point_by_id_inner(
                         Err(failure) => cache_fallback(
                             failure,
                             sweep_has_current_cache(construction)
-                                .then(|| cache_evaluation(admission, &surface.geometry, u, v))
+                                .then(|| {
+                                    cache_for_reader(admission, &surface.geometry, u, v, normal)
+                                })
                                 .flatten(),
                         ),
                     }
@@ -426,7 +443,7 @@ pub(super) fn model_surface_point_by_id_inner(
                     Err(failure) => cache_fallback(
                         failure,
                         variable_blend_has_current_cache(construction)
-                            .then(|| cache_evaluation(admission, &surface.geometry, u, v))
+                            .then(|| cache_for_reader(admission, &surface.geometry, u, v, normal))
                             .flatten(),
                     ),
                 }
@@ -470,7 +487,9 @@ pub(super) fn model_surface_point_by_id_inner(
                         Err(failure) => cache_fallback(
                             failure.map(|()| UNREACHED_POINT),
                             revision_surface_tail_has_current_cache(&native.cache)
-                                .then(|| cache_evaluation(admission, &surface.geometry, u, v))
+                                .then(|| {
+                                    cache_for_reader(admission, &surface.geometry, u, v, normal)
+                                })
                                 .flatten(),
                         ),
                     }
