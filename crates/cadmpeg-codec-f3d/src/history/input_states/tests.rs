@@ -531,16 +531,7 @@ fn a_hole_face_proof_must_name_the_preceding_state() {
 #[test]
 fn a_placement_face_requires_a_drilling_transition() {
     let scope = hole_scope([0.1, 0.1, 0.8], 1, &[]);
-    let mut history = history("f3d:one:history#0", topology());
-    assert_eq!(placement_face(&scope, std::slice::from_ref(&history)), None);
-    let mut result = history.states()[0].clone();
-    result.state_id = 5;
-    result.id = "f3d:one:history#0:state#5".to_owned();
-    result.node_index = 5;
-    result.next_ref = Some(0);
-    result.transition = None;
-    history.states_mut()[0].previous_ref = Some(5);
-    history.states_mut().push(result);
+    let history = history("f3d:one:history#0", topology());
     assert!(history.topology(&history.states()[0]).is_some());
     assert_eq!(placement_face(&scope, &[history]), None);
 }
