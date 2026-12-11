@@ -242,6 +242,8 @@ pub(crate) enum InventorLossCode {
     FeatureSplitPlaneSideAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,
+    /// Selected-face Split uses the segment-major-19 control reading.
+    FeatureSplitFaceControlsAssumed,
     /// A persistent body wrapper has no exact current-model join.
     FeatureBodySelectionNative,
     /// A history work plane's stored in-plane axes are not orthonormal.
@@ -546,6 +548,7 @@ impl InventorLossCode {
             Self::FeatureSplitPlaneSideAssumed => "feature.split-plane-side-assumed",
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
+            Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
             Self::FeatureWorkPlaneFrameNative => "feature.work-plane-frame-native",
             Self::FeatureFilletOperandsNative => "feature.fillet-operands-native",
             Self::FeatureChamferOperandsNative => "feature.chamfer-operands-native",
@@ -732,6 +735,7 @@ impl InventorLossCode {
             | Self::FeatureSplitModeTwoNative
             | Self::FeatureSplitPlaneSideAssumed
             | Self::FeatureSplitTrimSideNative
+            | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
             | Self::FeatureWorkPlaneFrameNative
             | Self::FeatureFilletOperandsNative
@@ -963,6 +967,7 @@ mod tests {
                 "feature.split-trim-side-native",
                 "feature.split-plane-side-assumed",
                 "feature.split-face-selection-native",
+                "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
                 "feature.work-plane-frame-native",
                 "feature.revolve-extent-native",
