@@ -203,6 +203,7 @@ impl<'a> BlendFaces<'a> {
                 faces,
                 emitted_face_surface_by_carrier,
                 attr,
+                (f, blend.signed_radius.abs()),
             )
         };
         let mut sections = BlendStep::NotRun("the spine curve does not resolve");

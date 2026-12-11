@@ -868,8 +868,8 @@ struct SweepSurfaceResolution {
 ///
 /// A support face later in the walk has not emitted its surface yet, so this
 /// reads what the support's own record states. A swept or spun support states
-/// its ruling extent through the face it carries. `None` when the record
-/// states no solved surface, or no face carries the sweep.
+/// its ruling extent through the face it carries. A hidden support uses the
+/// blend boundary with a ball-diameter margin along the ruling.
 fn blend_support_geometry<'a>(
     ctx: &DecodeContext<'_>,
     carriers: &'a CarrierIndex,
@@ -877,6 +877,7 @@ fn blend_support_geometry<'a>(
     faces: &[WalkedFace],
     emitted_face_surface_by_carrier: &HashMap<u32, u32>,
     attr: u32,
+    (blend_face, radius): (&WalkedFace, f64),
 ) -> Result<Option<Cow<'a, SolvedSurfaceGeometry>>, cadmpeg_core::CodecError> {
     if let Some(carrier) = carriers.surface(attr) {
         return Ok(carrier.geometry.solved().map(Cow::Borrowed));
@@ -884,13 +885,22 @@ fn blend_support_geometry<'a>(
     let face = emitted_face_surface_by_carrier
         .get(&attr)
         .and_then(|bridge| faces.iter().find(|face| face.bridge_attr == *bridge));
-    let Some(face) = face else {
-        return Ok(None);
-    };
-    // The face that carries the sweep reports its own refusal when it emits.
     let mut refusal = crate::lane_refusal::LaneRefusals::new();
-    let resolved =
-        resolve_sweep_surface(ctx, carriers, tables, face, &mut refusal, &mut Vec::new())?;
+    let resolved = if let Some(face) = face {
+        resolve_sweep_surface(ctx, carriers, tables, face, &mut refusal, &mut Vec::new())?
+    } else {
+        let mut support_face = blend_face.clone();
+        support_face.surface_attr = attr;
+        resolve_sweep_surface_with_margin(
+            ctx,
+            carriers,
+            tables,
+            &support_face,
+            &mut refusal,
+            &mut Vec::new(),
+            2.0 * radius,
+        )?
+    };
     Ok(resolved.map(|sweep| Cow::Owned(sweep.geometry)))
 }
 
@@ -901,6 +911,18 @@ fn resolve_sweep_surface(
     face: &WalkedFace,
     refusal: &mut crate::lane_refusal::LaneRefusals,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<SweepSurfaceResolution>, cadmpeg_core::CodecError> {
+    resolve_sweep_surface_with_margin(ctx, carriers, tables, face, refusal, losses, 0.0)
+}
+
+fn resolve_sweep_surface_with_margin(
+    ctx: &DecodeContext<'_>,
+    carriers: &CarrierIndex,
+    tables: &topology::Tables,
+    face: &WalkedFace,
+    refusal: &mut crate::lane_refusal::LaneRefusals,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    margin: f64,
 ) -> Result<Option<SweepSurfaceResolution>, cadmpeg_core::CodecError> {
     let Some(construction) = carriers.sweep(face.surface_attr) else {
         return Ok(None);
@@ -1024,8 +1046,8 @@ fn resolve_sweep_surface(
                 pole_lo = pole_lo.min(travel);
                 pole_hi = pole_hi.max(travel);
             }
-            let v_start = point_lo - pole_hi;
-            let v_end = point_hi - pole_lo;
+            let v_start = point_lo - pole_hi - margin;
+            let v_end = point_hi - pole_lo + margin;
             // Two independently derived pads on the same swept extent: an
             // absolute one in millimetres and one relative to the travel the
             // poles and points state. The extent must clear both, so the
