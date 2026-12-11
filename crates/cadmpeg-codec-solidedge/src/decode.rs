@@ -141,6 +141,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     partition::schema(payload).map_err(CodecError::from)?,
                     cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
                 ));
+                if let Some(assumed) = records.assumed_schema() {
+                    partition_losses.push(SolidEdgeLossCode::KernelSchemaFieldsAssumed.note(
+                        format!(
+                            "partition declares direct schema {}; its nodes frame with the \
+                             field lists of {}",
+                            assumed.schema, assumed.lists
+                        ),
+                    ));
+                }
                 if !records.is_terminated() {
                     partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
                         "partition node framing stopped at {}",

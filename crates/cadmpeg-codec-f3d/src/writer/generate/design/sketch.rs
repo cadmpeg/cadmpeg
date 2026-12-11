@@ -1337,7 +1337,7 @@ fn relations<'a>(
         | SketchRelation::Length { .. } => {
             return dimensions::candidate(constraint, &member, geometry).map(Written::Dimension)
         }
-        SketchRelation::Fixed { .. } => Err("Fusion stores no fix relation"),
+        SketchRelation::Fixed { .. } => Err("the writer writes no fixed sketch entity"),
         SketchRelation::EqualDistance { .. }
         | SketchRelation::Offset(_)
         | SketchRelation::Pattern(_)

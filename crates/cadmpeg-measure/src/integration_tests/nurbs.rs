@@ -35,7 +35,7 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
 }
 
 /// The bilinear patch `(x, y) = (2u, 2v)` on `[0, 1]²` at `z = 0`.
-fn square_patch(builder: &mut Builder) -> SurfaceId {
+pub(super) fn square_patch(builder: &mut Builder) -> SurfaceId {
     builder.nurbs(
         (1, vec![0.0, 0.0, 1.0, 1.0]),
         (1, vec![0.0, 0.0, 1.0, 1.0]),
@@ -47,7 +47,7 @@ fn square_patch(builder: &mut Builder) -> SurfaceId {
 }
 
 /// A counterclockwise square ring of line edges through `corners`.
-fn square_ring(builder: &mut Builder, corners: [[f64; 2]; 4]) -> Vec<(EdgeId, Sense)> {
+pub(super) fn square_ring(builder: &mut Builder, corners: [[f64; 2]; 4]) -> Vec<(EdgeId, Sense)> {
     let vertices: Vec<VertexId> = corners
         .iter()
         .map(|[x, y]| builder.vertex([*x, *y, 0.0]))
@@ -90,7 +90,7 @@ fn patch_with_loop(sense: Sense, corners: [[f64; 2]; 4]) -> CadIr {
     builder.finish(BodyKind::Sheet)
 }
 
-const INNER: [[f64; 2]; 4] = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 1.5]];
+pub(super) const INNER: [[f64; 2]; 4] = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 1.5]];
 
 #[test]
 fn an_unspecified_loop_reads_its_declared_side_with_the_complement() {

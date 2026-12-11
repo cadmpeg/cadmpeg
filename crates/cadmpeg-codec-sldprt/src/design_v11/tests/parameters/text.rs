@@ -3,10 +3,12 @@
 
 use super::*;
 
+/// A sketch dimension's text that ends in its own name holds no reference to
+/// the dimension. Its bare number is a display in the document's unit, so
+/// with no record typing it the stored text stays the value.
 #[test]
-fn plain_text_containing_a_parameter_name_is_not_a_reference() {
+fn a_sketch_dimension_text_that_ends_in_its_own_name_keeps_its_text() {
     use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::design::units::ValueKind;
 
     let ir = part_with_history(
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature" id="7">
@@ -15,16 +17,20 @@ fn plain_text_containing_a_parameter_name_is_not_a_reference() {
         </Sketch></Keywords>"#,
         &[],
     );
-    let parameter = parameter_named(&ir, "Head Dia");
-    assert_eq!(parameter.kind, Some(ValueKind::Text));
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Text("8Head Dia".into()))
-    );
-    let expression = expression_json(parameter);
-    assert_eq!(expression["value"]["text"], "\"8Head Dia\"");
-    assert_eq!(expression["value"]["refs"], cadmpeg_core::json!([]));
-    assert_no_design_findings(&ir);
+    for (name, text) in [("Dia", "4Dia"), ("Head Dia", "8Head Dia")] {
+        let parameter = parameter_named(&ir, name);
+        assert_eq!(
+            parameter.value,
+            Some(ParameterValue::Text(text.to_owned())),
+            "{name}"
+        );
+        assert!(
+            !expression_json(parameter)
+                .to_string()
+                .contains("\"target\""),
+            "{name}"
+        );
+    }
 }
 
 /// A global variable's text that is one literal followed by the variable's

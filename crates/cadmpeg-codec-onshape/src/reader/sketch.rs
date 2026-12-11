@@ -237,6 +237,63 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
             ),
         });
     }
+    if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchTextEntity-1761") {
+        use cadmpeg_core::text::NonBlankString;
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::TextContent;
+        use cadmpeg_ir::scalar::{Angle, Length};
+        let content =
+            NonBlankString::new(text(entity, "text")?).ok_or("the sketch text is blank")?;
+        let font = entity
+            .get("fontName")
+            .map(|_| {
+                NonBlankString::new(text(entity, "fontName")?)
+                    .ok_or_else(|| "the sketch font is blank".to_owned())
+            })
+            .transpose()?;
+        let height = entity
+            .get("ascent")
+            .map(|_| {
+                Length::new(number(entity, "ascent")? * 1000.0)
+                    .map(Dimension::Literal)
+                    .ok_or_else(|| "the sketch text height is invalid".to_owned())
+            })
+            .transpose()?;
+        let angle = if entity.get("baselineDirectionX").is_some()
+            || entity.get("baselineDirectionY").is_some()
+        {
+            let x = coordinate(entity, "baselineDirectionX")?;
+            let y = coordinate(entity, "baselineDirectionY")?;
+            if x == 0.0 && y == 0.0 {
+                return Err("the sketch text baseline has no direction".into());
+            }
+            Some(Dimension::Literal(
+                Angle::new(y.atan2(x)).ok_or("the sketch text angle is invalid")?,
+            ))
+        } else {
+            None
+        };
+        return Ok(SolvedGeometry::Text {
+            anchor: point(
+                coordinate(entity, "baselineStartX")? * 1000.0,
+                coordinate(entity, "baselineStartY")? * 1000.0,
+            ),
+            content: TextContent {
+                content,
+                font,
+                height,
+                angle,
+                width_factor: None,
+                horizontal: None,
+                vertical: None,
+                horizontal_box: None,
+                vertical_box: None,
+                tracking: None,
+                oblique: None,
+                filled: None,
+            },
+        });
+    }
     let geometry = entity
         .get("geometry")
         .ok_or("a sketch entity has no solved geometry")?;
@@ -517,6 +574,23 @@ pub(super) fn map(
                 record::native_geometry(&reason)
             }
         };
+        if matches!(geometry, SolvedGeometry::Text { .. }) {
+            report.push_coded(native, crate::loss::OnshapeLossCode::SketchTextAssumed,
+                "sketch text uses metres for ascent, ascent as cap height, the baseline vector as the text direction, and fontName as the font");
+            for key in ["parameters", "controlBoxIds"] {
+                if entity.get(key).is_some_and(|value| {
+                    !value.is_null() && value.as_array().is_none_or(|rows| !rows.is_empty())
+                }) {
+                    report.push_coded(
+                        native,
+                        crate::loss::OnshapeLossCode::DesignParameterUnprojected,
+                        format!(
+                            "sketch text {native_entity} field {key} has no projected design field"
+                        ),
+                    );
+                }
+            }
+        }
         entities.push(SolvedEntity {
             id: entity_id,
             construction: super::boolean_field(entity, "isConstruction")?,

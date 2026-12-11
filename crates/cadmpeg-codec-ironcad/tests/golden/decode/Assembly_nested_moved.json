@@ -39,866 +39,866 @@
       "coedges": [
         {
           "edge": "ironcad:brep/record-1/brep:edge#114",
-          "id": "ironcad:brep/record-1/brep:coedge#120",
+          "id": "ironcad:brep/record-1/brep:fin#120",
           "owner_loop": "ironcad:brep/record-1/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#120"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#129",
+          "radial_next": "ironcad:brep/record-1/brep:fin#129",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#114",
-          "id": "ironcad:brep/record-1/brep:coedge#129",
+          "id": "ironcad:brep/record-1/brep:fin#129",
           "owner_loop": "ironcad:brep/record-1/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#129"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#120",
+          "radial_next": "ironcad:brep/record-1/brep:fin#120",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#12",
-          "id": "ironcad:brep/record-1/brep:coedge#26",
+          "id": "ironcad:brep/record-1/brep:fin#26",
           "owner_loop": "ironcad:brep/record-1/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#26"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#92",
+          "radial_next": "ironcad:brep/record-1/brep:fin#92",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#41",
-          "id": "ironcad:brep/record-1/brep:coedge#29",
+          "id": "ironcad:brep/record-1/brep:fin#29",
           "owner_loop": "ironcad:brep/record-1/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#29"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#40",
+          "radial_next": "ironcad:brep/record-1/brep:fin#40",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#91",
-          "id": "ironcad:brep/record-1/brep:coedge#38",
+          "id": "ironcad:brep/record-1/brep:fin#38",
           "owner_loop": "ironcad:brep/record-1/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#38"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#90",
+          "radial_next": "ironcad:brep/record-1/brep:fin#90",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#89",
-          "id": "ironcad:brep/record-1/brep:coedge#39",
+          "id": "ironcad:brep/record-1/brep:fin#39",
           "owner_loop": "ironcad:brep/record-1/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#39"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#88",
+          "radial_next": "ironcad:brep/record-1/brep:fin#88",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#41",
-          "id": "ironcad:brep/record-1/brep:coedge#40",
+          "id": "ironcad:brep/record-1/brep:fin#40",
           "owner_loop": "ironcad:brep/record-1/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#40"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#29",
+          "radial_next": "ironcad:brep/record-1/brep:fin#29",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#107",
-          "id": "ironcad:brep/record-1/brep:coedge#42",
+          "id": "ironcad:brep/record-1/brep:fin#42",
           "owner_loop": "ironcad:brep/record-1/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#42"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#74",
+          "radial_next": "ironcad:brep/record-1/brep:fin#74",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#97",
-          "id": "ironcad:brep/record-1/brep:coedge#50",
+          "id": "ironcad:brep/record-1/brep:fin#50",
           "owner_loop": "ironcad:brep/record-1/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#50"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#53",
+          "radial_next": "ironcad:brep/record-1/brep:fin#53",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#97",
-          "id": "ironcad:brep/record-1/brep:coedge#53",
+          "id": "ironcad:brep/record-1/brep:fin#53",
           "owner_loop": "ironcad:brep/record-1/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#53"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#50",
+          "radial_next": "ironcad:brep/record-1/brep:fin#50",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#64",
-          "id": "ironcad:brep/record-1/brep:coedge#56",
+          "id": "ironcad:brep/record-1/brep:fin#56",
           "owner_loop": "ironcad:brep/record-1/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#56"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#63",
+          "radial_next": "ironcad:brep/record-1/brep:fin#63",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#99",
-          "id": "ironcad:brep/record-1/brep:coedge#61",
+          "id": "ironcad:brep/record-1/brep:fin#61",
           "owner_loop": "ironcad:brep/record-1/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#61"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#65",
+          "radial_next": "ironcad:brep/record-1/brep:fin#65",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#27",
-          "id": "ironcad:brep/record-1/brep:coedge#62",
+          "id": "ironcad:brep/record-1/brep:fin#62",
           "owner_loop": "ironcad:brep/record-1/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#62"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#81",
+          "radial_next": "ironcad:brep/record-1/brep:fin#81",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#64",
-          "id": "ironcad:brep/record-1/brep:coedge#63",
+          "id": "ironcad:brep/record-1/brep:fin#63",
           "owner_loop": "ironcad:brep/record-1/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#63"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#56",
+          "radial_next": "ironcad:brep/record-1/brep:fin#56",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#99",
-          "id": "ironcad:brep/record-1/brep:coedge#65",
+          "id": "ironcad:brep/record-1/brep:fin#65",
           "owner_loop": "ironcad:brep/record-1/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#65"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#61",
+          "radial_next": "ironcad:brep/record-1/brep:fin#61",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#73",
-          "id": "ironcad:brep/record-1/brep:coedge#66",
+          "id": "ironcad:brep/record-1/brep:fin#66",
           "owner_loop": "ironcad:brep/record-1/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#66"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#72",
+          "radial_next": "ironcad:brep/record-1/brep:fin#72",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#73",
-          "id": "ironcad:brep/record-1/brep:coedge#72",
+          "id": "ironcad:brep/record-1/brep:fin#72",
           "owner_loop": "ironcad:brep/record-1/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#72"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#66",
+          "radial_next": "ironcad:brep/record-1/brep:fin#66",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#107",
-          "id": "ironcad:brep/record-1/brep:coedge#74",
+          "id": "ironcad:brep/record-1/brep:fin#74",
           "owner_loop": "ironcad:brep/record-1/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#74"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#42",
+          "radial_next": "ironcad:brep/record-1/brep:fin#42",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#83",
-          "id": "ironcad:brep/record-1/brep:coedge#75",
+          "id": "ironcad:brep/record-1/brep:fin#75",
           "owner_loop": "ironcad:brep/record-1/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#75"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#82",
+          "radial_next": "ironcad:brep/record-1/brep:fin#82",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#27",
-          "id": "ironcad:brep/record-1/brep:coedge#81",
+          "id": "ironcad:brep/record-1/brep:fin#81",
           "owner_loop": "ironcad:brep/record-1/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#81"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#62",
+          "radial_next": "ironcad:brep/record-1/brep:fin#62",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#83",
-          "id": "ironcad:brep/record-1/brep:coedge#82",
+          "id": "ironcad:brep/record-1/brep:fin#82",
           "owner_loop": "ironcad:brep/record-1/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#82"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#75",
+          "radial_next": "ironcad:brep/record-1/brep:fin#75",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#89",
-          "id": "ironcad:brep/record-1/brep:coedge#88",
+          "id": "ironcad:brep/record-1/brep:fin#88",
           "owner_loop": "ironcad:brep/record-1/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#88"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#39",
+          "radial_next": "ironcad:brep/record-1/brep:fin#39",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#91",
-          "id": "ironcad:brep/record-1/brep:coedge#90",
+          "id": "ironcad:brep/record-1/brep:fin#90",
           "owner_loop": "ironcad:brep/record-1/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#90"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#38",
+          "radial_next": "ironcad:brep/record-1/brep:fin#38",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-1/brep:edge#12",
-          "id": "ironcad:brep/record-1/brep:coedge#92",
+          "id": "ironcad:brep/record-1/brep:fin#92",
           "owner_loop": "ironcad:brep/record-1/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-1/brep:pcurve#92"
             }
           ],
-          "radial_next": "ironcad:brep/record-1/brep:coedge#26",
+          "radial_next": "ironcad:brep/record-1/brep:fin#26",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#114",
-          "id": "ironcad:brep/record-3/brep:coedge#120",
+          "id": "ironcad:brep/record-3/brep:fin#120",
           "owner_loop": "ironcad:brep/record-3/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#120"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#129",
+          "radial_next": "ironcad:brep/record-3/brep:fin#129",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#114",
-          "id": "ironcad:brep/record-3/brep:coedge#129",
+          "id": "ironcad:brep/record-3/brep:fin#129",
           "owner_loop": "ironcad:brep/record-3/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#129"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#120",
+          "radial_next": "ironcad:brep/record-3/brep:fin#120",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#12",
-          "id": "ironcad:brep/record-3/brep:coedge#26",
+          "id": "ironcad:brep/record-3/brep:fin#26",
           "owner_loop": "ironcad:brep/record-3/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#26"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#92",
+          "radial_next": "ironcad:brep/record-3/brep:fin#92",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#41",
-          "id": "ironcad:brep/record-3/brep:coedge#29",
+          "id": "ironcad:brep/record-3/brep:fin#29",
           "owner_loop": "ironcad:brep/record-3/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#29"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#40",
+          "radial_next": "ironcad:brep/record-3/brep:fin#40",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#91",
-          "id": "ironcad:brep/record-3/brep:coedge#38",
+          "id": "ironcad:brep/record-3/brep:fin#38",
           "owner_loop": "ironcad:brep/record-3/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#38"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#90",
+          "radial_next": "ironcad:brep/record-3/brep:fin#90",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#89",
-          "id": "ironcad:brep/record-3/brep:coedge#39",
+          "id": "ironcad:brep/record-3/brep:fin#39",
           "owner_loop": "ironcad:brep/record-3/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#39"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#88",
+          "radial_next": "ironcad:brep/record-3/brep:fin#88",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#41",
-          "id": "ironcad:brep/record-3/brep:coedge#40",
+          "id": "ironcad:brep/record-3/brep:fin#40",
           "owner_loop": "ironcad:brep/record-3/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#40"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#29",
+          "radial_next": "ironcad:brep/record-3/brep:fin#29",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#107",
-          "id": "ironcad:brep/record-3/brep:coedge#42",
+          "id": "ironcad:brep/record-3/brep:fin#42",
           "owner_loop": "ironcad:brep/record-3/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#42"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#74",
+          "radial_next": "ironcad:brep/record-3/brep:fin#74",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#97",
-          "id": "ironcad:brep/record-3/brep:coedge#50",
+          "id": "ironcad:brep/record-3/brep:fin#50",
           "owner_loop": "ironcad:brep/record-3/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#50"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#53",
+          "radial_next": "ironcad:brep/record-3/brep:fin#53",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#97",
-          "id": "ironcad:brep/record-3/brep:coedge#53",
+          "id": "ironcad:brep/record-3/brep:fin#53",
           "owner_loop": "ironcad:brep/record-3/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#53"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#50",
+          "radial_next": "ironcad:brep/record-3/brep:fin#50",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#64",
-          "id": "ironcad:brep/record-3/brep:coedge#56",
+          "id": "ironcad:brep/record-3/brep:fin#56",
           "owner_loop": "ironcad:brep/record-3/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#56"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#63",
+          "radial_next": "ironcad:brep/record-3/brep:fin#63",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#99",
-          "id": "ironcad:brep/record-3/brep:coedge#61",
+          "id": "ironcad:brep/record-3/brep:fin#61",
           "owner_loop": "ironcad:brep/record-3/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#61"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#65",
+          "radial_next": "ironcad:brep/record-3/brep:fin#65",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#27",
-          "id": "ironcad:brep/record-3/brep:coedge#62",
+          "id": "ironcad:brep/record-3/brep:fin#62",
           "owner_loop": "ironcad:brep/record-3/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#62"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#81",
+          "radial_next": "ironcad:brep/record-3/brep:fin#81",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#64",
-          "id": "ironcad:brep/record-3/brep:coedge#63",
+          "id": "ironcad:brep/record-3/brep:fin#63",
           "owner_loop": "ironcad:brep/record-3/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#63"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#56",
+          "radial_next": "ironcad:brep/record-3/brep:fin#56",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#99",
-          "id": "ironcad:brep/record-3/brep:coedge#65",
+          "id": "ironcad:brep/record-3/brep:fin#65",
           "owner_loop": "ironcad:brep/record-3/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#65"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#61",
+          "radial_next": "ironcad:brep/record-3/brep:fin#61",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#73",
-          "id": "ironcad:brep/record-3/brep:coedge#66",
+          "id": "ironcad:brep/record-3/brep:fin#66",
           "owner_loop": "ironcad:brep/record-3/brep:loop#71",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#66"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#72",
+          "radial_next": "ironcad:brep/record-3/brep:fin#72",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#73",
-          "id": "ironcad:brep/record-3/brep:coedge#72",
+          "id": "ironcad:brep/record-3/brep:fin#72",
           "owner_loop": "ironcad:brep/record-3/brep:loop#128",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#72"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#66",
+          "radial_next": "ironcad:brep/record-3/brep:fin#66",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#107",
-          "id": "ironcad:brep/record-3/brep:coedge#74",
+          "id": "ironcad:brep/record-3/brep:fin#74",
           "owner_loop": "ironcad:brep/record-3/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#74"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#42",
+          "radial_next": "ironcad:brep/record-3/brep:fin#42",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#83",
-          "id": "ironcad:brep/record-3/brep:coedge#75",
+          "id": "ironcad:brep/record-3/brep:fin#75",
           "owner_loop": "ironcad:brep/record-3/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#75"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#82",
+          "radial_next": "ironcad:brep/record-3/brep:fin#82",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#27",
-          "id": "ironcad:brep/record-3/brep:coedge#81",
+          "id": "ironcad:brep/record-3/brep:fin#81",
           "owner_loop": "ironcad:brep/record-3/brep:loop#80",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#81"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#62",
+          "radial_next": "ironcad:brep/record-3/brep:fin#62",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#83",
-          "id": "ironcad:brep/record-3/brep:coedge#82",
+          "id": "ironcad:brep/record-3/brep:fin#82",
           "owner_loop": "ironcad:brep/record-3/brep:loop#37",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#82"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#75",
+          "radial_next": "ironcad:brep/record-3/brep:fin#75",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#89",
-          "id": "ironcad:brep/record-3/brep:coedge#88",
+          "id": "ironcad:brep/record-3/brep:fin#88",
           "owner_loop": "ironcad:brep/record-3/brep:loop#60",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#88"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#39",
+          "radial_next": "ironcad:brep/record-3/brep:fin#39",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#91",
-          "id": "ironcad:brep/record-3/brep:coedge#90",
+          "id": "ironcad:brep/record-3/brep:fin#90",
           "owner_loop": "ironcad:brep/record-3/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#90"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#38",
+          "radial_next": "ironcad:brep/record-3/brep:fin#38",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-3/brep:edge#12",
-          "id": "ironcad:brep/record-3/brep:coedge#92",
+          "id": "ironcad:brep/record-3/brep:fin#92",
           "owner_loop": "ironcad:brep/record-3/brep:loop#132",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-3/brep:pcurve#92"
             }
           ],
-          "radial_next": "ironcad:brep/record-3/brep:coedge#26",
+          "radial_next": "ironcad:brep/record-3/brep:fin#26",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#113",
-          "id": "ironcad:brep/record-5/brep:coedge#119",
+          "id": "ironcad:brep/record-5/brep:fin#119",
           "owner_loop": "ironcad:brep/record-5/brep:loop#131",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#119"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#128",
+          "radial_next": "ironcad:brep/record-5/brep:fin#128",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#113",
-          "id": "ironcad:brep/record-5/brep:coedge#128",
+          "id": "ironcad:brep/record-5/brep:fin#128",
           "owner_loop": "ironcad:brep/record-5/brep:loop#127",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#128"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#119",
+          "radial_next": "ironcad:brep/record-5/brep:fin#119",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#11",
-          "id": "ironcad:brep/record-5/brep:coedge#25",
+          "id": "ironcad:brep/record-5/brep:fin#25",
           "owner_loop": "ironcad:brep/record-5/brep:loop#79",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#25"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#91",
+          "radial_next": "ironcad:brep/record-5/brep:fin#91",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#40",
-          "id": "ironcad:brep/record-5/brep:coedge#28",
+          "id": "ironcad:brep/record-5/brep:fin#28",
           "owner_loop": "ironcad:brep/record-5/brep:loop#36",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#28"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#39",
+          "radial_next": "ironcad:brep/record-5/brep:fin#39",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#90",
-          "id": "ironcad:brep/record-5/brep:coedge#37",
+          "id": "ironcad:brep/record-5/brep:fin#37",
           "owner_loop": "ironcad:brep/record-5/brep:loop#36",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#37"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#89",
+          "radial_next": "ironcad:brep/record-5/brep:fin#89",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#88",
-          "id": "ironcad:brep/record-5/brep:coedge#38",
+          "id": "ironcad:brep/record-5/brep:fin#38",
           "owner_loop": "ironcad:brep/record-5/brep:loop#36",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#38"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#87",
+          "radial_next": "ironcad:brep/record-5/brep:fin#87",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#40",
-          "id": "ironcad:brep/record-5/brep:coedge#39",
+          "id": "ironcad:brep/record-5/brep:fin#39",
           "owner_loop": "ironcad:brep/record-5/brep:loop#70",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#39"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#28",
+          "radial_next": "ironcad:brep/record-5/brep:fin#28",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#106",
-          "id": "ironcad:brep/record-5/brep:coedge#41",
+          "id": "ironcad:brep/record-5/brep:fin#41",
           "owner_loop": "ironcad:brep/record-5/brep:loop#70",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#41"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#73",
+          "radial_next": "ironcad:brep/record-5/brep:fin#73",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#96",
-          "id": "ironcad:brep/record-5/brep:coedge#49",
+          "id": "ironcad:brep/record-5/brep:fin#49",
           "owner_loop": "ironcad:brep/record-5/brep:loop#127",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#49"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#52",
+          "radial_next": "ironcad:brep/record-5/brep:fin#52",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#96",
-          "id": "ironcad:brep/record-5/brep:coedge#52",
+          "id": "ironcad:brep/record-5/brep:fin#52",
           "owner_loop": "ironcad:brep/record-5/brep:loop#79",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#52"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#49",
+          "radial_next": "ironcad:brep/record-5/brep:fin#49",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#63",
-          "id": "ironcad:brep/record-5/brep:coedge#55",
+          "id": "ironcad:brep/record-5/brep:fin#55",
           "owner_loop": "ironcad:brep/record-5/brep:loop#59",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#55"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#62",
+          "radial_next": "ironcad:brep/record-5/brep:fin#62",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#98",
-          "id": "ironcad:brep/record-5/brep:coedge#60",
+          "id": "ironcad:brep/record-5/brep:fin#60",
           "owner_loop": "ironcad:brep/record-5/brep:loop#59",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#60"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#64",
+          "radial_next": "ironcad:brep/record-5/brep:fin#64",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#26",
-          "id": "ironcad:brep/record-5/brep:coedge#61",
+          "id": "ironcad:brep/record-5/brep:fin#61",
           "owner_loop": "ironcad:brep/record-5/brep:loop#59",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#61"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#80",
+          "radial_next": "ironcad:brep/record-5/brep:fin#80",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#63",
-          "id": "ironcad:brep/record-5/brep:coedge#62",
+          "id": "ironcad:brep/record-5/brep:fin#62",
           "owner_loop": "ironcad:brep/record-5/brep:loop#127",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#62"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#55",
+          "radial_next": "ironcad:brep/record-5/brep:fin#55",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#98",
-          "id": "ironcad:brep/record-5/brep:coedge#64",
+          "id": "ironcad:brep/record-5/brep:fin#64",
           "owner_loop": "ironcad:brep/record-5/brep:loop#70",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#64"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#60",
+          "radial_next": "ironcad:brep/record-5/brep:fin#60",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#72",
-          "id": "ironcad:brep/record-5/brep:coedge#65",
+          "id": "ironcad:brep/record-5/brep:fin#65",
           "owner_loop": "ironcad:brep/record-5/brep:loop#70",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#65"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#71",
+          "radial_next": "ironcad:brep/record-5/brep:fin#71",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#72",
-          "id": "ironcad:brep/record-5/brep:coedge#71",
+          "id": "ironcad:brep/record-5/brep:fin#71",
           "owner_loop": "ironcad:brep/record-5/brep:loop#127",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#71"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#65",
+          "radial_next": "ironcad:brep/record-5/brep:fin#65",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#106",
-          "id": "ironcad:brep/record-5/brep:coedge#73",
+          "id": "ironcad:brep/record-5/brep:fin#73",
           "owner_loop": "ironcad:brep/record-5/brep:loop#131",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#73"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#41",
+          "radial_next": "ironcad:brep/record-5/brep:fin#41",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#82",
-          "id": "ironcad:brep/record-5/brep:coedge#74",
+          "id": "ironcad:brep/record-5/brep:fin#74",
           "owner_loop": "ironcad:brep/record-5/brep:loop#79",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#74"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#81",
+          "radial_next": "ironcad:brep/record-5/brep:fin#81",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#26",
-          "id": "ironcad:brep/record-5/brep:coedge#80",
+          "id": "ironcad:brep/record-5/brep:fin#80",
           "owner_loop": "ironcad:brep/record-5/brep:loop#79",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#80"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#61",
+          "radial_next": "ironcad:brep/record-5/brep:fin#61",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#82",
-          "id": "ironcad:brep/record-5/brep:coedge#81",
+          "id": "ironcad:brep/record-5/brep:fin#81",
           "owner_loop": "ironcad:brep/record-5/brep:loop#36",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#81"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#74",
+          "radial_next": "ironcad:brep/record-5/brep:fin#74",
           "sense": "forward"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#88",
-          "id": "ironcad:brep/record-5/brep:coedge#87",
+          "id": "ironcad:brep/record-5/brep:fin#87",
           "owner_loop": "ironcad:brep/record-5/brep:loop#59",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#87"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#38",
+          "radial_next": "ironcad:brep/record-5/brep:fin#38",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#90",
-          "id": "ironcad:brep/record-5/brep:coedge#89",
+          "id": "ironcad:brep/record-5/brep:fin#89",
           "owner_loop": "ironcad:brep/record-5/brep:loop#131",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#89"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#37",
+          "radial_next": "ironcad:brep/record-5/brep:fin#37",
           "sense": "reversed"
         },
         {
           "edge": "ironcad:brep/record-5/brep:edge#11",
-          "id": "ironcad:brep/record-5/brep:coedge#91",
+          "id": "ironcad:brep/record-5/brep:fin#91",
           "owner_loop": "ironcad:brep/record-5/brep:loop#131",
           "pcurves": [
             {
               "pcurve": "ironcad:brep/record-5/brep:pcurve#91"
             }
           ],
-          "radial_next": "ironcad:brep/record-5/brep:coedge#25",
+          "radial_next": "ironcad:brep/record-5/brep:fin#25",
           "sense": "reversed"
         }
       ],
@@ -909,151 +909,37 @@
             "value": {
               "direction": {
                 "x": 0.0,
-                "y": 1.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": -5.0,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#103"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": -1.0,
-                "y": 0.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": 5.0,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#108"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": -1.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": 5.0,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#109"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": -5.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#110"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 1.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": -5.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#112"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": -1.0,
-                "y": 0.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": 5.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#115"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": -1.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": 5.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#117"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
                 "y": 0.0,
                 "z": -1.0
               },
               "kind": "line",
               "origin": {
                 "x": -10.0,
-                "y": 5.0,
+                "y": -5.0,
                 "z": 5.0
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:curve#119"
+          "id": "ironcad:brep/record-1/brep:crv#0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -5.0,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#1"
         },
         {
           "geometry": {
@@ -1072,7 +958,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:curve#121"
+          "id": "ironcad:brep/record-1/brep:crv#10"
         },
         {
           "geometry": {
@@ -1091,26 +977,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:curve#21"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": -5.0,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:curve#9"
+          "id": "ironcad:brep/record-1/brep:crv#11"
         },
         {
           "geometry": {
@@ -1129,7 +996,159 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:curve#94"
+          "id": "ironcad:brep/record-1/brep:crv#2"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 5.0,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#3"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": 5.0,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -5.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#5"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -5.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#6"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 5.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#7"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": 5.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#8"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": 5.0,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:crv#9"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -4.999999999999998,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-3/brep:crv#0"
         },
         {
           "geometry": {
@@ -1148,7 +1167,64 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#103"
+          "id": "ironcad:brep/record-3/brep:crv#1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 5.000000000000002,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-3/brep:crv#10"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -4.999999999999998,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-3/brep:crv#11"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -4.999999999999998,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-3/brep:crv#2"
         },
         {
           "geometry": {
@@ -1167,7 +1243,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#108"
+          "id": "ironcad:brep/record-3/brep:crv#3"
         },
         {
           "geometry": {
@@ -1186,7 +1262,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#109"
+          "id": "ironcad:brep/record-3/brep:crv#4"
         },
         {
           "geometry": {
@@ -1205,7 +1281,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#110"
+          "id": "ironcad:brep/record-3/brep:crv#5"
         },
         {
           "geometry": {
@@ -1224,7 +1300,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#112"
+          "id": "ironcad:brep/record-3/brep:crv#6"
         },
         {
           "geometry": {
@@ -1243,7 +1319,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#115"
+          "id": "ironcad:brep/record-3/brep:crv#7"
         },
         {
           "geometry": {
@@ -1262,7 +1338,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#117"
+          "id": "ironcad:brep/record-3/brep:crv#8"
         },
         {
           "geometry": {
@@ -1281,45 +1357,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#119"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": 5.000000000000002,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-3/brep:curve#121"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-3/brep:curve#21"
+          "id": "ironcad:brep/record-3/brep:crv#9"
         },
         {
           "geometry": {
@@ -1338,26 +1376,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:curve#9"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-3/brep:curve#94"
+          "id": "ironcad:brep/record-5/brep:crv#0"
         },
         {
           "geometry": {
@@ -1376,7 +1395,64 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#102"
+          "id": "ironcad:brep/record-5/brep:crv#1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 5.000000000000002,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-5/brep:crv#10"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -4.999999999999998,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-5/brep:crv#11"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -4.999999999999998,
+                "z": 5.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-5/brep:crv#2"
         },
         {
           "geometry": {
@@ -1395,7 +1471,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#107"
+          "id": "ironcad:brep/record-5/brep:crv#3"
         },
         {
           "geometry": {
@@ -1414,7 +1490,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#108"
+          "id": "ironcad:brep/record-5/brep:crv#4"
         },
         {
           "geometry": {
@@ -1433,7 +1509,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#109"
+          "id": "ironcad:brep/record-5/brep:crv#5"
         },
         {
           "geometry": {
@@ -1452,7 +1528,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#111"
+          "id": "ironcad:brep/record-5/brep:crv#6"
         },
         {
           "geometry": {
@@ -1471,7 +1547,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#114"
+          "id": "ironcad:brep/record-5/brep:crv#7"
         },
         {
           "geometry": {
@@ -1490,7 +1566,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#116"
+          "id": "ironcad:brep/record-5/brep:crv#8"
         },
         {
           "geometry": {
@@ -1509,89 +1585,13 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:curve#118"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": 5.000000000000002,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-5/brep:curve#120"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-5/brep:curve#20"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-5/brep:curve#8"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "direction": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": -10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-5/brep:curve#93"
+          "id": "ironcad:brep/record-5/brep:crv#9"
         }
       ],
       "edges": [
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#119"
+            "curve": "ironcad:brep/record-1/brep:crv#9"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#22",
@@ -1601,7 +1601,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#117"
+            "curve": "ironcad:brep/record-1/brep:crv#8"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#47",
@@ -1611,7 +1611,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#9"
+            "curve": "ironcad:brep/record-1/brep:crv#0"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#47",
@@ -1621,7 +1621,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#21"
+            "curve": "ironcad:brep/record-1/brep:crv#11"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#51",
@@ -1631,7 +1631,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#108"
+            "curve": "ironcad:brep/record-1/brep:crv#3"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#13",
@@ -1641,7 +1641,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#112"
+            "curve": "ironcad:brep/record-1/brep:crv#6"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#54",
@@ -1651,7 +1651,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#115"
+            "curve": "ironcad:brep/record-1/brep:crv#7"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#22",
@@ -1661,7 +1661,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#94"
+            "curve": "ironcad:brep/record-1/brep:crv#2"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#43",
@@ -1671,7 +1671,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#103"
+            "curve": "ironcad:brep/record-1/brep:crv#1"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#30",
@@ -1681,7 +1681,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#109"
+            "curve": "ironcad:brep/record-1/brep:crv#4"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#67",
@@ -1691,7 +1691,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#110"
+            "curve": "ironcad:brep/record-1/brep:crv#5"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#51",
@@ -1701,7 +1701,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-1/brep:curve#121"
+            "curve": "ironcad:brep/record-1/brep:crv#10"
           },
           "ends": {
             "end": "ironcad:brep/record-1/brep:vertex#54",
@@ -1711,7 +1711,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#119"
+            "curve": "ironcad:brep/record-3/brep:crv#9"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#22",
@@ -1721,7 +1721,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#117"
+            "curve": "ironcad:brep/record-3/brep:crv#8"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#47",
@@ -1731,7 +1731,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#9"
+            "curve": "ironcad:brep/record-3/brep:crv#0"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#47",
@@ -1741,7 +1741,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#21"
+            "curve": "ironcad:brep/record-3/brep:crv#11"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#51",
@@ -1751,7 +1751,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#108"
+            "curve": "ironcad:brep/record-3/brep:crv#3"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#13",
@@ -1761,7 +1761,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#112"
+            "curve": "ironcad:brep/record-3/brep:crv#6"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#54",
@@ -1771,7 +1771,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#115"
+            "curve": "ironcad:brep/record-3/brep:crv#7"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#22",
@@ -1781,7 +1781,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#94"
+            "curve": "ironcad:brep/record-3/brep:crv#2"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#43",
@@ -1791,7 +1791,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#103"
+            "curve": "ironcad:brep/record-3/brep:crv#1"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#30",
@@ -1801,7 +1801,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#109"
+            "curve": "ironcad:brep/record-3/brep:crv#4"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#67",
@@ -1811,7 +1811,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#110"
+            "curve": "ironcad:brep/record-3/brep:crv#5"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#51",
@@ -1821,7 +1821,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-3/brep:curve#121"
+            "curve": "ironcad:brep/record-3/brep:crv#10"
           },
           "ends": {
             "end": "ironcad:brep/record-3/brep:vertex#54",
@@ -1831,7 +1831,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#118"
+            "curve": "ironcad:brep/record-5/brep:crv#9"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#21",
@@ -1841,7 +1841,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#8"
+            "curve": "ironcad:brep/record-5/brep:crv#0"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#46",
@@ -1851,7 +1851,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#116"
+            "curve": "ironcad:brep/record-5/brep:crv#8"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#46",
@@ -1861,7 +1861,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#20"
+            "curve": "ironcad:brep/record-5/brep:crv#11"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#50",
@@ -1871,7 +1871,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#107"
+            "curve": "ironcad:brep/record-5/brep:crv#3"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#12",
@@ -1881,7 +1881,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#111"
+            "curve": "ironcad:brep/record-5/brep:crv#6"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#53",
@@ -1891,7 +1891,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#114"
+            "curve": "ironcad:brep/record-5/brep:crv#7"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#21",
@@ -1901,7 +1901,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#93"
+            "curve": "ironcad:brep/record-5/brep:crv#2"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#42",
@@ -1911,7 +1911,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#102"
+            "curve": "ironcad:brep/record-5/brep:crv#1"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#29",
@@ -1921,7 +1921,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#108"
+            "curve": "ironcad:brep/record-5/brep:crv#4"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#66",
@@ -1931,7 +1931,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#109"
+            "curve": "ironcad:brep/record-5/brep:crv#5"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#50",
@@ -1941,7 +1941,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep/record-5/brep:curve#120"
+            "curve": "ironcad:brep/record-5/brep:crv#10"
           },
           "ends": {
             "end": "ironcad:brep/record-5/brep:vertex#53",
@@ -1967,7 +1967,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-1/brep:shell#7",
-          "surface": "ironcad:brep/record-1/brep:surf#101"
+          "surface": "ironcad:brep/record-1/brep:surf#2"
         },
         {
           "color": {
@@ -1985,7 +1985,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-1/brep:shell#7",
-          "surface": "ironcad:brep/record-1/brep:surf#127"
+          "surface": "ironcad:brep/record-1/brep:surf#3"
         },
         {
           "color": {
@@ -2003,7 +2003,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-1/brep:shell#7",
-          "surface": "ironcad:brep/record-1/brep:surf#131"
+          "surface": "ironcad:brep/record-1/brep:surf#4"
         },
         {
           "color": {
@@ -2021,7 +2021,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-1/brep:shell#7",
-          "surface": "ironcad:brep/record-1/brep:surf#18"
+          "surface": "ironcad:brep/record-1/brep:surf#0"
         },
         {
           "color": {
@@ -2039,7 +2039,7 @@
           },
           "sense": "forward",
           "shell": "ironcad:brep/record-1/brep:shell#7",
-          "surface": "ironcad:brep/record-1/brep:surf#87"
+          "surface": "ironcad:brep/record-1/brep:surf#5"
         },
         {
           "color": {
@@ -2057,7 +2057,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-1/brep:shell#7",
-          "surface": "ironcad:brep/record-1/brep:surf#96"
+          "surface": "ironcad:brep/record-1/brep:surf#1"
         },
         {
           "color": {
@@ -2075,7 +2075,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-3/brep:shell#7",
-          "surface": "ironcad:brep/record-3/brep:surf#101"
+          "surface": "ironcad:brep/record-3/brep:surf#2"
         },
         {
           "color": {
@@ -2093,7 +2093,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-3/brep:shell#7",
-          "surface": "ironcad:brep/record-3/brep:surf#127"
+          "surface": "ironcad:brep/record-3/brep:surf#3"
         },
         {
           "color": {
@@ -2111,7 +2111,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-3/brep:shell#7",
-          "surface": "ironcad:brep/record-3/brep:surf#131"
+          "surface": "ironcad:brep/record-3/brep:surf#4"
         },
         {
           "color": {
@@ -2129,7 +2129,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-3/brep:shell#7",
-          "surface": "ironcad:brep/record-3/brep:surf#18"
+          "surface": "ironcad:brep/record-3/brep:surf#0"
         },
         {
           "color": {
@@ -2147,7 +2147,7 @@
           },
           "sense": "forward",
           "shell": "ironcad:brep/record-3/brep:shell#7",
-          "surface": "ironcad:brep/record-3/brep:surf#87"
+          "surface": "ironcad:brep/record-3/brep:surf#5"
         },
         {
           "color": {
@@ -2165,7 +2165,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-3/brep:shell#7",
-          "surface": "ironcad:brep/record-3/brep:surf#96"
+          "surface": "ironcad:brep/record-3/brep:surf#1"
         },
         {
           "color": {
@@ -2183,7 +2183,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-5/brep:shell#6",
-          "surface": "ironcad:brep/record-5/brep:surf#100"
+          "surface": "ironcad:brep/record-5/brep:surf#2"
         },
         {
           "color": {
@@ -2201,7 +2201,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-5/brep:shell#6",
-          "surface": "ironcad:brep/record-5/brep:surf#126"
+          "surface": "ironcad:brep/record-5/brep:surf#3"
         },
         {
           "color": {
@@ -2219,7 +2219,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-5/brep:shell#6",
-          "surface": "ironcad:brep/record-5/brep:surf#130"
+          "surface": "ironcad:brep/record-5/brep:surf#4"
         },
         {
           "color": {
@@ -2237,7 +2237,7 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-5/brep:shell#6",
-          "surface": "ironcad:brep/record-5/brep:surf#17"
+          "surface": "ironcad:brep/record-5/brep:surf#0"
         },
         {
           "color": {
@@ -2255,7 +2255,7 @@
           },
           "sense": "forward",
           "shell": "ironcad:brep/record-5/brep:shell#6",
-          "surface": "ironcad:brep/record-5/brep:surf#86"
+          "surface": "ironcad:brep/record-5/brep:surf#5"
         },
         {
           "color": {
@@ -2273,17 +2273,17 @@
           },
           "sense": "reversed",
           "shell": "ironcad:brep/record-5/brep:shell#6",
-          "surface": "ironcad:brep/record-5/brep:surf#95"
+          "surface": "ironcad:brep/record-5/brep:surf#1"
         }
       ],
       "loops": [
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-1/brep:coedge#129",
-              "ironcad:brep/record-1/brep:coedge#72",
-              "ironcad:brep/record-1/brep:coedge#63",
-              "ironcad:brep/record-1/brep:coedge#50"
+              "ironcad:brep/record-1/brep:fin#129",
+              "ironcad:brep/record-1/brep:fin#72",
+              "ironcad:brep/record-1/brep:fin#63",
+              "ironcad:brep/record-1/brep:fin#50"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2294,10 +2294,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-1/brep:coedge#120",
-              "ironcad:brep/record-1/brep:coedge#92",
-              "ironcad:brep/record-1/brep:coedge#90",
-              "ironcad:brep/record-1/brep:coedge#74"
+              "ironcad:brep/record-1/brep:fin#120",
+              "ironcad:brep/record-1/brep:fin#92",
+              "ironcad:brep/record-1/brep:fin#90",
+              "ironcad:brep/record-1/brep:fin#74"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2308,10 +2308,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-1/brep:coedge#38",
-              "ironcad:brep/record-1/brep:coedge#82",
-              "ironcad:brep/record-1/brep:coedge#39",
-              "ironcad:brep/record-1/brep:coedge#29"
+              "ironcad:brep/record-1/brep:fin#38",
+              "ironcad:brep/record-1/brep:fin#82",
+              "ironcad:brep/record-1/brep:fin#39",
+              "ironcad:brep/record-1/brep:fin#29"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2322,10 +2322,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-1/brep:coedge#56",
-              "ironcad:brep/record-1/brep:coedge#61",
-              "ironcad:brep/record-1/brep:coedge#88",
-              "ironcad:brep/record-1/brep:coedge#62"
+              "ironcad:brep/record-1/brep:fin#56",
+              "ironcad:brep/record-1/brep:fin#61",
+              "ironcad:brep/record-1/brep:fin#88",
+              "ironcad:brep/record-1/brep:fin#62"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2336,10 +2336,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-1/brep:coedge#66",
-              "ironcad:brep/record-1/brep:coedge#42",
-              "ironcad:brep/record-1/brep:coedge#40",
-              "ironcad:brep/record-1/brep:coedge#65"
+              "ironcad:brep/record-1/brep:fin#66",
+              "ironcad:brep/record-1/brep:fin#42",
+              "ironcad:brep/record-1/brep:fin#40",
+              "ironcad:brep/record-1/brep:fin#65"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2350,10 +2350,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-1/brep:coedge#53",
-              "ironcad:brep/record-1/brep:coedge#81",
-              "ironcad:brep/record-1/brep:coedge#75",
-              "ironcad:brep/record-1/brep:coedge#26"
+              "ironcad:brep/record-1/brep:fin#53",
+              "ironcad:brep/record-1/brep:fin#81",
+              "ironcad:brep/record-1/brep:fin#75",
+              "ironcad:brep/record-1/brep:fin#26"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2364,10 +2364,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-3/brep:coedge#129",
-              "ironcad:brep/record-3/brep:coedge#72",
-              "ironcad:brep/record-3/brep:coedge#63",
-              "ironcad:brep/record-3/brep:coedge#50"
+              "ironcad:brep/record-3/brep:fin#129",
+              "ironcad:brep/record-3/brep:fin#72",
+              "ironcad:brep/record-3/brep:fin#63",
+              "ironcad:brep/record-3/brep:fin#50"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2378,10 +2378,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-3/brep:coedge#120",
-              "ironcad:brep/record-3/brep:coedge#92",
-              "ironcad:brep/record-3/brep:coedge#90",
-              "ironcad:brep/record-3/brep:coedge#74"
+              "ironcad:brep/record-3/brep:fin#120",
+              "ironcad:brep/record-3/brep:fin#92",
+              "ironcad:brep/record-3/brep:fin#90",
+              "ironcad:brep/record-3/brep:fin#74"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2392,10 +2392,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-3/brep:coedge#38",
-              "ironcad:brep/record-3/brep:coedge#82",
-              "ironcad:brep/record-3/brep:coedge#39",
-              "ironcad:brep/record-3/brep:coedge#29"
+              "ironcad:brep/record-3/brep:fin#38",
+              "ironcad:brep/record-3/brep:fin#82",
+              "ironcad:brep/record-3/brep:fin#39",
+              "ironcad:brep/record-3/brep:fin#29"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2406,10 +2406,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-3/brep:coedge#56",
-              "ironcad:brep/record-3/brep:coedge#61",
-              "ironcad:brep/record-3/brep:coedge#88",
-              "ironcad:brep/record-3/brep:coedge#62"
+              "ironcad:brep/record-3/brep:fin#56",
+              "ironcad:brep/record-3/brep:fin#61",
+              "ironcad:brep/record-3/brep:fin#88",
+              "ironcad:brep/record-3/brep:fin#62"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2420,10 +2420,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-3/brep:coedge#66",
-              "ironcad:brep/record-3/brep:coedge#42",
-              "ironcad:brep/record-3/brep:coedge#40",
-              "ironcad:brep/record-3/brep:coedge#65"
+              "ironcad:brep/record-3/brep:fin#66",
+              "ironcad:brep/record-3/brep:fin#42",
+              "ironcad:brep/record-3/brep:fin#40",
+              "ironcad:brep/record-3/brep:fin#65"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2434,10 +2434,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-3/brep:coedge#53",
-              "ironcad:brep/record-3/brep:coedge#81",
-              "ironcad:brep/record-3/brep:coedge#75",
-              "ironcad:brep/record-3/brep:coedge#26"
+              "ironcad:brep/record-3/brep:fin#53",
+              "ironcad:brep/record-3/brep:fin#81",
+              "ironcad:brep/record-3/brep:fin#75",
+              "ironcad:brep/record-3/brep:fin#26"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2448,10 +2448,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-5/brep:coedge#128",
-              "ironcad:brep/record-5/brep:coedge#71",
-              "ironcad:brep/record-5/brep:coedge#62",
-              "ironcad:brep/record-5/brep:coedge#49"
+              "ironcad:brep/record-5/brep:fin#128",
+              "ironcad:brep/record-5/brep:fin#71",
+              "ironcad:brep/record-5/brep:fin#62",
+              "ironcad:brep/record-5/brep:fin#49"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2462,10 +2462,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-5/brep:coedge#119",
-              "ironcad:brep/record-5/brep:coedge#91",
-              "ironcad:brep/record-5/brep:coedge#89",
-              "ironcad:brep/record-5/brep:coedge#73"
+              "ironcad:brep/record-5/brep:fin#119",
+              "ironcad:brep/record-5/brep:fin#91",
+              "ironcad:brep/record-5/brep:fin#89",
+              "ironcad:brep/record-5/brep:fin#73"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2476,10 +2476,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-5/brep:coedge#37",
-              "ironcad:brep/record-5/brep:coedge#81",
-              "ironcad:brep/record-5/brep:coedge#38",
-              "ironcad:brep/record-5/brep:coedge#28"
+              "ironcad:brep/record-5/brep:fin#37",
+              "ironcad:brep/record-5/brep:fin#81",
+              "ironcad:brep/record-5/brep:fin#38",
+              "ironcad:brep/record-5/brep:fin#28"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2490,10 +2490,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-5/brep:coedge#55",
-              "ironcad:brep/record-5/brep:coedge#60",
-              "ironcad:brep/record-5/brep:coedge#87",
-              "ironcad:brep/record-5/brep:coedge#61"
+              "ironcad:brep/record-5/brep:fin#55",
+              "ironcad:brep/record-5/brep:fin#60",
+              "ironcad:brep/record-5/brep:fin#87",
+              "ironcad:brep/record-5/brep:fin#61"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2504,10 +2504,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-5/brep:coedge#65",
-              "ironcad:brep/record-5/brep:coedge#41",
-              "ironcad:brep/record-5/brep:coedge#39",
-              "ironcad:brep/record-5/brep:coedge#64"
+              "ironcad:brep/record-5/brep:fin#65",
+              "ironcad:brep/record-5/brep:fin#41",
+              "ironcad:brep/record-5/brep:fin#39",
+              "ironcad:brep/record-5/brep:fin#64"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -2518,10 +2518,10 @@
         {
           "boundary": {
             "coedges": [
-              "ironcad:brep/record-5/brep:coedge#52",
-              "ironcad:brep/record-5/brep:coedge#80",
-              "ironcad:brep/record-5/brep:coedge#74",
-              "ironcad:brep/record-5/brep:coedge#25"
+              "ironcad:brep/record-5/brep:fin#52",
+              "ironcad:brep/record-5/brep:fin#80",
+              "ironcad:brep/record-5/brep:fin#74",
+              "ironcad:brep/record-5/brep:fin#25"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -3830,7 +3830,7 @@
       ],
       "points": [
         {
-          "id": "ironcad:brep/record-1/brep:point#10",
+          "id": "ironcad:brep/record-1/brep:pt#0",
           "position": {
             "x": -10.0,
             "y": 5.0,
@@ -3838,15 +3838,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-1/brep:point#23",
-          "position": {
-            "x": 10.0,
-            "y": 5.0,
-            "z": 0.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-1/brep:point#31",
+          "id": "ironcad:brep/record-1/brep:pt#1",
           "position": {
             "x": -10.0,
             "y": 5.0,
@@ -3854,7 +3846,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-1/brep:point#44",
+          "id": "ironcad:brep/record-1/brep:pt#2",
           "position": {
             "x": 10.0,
             "y": 5.0,
@@ -3862,7 +3854,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-1/brep:point#45",
+          "id": "ironcad:brep/record-1/brep:pt#3",
           "position": {
             "x": -10.0,
             "y": -5.0,
@@ -3870,15 +3862,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-1/brep:point#46",
-          "position": {
-            "x": 10.0,
-            "y": -5.0,
-            "z": 5.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-1/brep:point#48",
+          "id": "ironcad:brep/record-1/brep:pt#4",
           "position": {
             "x": 10.0,
             "y": -5.0,
@@ -3886,7 +3870,15 @@
           }
         },
         {
-          "id": "ironcad:brep/record-1/brep:point#76",
+          "id": "ironcad:brep/record-1/brep:pt#5",
+          "position": {
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-1/brep:pt#6",
           "position": {
             "x": -10.0,
             "y": -5.0,
@@ -3894,7 +3886,15 @@
           }
         },
         {
-          "id": "ironcad:brep/record-3/brep:point#10",
+          "id": "ironcad:brep/record-1/brep:pt#7",
+          "position": {
+            "x": 10.0,
+            "y": -5.0,
+            "z": 5.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-3/brep:pt#0",
           "position": {
             "x": -10.0,
             "y": 5.000000000000002,
@@ -3902,15 +3902,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-3/brep:point#23",
-          "position": {
-            "x": 10.0,
-            "y": 5.000000000000002,
-            "z": 0.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-3/brep:point#31",
+          "id": "ironcad:brep/record-3/brep:pt#1",
           "position": {
             "x": -10.0,
             "y": 5.000000000000002,
@@ -3918,7 +3910,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-3/brep:point#44",
+          "id": "ironcad:brep/record-3/brep:pt#2",
           "position": {
             "x": 10.0,
             "y": 5.000000000000002,
@@ -3926,7 +3918,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-3/brep:point#45",
+          "id": "ironcad:brep/record-3/brep:pt#3",
           "position": {
             "x": -10.0,
             "y": -4.999999999999998,
@@ -3934,15 +3926,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-3/brep:point#46",
-          "position": {
-            "x": 10.0,
-            "y": -4.999999999999998,
-            "z": 5.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-3/brep:point#48",
+          "id": "ironcad:brep/record-3/brep:pt#4",
           "position": {
             "x": 10.0,
             "y": -4.999999999999998,
@@ -3950,15 +3934,7 @@
           }
         },
         {
-          "id": "ironcad:brep/record-3/brep:point#76",
-          "position": {
-            "x": -10.0,
-            "y": -4.999999999999998,
-            "z": 5.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-5/brep:point#22",
+          "id": "ironcad:brep/record-3/brep:pt#5",
           "position": {
             "x": 10.0,
             "y": 5.000000000000002,
@@ -3966,31 +3942,15 @@
           }
         },
         {
-          "id": "ironcad:brep/record-5/brep:point#30",
-          "position": {
-            "x": -10.0,
-            "y": 5.000000000000002,
-            "z": 5.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-5/brep:point#43",
-          "position": {
-            "x": 10.0,
-            "y": 5.000000000000002,
-            "z": 5.0
-          }
-        },
-        {
-          "id": "ironcad:brep/record-5/brep:point#44",
+          "id": "ironcad:brep/record-3/brep:pt#6",
           "position": {
             "x": -10.0,
             "y": -4.999999999999998,
-            "z": 0.0
+            "z": 5.0
           }
         },
         {
-          "id": "ironcad:brep/record-5/brep:point#45",
+          "id": "ironcad:brep/record-3/brep:pt#7",
           "position": {
             "x": 10.0,
             "y": -4.999999999999998,
@@ -3998,7 +3958,39 @@
           }
         },
         {
-          "id": "ironcad:brep/record-5/brep:point#47",
+          "id": "ironcad:brep/record-5/brep:pt#0",
+          "position": {
+            "x": -10.0,
+            "y": 5.000000000000002,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-5/brep:pt#1",
+          "position": {
+            "x": -10.0,
+            "y": 5.000000000000002,
+            "z": 5.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-5/brep:pt#2",
+          "position": {
+            "x": 10.0,
+            "y": 5.000000000000002,
+            "z": 5.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-5/brep:pt#3",
+          "position": {
+            "x": -10.0,
+            "y": -4.999999999999998,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-5/brep:pt#4",
           "position": {
             "x": 10.0,
             "y": -4.999999999999998,
@@ -4006,7 +3998,15 @@
           }
         },
         {
-          "id": "ironcad:brep/record-5/brep:point#75",
+          "id": "ironcad:brep/record-5/brep:pt#5",
+          "position": {
+            "x": 10.0,
+            "y": 5.000000000000002,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "ironcad:brep/record-5/brep:pt#6",
           "position": {
             "x": -10.0,
             "y": -4.999999999999998,
@@ -4014,11 +4014,11 @@
           }
         },
         {
-          "id": "ironcad:brep/record-5/brep:point#9",
+          "id": "ironcad:brep/record-5/brep:pt#7",
           "position": {
-            "x": -10.0,
-            "y": 5.000000000000002,
-            "z": 0.0
+            "x": 10.0,
+            "y": -4.999999999999998,
+            "z": 5.0
           }
         }
       ],
@@ -4072,6 +4072,54 @@
             "value": {
               "kind": "plane",
               "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": -10.0,
+                "y": 5.0,
+                "z": 5.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:surf#0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": -10.0,
+                "y": -5.0,
+                "z": 5.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:surf#1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
                 "x": -1.0,
                 "y": 0.0,
                 "z": 0.0
@@ -4088,7 +4136,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:surf#101"
+          "id": "ironcad:brep/record-1/brep:surf#2"
         },
         {
           "geometry": {
@@ -4112,7 +4160,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:surf#127"
+          "id": "ironcad:brep/record-1/brep:surf#3"
         },
         {
           "geometry": {
@@ -4136,7 +4184,31 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:surf#131"
+          "id": "ironcad:brep/record-1/brep:surf#4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": -10.0,
+                "y": -5.0,
+                "z": 5.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-1/brep:surf#5"
         },
         {
           "geometry": {
@@ -4150,7 +4222,7 @@
               },
               "origin": {
                 "x": -10.0,
-                "y": 5.0,
+                "y": 5.000000000000002,
                 "z": 5.0
               },
               "u_axis": {
@@ -4160,31 +4232,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:surf#18"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "kind": "plane",
-              "normal": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": 1.0
-              },
-              "origin": {
-                "x": -10.0,
-                "y": -5.0,
-                "z": 5.0
-              },
-              "u_axis": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-1/brep:surf#87"
+          "id": "ironcad:brep/record-3/brep:surf#0"
         },
         {
           "geometry": {
@@ -4198,7 +4246,7 @@
               },
               "origin": {
                 "x": -10.0,
-                "y": -5.0,
+                "y": -4.999999999999998,
                 "z": 5.0
               },
               "u_axis": {
@@ -4208,7 +4256,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-1/brep:surf#96"
+          "id": "ironcad:brep/record-3/brep:surf#1"
         },
         {
           "geometry": {
@@ -4232,7 +4280,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:surf#101"
+          "id": "ironcad:brep/record-3/brep:surf#2"
         },
         {
           "geometry": {
@@ -4256,7 +4304,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:surf#127"
+          "id": "ironcad:brep/record-3/brep:surf#3"
         },
         {
           "geometry": {
@@ -4280,7 +4328,31 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:surf#131"
+          "id": "ironcad:brep/record-3/brep:surf#4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": -10.0,
+                "y": -4.999999999999998,
+                "z": 5.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "ironcad:brep/record-3/brep:surf#5"
         },
         {
           "geometry": {
@@ -4304,31 +4376,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:surf#18"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "kind": "plane",
-              "normal": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": 1.0
-              },
-              "origin": {
-                "x": -10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              },
-              "u_axis": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-3/brep:surf#87"
+          "id": "ironcad:brep/record-5/brep:surf#0"
         },
         {
           "geometry": {
@@ -4352,7 +4400,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-3/brep:surf#96"
+          "id": "ironcad:brep/record-5/brep:surf#1"
         },
         {
           "geometry": {
@@ -4376,7 +4424,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:surf#100"
+          "id": "ironcad:brep/record-5/brep:surf#2"
         },
         {
           "geometry": {
@@ -4400,7 +4448,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:surf#126"
+          "id": "ironcad:brep/record-5/brep:surf#3"
         },
         {
           "geometry": {
@@ -4424,31 +4472,7 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:surf#130"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "kind": "plane",
-              "normal": {
-                "x": 1.0,
-                "y": 0.0,
-                "z": 0.0
-              },
-              "origin": {
-                "x": -10.0,
-                "y": 5.000000000000002,
-                "z": 5.0
-              },
-              "u_axis": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": -1.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-5/brep:surf#17"
+          "id": "ironcad:brep/record-5/brep:surf#4"
         },
         {
           "geometry": {
@@ -4472,129 +4496,105 @@
               }
             }
           },
-          "id": "ironcad:brep/record-5/brep:surf#86"
-        },
-        {
-          "geometry": {
-            "kind": "solved",
-            "value": {
-              "kind": "plane",
-              "normal": {
-                "x": 0.0,
-                "y": 1.0,
-                "z": 0.0
-              },
-              "origin": {
-                "x": -10.0,
-                "y": -4.999999999999998,
-                "z": 5.0
-              },
-              "u_axis": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": 1.0
-              }
-            }
-          },
-          "id": "ironcad:brep/record-5/brep:surf#95"
+          "id": "ironcad:brep/record-5/brep:surf#5"
         }
       ],
       "vertices": [
         {
           "id": "ironcad:brep/record-1/brep:vertex#13",
-          "point": "ironcad:brep/record-1/brep:point#31"
+          "point": "ironcad:brep/record-1/brep:pt#1"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#22",
-          "point": "ironcad:brep/record-1/brep:point#10"
+          "point": "ironcad:brep/record-1/brep:pt#0"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#30",
-          "point": "ironcad:brep/record-1/brep:point#44"
+          "point": "ironcad:brep/record-1/brep:pt#2"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#43",
-          "point": "ironcad:brep/record-1/brep:point#46"
+          "point": "ironcad:brep/record-1/brep:pt#7"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#47",
-          "point": "ironcad:brep/record-1/brep:point#45"
+          "point": "ironcad:brep/record-1/brep:pt#3"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#51",
-          "point": "ironcad:brep/record-1/brep:point#48"
+          "point": "ironcad:brep/record-1/brep:pt#4"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#54",
-          "point": "ironcad:brep/record-1/brep:point#23"
+          "point": "ironcad:brep/record-1/brep:pt#5"
         },
         {
           "id": "ironcad:brep/record-1/brep:vertex#67",
-          "point": "ironcad:brep/record-1/brep:point#76"
+          "point": "ironcad:brep/record-1/brep:pt#6"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#13",
-          "point": "ironcad:brep/record-3/brep:point#31"
+          "point": "ironcad:brep/record-3/brep:pt#1"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#22",
-          "point": "ironcad:brep/record-3/brep:point#10"
+          "point": "ironcad:brep/record-3/brep:pt#0"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#30",
-          "point": "ironcad:brep/record-3/brep:point#44"
+          "point": "ironcad:brep/record-3/brep:pt#2"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#43",
-          "point": "ironcad:brep/record-3/brep:point#46"
+          "point": "ironcad:brep/record-3/brep:pt#7"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#47",
-          "point": "ironcad:brep/record-3/brep:point#45"
+          "point": "ironcad:brep/record-3/brep:pt#3"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#51",
-          "point": "ironcad:brep/record-3/brep:point#48"
+          "point": "ironcad:brep/record-3/brep:pt#4"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#54",
-          "point": "ironcad:brep/record-3/brep:point#23"
+          "point": "ironcad:brep/record-3/brep:pt#5"
         },
         {
           "id": "ironcad:brep/record-3/brep:vertex#67",
-          "point": "ironcad:brep/record-3/brep:point#76"
+          "point": "ironcad:brep/record-3/brep:pt#6"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#12",
-          "point": "ironcad:brep/record-5/brep:point#30"
+          "point": "ironcad:brep/record-5/brep:pt#1"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#21",
-          "point": "ironcad:brep/record-5/brep:point#9"
+          "point": "ironcad:brep/record-5/brep:pt#0"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#29",
-          "point": "ironcad:brep/record-5/brep:point#43"
+          "point": "ironcad:brep/record-5/brep:pt#2"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#42",
-          "point": "ironcad:brep/record-5/brep:point#45"
+          "point": "ironcad:brep/record-5/brep:pt#7"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#46",
-          "point": "ironcad:brep/record-5/brep:point#44"
+          "point": "ironcad:brep/record-5/brep:pt#3"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#50",
-          "point": "ironcad:brep/record-5/brep:point#47"
+          "point": "ironcad:brep/record-5/brep:pt#4"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#53",
-          "point": "ironcad:brep/record-5/brep:point#22"
+          "point": "ironcad:brep/record-5/brep:pt#5"
         },
         {
           "id": "ironcad:brep/record-5/brep:vertex#66",
-          "point": "ironcad:brep/record-5/brep:point#75"
+          "point": "ironcad:brep/record-5/brep:pt#6"
         }
       ]
     },
@@ -4926,6 +4926,75 @@
     "native": {
       "ironcad": {
         "unknowns": [
+          {
+            "id": "ironcad:brep/record-1/brep:parasolid#0",
+            "links": [
+              "ironcad:brep/record-1/brep:surf#0",
+              "ironcad:brep/record-1/brep:surf#1",
+              "ironcad:brep/record-1/brep:surf#2",
+              "ironcad:brep/record-1/brep:surf#3",
+              "ironcad:brep/record-1/brep:surf#4",
+              "ironcad:brep/record-1/brep:surf#5",
+              "ironcad:brep/record-1/brep:crv#0",
+              "ironcad:brep/record-1/brep:crv#1",
+              "ironcad:brep/record-1/brep:crv#2",
+              "ironcad:brep/record-1/brep:crv#3",
+              "ironcad:brep/record-1/brep:crv#4",
+              "ironcad:brep/record-1/brep:crv#5",
+              "ironcad:brep/record-1/brep:crv#6",
+              "ironcad:brep/record-1/brep:crv#7",
+              "ironcad:brep/record-1/brep:crv#8",
+              "ironcad:brep/record-1/brep:crv#9",
+              "ironcad:brep/record-1/brep:crv#10",
+              "ironcad:brep/record-1/brep:crv#11"
+            ]
+          },
+          {
+            "id": "ironcad:brep/record-3/brep:parasolid#0",
+            "links": [
+              "ironcad:brep/record-3/brep:surf#0",
+              "ironcad:brep/record-3/brep:surf#1",
+              "ironcad:brep/record-3/brep:surf#2",
+              "ironcad:brep/record-3/brep:surf#3",
+              "ironcad:brep/record-3/brep:surf#4",
+              "ironcad:brep/record-3/brep:surf#5",
+              "ironcad:brep/record-3/brep:crv#0",
+              "ironcad:brep/record-3/brep:crv#1",
+              "ironcad:brep/record-3/brep:crv#2",
+              "ironcad:brep/record-3/brep:crv#3",
+              "ironcad:brep/record-3/brep:crv#4",
+              "ironcad:brep/record-3/brep:crv#5",
+              "ironcad:brep/record-3/brep:crv#6",
+              "ironcad:brep/record-3/brep:crv#7",
+              "ironcad:brep/record-3/brep:crv#8",
+              "ironcad:brep/record-3/brep:crv#9",
+              "ironcad:brep/record-3/brep:crv#10",
+              "ironcad:brep/record-3/brep:crv#11"
+            ]
+          },
+          {
+            "id": "ironcad:brep/record-5/brep:parasolid#0",
+            "links": [
+              "ironcad:brep/record-5/brep:surf#0",
+              "ironcad:brep/record-5/brep:surf#1",
+              "ironcad:brep/record-5/brep:surf#2",
+              "ironcad:brep/record-5/brep:surf#3",
+              "ironcad:brep/record-5/brep:surf#4",
+              "ironcad:brep/record-5/brep:surf#5",
+              "ironcad:brep/record-5/brep:crv#0",
+              "ironcad:brep/record-5/brep:crv#1",
+              "ironcad:brep/record-5/brep:crv#2",
+              "ironcad:brep/record-5/brep:crv#3",
+              "ironcad:brep/record-5/brep:crv#4",
+              "ironcad:brep/record-5/brep:crv#5",
+              "ironcad:brep/record-5/brep:crv#6",
+              "ironcad:brep/record-5/brep:crv#7",
+              "ironcad:brep/record-5/brep:crv#8",
+              "ironcad:brep/record-5/brep:crv#9",
+              "ironcad:brep/record-5/brep:crv#10",
+              "ironcad:brep/record-5/brep:crv#11"
+            ]
+          },
           {
             "id": "ironcad:source:kernel-record#0",
             "links": []
@@ -5344,10 +5413,43 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "4fe424a35296757c1d1f6d73ef2608ceb00785db7229b67820dc13b54f356f05",
+    "content_digest": "25898d76e18ad6df7b53e2ee3271c9dfccd05c13308d0c0a4a2d45f77c8c7c1f",
     "decode_digest": "40ec7923dd4ac6d1aa5a128e9d20a65ab77013cba4c751c437b6376e126b3f0f",
     "file_digests": {},
     "retained_records": {
+      "ironcad:brep/record-1/brep:parasolid#0": {
+        "bytes": {
+          "data": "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AAAANQAiwrySj5luAAAAeABhAAEAdQABAAEAAgAeAHcAAABUAAEAawB1AHkAASu/hHrhR64Uez90euFHrhR7P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAEABrAAAARAB6wrySj5luAAAASgBjACkAdwABAAEAAgAeAHkAAABVAAEAYwB3ABUAASs/hHrhR64Uez90euFHrhR7P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAEABjAAAARQB7wrySj5luAAAAQQAbAGsAeQABAAEAAgAeABUAAABWAAEAGwB5AAkAASs/hHrhR64Ue790euFHrhR7P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAUQAAAAEAewAAALcAIABjAHwAAQBiAHoAfQARAEEAAQBHAEIAKAA2AD0AYwABAEgrAA8ARwAAAEgAfgBCAH8AAQARACgAAQBHAEEAKgAeAB0AKQABAAEtABEASAABAIAAPwCBADYAQgBJAAEAAS0ADwCAAAAALgCCAIEAgwABABEAPwABAIAAMgBIADMAOABAAAEAAS0AEQCBAAEAgABIADIAFgB4AHIAAQABLQARADIAAQCAAIEAPwAvADUAYQABABotABEAeAABAIQAXABKAC8AgQByAAEAASsADwCEAAAATgCFAHgAEgABABEAXAABAIQAWgB4AEMAGgAMAAEAAS0AEQBKAAEAhAB4AFoAFgAqAGsAAQCBKwARAFoAAQCEAEoAXAANACYAWwABAAEtABEAKgABAEcAKABCAA0ASgBrAAEAWi0AEQAaAAEAUAA1AEsALwBcAAwAAQB4KwBRAAAAAACFAAAAhQCGAIQAAQABAIcAXwAO/wASAAAATwCIwrySj5luAAAAYAABAIQABwAILQABAAEAYAABABgAUQAAAAEAiAAAAK8AIAASAIkAAQABAIoAiwAOAGAAAABNAIrCvJKPmW4AAABlABIAUAAHABQtAAEAAQBlABIAGAANABgAAAADAAEAAQABAAEAAQABAAsAEgBRAAAAAQCKAAAAsAAgAGAAjAABAIgAjQCOAA4AZQAAAEsAjcK8ko+ZbgAAAH8AYAA8AAcAjy0AAQABAH8AYAAYADIAFAAAAFIAAQBgAI8ACAABK7+EeuFHrhR7v3R64UeuFHs/dHrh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",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "ironcad:brep/record-3/brep:parasolid#0": {
+        "bytes": {
+          "data": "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AAAANQAiwrySj5luAAAAeABhAAEAdQABAAEAAgAeAHcAAABUAAEAawB1AHkAASu/hHrhR64Uez90euFHrhR9P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAEABrAAAARAB6wrySj5luAAAASgBjACkAdwABAAEAAgAeAHkAAABVAAEAYwB3ABUAASs/hHrhR64Uez90euFHrhR9P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAEABjAAAARQB7wrySj5luAAAAQQAbAGsAeQABAAEAAgAeABUAAABWAAEAGwB5AAkAASs/hHrhR64Ue790euFHrhR5P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAUQAAAAEAewAAANEAIABjAHwAAQBiAHoAfQARAEEAAQBHAEIAKAA2AD0AYwABAEgrAA8ARwAAAEgAfgBCAH8AAQARACgAAQBHAEEAKgAeAB0AKQABAAEtABEASAABAIAAPwCBADYAQgBJAAEAAS0ADwCAAAAALgCCAIEAgwABABEAPwABAIAAMgBIADMAOABAAAEAAS0AEQCBAAEAgABIADIAFgB4AHIAAQABLQARADIAAQCAAIEAPwAvADUAYQABABotABEAeAABAIQAXABKAC8AgQByAAEAASsADwCEAAAATgCFAHgAEgABABEAXAABAIQAWgB4AEMAGgAMAAEAAS0AEQBKAAEAhAB4AFoAFgAqAGsAAQCBKwARAFoAAQCEAEoAXAANACYAWwABAAEtABEAKgABAEcAKABCAA0ASgBrAAEAWi0AEQAaAAEAUAA1AEsALwBcAAwAAQB4KwBRAAAAAACFAAAAhQCGAIQAAQABAIcAXwAO/wASAAAATwCIwrySj5luAAAAYAABAIQABwAILQABAAEAYAABABgAUQAAAAEAiAAAAMkAIAASAIkAAQABAIoAiwAOAGAAAABNAIrCvJKPmW4AAABlABIAUAAHABQtAAEAAQBlABIAGAANABgAAAADAAEAAQABAAEAAQABAAsAEgBRAAAAAQCKAAAAygAgAGAAjAABAIgAjQCOAA4AZQAAAEsAjcK8ko+ZbgAAAH8AYAA8AAcAjy0AAQABAH8AYAAYADIAFAAAAFIAAQBgAI8ACAABK7+EeuFHrhR7v3R64UeuFHk/dHrhR64UewAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAA/8AAAAAAAAAAyAI8AAABRAAEAZQCQABQAASs/hHrhR64Ue790euFHrhR5P3R64UeuFHu/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAMgCQAAAAUAABAH8AkQCPAAErP4R64UeuFHs/dHrhR64UfT90euFHrhR7AAAAAAAAAAC/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAL/wAAAAAAAAAA4AfwAAAEkAksK8ko+ZbgAAAFcAZQBHAAcAkC0AAQABAFcAZQAYADIAkQAAADsAAQCDAJMAkAABK7+EeuFHrhR7v3R64UeuFHkAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOAIMAAAAsAJTCvJKPmW4AAAABAFcAgAAHAJEtAAEAAQABAFcAGAAyAJMAAAAYAAEAVwABAJEAASu/hHrhR64Ue790euFHrhR5P3R64UeuFHuAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgBXAAAAFwCVwrySj5luAAAAgwB/ACUABwCTKwABAAEAgwB/ABgAUQAAAAEAlQAAAM0AIABXAJYAAQCSAJQAlwBQB0NDQ0NDREkMbGVnYWxfb3duZXJzAAAAEQFsQ1oAAAABACAAmACZAAAjKAAAAAADBgAAAAEBAQEBAQEBAQEAAAABAAAAAQBRAAAAAQCWAAAAqwCaAFcAmwCVAJwAnQCeAFEAAAABAJIAAADMACAAfwCcAAEAjQCVAJ8AUQAAAAEAlAAAAM4AIACDAJ0AAQCVABkAoABS/wAAAAEAlwAAAAUAUQAAAAEAnQAAAKwAmgCDAKEAlACWAAEAogBRAAAAAQAZAAAAzwAgAAwAowABAJQAYgCkAFIAAAABAKAAAAAGAFEAAAAAAKMAAAByAIYADAABABkApQCmAFEAAAABAGIAAADQACAAGwCmAAEAGQB7AKcAUgAAAAEApAAAAAEAUQAAAAAApgAAAHMAhgAbAAEAYgCjAHwAUgAAAAEApwAAAAIAUAAAAAAAhgCoAKkAACMoAAAAAAMGAAAAAQEBAQEBAQEBAQAAAAEAAAAAUQAAAAAAfAAAAHQAhgBjAAEAewCmAKoAUQAAAAAAqgAAAHUAhgBrAAEAegB8AKsAUQAAAAEAegAAANIAIABrAKoAAQB7AGkArABRAAAAAACrAAAAdgCGACkAAQBpAKoAaABRAAAAAQBpAAAA0wAgACkAqwABAHoAZgCtAFEAAAAAAGgAAAB3AIYAWQABAGYAqwCuAFEAAAAAAK4AAAB4AIYAUwABAF0AaACvAFEAAAABAF0AAADVACAAUwCuAAEAZgBvALAAUQAAAAAArwAAAHkAhgBJAAEAdgCuALEAUQAAAAEAdgAAANcAIABJAK8AAQBvAHQAsgBRAAAAAACxAAAAegCGAEAAAQB0AK8AswBRAAAAAQB0AAAA2AAgAEAAsQABAHYAcQC0AFEAAAAAALMAAAB7AIYAYQABAHEAsQC1AFEAAAABAHEAAADZACAAYQCzAAEAdAAiALYAUQAAAAAAtQAAAHwAhgByAAEAIgCzACEAUQAAAAEAIgAAANoAIAByALUAAQBxABwAtwBRAAAAAAAhAAAAfQCGAA0AAQAcALUAuABRAAAAAAC4AAAAfgCGAB4AAQAjACEAVABRAAAAAQAjAAAA3AAgAB4AuAABABwATgC5AFEAAAAAAFQAAAB/AIYAKwABAE4AuABNAFEAAAAAAE0AAACAAIYAQwABAEUAVABEAFEAAAAAAEQAAACBAIYAFgABADoATQA5AFEAAAAAADkAAACCAIYANgABADcARAC6AFEAAAAAALoAAACDAIYAMwABADQAOQCHAFEAAAABADQAAADhACAAMwC6AAEANwAxALsAUQAAAAAAhwAAAIQAhgAvAAEAMQC6AIUAUQAAAAEAMQAAAOIAIAAvAIcAAQA0AAEAvABSAAAAAQC8AAAACABSAAAAAQC7AAAABwBSAAAAAQC5AAAAAgBSAAAAAQC3AAAADABSAAAAAQC2AAAACwBSAAAAAQC0AAAACgBRAAAAAQBvAAAA1gAgAFsAvQABAF0AdgC+AFIAAAABALIAAAAJAFEAAAAAAL0AAABqAIYAWwABAG8AAQC/AFIAAAABAL4AAAAIAFEAAAAAAL8AAABrAIYAEgABAIkAvQDAAFEAAAABAIkAAACnAJoAEgC/AIgAAQCMAMEAUQAAAAAAwAAAAGwAhgBgAAEAjAC/AMIAUQAAAAEAjAAAAKgAmgBgAMAAigCJAMMAxABRAAAAAADCAAAAbQCGAGUAAQDDAMAAxQBRAAAAAQDDAAAAqQCaAGUAwgCNAIwAnADGAFEAAAAAAMUAAABuAIYAfwABAJwAwgChAFEAAAABAJwAAACqAJoAfwDFAJIAwwCWAMcAUQAAAAAAoQAAAG8AhgCDAAEAnQDFAJsAUQAAAAAAmwAAAHAAhgBXAAEAlgChAKUAUQAAAAAApQAAAHEAhgACAAEAyACbAKMAUQAAAAEAyAAAAKYAyQACAKUADwABAAEAAQBQAAAAAQDJAMoAywAAH1EAAAAAAAAAAAABAQEBAQEBAQEBAQEBAQABAAMAUQAAAAIADwAAAK0AzAACAMgAAwABAAEAzQABAFAAAAACAMwAzgDPAAAfRAAAAAADBQAAAAEAAAEAAAAAAAAAAAAAAAAAAgMAU/8AAAABAM1AvngAAAAAAABP/wAAABAAz1NETC9UWVNBX0RFTlNJVFkATwAAAA0Ay1NETC9UWVNBX05BTUUAUAAAAAEAmgABANAAAB9BAAAAAAMFAAAAAQAAAAABAAEAAAAAAAAAAAACAFMAAAADAMc/7Nzc3Nzc3T/qenp6enp6P+jY2NjY2NkATwAAAA8A0FNETC9UWVNBX0NPTE9VUgBRAAAAAQCNAAAAywAgAGUAwwABAIoAkgDRAFMAAAADAMY/7Nzc3Nzc3T/qenp6enp6P+jY2NjY2NkAUgAAAAEA0QAAAAMAUwAAAAMAxD/s3Nzc3NzdP+p6enp6eno/6NjY2NjY2QBTAAAAAwDBP+zc3Nzc3N0/6np6enp6ej/o2NjY2NjZAFIAAAABALAAAAAHAFIAAAABAK0AAAAFAFIAAAABAKwAAAAEAE8AAAAdAKkzRC9FWUVFbnRpdHlDYWxsYmFja0F0dHJpYnV0ZQBTAAAAAwCiP+zc3Nzc3N0/6np6enp6ej/o2NjY2NjZAFIAAAABAJ8AAAAEAFMAAAADAJ4/7Nzc3Nzc3T/qenp6enp6P+jY2NjY2NkATwAAABUAmTNEL0VZRWVudGl0eUF0dHJpYnV0ZQBSAAAAAQCOAAAAAgBSAAAAAQCLAAAAAQBRAAAAAABfAAAAhgCGAFAAAQABAIUAZABRAAAAAABkAAAAhwCGADwAAQABAF8AfgBRAAAAAAB+AAAAiACGAEcAAQABAGQAVgBRAAAAAABWAAAAiQCGACUAAQABAH4AggBRAAAAAACCAAAAigCGAIAAAQABAFYAAQBSAAAAAQB9AAAAAwBSAAAAAQBqAAAABgBSAAAAAQBVAAAAAwBSAAAAAQBPAAAABABSAAAAAQBGAAAABQBSAAAAAQA7AAAABgBSAAAAAQAkAAAAAQATABMAAABZAAEAAgABAAsABwABUwABAEoEQ0kQaW5kZXhfbWFwX29mZnNldAAAAAEBZENDWgAAABQAEQAAAAYAAAAAAAEAggDIAJ0ADwADADEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAFAAAAABAA4AyQDSAAAfZgAAAAAAAAAAAAEBAQEBAQEBAQEBAQEBAAEACgBi/wAAAAUAEABQAGEAcgB0AEEATwAAAA4A0lNETC9UWVNBX1VOQU1FAAEAAQ==",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "ironcad:brep/record-5/brep:parasolid#0": {
+        "bytes": {
+          "data": "UFMAAAAzOiBUUkFOU01JVCBGSUxFIGNyZWF0ZWQgYnkgbW9kZWxsZXIgdmVyc2lvbiAzNDAxMTc2AAAAF1NDSF8zNDAxMTc2XzM0MTAxXzEzMDA2AOcAAAAAAAwkQ0NDSQdsYXR0aWNlAN4AAUNDQ0kEbWVzaAPuAAFJCHBvbHlsaW5lA/AAAUNDQ0NDQ0NESQVvd25lcgQQAAFDQ0NJEGJvdW5kYXJ5X2xhdHRpY2UA3gABQ0NDSQ1ib3VuZGFyeV9tZXNoA+4AAUkRYm91bmRhcnlfcG9seWxpbmUD8AABQ0NDQRBpbmRleF9tYXBfb2Zmc2V0AAAAAQFkQQlpbmRleF9tYXAAUgABQRFub2RlX2lkX2luZGV4X21hcABSAAFBFHNjaGVtYV9lbWJlZGRpbmdfbWFwAFIAAUEFY2hpbGQADAABQQ5sb3dlc3Rfbm9kZV9pZAAAAAEBZEEQbWVzaF9vZmZzZXRfZGF0YQDOAAFaAAIAAACtAAMABAABAAEAAQABAAEAAQABQI9AAAAAAAE+RXmO4jCMOgABAAUAAQEAAQEBAAYAAQAHAAgACQABAAEACgALAAwAAAAAAAEAAQABAAEAAAAAAAEAUf8AAAACAAMAAACtAA0AAgAOAAEAAQABAA8AAQBGC0NJCWxpc3RfdHlwZQAAAAEBdUkKbm90cmFuc21pdAAAAAEBbENDQ0RDQ0RJDGZpbmdlcl9pbmRleAAAAAEBZEkMZmluZ2VyX2Jsb2NrA/QAAUNaAAQAAAAABAEAAgABAAEAAAAGAAAAFAAAAAEAEAAQAA3/AAYAAABYAAEAAgABABEAAQABABIAAQAy/wAHAAAAUwABABEAEwABAAErv4R64UeuFHs/dHrhR64UfT90euFHrhR7P/AAAAAAAAAAAAAAAAAAAIAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAL/wAAAAAAAAAB7/AAgAAABXAAEACwAUAAEAASu/hHrhR64Ue790euFHrhR5P3R64UeuFHuAAAAAAAAAAIAAAAAAAAAAv/AAAAAAAAAAHf8ACQAAAEAAAQAVABYAAb+EeuFHrhR7P3R64UeuFH0AAAAAAAAAAAATCUNDQ0NDQ0kFZnJhbWUA5gABQ0EFb3duZXIADAABWgAKAAAAAQABAAIAEgABABcAAVYAAQAQ/wALAAAARwAYwrySj5luAAAAGQABABoACAABAAEAAgAS/wAMAAAADwAbABwAAQAdAB7CvJKPmW4AAAACAFEAAAABABsAAACdAB8ADAAgAAEAIQAiACMAEf8AHAABACQAJQAmAAwAJwAoAAEAKSsAEgAdAAAACgAiACYADAAqACvCvJKPmW4AAAACAB0AHgAAABIAAQAMACsALL+EeuFHrhR7P3R64UeuFH0/dHrhR64UewAdACsAAAANAAEAHQAtAB4/hHrhR64Uez90euFHrhR9P3R64UeuFHsAHQAsAAAAQwABAC4AHgAvv4R64UeuFHu/dHrhR64UeQAAAAAAAAAAABIALgAAADoAMAAxADIAAQAswrySj5luAAAAAgAdAC8AAABCAAEAMgAsABY/hHrhR64Ue790euFHrhR5AAAAAAAAAAAAEgAyAAAAOQAzADQANQAuAC/CvJKPmW4AAAACAB0AFgAAAEEAAQA1AC8ACT+EeuFHrhR7P3R64UeuFH0AAAAAAAAAAAASADUAAAA4ADYANwAVADIAFsK8ko+ZbgAAAAIAUQAAAAEANgAAAKIAHwA1ADgAAQA5ADMAOgARADcAAQA7ADwAPQA1AD4APwABAEArABIAFQAAADcAOQBBAEIANQAJwrySj5luAAAAAgBRAAAAAQA5AAAAoQAfABUAQwABAEQANgBFABEAQQABAEYAKQBAABUARwBIAAEASSsAEgBCAAAAAgBEAEoAKgAVAEvCvJKPmW4AAAACAFEAAAABAEQAAACgAB8AQgBMAAEATQA5AE4AEQBKAAEATwAZAFAAQgBRAFIAAQAlLQASACoAAAAFAE0AUQAdAEIALcK8ko+ZbgAAAAIAHQBLAAAABAABAEIAAQAtv4R64UeuFHu/dHrhR64UeT90euFHrhR7AB0ALQAAAAgAAQAqAEsAKz+EeuFHrhR7v3R64UeuFHk/dHrhR64UewBRAAAAAQBNAAAAnwAfACoAUwABACIARABUABEAUQABACQAJgAlACoASgBSAAEAUCsAD/8AJAAAABYAVQAlAFYAAQARACYAAQAkABwAUQAdAFcAWAABADwrABEAJQABACQAUQAcAEIAWQBaAAEAWysAEABSAAAABgBcwrySj5luAAAAUQBYAFoAXQABAAEAAgARAFAAAQBPAEoANAAqAD0AGgABAFctAA8ATwAAAEwAXgA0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",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
       "ironcad:source:kernel-record#0": {
         "bytes": {
           "data": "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",

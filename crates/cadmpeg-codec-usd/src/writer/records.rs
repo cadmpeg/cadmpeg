@@ -7,7 +7,7 @@
 //! counted and the B-rep is written with `brep:valid = false`.
 
 use cadmpeg_ir::math::portable::Portable;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -18,7 +18,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, LoopRing, Sense,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -738,6 +740,10 @@ struct Exporter<'t, 'ir> {
     /// The face ids in record order.
     faces: Vec<FaceId>,
     unwritten: Unwritten,
+    /// Whether a placed pcurve on a face that is not planar is read.
+    placed: bool,
+    /// Whether a placed pcurve on a face that is not planar was not read.
+    placed_skipped: bool,
 }
 
 /// What a body's B-rep does not carry.
@@ -763,6 +769,8 @@ pub(super) struct Exported {
     pub(super) unwritten: Unwritten,
     /// The tessellation of each face that has one.
     pub(super) meshes: FaceMeshes,
+    /// Whether a placed pcurve on a face that is not planar was not read.
+    pub(super) placed_skipped: bool,
 }
 
 impl<'t, 'ir> Exporter<'t, 'ir> {
@@ -785,6 +793,8 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             surfaces: BTreeMap::new(),
             faces: Vec::new(),
             unwritten: Unwritten::default(),
+            placed: false,
+            placed_skipped: false,
         }
     }
 
@@ -824,9 +834,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             Some(SurfaceGeometry::Procedural {
                 construction,
                 cache,
-            }) => self
-                .procedural_surface(construction.as_str())
-                .or_else(|| cache.as_ref().and_then(solved_surface)),
+            }) => {
+                let shaped = cache
+                    .as_ref()
+                    .is_some_and(|cache| !matches!(cache, SolvedSurfaceGeometry::Unknown { .. }));
+                self.procedural_surface(construction.as_str(), shaped)
+                    .or_else(|| cache.as_ref().and_then(solved_surface))
+            }
             None => None,
         };
         let out = record.map(|(record, chart)| {
@@ -846,9 +860,15 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         out
     }
 
-    /// The extrusion or revolution record of a linear sweep or an axis
-    /// revolution.
-    fn procedural_surface(&mut self, construction: &str) -> Option<(SurfaceRecord, Chart)> {
+    /// The extrusion or revolution record of a linear sweep, an axis
+    /// revolution, or an extrusion that states no parameter interval and no
+    /// revision form. `shaped` states that the surface has a solved cache of
+    /// known geometry; an extrusion then gets no record here.
+    fn procedural_surface(
+        &mut self,
+        construction: &str,
+        shaped: bool,
+    ) -> Option<(SurfaceRecord, Chart)> {
         let procedural = self
             .ir
             .geometry
@@ -857,30 +877,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .find(|procedural| procedural.id.as_str() == construction)?;
         match procedural.definition() {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                let (profile, map) = self.curve(sweep.directrix())?;
-                let direction = raw(&sweep.direction().get());
-                let length = dot(direction, direction).sqrt();
-                let axis = unit(direction)?;
-                Some((
-                    SurfaceRecord::Analytic(AnalyticSurface {
-                        kind: SurfaceKind::Extrusion,
-                        frame: Frame {
-                            position: [0.0; 3],
-                            axis,
-                            ref_direction: perpendicular(axis),
-                        },
-                        params: Vec::new(),
-                        profile: Some(profile),
-                    }),
-                    Chart {
-                        u: map,
-                        v: Affine1 {
-                            scale: length,
-                            offset: 0.0,
-                        },
-                        normal_flipped: map.scale < 0.0,
-                    },
-                ))
+                self.extrusion(sweep.directrix(), sweep.direction().get())
+            }
+            ProceduralSurfaceDefinition::Extrusion(extrusion)
+                if !shaped
+                    && extrusion.parameter_interval().is_none()
+                    && extrusion.revision_form().is_none() =>
+            {
+                self.extrusion(extrusion.directrix(), extrusion.direction().get())
             }
             ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
                 let (profile, map) = self.curve(revolution.directrix())?;
@@ -905,6 +909,39 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             }
             _ => None,
         }
+    }
+
+    /// The extrusion record of the surface `C(u) + v·direction` on the
+    /// directrix `C`.
+    fn extrusion(
+        &mut self,
+        directrix: &CurveId,
+        direction: Vector3,
+    ) -> Option<(SurfaceRecord, Chart)> {
+        let (profile, map) = self.curve(directrix)?;
+        let direction = raw(&direction);
+        let length = dot(direction, direction).sqrt();
+        let axis = unit(direction)?;
+        Some((
+            SurfaceRecord::Analytic(AnalyticSurface {
+                kind: SurfaceKind::Extrusion,
+                frame: Frame {
+                    position: [0.0; 3],
+                    axis,
+                    ref_direction: perpendicular(axis),
+                },
+                params: Vec::new(),
+                profile: Some(profile),
+            }),
+            Chart {
+                u: map,
+                v: Affine1 {
+                    scale: length,
+                    offset: 0.0,
+                },
+                normal_flipped: map.scale < 0.0,
+            },
+        ))
     }
 
     fn vertex(&mut self, id: &VertexId) -> Option<usize> {
@@ -991,6 +1028,66 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some(index)
     }
 
+    /// The vertex record of `ring` on a face on `surface` when all of these
+    /// hold: the ring is one coedge with no pcurve and no pole occurrence; no
+    /// other coedge uses its edge; the edge is a point edge; and `surface` is
+    /// an analytic cone whose apex, or an analytic sphere one of whose poles,
+    /// lies within the vertex reach of the edge of the vertex.
+    fn apex(&mut self, ring: &LoopRing, surface: Reference) -> Option<usize> {
+        let ([coedge_id], []) = (ring.coedges(), ring.vertex_uses()) else {
+            return None;
+        };
+        let coedge = self.index.coedges(coedge_id.as_str(), StandardIndex)?;
+        if !coedge.pcurves.is_empty() {
+            return None;
+        }
+        let edge = self.index.edges(coedge.edge.as_str(), StandardIndex)?;
+        let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
+        if !self.point_edge(edge, vertices) {
+            return None;
+        }
+        let (Catalog::Analytic, index) = surface else {
+            return None;
+        };
+        let vertex = *self.brep.vertices.get(vertices[0])?;
+        let reach = self.vertex_reach(edge);
+        let at_singular_point = singular_points(self.brep.analytic_surfaces.get(index)?)
+            .into_iter()
+            .any(|point| {
+                let gap = [0, 1, 2].map(|axis| point[axis] - vertex[axis]);
+                dot(gap, gap).sqrt() <= reach
+            });
+        let alone = || {
+            self.ir
+                .geometry
+                .coedges
+                .iter()
+                .filter(|other| other.edge == coedge.edge)
+                .take(2)
+                .count()
+                == 1
+        };
+        (at_singular_point && alone()).then_some(vertices[0])
+    }
+
+    /// The larger of the linear tolerance of the document and the start
+    /// vertex tolerance of `edge`.
+    fn vertex_reach(&self, edge: &Edge) -> f64 {
+        edge.start()
+            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
+            .and_then(|start| start.tolerance)
+            .map_or(self.brep.tolerance, |tolerance| {
+                tolerance.get().max(self.brep.tolerance)
+            })
+    }
+
+    /// The larger of the vertex reach and the edge tolerance of `edge`.
+    fn point_reach(&self, edge: &Edge) -> f64 {
+        edge.tolerance.map_or(self.vertex_reach(edge), |tolerance| {
+            tolerance.get().max(self.vertex_reach(edge))
+        })
+    }
+
     /// Whether `edge`, whose start and end vertex records are `vertices`,
     /// has one vertex at both ends and a degenerate curve whose point lies
     /// within the largest of the linear tolerance of the document, the vertex
@@ -1007,15 +1104,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let Some(vertex) = self.brep.vertices.get(vertices[0]) else {
             return false;
         };
-        let vertex_tolerance = edge
-            .start()
-            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
-            .and_then(|start| start.tolerance);
-        let reach = [edge.tolerance, vertex_tolerance]
-            .into_iter()
-            .flatten()
-            .map(cadmpeg_ir::scalar::PositiveLength::get)
-            .fold(self.brep.tolerance, f64::max);
+        let reach = self.point_reach(edge);
         let offset = [0, 1, 2].map(|axis| point(degenerate.point().get())[axis] - vertex[axis]);
         vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
@@ -1087,6 +1176,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
+        if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && !self.placed {
+            self.placed_skipped = true;
+            return None;
+        }
         let range = use_
             .parameter_range
             .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
@@ -1143,6 +1236,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                     [end, start]
                 })
             });
+        // On a plane, the edge curve in the plane frame is the trim of a
+        // placed pcurve.
+        if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
+            self.placed_skipped |= !planar;
+            return None;
+        }
         if planar {
             if let geometry @ (PcurveGeometry::Circle(_)
             | PcurveGeometry::Ellipse(_)
@@ -1173,13 +1272,28 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane)
     }
 
-    /// The face has a surface record that is not a plane, so its derived
-    /// pcurves come from its mesh.
-    fn wants_mesh(&mut self, face_id: &FaceId) -> bool {
-        self.index
+    /// What the derived pcurves of a face become, when the face has a
+    /// surface record that is not a plane, so that they come from its mesh.
+    fn derived_use(&mut self, face_id: &FaceId) -> Option<DerivedUse> {
+        let (surface, _) = self
+            .index
             .faces(face_id.as_str(), StandardIndex)
-            .and_then(|face| self.surface(&face.surface))
-            .is_some_and(|(surface, _)| !self.planar(surface))
+            .and_then(|face| self.surface(&face.surface))?;
+        match surface {
+            _ if self.planar(surface) => None,
+            (Catalog::Analytic, index)
+                if matches!(
+                    self.brep.analytic_surfaces[index].kind,
+                    SurfaceKind::Cylinder
+                        | SurfaceKind::Cone
+                        | SurfaceKind::Sphere
+                        | SurfaceKind::Torus
+                ) =>
+            {
+                Some(DerivedUse::Guide)
+            }
+            _ => Some(DerivedUse::Trim),
+        }
     }
 
     fn face(&mut self, face_id: &FaceId) {
@@ -1211,12 +1325,24 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             let Some(loop_) = self.index.loops(loop_id.as_str(), StandardIndex) else {
                 continue;
             };
+            // The first loop of a face is its outer loop (spec §17.2).
+            let apex = match &loop_.boundary {
+                LoopBoundary::Ring(ring) if !loops.is_empty() => self.apex(ring, surface),
+                LoopBoundary::Ring(_) | LoopBoundary::Vertex { .. } => None,
+            };
             match &loop_.boundary {
                 LoopBoundary::Vertex { vertex, .. } => {
                     let vertex = self.vertex(vertex);
                     self.brep.loops.push(LoopRecord {
                         oriented_edges: Vec::new(),
                         vertex,
+                        poles: Vec::new(),
+                    });
+                }
+                LoopBoundary::Ring(_) if apex.is_some() => {
+                    self.brep.loops.push(LoopRecord {
+                        oriented_edges: Vec::new(),
+                        vertex: apex,
                         poles: Vec::new(),
                     });
                 }
@@ -1498,12 +1624,12 @@ fn analytic_pcurve(
 }
 
 /// The faces of `body` that [`export`] meshes, in the order it meshes
-/// them.
+/// them, with what their derived pcurves become.
 pub(super) fn export_meshed<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
-) -> Vec<&'ir FaceId> {
+) -> Vec<(&'ir FaceId, DerivedUse)> {
     complete_faces(index, body)
         .map(|complete| meshed_faces(ir, index, &complete))
         .unwrap_or_default()
@@ -1533,12 +1659,26 @@ fn complete_faces<'a, 'ir>(
         .collect()
 }
 
-/// The faces of `complete` whose surfaces export as a mesh, in order.
+/// What the derived pcurves of a face become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DerivedUse {
+    /// The trim curves of the face, or the guides of trim curves projected
+    /// onto a NURBS surface, which can keep a guide that lies on its edge:
+    /// derived to the pcurve tolerance.
+    Trim,
+    /// Guides of the trim curves projected onto an analytic surface of
+    /// revolution, which take only the angle branches of the guide, and its
+    /// angle on the axis: traced at the display accuracy.
+    Guide,
+}
+
+/// The faces of `complete` whose surfaces export as a mesh, in order, with
+/// what their derived pcurves become.
 fn meshed_faces<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
-) -> Vec<&'ir FaceId> {
+) -> Vec<(&'ir FaceId, DerivedUse)> {
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
     let mut scratch = Exporter::new(ir, index);
@@ -1547,12 +1687,13 @@ fn meshed_faces<'ir>(
         .flatten()
         .flat_map(|faces| faces.iter())
         .map(|face| &face.id)
-        .filter(|face| scratch.wants_mesh(face))
+        .filter_map(|face| Some((face, scratch.derived_use(face)?)))
         .collect()
 }
 
 /// The B-rep of `body`, or `None` when it has no faces. Each non-planar
-/// face gets a mesh for its derived pcurves.
+/// face gets a mesh for its derived pcurves. A placed pcurve on a face that
+/// is not planar is not read.
 pub(super) fn export<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
@@ -1561,12 +1702,43 @@ pub(super) fn export<'ir>(
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
     let meshed = meshed_faces(ir, index, &complete);
-    let mut exporter = Exporter::new(ir, index);
-    exporter.pending = meshed
+    let faces: Vec<&FaceId> = meshed.iter().map(|(face, _)| *face).collect();
+    let trims: BTreeSet<&FaceId> = meshed
+        .iter()
+        .filter(|(_, derived)| *derived == DerivedUse::Trim)
+        .map(|(face, _)| *face)
+        .collect();
+    let pending = faces
         .iter()
         .map(|face| (*face).clone())
-        .zip(tessellator.faces(&meshed))
+        .zip(tessellator.faces_deriving(&faces, |face| trims.contains(face)))
         .collect();
+    export_from(ir, index, body, complete, pending, false)
+}
+
+/// The B-rep of `body` as [`export`] gives it, with each placed pcurve read,
+/// and `meshes` as the mesh of each non-planar face.
+pub(super) fn export_placed<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    body: &Body,
+    meshes: FaceMeshes,
+) -> Option<Exported> {
+    let complete = complete_faces(index, body)?;
+    export_from(ir, index, body, complete, meshes, true)
+}
+
+fn export_from<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    body: &Body,
+    complete: Vec<Vec<&[&'ir cadmpeg_ir::topology::Face]>>,
+    pending: FaceMeshes,
+    placed: bool,
+) -> Option<Exported> {
+    let mut exporter = Exporter::new(ir, index);
+    exporter.placed = placed;
+    exporter.pending = pending;
     for shells in complete {
         let mut region_shells = Vec::new();
         for shell_faces in shells {
@@ -1634,6 +1806,7 @@ pub(super) fn export<'ir>(
         faces: exporter.faces,
         unwritten: exporter.unwritten,
         meshes: exporter.meshes,
+        placed_skipped: exporter.placed_skipped,
     })
 }
 
@@ -1692,7 +1865,34 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
             let [start, end] = range.unwrap_or([0.0, std::f64::consts::TAU]);
             harmonic_arc(center, a, b, start, end)
         }
+        PcurveGeometry::Transformed(placed) => {
+            let [[uu, uv, u0], [vu, vv, v0]] = placed.transform().affine_rows();
+            let determinant = uu * vv - uv * vu;
+            if !(determinant.is_finite() && determinant != 0.0) {
+                return None;
+            }
+            let basis = pcurve_nurbs(placed.basis(), range)?;
+            let placed = basis.map(|[u, v]| [uu * u + uv * v + u0, vu * u + vv * v + v0]);
+            placed
+                .points
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+                .then_some(placed)
+        }
         _ => None,
+    }
+}
+
+/// The points at which `surface` collapses: the apex of a cone and the two
+/// poles of a sphere.
+fn singular_points(surface: &AnalyticSurface) -> Vec<[f64; 3]> {
+    let Frame { position, axis, .. } = surface.frame;
+    let along = |distance: f64| [0, 1, 2].map(|k| distance.mul_add(axis[k], position[k]));
+    match (surface.kind, surface.params.as_slice()) {
+        (SurfaceKind::Cone, [radius, angle, ..]) => vec![along(-radius / angle.portable_tan())],
+        (SurfaceKind::Sphere, [radius, ..]) => vec![along(*radius), along(-radius)],
+        _ => Vec::new(),
     }
 }
 
