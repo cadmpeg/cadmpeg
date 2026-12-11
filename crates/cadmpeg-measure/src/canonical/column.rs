@@ -46,13 +46,38 @@ struct Isoline<'a> {
     across: Vec<[f64; 4]>,
     /// Whether the isoline runs along `u`.
     along_u: bool,
-    /// Whether the source surface carries non-unit pole weights.
-    rational: bool,
+    kind: ControlKind,
     twice_across: Option<Vec<[f64; 4]>>,
     offset_distance: Option<f64>,
     periodic: bool,
     placement: Placement,
     last_span: Cell<Option<usize>>,
+}
+
+/// How the contracted controls are evaluated and whether their point sum is bounded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlKind {
+    Rational,
+    PolynomialBounded,
+    PolynomialUnbounded,
+}
+
+impl ControlKind {
+    fn new(rational: bool, degree: usize, controls: &[[f64; 4]]) -> Self {
+        if rational {
+            Self::Rational
+        } else if degree <= 3
+            && controls.iter().all(|control| {
+                control[..3]
+                    .iter()
+                    .all(|value| value.abs() <= f64::MAX / 16.0)
+            })
+        {
+            Self::PolynomialBounded
+        } else {
+            Self::PolynomialUnbounded
+        }
+    }
 }
 
 impl<'a, 'ir> Column<'a, 'ir> {
@@ -103,11 +128,22 @@ impl<'a, 'ir> Column<'a, 'ir> {
 
     /// The point and first partials at `(u, s)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
+        self.sample::<true>(eval, s)
+    }
+
+    /// The unnormalized surface normal at `(u, s)`.
+    pub(crate) fn normal(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Vector3> {
+        let partials = self.sample::<false>(eval, s)?;
+        Ok(partials.du.cross(partials.dv))
+    }
+
+    // With POINT false, only the returned derivatives are meaningful.
+    fn sample<const POINT: bool>(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
         if let (Some(column), Chart::Canal(canal)) = (&self.canal, self.chart) {
             return Ok(column.partials(canal, s));
         }
         if let Some(isoline) = &self.isoline {
-            if let Some(partials) = isoline.partials(eval, s)? {
+            if let Some(partials) = isoline.partials::<POINT>(eval, s)? {
                 return Ok(partials);
             }
         }
@@ -259,6 +295,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         }
+        let kind = ControlKind::new(rational, v_degree, &controls);
         Ok(Some(Self {
             knots: surface.v_knots().as_slice(),
             degree: v_degree,
@@ -266,7 +303,7 @@ impl<'a> Isoline<'a> {
             controls,
             across,
             along_u: false,
-            rational,
+            kind,
             twice_across,
             offset_distance,
             periodic: surface.v_periodic(),
@@ -361,6 +398,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         }
+        let kind = ControlKind::new(rational, u_degree, &controls);
         Ok(Some(Self {
             knots: surface.u_knots().as_slice(),
             degree: u_degree,
@@ -368,7 +406,7 @@ impl<'a> Isoline<'a> {
             controls,
             across,
             along_u: true,
-            rational,
+            kind,
             twice_across: None,
             offset_distance: None,
             periodic: surface.u_periodic(),
@@ -379,7 +417,11 @@ impl<'a> Isoline<'a> {
 
     /// The point and first partials at `s`, or `None` outside the domain or
     /// where the isoline has no finite value.
-    fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Option<Partials>> {
+    fn partials<const POINT: bool>(
+        &self,
+        eval: &Eval<'_, '_>,
+        s: f64,
+    ) -> Measure<Option<Partials>> {
         let [v0, v1] = self.domain;
         let s = if self.periodic && !(v0..=v1).contains(&s) {
             v0 + (s - v0).rem_euclid(v1 - v0)
@@ -411,7 +453,12 @@ impl<'a> Isoline<'a> {
                 return Ok(None);
             }
             eval.charge((self.degree + 1) * (self.degree + 2))?;
-            if !self.rational {
+            if self.kind != ControlKind::Rational {
+                // Four basis terms, each at most two in magnitude, cannot
+                // overflow a sum of controls bounded by MAX/16.
+                let need_point = POINT
+                    || self.kind != ControlKind::PolynomialBounded
+                    || values[..=self.degree].iter().any(|value| value.abs() > 2.0);
                 let mut point = [0.0; 3];
                 let mut along = [0.0; 3];
                 let mut across = [0.0; 3];
@@ -421,9 +468,11 @@ impl<'a> Isoline<'a> {
                     let partial = self.across[base + r];
                     let val = values[r];
                     let slp = slopes[r];
-                    point[0] += val * control[0];
-                    point[1] += val * control[1];
-                    point[2] += val * control[2];
+                    if need_point {
+                        point[0] += val * control[0];
+                        point[1] += val * control[1];
+                        point[2] += val * control[2];
+                    }
                     along[0] += slp * control[0];
                     along[1] += slp * control[1];
                     along[2] += slp * control[2];
@@ -443,7 +492,7 @@ impl<'a> Isoline<'a> {
                     return Ok(None);
                 }
                 return Ok(Some(Partials {
-                    point: self.placement.point(at),
+                    point: if POINT { self.placement.point(at) } else { at },
                     du: self.placement.vector(du),
                     dv: self.placement.vector(dv),
                 }));
@@ -484,7 +533,7 @@ impl<'a> Isoline<'a> {
                 return Ok(None);
             }
             return Ok(Some(Partials {
-                point: self.placement.point(at),
+                point: if POINT { self.placement.point(at) } else { at },
                 du: self.placement.vector(du),
                 dv: self.placement.vector(dv),
             }));
@@ -611,7 +660,7 @@ impl<'a> Isoline<'a> {
             return Ok(None);
         }
         Ok(Some(Partials {
-            point: self.placement.point(at),
+            point: if POINT { self.placement.point(at) } else { at },
             du: self.placement.vector(du),
             dv: self.placement.vector(dv),
         }))
@@ -1105,6 +1154,11 @@ mod tests {
                     ] {
                         assert_eq!(a.to_bits(), b.to_bits(), "{u} {s}");
                     }
+                    let normal = column.normal(&eval, s).unwrap();
+                    let expected_normal = fast.du.cross(fast.dv);
+                    assert_eq!(normal.x.to_bits(), expected_normal.x.to_bits());
+                    assert_eq!(normal.y.to_bits(), expected_normal.y.to_bits());
+                    assert_eq!(normal.z.to_bits(), expected_normal.z.to_bits());
                     let exact = match distance {
                         None => chart.partials(&eval, u, s).unwrap(),
                         Some(distance) => {
@@ -1128,6 +1182,64 @@ mod tests {
                     assert!(fast.point.distance(exact.point) < 1.0e-13, "{u} {s}");
                     assert!((fast.du - exact.du).norm() < 1.0e-12, "{u} {s}");
                     assert!((fast.dv - exact.dv).norm() < 1.0e-12, "{u} {s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn normal_matches_full_polynomial_partials_in_both_directions() {
+        let mut builder = Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        let x = f64::from(i);
+                        let y = f64::from(j);
+                        ([x, y, (x + y).sin()], 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = builder.nurbs(
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        builder.face(&patch, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("a NURBS surface")
+        };
+        let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+        let ctx = service_context();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        for fixed in [0.0, 0.35, 1.0] {
+            for column in [
+                Column::new(&eval, &chart, fixed).unwrap(),
+                Column::across(&eval, &chart, fixed).unwrap(),
+            ] {
+                for s in [0.0, 0.47, 1.0] {
+                    let full = column.partials(&eval, s).unwrap();
+                    let expected = full.du.cross(full.dv);
+                    let actual = column.normal(&eval, s).unwrap();
+                    assert_eq!(
+                        [actual.x.to_bits(), actual.y.to_bits(), actual.z.to_bits()],
+                        [
+                            expected.x.to_bits(),
+                            expected.y.to_bits(),
+                            expected.z.to_bits()
+                        ]
+                    );
                 }
             }
         }

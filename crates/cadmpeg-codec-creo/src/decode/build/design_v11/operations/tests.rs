@@ -652,3 +652,55 @@ fn a_curve_equation_states_the_frame_of_its_coordinates() {
     );
     assert!(matches!(coordinates, EquationCoordinates::Native(_)));
 }
+
+#[test]
+fn shell_projects_named_removed_faces_and_wall_side() {
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    for side in [WallSide::Inside, WallSide::Outside] {
+        let projected = project(Operation::Shell {
+            removed: generated(7),
+            thickness: Some(positive(3.0)),
+            side: Some(side.clone()),
+        });
+        assert!(!projected.partial);
+        let FeatureOperation::Shell(shell) = projected.operation else {
+            panic!("shell operation");
+        };
+        assert_eq!(
+            shell.thickness,
+            Some(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive(3.0))),
+                side: Some(side),
+            })
+        );
+        assert!(matches!(&shell.removed.picks, Picks::Named(picks)
+            if picks.as_slice().len() == 1 && picks.as_slice()[0].target == from_feature_10(NameKind::Face)));
+    }
+    let projected = project(Operation::Shell {
+        removed: Faces::Unread,
+        thickness: None,
+        side: None,
+    });
+    assert!(projected.partial);
+}
+
+#[test]
+fn shell_preserves_thickness_when_direction_is_unread() {
+    use cadmpeg_ir::design::options::Thickness;
+    let projected = project(Operation::Shell {
+        removed: generated(7),
+        thickness: Some(positive(3.0)),
+        side: None,
+    });
+    assert!(projected.partial);
+    let FeatureOperation::Shell(shell) = projected.operation else {
+        panic!("shell");
+    };
+    assert_eq!(
+        shell.thickness,
+        Some(Thickness::OneSide {
+            value: Some(Dimension::Literal(positive(3.0))),
+            side: None
+        })
+    );
+}
