@@ -103,7 +103,7 @@ pub(crate) fn ordered_parameter_range(mut range: [f64; 2]) -> Option<[f64; 2]> {
     Some(range)
 }
 
-fn vertex_point_positions(ir: &CadIr) -> BTreeMap<VertexId, Point3> {
+pub(super) fn vertex_point_positions(ir: &CadIr) -> BTreeMap<VertexId, Point3> {
     let mut point_positions = BTreeMap::new();
     for point in &ir.geometry.points {
         let point_key = &point.id;

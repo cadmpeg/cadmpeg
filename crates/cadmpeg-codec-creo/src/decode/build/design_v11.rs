@@ -93,7 +93,10 @@ pub(super) fn project(
     let walls = timeline
         .iter()
         .filter(|record| {
-            matches!(record.operation, crate::decode::operation::Operation::Wall { .. })
+            matches!(
+                record.operation,
+                crate::decode::operation::Operation::Wall { .. }
+            )
         })
         .count();
     if walls != 0 {
@@ -154,6 +157,27 @@ pub(super) fn project(
                 ids.join(", ")
             )),
         );
+    }
+    for record in timeline
+        .iter()
+        .filter(|record| matches!(record.operation, Operation::Shell { side: Some(_), .. }))
+    {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureShellDirectionInferred.note(format!(
+                "Shell wall direction follows linked planar surface offsets: {}",
+                record.id
+            )),
+        );
+    }
+    for record in timeline.iter().filter(|record| matches!(
+        &record.operation,
+        Operation::Shell { removed, thickness, side }
+            if matches!(removed, crate::decode::operation::Faces::Unread | crate::decode::operation::Faces::Native(_))
+                || thickness.is_none() || side.is_none()
+    )) {
+        losses.push(crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.note(format!(
+            "Shell wall dimension, direction, or removed-face selection is unread: {}", record.id
+        )));
     }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())
@@ -391,6 +415,7 @@ fn project_feature(
             FeatureOperation::Fillet(value) => Some(&mut value.source_settings),
             FeatureOperation::Chamfer(value) => Some(&mut value.source_settings),
             FeatureOperation::Draft(value) => Some(&mut value.source_settings),
+            FeatureOperation::Shell(value) => Some(&mut value.source_settings),
             FeatureOperation::Thicken(value) => Some(&mut value.source_settings),
             FeatureOperation::Patch(value) => Some(&mut value.source_settings),
             FeatureOperation::SheetMetal(value) => Some(&mut value.source_settings),

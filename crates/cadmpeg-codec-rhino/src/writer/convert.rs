@@ -37,13 +37,14 @@ pub(super) struct ConvertedScope {
 
 /// Each face the writer leaves out of a Brep scope with the reason, each edge
 /// it writes as one edge for each use, each edge whose curve pieces it
-/// joins across a gap, with the widest gap, and each edge it writes as
-/// several edges.
+/// joins across a gap, with the widest gap, each edge it writes as
+/// several edges, and each seam edge it adds to a band face.
 pub(super) struct ScopeFindings {
     pub(super) dropped: Vec<(String, String)>,
     pub(super) unjoined: Vec<(Unjoin, String)>,
     pub(super) rejoined: Vec<(String, f64)>,
     pub(super) split: Vec<EdgeSplit>,
+    pub(super) seams: Vec<analytic_pcurves::band::Seam>,
 }
 
 /// The solved form of `geometry`: its solved carrier, or the cache of its
@@ -2620,6 +2621,7 @@ pub(super) fn convert_scope(
             unjoined,
             rejoined,
             split,
+            seams: projected.seams,
         },
     })
 }

@@ -92,6 +92,10 @@ sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 
+# Replaces glibc's allocator; see `ALLOCATOR` in `src/main.rs`.
+[target.'cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))'.dependencies]
+tikv-jemallocator.workspace = true
+
 [dev-dependencies]
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 assert_cmd.workspace = true

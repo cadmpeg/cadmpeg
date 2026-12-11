@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{solve, BlendCache, BlendInputs};
+use super::{solve, BlendCache, BlendInputs, Spine, SpineDomain};
 use crate::xt::emitted::evaluate::nurbs_surface_point;
 use cadmpeg_core::CodecError;
 
@@ -39,7 +39,7 @@ fn point(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> Poi
         .get()
 }
 
-/// The natural normal of the cache by central differences.
+/// The oriented normal of the cache by central differences.
 fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f64; 3] {
     let difference =
         |left: Point3, right: Point3| [right.x - left.x, right.y - left.y, right.z - left.z];
@@ -51,7 +51,12 @@ fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f
         point(ctx, surface, u, v - STEP),
         point(ctx, surface, u, v + STEP),
     );
-    super::cross(along, across)
+    let normal = super::cross(along, across);
+    if surface.normal_reversed() {
+        normal.map(|lane| -lane)
+    } else {
+        normal
+    }
 }
 
 fn u_range(surface: &NurbsSurface) -> [f64; 2] {
@@ -89,6 +94,7 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
     .expect("a quarter cylinder");
     assert!(cache.fit_tolerance <= FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
+    assert!(!cache.surface.u_periodic());
     // The face spans x from 0 to 10; the cache covers it with a 5% margin.
     assert!((low + 0.5).abs() <= FIT_TOLERANCE && (high - 10.5).abs() <= FIT_TOLERANCE);
     for u in [0.5, 3.0, 7.5] {
@@ -97,6 +103,62 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
             assert!(((at.y - 2.0).hypot(at.z - 2.0) - 2.0).abs() <= FIT_TOLERANCE);
             let outward = [0.0, at.y - 2.0, at.z - 2.0];
             assert!(super::dot(normal(&ctx, &cache.surface, u, v), outward) > 0.0);
+        }
+    }
+}
+
+#[test]
+fn a_cache_runs_from_its_first_support_and_faces_away_from_its_spine() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let boundary = [
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(10.0, 2.0, 0.0),
+        Point3::new(0.0, 0.0, 2.0),
+        Point3::new(10.0, 0.0, 2.0),
+    ];
+    // Each spine direction and support order: the arc from the first
+    // support to the second turns against the spine tangent in two of the
+    // four, and with it in the other two.
+    for direction in [1.0, -1.0] {
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(
+                Point3::new(5.0, 2.0, 2.0),
+                Vector3::new(direction, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        for (supports, first_height) in [([&floor, &wall], 0.0), ([&wall, &floor], 2.0)] {
+            let cache = solve_holding(
+                &ctx,
+                &BlendInputs {
+                    spine: &spine,
+                    supports,
+                    radius: 2.0,
+                    boundary: &boundary,
+                    vertices: &boundary,
+                    tolerance: FIT_TOLERANCE,
+                },
+            )
+            .unwrap()
+            .expect("a quarter cylinder");
+            let [low, high] = u_range(&cache.surface);
+            for u in [low.midpoint(high), low + 0.25 * (high - low)] {
+                let start = point(&ctx, &cache.surface, u, 0.0);
+                let end = point(&ctx, &cache.surface, u, 1.0);
+                assert!((start.z - first_height).abs() <= FIT_TOLERANCE, "{start:?}");
+                assert!(
+                    (end.z - (2.0 - first_height)).abs() <= FIT_TOLERANCE,
+                    "{end:?}"
+                );
+                for v in [0.1, 0.5, 0.9] {
+                    let at = point(&ctx, &cache.surface, u, v);
+                    let outward = [0.0, at.y - 2.0, at.z - 2.0];
+                    assert!(super::dot(normal(&ctx, &cache.surface, u, v), outward) > 0.0);
+                }
+            }
         }
     }
 }
@@ -143,9 +205,26 @@ fn ring_around_a_boss_covers_the_whole_spine_as_a_torus() {
     )
     .unwrap()
     .expect("a torus");
+    let partial = solve_holding(
+        &ctx,
+        &BlendInputs {
+            spine: &spine,
+            supports: [&floor, &boss],
+            radius: 2.0,
+            boundary: &boundary[..18],
+            vertices: &[],
+            tolerance: FIT_TOLERANCE,
+        },
+    )
+    .unwrap()
+    .expect("a partial torus");
+    assert!(!partial.surface.u_periodic());
+
     assert!(cache.fit_tolerance <= FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
     assert!((high - low - std::f64::consts::TAU).abs() <= FIT_TOLERANCE);
+    assert!(cache.surface.u_periodic());
+    assert!(!cache.surface.v_periodic());
     for fraction in [0.05, 0.3, 0.55, 0.8] {
         let u = low + fraction * (high - low);
         for v in [0.1, 0.5, 0.9] {
@@ -164,6 +243,41 @@ fn ring_around_a_boss_covers_the_whole_spine_as_a_torus() {
 
 #[test]
 fn chart_spine_is_moved_onto_the_ball_centres() {
+    check_closed_chart(0.0);
+}
+
+#[test]
+fn closed_chart_with_large_knot_origin_is_periodic() {
+    check_closed_chart(16383.0);
+}
+
+#[test]
+fn whole_period_extent_is_marked_where_its_width_rounds() {
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let spine = Spine {
+        curve: &curve,
+        domain: SpineDomain::Periodic([16383.0, 16384.0]),
+        knots: Vec::new(),
+        samples: std::cell::OnceCell::new(),
+    };
+    let start = 16383.5_f64.next_up();
+    let mut parameters = (0..16)
+        .map(|step| 16383.0 + f64::from(step) / 16.0)
+        .collect::<Vec<_>>();
+    parameters[8] = start;
+    let extent = spine.extent(&parameters).expect("a whole-period extent");
+    assert!(extent.full_period);
+    assert_eq!(extent.range[0].to_bits(), start.to_bits());
+    assert_ne!(
+        (extent.range[1] - extent.range[0]).to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert!(spine.widen(extent) == extent);
+}
+
+fn check_closed_chart(origin: f64) {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
@@ -176,20 +290,30 @@ fn chart_spine_is_moved_onto_the_ball_centres() {
         )
         .unwrap(),
     );
-    // A closed 24-chord polyline through the centre circle stands in for a
-    // stored intersection chart: its chords stray up to 0.2 mm inside it.
-    let chords = 24_u32;
-    let points = (0..=chords)
-        .map(|step| {
-            let angle = f64::from(step) * std::f64::consts::TAU / f64::from(chords);
-            Point3::new(12.0 * angle.cos(), 12.0 * angle.sin(), 2.0)
-        })
-        .collect::<Vec<_>>();
-    let mut knots = vec![0.0];
-    knots.extend((0..=chords).map(f64::from));
-    knots.push(f64::from(chords));
+    let radius = 11.8;
+    let handle = radius * 4.0 / 3.0 * (std::f64::consts::PI / 8.0).tan();
+    let points = vec![
+        Point3::new(radius, 0.0, 2.0),
+        Point3::new(radius, handle, 2.0),
+        Point3::new(handle, radius, 2.0),
+        Point3::new(0.0, radius, 2.0),
+        Point3::new(-handle, radius, 2.0),
+        Point3::new(-radius, handle, 2.0),
+        Point3::new(-radius, 0.0, 2.0),
+        Point3::new(-radius, -handle, 2.0),
+        Point3::new(-handle, -radius, 2.0),
+        Point3::new(0.0, -radius, 2.0),
+        Point3::new(handle, -radius, 2.0),
+        Point3::new(radius, -handle, 2.0),
+        Point3::new(radius, 0.0, 2.0),
+    ];
+    let mut knots = vec![origin; 4];
+    for fraction in [0.25, 0.5, 0.75] {
+        knots.extend([origin + fraction; 3]);
+    }
+    knots.extend([origin + 1.0; 4]);
     let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
+        NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
     ));
     let mut boundary = Vec::new();
     for step in 0..36 {
@@ -210,6 +334,7 @@ fn chart_spine_is_moved_onto_the_ball_centres() {
     )
     .unwrap()
     .expect("a torus through the corrected centres");
+    assert!(cache.surface.u_periodic());
     assert!(cache.fit_tolerance <= 2.0 * FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
     for fraction in [0.02, 0.21, 0.5, 0.77] {

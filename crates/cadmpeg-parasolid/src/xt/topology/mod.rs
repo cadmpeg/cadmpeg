@@ -81,8 +81,10 @@ pub struct FaceFields {
     pub shell: Option<XmtTarget>,
     /// Surface-carrier reference.
     pub(crate) surface: Option<XmtTarget>,
-    /// Decoded orientation.
+    /// Decoded orientation: reversed for `-`, forward for any other byte.
     pub(crate) sense: Sense,
+    /// Whether the sense byte is `+` or `-`.
+    pub(crate) sense_stated: bool,
 }
 
 /// Decoded fields needed from a sequentially framed EDGE record.
@@ -172,8 +174,32 @@ pub struct FinFields {
     pub(crate) other: Option<XmtTarget>,
     /// Curve carried by this fin.
     pub(crate) curve_xmt: Option<XmtTarget>,
+    /// Next fin in the fin ring of the vertex at this fin.
+    pub(crate) next_at_vertex: Option<XmtTarget>,
     /// Decoded orientation.
     pub(crate) sense: Sense,
+}
+
+/// The host reading of a LOOP whose FINs all state a forward link but whose
+/// forward links are not all reciprocal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnpairedFinLink {
+    /// The ring does not resolve.
+    Refused,
+    /// The ring follows its closed backward links, and the unpaired forward
+    /// link is not read.
+    BackwardRing,
+}
+
+/// The host reading of the end of a sheet-boundary dummy FIN whose vertex
+/// is null.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DummyFinEnd {
+    /// The end is unread, and the EDGE is withheld.
+    Unread,
+    /// The one VERTEX whose fin ring names the FIN gives its end, when that
+    /// VERTEX is the partner FIN's start.
+    VertexFinRing,
 }
 
 /// Why a face's linked loop boundary cannot be admitted.
@@ -275,6 +301,8 @@ impl std::fmt::Display for FaceLoopFailure {
 pub struct VertexFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
+    /// First fin of the vertex's fin ring.
+    pub(crate) fin: Option<XmtTarget>,
     /// Referenced point record.
     pub(crate) point: Option<XmtTarget>,
     /// Vertex tolerance in Parasolid metres.
@@ -415,10 +443,11 @@ impl Node {
         let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
         at += 8;
         let refs = read_sequence_at::<5>(&self.bytes, &mut at)?;
-        let sense = match self.bytes.get(at) {
-            Some(b'+') => Sense::Forward,
-            Some(b'-') => Sense::Reversed,
-            _ => return None,
+        let marker = *self.bytes.get(at)?;
+        let sense = if marker == b'-' {
+            Sense::Reversed
+        } else {
+            Sense::Forward
         };
         Some(FaceFields {
             attributes: XmtTarget::from_wire(attributes),
@@ -428,6 +457,7 @@ impl Node {
             shell: XmtTarget::from_wire(refs[3]),
             surface: XmtTarget::from_wire(refs[4]),
             sense,
+            sense_stated: matches!(marker, b'+' | b'-'),
         })
     }
 
@@ -550,6 +580,7 @@ impl Node {
             other: XmtTarget::from_wire(refs[5]),
             edge: XmtTarget::from_wire(refs[6]),
             curve_xmt: XmtTarget::from_wire(refs[7]),
+            next_at_vertex: XmtTarget::from_wire(refs[8]),
             sense,
         })
     }
@@ -573,6 +604,7 @@ impl Node {
         let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
         Some(VertexFields {
             attributes: XmtTarget::from_wire(refs[0]),
+            fin: XmtTarget::from_wire(refs[1]),
             point: XmtTarget::from_wire(refs[4]),
             tolerance,
         })
@@ -1565,6 +1597,7 @@ impl Graph {
                 frame.shift(),
                 end,
                 full_node_id_domain,
+                false,
             ) else {
                 continue;
             };
@@ -1938,15 +1971,26 @@ impl Graph {
     /// its edge; an isolated FIN carries a resolvable vertex and no edge. A
     /// LOOP or FIN reference to node `0` is the null reference.
     pub fn face_loop_rings(&self, face_xmt: u32) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_omitting(face_xmt, &BTreeSet::new())
+        self.face_loop_rings_reading(face_xmt, UnpairedFinLink::Refused)
     }
 
-    /// [`Self::face_loop_rings`] without the FIN rings of the LOOPs
+    /// [`Self::face_loop_rings`] with `unpaired` as the host reading of a
+    /// ring whose forward links are not all reciprocal.
+    pub fn face_loop_rings_reading(
+        &self,
+        face_xmt: u32,
+        unpaired: UnpairedFinLink,
+    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
+        self.face_loop_rings_omitting(face_xmt, &BTreeSet::new(), unpaired)
+    }
+
+    /// [`Self::face_loop_rings_reading`] without the FIN rings of the LOOPs
     /// `omitted`, which stay in the loop chain.
     pub(crate) fn face_loop_rings_omitting(
         &self,
         face_xmt: u32,
         omitted: &BTreeSet<u32>,
+        unpaired: UnpairedFinLink,
     ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
         let stated = |target: Option<XmtTarget>| target.filter(|target| u32::from(*target) > 1);
         let face = self
@@ -1973,14 +2017,113 @@ impl Graph {
                 .fin
                 .ok_or(FaceLoopFailure::InvalidLoopChain { loop_xmt: current })?;
             if !omitted.contains(&current) {
-                rings.push((current, self.fin_ring(current, first_fin)?));
+                rings.push((current, self.fin_ring(current, first_fin, unpaired)?));
             }
             loop_xmt = stated(fields.next_loop);
         }
         Ok(rings)
     }
 
-    fn fin_ring(&self, loop_xmt: u32, first: XmtTarget) -> Result<Vec<u32>, FaceLoopFailure> {
+    /// The FIN ring of a LOOP in forward order. By
+    /// [`UnpairedFinLink::BackwardRing`], a ring whose forward links are all
+    /// stated but not all reciprocal follows its closed backward links
+    /// instead.
+    fn fin_ring(
+        &self,
+        loop_xmt: u32,
+        first: XmtTarget,
+        unpaired: UnpairedFinLink,
+    ) -> Result<Vec<u32>, FaceLoopFailure> {
+        self.forward_fin_ring(loop_xmt, first)
+            .or_else(|failure| match unpaired {
+                UnpairedFinLink::Refused => Err(failure),
+                UnpairedFinLink::BackwardRing => self
+                    .backward_fin_ring(loop_xmt, u32::from(first))
+                    .ok_or(failure),
+            })
+    }
+
+    /// Whether a FIN of `ring` states a forward link that names no FIN of
+    /// `loop_xmt` whose backward link returns to it.
+    pub(crate) fn ring_forward_link_unpaired(&self, loop_xmt: u32, ring: &[u32]) -> bool {
+        ring.iter().any(|fin_xmt| {
+            let Some(fields) = self.get(NodeKind::Fin, *fin_xmt).and_then(Node::fin_fields) else {
+                return false;
+            };
+            let Some(forward) = fields.forward.filter(|target| u32::from(*target) > 1) else {
+                return false;
+            };
+            !self
+                .get_target(NodeKind::Fin, Some(forward))
+                .and_then(Node::fin_fields)
+                .is_some_and(|next| {
+                    next.loop_xmt.map(u32::from) == Some(loop_xmt)
+                        && next.backward.map(u32::from) == Some(*fin_xmt)
+                })
+        })
+    }
+
+    /// The ring that the backward links of a LOOP close, in forward order,
+    /// when every FIN of it states a forward link and no forward link names a
+    /// FIN of the LOOP outside the ring.
+    fn backward_fin_ring(&self, loop_xmt: u32, first: u32) -> Option<Vec<u32>> {
+        let mut current = first;
+        let mut seen = BTreeSet::new();
+        let mut walked = Vec::new();
+        loop {
+            if seen.contains(&current) {
+                if current != first || self.ring_leaves_out_loop_fin(loop_xmt, &walked) {
+                    return None;
+                }
+                walked[1..].reverse();
+                return Some(walked);
+            }
+            seen.insert(current);
+            walked.push(current);
+            let fields = self
+                .get(NodeKind::Fin, current)
+                .and_then(Node::fin_fields)?;
+            if fields.forward.is_none_or(|target| u32::from(target) <= 1)
+                || fields.loop_xmt.map(u32::from) != Some(loop_xmt)
+                || self.get_target(NodeKind::Edge, fields.edge).is_none()
+                || self.get_target(NodeKind::Vertex, fields.vertex).is_none()
+            {
+                return None;
+            }
+            if let Some(other_xmt) = fields.other.filter(|target| u32::from(*target) > 1) {
+                let other = self
+                    .get(NodeKind::Fin, u32::from(other_xmt))
+                    .and_then(Node::fin_fields)?;
+                if other.other.map(u32::from) != Some(current) || other.edge != fields.edge {
+                    return None;
+                }
+            }
+            let backward = fields.backward.filter(|target| u32::from(*target) > 1)?;
+            self.get_target(NodeKind::Fin, Some(backward))
+                .and_then(Node::fin_fields)?;
+            current = u32::from(backward);
+        }
+    }
+
+    /// Whether a forward link of `ring` names a FIN of `loop_xmt` that the
+    /// ring does not hold.
+    fn ring_leaves_out_loop_fin(&self, loop_xmt: u32, ring: &[u32]) -> bool {
+        ring.iter().any(|fin_xmt| {
+            self.get(NodeKind::Fin, *fin_xmt)
+                .and_then(Node::fin_fields)
+                .and_then(|fields| fields.forward)
+                .filter(|forward| !ring.contains(&u32::from(*forward)))
+                .and_then(|forward| self.get_target(NodeKind::Fin, Some(forward)))
+                .and_then(Node::fin_fields)
+                .is_some_and(|next| next.loop_xmt.map(u32::from) == Some(loop_xmt))
+        })
+    }
+
+    fn forward_fin_ring(
+        &self,
+        loop_xmt: u32,
+        first: XmtTarget,
+    ) -> Result<Vec<u32>, FaceLoopFailure> {
         let first = u32::from(first);
         let mut current = first;
         let mut previous = None;
@@ -2114,6 +2257,52 @@ impl Graph {
                         partner.edge == fields.edge && self_closed(other, &partner)
                     })
             })
+    }
+
+    /// Whether the fin ring of VERTEX `vertex_xmt` names FIN `fin_xmt`. The
+    /// ring starts at the VERTEX `fin` and follows each FIN's
+    /// `next_at_vertex`; it stops at a null pointer, at its first FIN, or
+    /// after one step per FIN.
+    pub(crate) fn vertex_fin_ring_names(&self, vertex_xmt: u32, fin_xmt: u32) -> bool {
+        let Some(first) = self
+            .get(NodeKind::Vertex, vertex_xmt)
+            .and_then(Node::vertex_fields)
+            .and_then(|fields| fields.fin)
+            .map(u32::from)
+            .filter(|&first| first > 1)
+        else {
+            return false;
+        };
+        let mut current = first;
+        for _ in 0..self.kind_count(NodeKind::Fin) {
+            if current == fin_xmt {
+                return true;
+            }
+            let Some(next) = self
+                .get(NodeKind::Fin, current)
+                .and_then(Node::fin_fields)
+                .and_then(|fields| fields.next_at_vertex)
+                .map(u32::from)
+                .filter(|&next| next > 1 && next != first)
+            else {
+                return false;
+            };
+            current = next;
+        }
+        false
+    }
+
+    /// The one VERTEX whose fin ring names FIN `fin_xmt`, when exactly one
+    /// does.
+    pub(crate) fn fin_ring_vertex(&self, fin_xmt: u32) -> Option<u32> {
+        let mut naming = self
+            .of_kind(NodeKind::Vertex)
+            .map(Node::xmt)
+            .filter(|&vertex| self.vertex_fin_ring_names(vertex, fin_xmt));
+        match (naming.next(), naming.next()) {
+            (Some(vertex), None) => Some(vertex),
+            _ => None,
+        }
     }
 
     /// The fields of VERTEX `vertex_xmt` and the XMT of its POINT, when the
@@ -2326,6 +2515,7 @@ fn candidate_has_valid_family_framing(
     shift: usize,
     end: usize,
     full_node_id_domain: bool,
+    schema_framed: bool,
 ) -> Option<()> {
     let bytes = stream.get(pos..end)?;
     // A complete topology graph is the positive witness for the full u32
@@ -2371,7 +2561,9 @@ fn candidate_has_valid_family_framing(
             View::f64_be_at(bytes, at)?.is_finite().then_some(())?;
             at += 8;
             skip_sequence_at(bytes, &mut at, 5)?;
-            matches!(bytes.get(at), Some(b'+' | b'-')).then_some(())?;
+            // A scanned FACE frames only with a stated sense; a schema frames it with any byte.
+            let sense = bytes.get(at)?;
+            (schema_framed || matches!(sense, b'+' | b'-')).then_some(())?;
         }
         NodeKind::Loop => {
             let mut at = 8 + shift;
