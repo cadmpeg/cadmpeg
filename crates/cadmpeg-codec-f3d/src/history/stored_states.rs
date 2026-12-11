@@ -32,7 +32,7 @@ use cadmpeg_asm::brep::AsmBrep;
 use super::binding::{FastMap, FastSet};
 use crate::brep::Brep;
 use crate::decode::geometry_admission::{self, Note};
-use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
+use crate::history_records::{AsmDeltaState, AsmEntityChangeKind, AsmHistory, CachedRecordArchive};
 
 pub(crate) mod patch;
 mod table;
@@ -92,6 +92,19 @@ pub(crate) struct Blob<'a> {
     /// The namespace that qualifies the blob's record ids, where the decode
     /// selects several model blobs.
     pub(crate) namespace: Option<&'a str>,
+    /// The history that the decode read from `bytes`. Where it keeps the
+    /// record archive that binding decoded with its states, the reads take
+    /// both instead of decoding them again.
+    pub(crate) decoded: Option<&'a AsmHistory>,
+}
+
+impl Blob<'_> {
+    /// The states of the history and the record archive that binding
+    /// decoded from the blob, where the decode keeps them.
+    fn bound(&self) -> Option<(&[AsmDeltaState], &CachedRecordArchive)> {
+        let history = self.decoded?;
+        Some((history.states(), history.cached_record_archive()?))
+    }
 }
 
 /// One state of a history, with the consumed bodies it keeps.
@@ -272,18 +285,31 @@ impl StateReader {
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
-        let unbound = task(ctx, "the history and its record archive", |ctx| {
-            Ok(
-                super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
-                    .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
-            )
-        })?;
-        let (states, archive) = match unbound {
-            Ok(unbound) => unbound,
-            Err(reason) => return Ok(Err(reason)),
+        let unbound;
+        let decoded_subtypes;
+        let (states, archive, subtypes) = match blob.bound() {
+            Some((states, cached)) => (states, &cached.archive, &cached.subtypes),
+            None => {
+                unbound = match task(ctx, "the history and its record archive", |ctx| {
+                    Ok(
+                        super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
+                            .ok_or_else(|| {
+                                "the history or its record archive does not decode".to_owned()
+                            }),
+                    )
+                })? {
+                    Ok(unbound) => unbound,
+                    Err(reason) => return Ok(Err(reason)),
+                };
+                decoded_subtypes = super::history_bodies::archive_subtypes(
+                    &unbound.1,
+                    header.metadata.save_format_version,
+                );
+                (unbound.0.as_slice(), &unbound.1, &decoded_subtypes)
+            }
         };
-        let Some(active_count) = super::archived_active_record_count(&states)?
-            .or_else(|| super::insert_only_active_record_count(&states))
+        let Some(active_count) = super::archived_active_record_count(states)?
+            .or_else(|| super::insert_only_active_record_count(states))
             .and_then(|count| i64::try_from(count).ok())
         else {
             return Ok(Err("the active record count is not stated".to_owned()));
@@ -295,14 +321,12 @@ impl StateReader {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let subtypes =
-            super::history_bodies::archive_subtypes(&archive, header.metadata.save_format_version);
         let decoder = StateDecoder {
             blob,
             prefix,
             header: &header.metadata,
-            carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&subtypes),
-            archive: &archive,
+            carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
+            archive,
             tolerances: &self.tolerances,
             budget: &self.work,
             table: std::cell::RefCell::default(),
@@ -322,7 +346,7 @@ impl StateReader {
         let mut unread = None::<String>;
         let mut ambiguous = Ambiguous::default();
         let complete = super::walk_entity_versions_hashed(
-            &states,
+            states,
             active_count,
             &archived_ids,
             |index, versions| {
@@ -943,12 +967,19 @@ impl StateDecoder<'_> {
 }
 
 /// The state id of each `delta_state` of the history of `blob` and the
-/// native id of its record, read from the state headers.
+/// native id of its record: those of the states that binding decoded, or
+/// else read from the state headers.
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let history = super::decode_header_index(blob.bytes, blob.stream, blob.width)?;
+    let index;
+    let states = match blob.bound() {
+        Some((states, _)) => states,
+        None => {
+            index = super::decode_header_index(blob.bytes, blob.stream, blob.width)?;
+            index.states()
+        }
+    };
     Some(
-        history
-            .states()
+        states
             .iter()
             .map(|state| (state.state_id, state.id.clone()))
             .collect(),

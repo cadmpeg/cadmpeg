@@ -733,15 +733,12 @@ fn historical_record_archive(
     )
 }
 
-/// Release derived topologies after projection and retain only late-selection rows.
+/// Release derived topologies after projection and retain only late-selection
+/// rows. Each history keeps its record archive for the stored-state reads.
 pub(crate) fn discard_projection_caches(histories: &mut [AsmHistory]) {
     for history in histories {
         history.topology_scope = crate::history_records::AsmTopologyScope::Retained;
-        for state in history.states_mut() {
-            if let Some(transition) = &mut state.transition {
-                transition.rows.retain_projection_rows();
-            }
-        }
+        history.retain_projection_rows();
         history.release_topologies();
     }
 }

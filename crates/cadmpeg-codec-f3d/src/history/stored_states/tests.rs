@@ -90,6 +90,7 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
         stream: "history",
         width: RefWidth::Eight,
         namespace: None,
+        decoded: None,
     }
 }
 
@@ -695,4 +696,69 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         };
         assert_eq!(stated(built.states), stated(decoded.0));
     }
+}
+
+#[test]
+fn a_history_that_binding_decoded_reads_as_its_stream_does() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let read = |decoded: Option<&crate::history_records::AsmHistory>| {
+        crate::test_support::with_decode_context(|ctx| {
+            let blob = Blob {
+                decoded,
+                ..blob(&bytes)
+            };
+            let ids = super::state_ids(&blob).expect("state headers");
+            let wanted = ids
+                .keys()
+                .map(|&state| Want {
+                    state,
+                    consumed: BTreeSet::from([1]),
+                })
+                .collect::<BTreeSet<_>>();
+            let mut states = Collected::default();
+            let read = StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+                .read(
+                    ctx,
+                    &blob,
+                    &HeadBodies {
+                        prefix: "",
+                        current: &BTreeSet::new(),
+                        keys: &BTreeSet::new(),
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut states,
+                )
+                .expect("no ceiling")
+                .expect("history read");
+            let states = states
+                .0
+                .into_iter()
+                .map(|(want, records)| (want, records.map(StateRecords::stated)))
+                .collect::<Vec<_>>();
+            (ids, read.head, states)
+        })
+    };
+    let mut history = crate::test_support::with_decode_context(|ctx| {
+        crate::history::decode(
+            ctx,
+            &bytes,
+            "history",
+            RefWidth::Eight,
+            &mut { u64::MAX },
+            &cadmpeg_core::decode::WorkBudget::new(
+                crate::history::binding::MAX_HISTORY_BINDING_WORK,
+            ),
+        )
+        .expect("history decodes")
+        .expect("history states")
+    });
+    // A geometry-path decode discards the projection caches before the
+    // stored states are read.
+    crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
+    assert!(history.cached_record_archive().is_some());
+    let unbound = read(None);
+    assert!(unbound.2.len() > 1);
+    assert_eq!(read(Some(&history)), unbound);
 }
