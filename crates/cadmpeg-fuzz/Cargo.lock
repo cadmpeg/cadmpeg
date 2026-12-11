@@ -405,6 +405,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-ir",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

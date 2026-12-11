@@ -102,7 +102,6 @@ fuzz = "required"
 [[crate]]
 id = "sldprt"
 names = ["SldprtCodec"]
-hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]

@@ -13,7 +13,6 @@
 //! point record or a curve record").
 
 use super::SKETCH_ANGLE_TOLERANCE;
-use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
     sketch_arc_record as arc, sketch_arc_record_legacy as legacy_arc, sketch_line_record as line,
@@ -25,6 +24,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::TAU;
 
