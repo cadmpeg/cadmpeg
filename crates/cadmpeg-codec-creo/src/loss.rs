@@ -239,6 +239,10 @@ pub(crate) enum CreoLossCode {
     FeatureRecognizedIncomplete,
     /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
     FeatureChamferDistanceAssumed,
+    /// Shell wall direction follows linked planar surface offsets.
+    FeatureShellDirectionInferred,
+    /// A shell wall dimension, direction, or removed-face selection is unread.
+    FeatureShellDefinitionIncomplete,
     /// History feature definitions retain only source-native semantics.
     FeatureNativeSemantics,
     /// Same-ID operation candidates disagree and have no current-state selector.
@@ -443,6 +447,8 @@ impl CreoLossCode {
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
+            Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
+            Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
@@ -593,6 +599,8 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureShellDirectionInferred
+            | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureConstructionUnresolved
@@ -744,6 +752,8 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureShellDirectionInferred
+            | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureConstructionUnresolved
@@ -949,6 +959,8 @@ mod tests {
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
                 "feature.chamfer-distance-assumed",
+                "feature.shell-direction-inferred",
+                "feature.shell-definition-incomplete",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",
@@ -1029,5 +1041,16 @@ mod tests {
             assert_eq!(note.message, "x");
             assert!(note.provenance.is_none());
         }
+    }
+    #[test]
+    fn shell_losses_have_stable_codes() {
+        assert_eq!(
+            super::CreoLossCode::FeatureShellDirectionInferred.code(),
+            "feature.shell-direction-inferred"
+        );
+        assert_eq!(
+            super::CreoLossCode::FeatureShellDefinitionIncomplete.code(),
+            "feature.shell-definition-incomplete"
+        );
     }
 }

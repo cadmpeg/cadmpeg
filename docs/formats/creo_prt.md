@@ -5738,6 +5738,24 @@ coordinates and fixes the model-space profile placement.
 
 Parallel plane references and set flip fields do not use this transform case.
 
+### Shell operations
+
+Root feature-definition class `928` selects a shell operation. The feature's
+unique owned dimension of kind `209` stores the positive wall thickness in
+the principal model length unit. The `geoms_affected` surface identifiers
+select the removed faces. Each surface joins its generating feature through
+its surface row and that feature's result-surface roster. Repeated or
+unresolved identifiers retain the native selection. A missing, repeated,
+non-positive, or unread wall dimension leaves thickness unread.
+
+A shell class-210 result surface can link directly to its preceding surface.
+When every such link joins unique planar surfaces with opposite face senses,
+the carrier frame and stored face sense define each preceding outward
+normal. The signed separation along these outward normals gives the wall
+side: negative selects inside and positive selects outside. All magnitudes
+agree with the wall dimension. A missing, conflicting, or nonplanar link
+leaves direction unread.
+
 ## 7. DEPDB layout
 
 `Sld_Xsections.xsec_geom.crv_array` rows store one-sided section contours with six-reference `[0, P, 0, N, S, 0]` tails. They do not encode final-solid loops or trim topology. Reconstruct the final B-rep by evaluating the profile and its `protextrude` or `protrevolve` operation. Embedded `1f 9d 10` streams use Unix-compress LZW with header flag `10` and block mode `0`; they contain display, XML, color, and shader data.
