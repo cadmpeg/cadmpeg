@@ -174,14 +174,23 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[start + 48] = 0;
                 assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
                 bytes[start + 48] = 1;
+                let length_selected = [399, 421].contains(&carrier_length);
                 for count in [0, inputs - 1, inputs + 1] {
                     bytes[start + 285..start + 289].copy_from_slice(&count.to_le_bytes());
-                    assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
+                    assert_eq!(
+                        direct_joint_origin_frame(&bytes, &records, &scope, &types).is_some(),
+                        length_selected,
+                        "{carrier_length} with count {count}"
+                    );
                 }
                 bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
                 for input in 0..inputs {
                     bytes[input_at(input)] = 0;
-                    assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
+                    assert_eq!(
+                        direct_joint_origin_frame(&bytes, &records, &scope, &types).is_some(),
+                        length_selected,
+                        "{carrier_length} with unmarked input {input}"
+                    );
                     bytes[input_at(input)] = 1;
                 }
             }

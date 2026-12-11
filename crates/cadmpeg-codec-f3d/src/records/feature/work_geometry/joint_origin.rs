@@ -23,6 +23,9 @@ const PLACEMENT_TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
 const INPUT_REFERENCE_LEN: usize = counted::LEN - counted::SCOPE_BACKLINK;
 /// The input counts of a version-16 carrier whose frame the decoder reads.
 const INPUT_COUNTS: std::ops::RangeInclusive<u32> = 1..=4;
+/// The input counts of the 399- and 421-byte carriers, whose length and
+/// registered type select the frame without a check of the input run.
+const LENGTH_SELECTED_COUNTS: [u32; 2] = [2, 4];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointOriginCarrierEvidence {
@@ -40,6 +43,8 @@ pub(crate) struct DirectJointOriginCarrier {
     pub(crate) construction_reference: usize,
     pub(crate) reference_suffix: &'static [u8],
     prefix_marker: Option<usize>,
+    /// The input count that `admits_inputs` checks; `None` for a form whose
+    /// input run is unchecked.
     inputs: Option<u32>,
     version: u32,
 }
@@ -131,13 +136,14 @@ impl DirectJointOriginCarrier {
             construction_reference: counted::CONSTRUCTION_REFERENCE,
             reference_suffix: &counted::REFERENCE_SUFFIX_VALUE,
             prefix_marker: Some(counted::PREFIX_MARKER),
-            inputs: Some(inputs),
+            inputs: (!LENGTH_SELECTED_COUNTS.contains(&inputs)).then_some(inputs),
             version: 16,
         })
     }
 
     /// Whether `frame` stores the input count that the length of this form
-    /// implies, followed by that many marked references to records.
+    /// implies, followed by that many marked references to records, for a
+    /// form whose input run is checked.
     pub(crate) fn admits_inputs(&self, frame: &[u8]) -> bool {
         self.inputs.is_none_or(|inputs| {
             cadmpeg_core::decode::View::u32_le_at(frame, counted::INPUT_COUNT) == Some(inputs)
