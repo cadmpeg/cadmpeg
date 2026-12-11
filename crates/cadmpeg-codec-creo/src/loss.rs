@@ -980,6 +980,8 @@ mod tests {
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",
                 "feature.wall-operands-unresolved",
+                "feature.flange-operands-unresolved",
+                "feature.flange-angle-assumed",
                 "design.parameter-reference-as-text",
                 "design.parameter-kind-unresolved",
                 "section.segment-missing",
