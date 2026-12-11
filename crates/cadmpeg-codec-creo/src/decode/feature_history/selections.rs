@@ -129,6 +129,42 @@ pub(in super::super) fn feature_edge_selection(
     ))
 }
 
+/// Resolve a feature's affected surfaces as faces in their producers' results.
+pub(in super::super) fn feature_face_selection(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Result<crate::decode::operation::Faces, CodecError> {
+    use super::knit::{feature_result_surface_ids_by_feature, generated_surface_face_refs};
+    use crate::decode::operation::Faces;
+    let Some(ids) = agreed_feature_geometry_ids(
+        &scan.features.affected_ids,
+        &scan.features.replay_affected_ids,
+        feature_id,
+    ) else {
+        return Ok(Faces::Unread);
+    };
+    let native = edge_selection_native("creo:allfeatur:geoms_affected", feature_id, ids);
+    let unique = ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
+    let preceding = ids.iter().all(|id| {
+        crate::surface::unique_surface_row(&scan.surfaces.rows, *id)
+            .is_some_and(|row| row.feature_id != feature_id)
+    });
+    if unique && preceding && !ids.is_empty() {
+        if let Some(faces) = generated_surface_face_refs(
+            ids,
+            &scan.surfaces.rows,
+            &feature_result_surface_ids_by_feature(
+                &scan.features.entity_tables,
+                &scan.surfaces.rows,
+            ),
+            &model_feature_ids(scan)?,
+        )? {
+            return Ok(Faces::generated(faces, native));
+        }
+    }
+    Ok(Faces::Native(native))
+}
+
 pub(in super::super) fn generated_curve_edge_refs(
     curve_ids: &[u32],
     rows: &[crate::curve::CurveTopologyRow],

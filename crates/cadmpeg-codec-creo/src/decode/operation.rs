@@ -362,11 +362,20 @@ pub(super) enum Operation {
         neutral: Faces,
     },
     Thicken(Thicken),
+    Shell {
+        removed: Faces,
+        thickness: Option<PositiveLength>,
+        side: Option<cadmpeg_ir::design::options::WallSide>,
+    },
     /// A surface merge of quilts.
     Merge {
         faces: Faces,
     },
     Fill(FillBoundary),
+    Wall {
+        profile: Profile,
+        thickness: Option<NonZeroLength>,
+    },
     BoundaryBlend,
     /// The curves where two sets of surfaces meet.
     Intersect,
@@ -408,6 +417,11 @@ impl Operation {
                 }
                 None => {}
             },
+            Self::Wall { thickness, .. } => {
+                if let Some(thickness) = thickness {
+                    scale_nonzero_length(thickness, scale)?;
+                }
+            }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
                     scale_finite_point3(&mut axis.origin, scale)?;
@@ -442,6 +456,10 @@ impl Operation {
                 distance: Some(length),
                 ..
             })
+            | Self::Shell {
+                thickness: Some(length),
+                ..
+            }
             | Self::Thicken(Thicken {
                 offset: Some((length, _)),
                 ..
@@ -470,6 +488,7 @@ impl Operation {
             | Self::Chamfer(_)
             | Self::Draft { .. }
             | Self::Thicken(_)
+            | Self::Shell { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
             | Self::BoundaryBlend
@@ -490,7 +509,8 @@ impl Operation {
                 entry: Some(faces), ..
             })
             | Self::Thicken(Thicken { faces, .. })
-            | Self::Merge { faces } => Box::new(faces.producers()),
+            | Self::Merge { faces }
+            | Self::Shell { removed: faces, .. } => Box::new(faces.producers()),
             Self::Round(Round { edges, .. }) | Self::Chamfer(Chamfer { edges, .. }) => {
                 Box::new(edges.producers())
             }

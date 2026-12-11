@@ -1531,6 +1531,30 @@ complete = false
 aliases = ["sc"]
 
 [[dialect]]
+id = "solidcraft:container-1-v87"
+title = "SolidCraft design container 1, design format 87"
+discriminants = { encoding = "zip", container_format = "solidcraft-container/1 or solvecraft-container/1", document_format = "87", format_pending = "absent or empty" }
+witness = "spec:docs/formats/solidcraft.md sections 2 and 3"
+
+[[dialect]]
+id = "solidcraft:json-v87"
+title = "SolidCraft plain JSON design, design format 87"
+discriminants = { encoding = "json", document_format = "87", format_pending = "absent or empty" }
+witness = "spec:docs/formats/solidcraft.md section 3"
+
+[[dialect]]
+id = "solidcraft:container-1-v58-86"
+title = "SolidCraft design container 1, design formats 58 to 86"
+discriminants = { encoding = "zip", container_format = "solidcraft-container/1 or solvecraft-container/1", document_format = "58 to 86", format_pending = "absent or empty" }
+witness = "spec:docs/formats/solidcraft.md sections 2 and 3"
+
+[[dialect]]
+id = "solidcraft:json-v58-86"
+title = "SolidCraft plain JSON design, design formats 58 to 86"
+discriminants = { encoding = "json", document_format = "58 to 86", format_pending = "absent or empty" }
+witness = "spec:docs/formats/solidcraft.md section 3"
+
+[[dialect]]
 id = "solidcraft:container-1-v57"
 title = "SolidCraft design container 1, design format 57"
 discriminants = { encoding = "zip", container_format = "solidcraft-container/1 or solvecraft-container/1", document_format = "57", format_pending = "absent or empty" }
@@ -1576,14 +1600,14 @@ witness = "spec:docs/formats/solidcraft.md section 2"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A file with any other container marker, a
-# design format past 57, a nonempty `format_pending`, or no readable design
+# design format past 87, a nonempty `format_pending`, or no readable design
 # document is admitted on the residual path: decode charges
 # `solidcraft/source.dialect-unverified` and reads the document with the
-# format 57 grammar.
+# format 87 grammar.
 id = "solidcraft:unknown"
 unknown_kind = "recovered-residual"
 title = "SolidCraft design with an undeclared container marker or design format"
-discriminants = { container_format = "any other marker", document_format = "past 57 or not a design tag", format_pending = "nonempty" }
+discriminants = { container_format = "any other marker", document_format = "past 87 or not a design tag", format_pending = "nonempty" }
 witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:72"
 
 # --------------------------------------------------------------------------
