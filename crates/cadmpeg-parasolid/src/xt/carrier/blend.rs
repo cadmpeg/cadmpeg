@@ -5054,7 +5054,8 @@ fn blend_rail_start_with_index_and_budget(
 /// FIN and intersection pcurves on the blend keep their stored parameters.
 /// The rail order is read at the spine parameters nearest the vertices of the
 /// blend's faces; a blend whose sections there do not evaluate, or disagree,
-/// keeps its serialized order. Returns the number of blends reordered.
+/// keeps its serialized order. Each blend reads its rail order under a work
+/// slice of its own. Returns the number of blends reordered.
 ///
 /// # Errors
 ///
@@ -5099,8 +5100,6 @@ pub fn state_blend_supports_in_rail_order(
             }
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let geometry_budget =
-            GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
         let mut reordered = BTreeSet::new();
         for surface in &ir.geometry.surfaces {
             let SurfaceGeometry::Procedural {
@@ -5133,6 +5132,10 @@ pub fn state_blend_supports_in_rail_order(
             let Some(points) = surface_points.get(&surface.id) else {
                 continue;
             };
+            let geometry_budget = GeometryWorkBudget::from_context(
+                ctx,
+                super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            );
             let stride = points.len().div_ceil(RAIL_ORDER_STATIONS).max(1);
             let mut stations = Vec::with_capacity(RAIL_ORDER_STATIONS);
             for point in points.iter().step_by(stride) {
