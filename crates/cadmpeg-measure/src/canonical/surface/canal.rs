@@ -517,7 +517,8 @@ impl<'ir> CanalChart<'ir> {
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, partials)) = refine(&chart, eval, x, start, |uv| uv, resolution)?
+                let Some((uv, partials)) =
+                    refine(&chart, eval, x, start, |uv| uv, resolution, None)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -596,6 +597,12 @@ impl<'ir> CanalChart<'ir> {
         })
     }
 
+    /// The distance to which a ball centre near `point` is solved.
+    fn point_resolution(&self, point: Point3) -> f64 {
+        let magnitude = point.x.abs().max(point.y.abs()).max(point.z.abs());
+        CANAL_CENTRE_RELATIVE_RESOLUTION * (self.radius + magnitude)
+    }
+
     /// The section circle at `t`, with the support feet seeded by `seeds`.
     fn frame(&self, eval: &Eval<'_, '_>, t: f64, seeds: [Option<[f64; 2]>; 2]) -> Measure<Frame> {
         let spine = self.spine()?;
@@ -605,8 +612,7 @@ impl<'ir> CanalChart<'ir> {
             .unit()
             .ok_or_else(|| no_value("the blend spine has no tangent"))?;
         let r = self.radius;
-        let magnitude = anchor.x.abs().max(anchor.y.abs()).max(anchor.z.abs());
-        let resolution = CANAL_CENTRE_RELATIVE_RESOLUTION * (r + magnitude);
+        let resolution = self.point_resolution(anchor);
         let mut centre = anchor;
         let mut seeds = seeds;
         let mut converged = None;
@@ -1059,8 +1065,9 @@ impl<'ir> CanalChart<'ir> {
             (None, None) => [t, s],
         };
         let resolution = Self::resolution(&spine);
+        let slack = Some(self.point_resolution(point));
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let found = refine(chart, eval, point, start, normalize, resolution)?;
+            let found = refine(chart, eval, point, start, normalize, resolution, slack)?;
             Ok(found.and_then(|(uv, partials)| {
                 (partials.point.distance(point) <= tolerance).then_some(uv)
             }))
