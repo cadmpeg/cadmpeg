@@ -186,6 +186,7 @@ pub(crate) enum FormatKind {
         feature = "step",
         feature = "iges",
         feature = "sat",
+        feature = "xt",
         feature = "pvz",
         feature = "edrawings",
         feature = "alibre",
@@ -207,7 +208,8 @@ pub(crate) enum OutputPhysics {
         feature = "f3d",
         feature = "sldprt",
         feature = "rhino",
-        feature = "solidcraft"
+        feature = "solidcraft",
+        feature = "xt"
     ))]
     Binary,
 }
@@ -221,7 +223,8 @@ impl OutputPhysics {
                 feature = "f3d",
                 feature = "sldprt",
                 feature = "rhino",
-                feature = "solidcraft"
+                feature = "solidcraft",
+                feature = "xt"
             ))]
             Self::Binary => true,
         }
@@ -265,6 +268,7 @@ impl FormatDescriptor {
                 feature = "step",
                 feature = "iges",
                 feature = "sat",
+                feature = "xt",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -296,6 +300,7 @@ impl FormatDescriptor {
                 feature = "step",
                 feature = "iges",
                 feature = "sat",
+                feature = "xt",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -324,6 +329,7 @@ impl FormatDescriptor {
                 feature = "step",
                 feature = "iges",
                 feature = "sat",
+                feature = "xt",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -372,7 +378,8 @@ macro_rules! reader {
     feature = "step",
     feature = "iges",
     feature = "usd",
-    feature = "solidcraft"
+    feature = "solidcraft",
+    feature = "xt"
 ))]
 macro_rules! writable {
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr) => {
@@ -508,6 +515,17 @@ reader!(
     &["sat", "sab", "smt", "smb"],
     || Box::new(cadmpeg_codec_sat::SatCodec)
 );
+#[cfg(feature = "xt")]
+writable!(
+    XT,
+    XT_OUTPUT,
+    FormatId::new("xt"),
+    &["x_b", "x_t"],
+    || Box::new(cadmpeg_codec_xt::XtCodec),
+    &["x_b"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_xt::XtCodec)
+);
 #[cfg(feature = "pvz")]
 reader!(PVZ, FormatId::new("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
@@ -622,6 +640,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &ONSHAPE,
     #[cfg(feature = "solidcraft")]
     &SOLIDCRAFT,
+    #[cfg(feature = "xt")]
+    &XT,
     &CADIR,
 ];
 
@@ -647,6 +667,8 @@ impl Format {
             Self::Usd => (&USD, &USD_OUTPUT),
             #[cfg(feature = "solidcraft")]
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
+            #[cfg(feature = "xt")]
+            Self::Xt => (&XT, &XT_OUTPUT),
         }
     }
 }
