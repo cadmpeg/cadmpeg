@@ -293,7 +293,7 @@ fn feature(
 
 type GeneratedDocument = (
     Value,
-    Option<super::import::Blob>,
+    Vec<super::import::Blob>,
     bool,
     std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
 );
@@ -612,14 +612,14 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
                 "name": name, "units": "mm", "params": params, "features": [record],
                 "marker": null, "appearances": {"bodies": {}}
             }),
-            blob,
+            blob.into_iter().collect(),
             true,
             std::collections::BTreeSet::new(),
         ));
     }
     let failed_at = std::cell::Cell::new(0);
     let (records, blob, imported, cut) = match serialize_features(ir, &mut lowered, 0, &failed_at) {
-        Ok(records) => (records, None, false, 0),
+        Ok(records) => (records, Vec::new(), false, 0),
         Err(native_err) => {
             let mut result = None;
             'cuts: for cut in failed_at.get()..lowered.features.len() {
@@ -716,7 +716,7 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
                         let mut records = vec![import];
                         records.extend(downstream);
                         lowered = trial;
-                        result = Some((records, blob, true, cut + 1));
+                        result = Some((records, blob.into_iter().collect(), true, cut + 1));
                         break 'cuts;
                     }
                 }
@@ -916,7 +916,11 @@ pub(super) fn write(
             zip.write_all(
                 &serde_json::to_vec(&document).map_err(|error| refuse(error.to_string()))?,
             )?;
-            if let Some((path, bytes)) = blob {
+            let mut written_blobs = std::collections::BTreeSet::new();
+            for (path, bytes) in blob {
+                if !written_blobs.insert(path.clone()) {
+                    continue;
+                }
                 zip.start_file(path, options(CompressionMethod::Deflated))
                     .map_err(|error| zip_error(&error))?;
                 zip.write_all(&bytes)?;
