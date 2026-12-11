@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Boundaries from pcurve uses: pcurve-only edges, pcurves witnessed by
-//! their 3D curves, a pcurve chain that leaves its curve, a closed coedge on
-//! a decreasing use interval, a closed coedge whose image starts at a corner,
-//! a pcurve chain listed from its end to its start, a seam-cut cylinder side
-//! and a cone tip closed by a pole edge.
+//! Boundaries from pcurve uses: pcurve-only edges, use ranges recovered
+//! from the vertices, pcurves witnessed by their 3D curves, a pcurve chain
+//! that leaves its curve, a closed coedge on a decreasing use interval, a
+//! closed coedge whose image starts at a corner, a pcurve chain listed from
+//! its end to its start, a seam-cut cylinder side and a cone tip closed by a
+//! pole edge.
 
 use std::f64::consts::{PI, TAU};
 
@@ -131,6 +132,36 @@ fn a_stale_use_range_is_recovered_from_the_vertices() {
     let face = only_face(&report);
     assert_measured(face.measures().area(), 1.0, 1.0);
     assert_measured(face.measures().boundary_length(), 4.0, 4.0);
+}
+
+#[test]
+fn a_recovered_use_range_starts_at_the_foot_of_its_vertex() {
+    let mut builder = Builder::new();
+    let [a, b, c, d] = corners(&mut builder);
+    let sides = vec![
+        builder.bare_edge(&a, &b),
+        builder.bare_edge(&b, &c),
+        builder.bare_edge(&c, &d),
+        builder.bare_edge(&d, &a),
+    ];
+    let face = square_face(&mut builder, sides);
+    for (position, (origin, direction)) in SIDES.into_iter().enumerate() {
+        let range = if position == 0 {
+            [0.004, 6.0]
+        } else {
+            [0.0, 1.0]
+        };
+        builder.line_pcurve(&face, [0, position], origin, direction, range);
+    }
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    let [entry] = face.measures().loops().as_slice() else {
+        panic!("one loop");
+    };
+    let gap = entry.max_gap().expect("a measured loop gap");
+    assert!(gap <= 1.0e-12, "the loop opens by {gap} at the stale start");
+    assert_measured(face.measures().area(), 1.0, 1.0);
 }
 
 #[test]

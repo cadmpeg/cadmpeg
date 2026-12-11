@@ -445,8 +445,11 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// The pcurve parameter whose mapped point is `target`, from the first
-    /// seed that converges within the allowance.
+    /// The parameter of the mapped pcurve's point nearest `target`, from the
+    /// first seed whose Newton steps settle within the allowance. The steps
+    /// run until they stop contracting, so the parameter is the foot of
+    /// `target` to rounding, not the first step that comes within the
+    /// allowance: that one moves with every rounding of the map.
     fn solve(
         &self,
         eval: &Eval<'_, '_>,
@@ -456,6 +459,8 @@ impl<'ir> UseFrame<'_, 'ir> {
     ) -> Measure<Option<f64>> {
         for seed in seeds {
             let mut t = *seed;
+            let mut previous = f64::INFINITY;
+            let mut settled = None;
             for _ in 0..MAX_PCURVE_RECOVERY_STEPS {
                 let Some(uv) = soft(template.uv(eval, t))? else {
                     break;
@@ -465,7 +470,7 @@ impl<'ir> UseFrame<'_, 'ir> {
                 };
                 let gap = target.vector_from(point);
                 if gap.norm() <= self.alpha {
-                    return Ok(Some(t));
+                    settled = Some(t);
                 }
                 let Some(velocity) = soft(self.mapped_velocity(eval, template, t))? else {
                     break;
@@ -475,10 +480,14 @@ impl<'ir> UseFrame<'_, 'ir> {
                     break;
                 }
                 let step = gap.dot(velocity) / speed;
-                if !step.is_finite() || step == 0.0 {
+                if !step.is_finite() || step.abs() >= previous || t + step == t {
                     break;
                 }
+                previous = step.abs();
                 t += step;
+            }
+            if let Some(t) = settled {
+                return Ok(Some(t));
             }
         }
         Ok(None)
