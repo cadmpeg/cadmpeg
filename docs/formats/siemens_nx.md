@@ -4,7 +4,7 @@
 
 ---
 
-Record offsets, field widths, and endianness are also maintained as a machine-checked table in [`docs/layouts/nx.md`](../layouts/nx.md), generated from `docs/layouts/nx.toml`. That table is the canonical source for the numbers; the prose below carries the semantics. `cargo test -p cadmpeg-layout-tables` proves the two agree.
+Record offsets, field widths, and endianness are also maintained as machine-checked tables in [`docs/layouts/nx.md`](../layouts/nx.md), generated from `docs/layouts/nx.toml`, and for the embedded Parasolid XT records in [`docs/layouts/parasolid.md`](../layouts/parasolid.md), generated from `docs/layouts/parasolid.toml`. Those tables are the canonical source for the numbers; the prose below carries the semantics. `cargo test -p cadmpeg --test layout_tables` proves they agree.
 
 ## 1. Format overview
 
@@ -576,16 +576,17 @@ paths and both time strings. Duplicate asset mappings, a missing texture asset,
 an unexpected child element, or incomplete time children invalidate the
 catalog atomically.
 
-`EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains child `.prt` names and paths.
+`EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains child `.prt` names and paths.
 
 Assembly `.prt` files contain no inline Parasolid partition, deltas, or plain cached-body streams. Their component geometry resides in the external child `.prt` files named by `EXTREFSTREAM`. Occurrence placement binds each external component instance.
 
 **Assembly placement frames.**
 
 An assembly placement frame in `/Root/UG_PART/UG_PART` begins with
-`ff 00 45 01 04 01`. Twelve scalar atoms follow in row-major order as a
-three-by-four matrix. Each row contains three rotation entries and one
-translation entry.
+`45 01 04 01`. Sixteen scalar atoms follow in row-major order as a
+four-by-four homogeneous matrix. Each of the first three rows contains three
+rotation entries and one translation entry. The fourth row contains three
+zero atoms and the weight `w`.
 
 Atoms `00`, `01`, `80`, and `81` encode positive zero, positive one,
 negative zero, and negative one. An eight-byte atom starts with a byte in
@@ -594,35 +595,50 @@ big-endian binary64, then divide by four. A four-byte atom starts with a
 byte in `40..5f` or `c0..df`: subtract `0x10` from that byte, append four
 zero bytes, interpret the resulting eight bytes as big-endian binary64,
 then divide by four. The four-byte form truncates binary64; it is not
-binary32. Every decoded entry is finite. Rotation row dot products differ
-from the identity matrix by less than `1e-4`, and the rotation determinant
-differs from positive one by less than `1e-4`.
+binary32. Every decoded entry is finite and `w` is positive. Rotation row
+dot products differ from the identity matrix by less than `1e-4`, and the
+rotation determinant differs from positive one by less than `1e-4`.
 
-The matrix is followed by `00 00 00 01`, a five-byte trailer whose second
-byte is `f0`, a label frame, and a UUID frame. Each text frame is
-`03, length:u8, ASCII[length-2], 00`, with `length >= 2`. Text payloads
-contain no zero bytes. The UUID frame contains 36 canonical lowercase UUID
-characters and has `length = 38`.
+The matrix is followed by the trailer `lead:u8, part_reference, u8, u8`, a
+label frame, and an identity frame. `part_reference` uses the canonical
+payload object index `f0, value:u8` or `f1, value:u16 BE`. Each text frame
+is `03, length:u8, ASCII[length-2], 00`, with `length >= 2`. Text payloads
+contain no zero bytes. The identity frame text is nonempty. It is a
+canonical lowercase UUID or a persistent NX identifier such as
+`host.GenuineInt.1.0.2.3`. One identity can occur in the
+frames of distinct child parts.
 
-An assembly placement frame at the start of an ID-bounded object record
-belongs to that record when its complete bytes fit within the record extent.
+An assembly placement frame belongs to the ID-bounded object record with the
+nearest preceding start when that start is unique and the record extent
+contains the complete frame.
 
-The native placement retains the complete frame bytes, matrix, label,
-UUID, and container-image source offset. Equal UUIDs or matrices do not
-merge placement records. Physical placement order does not define a
-FastLoad occurrence ordinal.
+The native placement retains the complete frame bytes, matrix rows, weight,
+part reference, label, identity, and container-image source offset. Equal
+identities or matrices do not merge placement records. Physical placement
+order does not define a FastLoad occurrence ordinal.
 
 The matrix maps the child part frame into the frame of the assembly part
-that contains the placement. A child point `p` has the assembly position
-`R p + t`, where `R` is the three-by-three rotation block and `t` is the
-translation column. The translation uses the length unit of the assembly
-part.
+that contains the placement. A child point `p` in the length unit of the
+child part has the assembly position `(R p + t) / w` in the length unit of
+the assembly part, where `R` is the three-by-three rotation block and `t` is
+the translation column. `1/w` is the ratio of the child length unit to the
+assembly length unit, so `t / w` is the translation in the assembly length
+unit.
+
+Equal part references select one child part, and distinct part references
+select distinct child parts. The `O` children of the part are the slot-zero
+child names of the `/Root/UG_PART/ExternalReferences` entries whose
+slot-one code is `O`, in first serialized order, without the name at string
+ordinal zero (§9.1). When the number of distinct part references equals the
+number of `O` children, the part reference with rank `k` in ascending order
+selects the `O` child at position `k`.
 
 A placement UUID that occurs once in the FastLoad UUID table selects the
 FastLoad uses that reference that table entry. When every selected use names
 one prototype and the number of uses equals the number of placements with
 that UUID, each of these placements places that prototype. Placements of
-distinct child parts can share one UUID.
+distinct child parts can share one UUID. The FastLoad prototype and the
+part-reference child agree for every placement that both select.
 
 ### 2.4 Legacy CFB envelope
 
@@ -707,7 +723,14 @@ Without a segment index, each complete zlib member whose compressed extent is
 inside `/Root/UG_PART/UG_PART` is one embedded stream. The zlib end marker and
 integrity trailer bound the member. The inflated stream has no minimum byte
 length. With a segment index, the ordered segment wrapper selects the zlib
-member and supplies the same compressed extent boundary.
+member and supplies the same compressed extent boundary. A zlib member that the
+segment wrapper does not select is a stream when it frames a complete
+partition, plain, or mesh node sequence.
+
+A stream whose description begins `: MESH FILE created ` is the mesh node
+sequence of the partition or plain stream that precedes it in file order
+([`parasolid.md`](parasolid.md) §6.6). It supplies the facets of that stream's
+received MESH records and forms no stream of its own.
 
 ### 3.1 Neutral-binary encoding
 
@@ -832,140 +855,9 @@ A numeric expression table contains a `hostglobalvariables` root entity. Each ex
 
 ## 4. Record framing
 
-### 4.1 Fixed record families
+[`parasolid.md`](parasolid.md) §4 defines the fixed-record families and the Deltas section grammar.
 
-Lengths are logical, before escape/large-index shifts. BODY and REGION lengths
-are ownership prefixes, not complete instance lengths. Each code is a
-Parasolid XT node type.
-
-| Type | Name    | Length | Type | Name          | Length     |
-| ---: | ------- | -----: | ---: | ------------- | ---------- |
-|   12 | BODY    |     24 |   50 | PLANE         | 91         |
-|   13 | SHELL   |     24 |   51 | CYLINDER      | 99         |
-|   14 | FACE    |     39 |   52 | CONE          | 115        |
-|   15 | LOOP    |     16 |   53 | SPHERE        | 99         |
-|   16 | EDGE    |     32 |   54 | TORUS         | 107        |
-|   17 | FIN     |     23 |   56 | BLEND_SURF    | 66 + shift |
-|   18 | VERTEX  |     28 |   60 | OFFSET_SURF   | 31         |
-|   19 | REGION  |     16 |  124 | B_SURFACE     | 23         |
-|   29 | POINT   |     40 |  133 | TRIMMED_CURVE | 85 + shift |
-|   30 | LINE    |     67 |  134 | B_CURVE       | 23         |
-|   31 | CIRCLE  |     99 |  137 | SP_CURVE      | 33 + shift |
-|   32 | ELLIPSE |    107 |   67 | SWEPT_SURF    | 53         |
-|   38 | INTERSECTION |  31 |      |               |            |
-
-Types carrying `node_id:u32` place it at record offset `+4` (after shifts). Every `u32` value is valid; node admission has no smaller numerical bound. FIN has no `node_id`. EDGE and VERTEX candidates with denormal tolerance (`abs(tol) < 1e-100`) are payload coincidences, not records. Every POINT coordinate is finite and its converted millimeter value is finite; no normality or model-magnitude condition applies.
-
-In a terminated node sequence, a node keeps these field positions and roles
-when its effective field list begins with the base fields of its type. Each
-leading field has its base name, data type, extent, transmit flag, and
-pointer class. BODY `owner` also keeps its role with pointer class 1040; its
-base class is 101. Fields after the base fields do not move the base
-positions.
-
-A complete body-topology graph owns all of its fixed node frames. A typed XMT
-slot also owns one unique fixed node of the required family: SHELL owns BODY and
-REGION; FACE owns a surface carrier; EDGE and FIN own curve carriers; and
-VERTEX owns a POINT. OFFSET_SURF, BLEND_SURF, TRIMMED_CURVE, and SP_CURVE extend
-this ownership transitively through their typed support, spine, basis, pcurve,
-and original-curve slots. A fixed-record-shaped byte run with no such owner is
-not part of the body topology image.
-
-A CHART and a type-141 record of five non-null references are also record
-boundaries for a preceding fixed record. Attribute records of types 79 through 84
-are record boundaries for a preceding fixed record. In a byte scan, a complete
-type-81, type-82, or type-83 record that ends at a record boundary and spans at
-most 16,384 bytes owns its bytes: a fixed-record-shaped byte run inside that record
-is attribute data. The byte bound is a scan heuristic. Schema text and node fields
-can read as an attribute tag with a large count, and the scan reads the nodes
-inside such a longer span. The compact index 81, 82, or 83 of a complete fixed
-record has the same two bytes as these tags, so those bytes belong to the fixed
-record.
-
-Type 38 is the XT `INTERSECTION` node. A first-use declaration may append
-an `intersection_data` pointer to type 204 (`00cc`) `INTERSECTION_DATA`.
-The type-204 declaration gives the node name `INTERSECTION_DATA`, description
-`Intersection data`, and two fields: `uv_type` is a byte, and `values` is a
-variable binary64 array. The array count precedes the node index. The
-terminal ASCII `Z` (`5a`) ends that declaration; the first type-38 instance's
-index follows it. It is not a separate node tag. Type 90 `GROUP` has the
-two-byte nodetype `005a`.
-
-Type 91 `MEMBER_OF_FEATURE` has logical length 20: `dummy_node_id:u32 +4`,
-then the owning-feature, owner, next, previous, next-member, and
-previous-member references. Its owner reference is non-null. A complete
-`MEMBER_OF_FEATURE` frame and the type-38 inline schema header each begin a
-record, so each bounds the fixed record before it.
-
-Type 90 `FEATURE` has `node_id:u32 +4`, then the attributes, owner, next and
-previous references, a one-byte type, and the first-member reference. Its owner
-reference is non-null. A complete `FEATURE` frame also bounds the fixed record
-before it.
-
-### 4.2 Deltas-stream framing
-
-A Deltas stream holds the main-line history of its paired partition as
-backward deltas; replay (below) gives the state at each main-line mark.
-A paired partition keeps its own input bytes. Raw Deltas
-bytes do not enter Graph, NURBS, intersection, attribute, or native family
-scanners. Primary-only Graph ownership remains a separate obligation.
-
-The counted `PS` header names the 13006 base and has zero user-field words.
-Its printable description contains `(deltas)`. A three-part schema token uses
-the base directly. A four-part token also declares the maximum node kind and
-uses embedded first-use information. The header precedes a status-free
-PARTITION/current-PMARK prefix.
-
-Embedded first use reads the schema metadata after the kind. `ff` selects the
-base definition on that first use; an edit program selects its complete effective
-field list. Subsequent instances use the shared plan; `ff` at their identity
-position is part of the extended integer encoding. Plain-schema first use takes
-its definition from the base. Unknown scalar descriptors stop the sequence even
-when a zero count would hide them.
-
-After the prefix, sections have this grammar. `T` is `00 01 00 01`.
-
-```text
-leading       = ordinary_node* T
-map_section   = map_prefix ordinary_node* T
-pmark_section = primary_pmark+ ordinary_node* T
-stream_tail   = leading map_section (pmark_section map_section)* final_T
-              | leading map_section (pmark_section map_section)* pmark_section EOF
-```
-
-An ordinary node has kind 2 or a kind from 5 through the declared maximum.
-Kinds 1, 3, and 4 are not ordinary nodes. Kind 2 is WORKSPACE; its `ws` field is
-a transmitted variable character array. Each ordinary node consumes its
-established status-framed fields. A primary PMARK has kind 4 and the same
-status-free fields as the prefix's current PMARK, without another declaration.
-A PMARK section starts with one or more such nodes. A kind-4 head after its first
-ordinary node is not a supported transition.
-
-A map prefix consists of zero or more pairs `(nonnull_XMT, kind:u16 BE)`, followed
-by `null_XMT, terminal_bytes:4`. Each kind is from 2 through the
-declared maximum. The null XMT is `00 01`. Map XMT encoding is canonical: direct
-zero, an extended zero quotient, and an `80 00` remainder are invalid. This
-canonicality rule is local to map entries. The four terminal bytes take every
-byte value, and the map ends after them. The six-byte map tail places null XMT
-at `+0` and the terminal bytes at `+2`, relative to the end of the entry pairs.
-
-After a closed leading section, a map section is required. After a closed map
-section, a PMARK section or one exact final `T` is required. That final `T`
-consumes the entire remaining input and has the neutral label
-`FinalTerminator`. After a closed PMARK section, EOF completes the stream;
-otherwise another map section is required. EOF after a closed leading or map
-section is incomplete.
-
-Each section stages its events, first-use definitions, and first-use lookup
-state. Its closing `T` commits all three. A failed section changes none of the
-committed collections. First-use state remains stream-global across closed
-sections and includes earlier staged declarations within the open section.
-EOF, malformed fields, or unsupported content inside an open section retains
-the exact suffix from that section's start. A failure between sections retains
-from the current cursor. Invalid headers and unsupported bases retain the whole
-input. Type-looking bytes inside consumed fields are payload. No byte search,
-reference match, complement interval, or repaired byte image establishes a
-record start. PMARK counts and map tails frame no production.
+### 4.1 Native Deltas output
 
 Generic native output uses `parasolid_deltas_schemas` and
 `parasolid_deltas_instances`. Enclosing productions use
@@ -995,787 +887,17 @@ including every metadata production. A hash alone cannot authenticate a mutated
 effective plan or custom metadata. GROUP and REGION source projections
 are derived from the same generic owned fields for their existing consumers.
 
-A type-3 `PARTITION` instance contains `xmt, current_pmark:ref,
-highest_id:u32 BE`. The identity belongs to the partition node;
-`current_pmark` names its current type-4 `PMARK` node. `highest_id` is the
-highest allocated persistent identifier, not an XMT index. The partition and
-current mark have distinct identities; their indices need not be consecutive.
-For an embedded schema, first-use schema information precedes each instance.
-The schema-match byte `ff` selects the base field list for that node type.
-
-A type-4 `PMARK` instance contains `xmt, preceding:ref,
-first_following:ref, next_sibling:ref, prev_sibling:ref,
-n_new_nodes:u32 BE, n_del_nodes:u32 BE, n_copy_mod_nodes:u32 BE,
-delta_key:u32 BE, delta_is_forward:u8, identifier:u32 BE`.
-Each reference uses compact or extended XMT encoding; `1` is the null value.
-The node's own identity is non-null. `identifier` retains all 32 bits and is
-distinct from the stream-local XMT identity. `delta_is_forward` is `0` or `1`.
-The four preceding words count new, deleted, and copied-or-modified nodes and
-identify the delta. A delta contains a unidirectional change between adjacent
-partition marks and is associated with the succeeding mark. The transmitted
-`delta_key` identifies the delta. Delta keys, PMARK XMT values, and persistent
-identifiers have separate identity roles; their numeric values can coincide.
-
-A PMARK scalar tail starts immediately after the five encoded indices. Its
-21 bytes contain `n_new_nodes` at `+0`, `n_del_nodes` at `+4`,
-`n_copy_mod_nodes` at `+8`, `delta_key` at `+12`, `delta_is_forward` at `+16`,
-and `identifier` at `+17`. The logical byte precedes the full identifier; it
-does not follow a fifth state word.
-
-The initial partition mark is the unique mark with null `preceding`.
-`first_following` names the first successor; `next_sibling` and `prev_sibling`
-link the following marks with the same predecessor. A sibling is not a second
-child. The main line follows the initial mark to the partition's current mark.
-These relations define the partition's PMARK graph.
-
-**Delta assignment.** The leading section and the first map section hold the
-delta of the current mark. Each PMARK section and the map section after it
-hold the delta of the section's last PMARK; the section's other PMARKs have
-empty deltas. A PMARK section that ends the stream at EOF has the initial mark
-as its last PMARK and holds no node. The delta of a mark `M` has three parts:
-the node images of its leading or PMARK section, the entries of its map
-prefix, and the node images of its map section. Following `preceding` from
-the current mark reaches the initial mark through every main-line mark once.
-The PMARK sections of the main line occur in that order or in the reverse
-order, and the sections of marks off the main line can occur between them.
-
-**Main-line replay.** Each main-line mark other than the initial mark has
-`delta_is_forward` `0`, and its delta is backward. The backward delta of `M`
-turns the state at `M` into the state at the `preceding` mark `P`. The images
-of its leading or PMARK section are the restored nodes, absent at `M` and
-present at `P`. Its map entries name the created nodes, present at `M` and
-absent at `P`. The images of its map section are the older images: the images
-at `P` of nodes present at both marks. The partition and every delta share
-one node-index space. The state at the current mark is the partition. One
-step removes the node of each map entry, adds each restored image, and then
-replaces each node that has an older image by that image. Before the step,
-each map entry names a present node of the entry's kind, each restored image
-names an absent node, each older image names a node of its own kind that
-remains after the removal, and no two restored images and no two older
-images name one node. Every non-null pointer of every state resolves in that
-state, and the state at the initial mark holds no BODY, FACE, EDGE, or VERTEX
-node. A zero-length delta leaves the state unchanged.
-
-**Forward deltas.** A mark with `delta_is_forward` `1` is off the main line.
-Its `preceding` names a main-line mark or another mark off the main line.
-Its delta is forward: it turns the state at `P` into the state at `M`. The
-images of its PMARK section are the nodes present at `M` and absent at `P`.
-Its map entries name the nodes present at `P` and absent at `M`. The images
-of its map section are the images at `M` of nodes present at both marks.
-
-**Feature join.** The GROUP nodes that the change from `P` to `M` creates are
-the GROUP (kind 90) entries of the map of `M`. An operation body-write frame
-that names one of these GROUPs as `group_node` (§7.1) places the operation at
-`M`; the state before the operation is the state at `P`.
-
-
-The first node of each declared type inserts the schema information from
-section 3.2 between its type tag and its ordinary instance. The edit program
-reconstructs the complete ordered effective field list. `Z` ends the metadata;
-it does not end the node. A variable-length instance then stores its variable
-count as a big-endian u32 before its non-null XMT identity. A fixed instance
-begins with its non-null XMT identity. Only transmitted fields consume value
-storage. Scalar extent zero consumes one value, extent one consumes the
-instance count, and a greater extent consumes that fixed number of values.
-An untransmitted variable field retains its descriptor and count but has no
-value storage.
-
-Every pointer value is a nonzero compact or extended XMT reference followed
-by status `00` or `01`. Null pointer value `1` remains distinct from the
-node's non-null identity. Characters and bytes occupy one byte, logicals are
-`00` or `01`, short and word fields occupy two big-endian bytes, and integer
-fields occupy four big-endian bytes. Integer projection preserves all source
-bits. Real values occupy eight big-endian bytes. Interval, vector, and box
-values contain two, three, and six binary64 bit patterns. A Deltas Hvec
-contains eleven binary64 bit patterns in the order defined in section 6.3.
-Schema metadata and first-instance values retain separate boundaries inside
-one complete first-node span. A subsequent node or schema program owns its
-own storage.
-
-The BODY effective field order with both lattice fields is:
-
-```text
-highest_node_id, attributes_features, attribute_chains, lattice,
-surface, curve, point, mesh, polyline, key, res_size, res_linear,
-ref_instance, next, previous, state, owner, body_type, nom_geom_state,
-shell, boundary_lattice, boundary_surface, boundary_curve, boundary_point,
-boundary_mesh, boundary_polyline, region, edge, vertex, index_map_offset,
-index_map, node_id_index_map, schema_embedding_map, child, lowest_node_id,
-mesh_offset_data
-```
-
-This list has 36 fields. The 35-field list omits `boundary_lattice`. The
-34-field list omits both lattice fields. The 29-field list also omits `mesh`,
-`polyline`, `boundary_mesh`, `boundary_polyline`, and `mesh_offset_data`.
-The 27-field list further omits `child` and `lowest_node_id`. Each list is
-selected by its edit program; a following header does not bound a BODY tail.
-
-The 27-field BODY has 20 pointers, two integers, two doubles, and three bytes.
-The 29-field BODY has 21 pointers, three integers, two doubles, and three
-bytes. The 34-, 35-, and 36-field forms have 26, 27, and 28 pointers,
-respectively, with three integers, two doubles, and three bytes each. The
-instance length is the XMT identity width, plus four bytes per integer,
-sixteen bytes for the two doubles, three enum bytes, and the sum of each
-pointer's XMT width plus one status byte. A pointer status of zero remains
-part of that field. An extended pointer changes the instance length without
-changing its field count.
-
-`highest_node_id` is the upper bound on node identifiers in the body, not a
-record count. `attribute_chains` references the LIST of attribute chains,
-with one chain for each attribute definition used by the body. `surface`,
-`curve`, and `point` head the construction-geometry chains.
-`boundary_surface` and `boundary_curve` head the geometry chains attached
-directly or indirectly to topology. `boundary_point` heads the points
-attached to vertices. `ref_instance` heads the instances that reference the
-body as a part. `region` heads the region chain at the infinite region;
-`edge` heads the non-wireframe edges and `vertex` heads the vertices.
-
-`res_size` stores the transmitted size-box value; `res_linear` stores the
-transmitted modeller linear precision. `body_type` values are `1` solid,
-`2` wire, `3` sheet, and `6` general. `nom_geom_state` values are `1` off
-and `2` on. `state` and the referenced KEY do not determine the transferred
-body geometry. The `shell` link is an obsolete shortcut to a shell in a
-region. `index_map_offset`, `index_map`, `node_id_index_map`, and
-`schema_embedding_map` are indexed-transmit fields; an ordinary unindexed
-body has offset zero and null map pointers.
-
-The REGION field list is `node_id, attributes_features, body, next, previous,
-shell, frame, type, owner`. Its eight-field form omits `frame`; its seven-field
-base form omits both `frame` and `owner`. `attributes_features` has pointer
-class 1019, `body` and `owner` class 12, `next` and `previous` class 19,
-`shell` class 13, and `frame` class 230. `next` and `previous` link the body's
-region chain. `shell` heads the region's shell chain. `type` is `53` (`S`)
-for a solid region or `56` (`V`) for a void region. Each pointer stores its
-own nonzero XMT value and status; `1` is the null XMT value. The complete
-instance ends after its final declared field. Four reference/status pairs
-do not complete this node. A shell reference, null frame, type character,
-and null owner remain REGION fields; they do not form a separate packet.
-
-The INTERSECTION list is `node_id, attributes_features, owner, next, previous,
-geometric_owner, sense, surface[2], chart, start, end, intersection_data`.
-The V13 base list omits `intersection_data`. The appended field has pointer
-class 204. `surface` is one fixed two-pointer field. The three following references and
-`intersection_data` are separate fields. A following LIMIT schema and its
-instance do not belong to this INTERSECTION instance.
-
-The LIMIT list is `type, term_use, hvec[count]`. Its count precedes the XMT
-identity. Each Hvec consumes its complete eleven-double carrier. The two
-character fields and the count remain independent; they are not a fixed
-`4c3f` marker followed by an uncounted numeric tail.
-
-The base TRANSFORM list has nine transmitted fields: `node_id, owner, next,
-previous, rotation_matrix[9], translation_vector, scale, flag,
-perspective_vector`. The base `max_scale` field is not transmitted.
-An appended `precision` pointer produces a ten-field list.
-`translation_vector` and `perspective_vector` are three-double vectors.
-`precision` is a status-framed pointer. Neither a constant matrix nor a
-sentinel perspective vector changes those field roles.
-
-The LIST list is `node_id, list_type, notransmit, owner, next, previous,
-list_length, block_length, finger_index, finger_block, list_block`.
-`list_type` is a byte and `notransmit` is a logical. The POINTER_LIS_BLOCK
-list is `n_entries, index_map_offset, next_block, entries[count]`. Its
-variable count precedes the XMT identity; `next_block` is independent of the
-counted entries. These node names correspond to types 70 and 74.
-
-The SWEPT_SURF (type 67) `owner` targets the SURFACE_OWNER union, pointer
-class 1007; it is not a fixed BODY reference. Its `sense` is positive `2b` or
-negative `2d`.
-
-The fifteen-field WORLD list is `assembly, attribute, body, transform,
-surface, curve, point, alive, attrib_def, attdef_list, highest_id, current_id,
-index_map_offset, index_map, schema_embedding_map`. The eighteen-field list
-inserts `mesh, polyline` before `alive` and appends `mesh_offset_data`.
-The nineteen-field list additionally inserts `lattice` after `polyline`.
-Every field except logical `alive` and the three u32 integer words is a
-status-framed pointer. The pointer counts are eleven, fourteen, and fifteen,
-respectively. Every first instance ends after its final declared pointer
-status. The following production follows the enclosing section grammar.
-
-
-A primary type-90 `GROUP`, named `FEATURE` in schemas 11004 and 13006,
-contains `node_id:u32`, four pointers, `type:u8`, and a final pointer.
-The pointers are `attributes_features`, `owner`, `next`, `previous`, and
-`first_member`. Each uses the independently sized biased index encoding.
-Primary pointers have no status bytes. The record ends immediately after
-`first_member`, before the next type or node-sequence terminator. First-use
-schema information precedes its XMT according to §3.2.
-
-The public GROUP field `attributes_groups` is named `attributes_features`
-in schemas 11004 and 13006. The public MEMBER_OF_GROUP field `owning_group`
-is named `owning_feature` in those schemas. These pairs name the same fields.
-
-`owner` references the owning part. `next` and `previous` chain groups and
-attributes within that part. `attributes_features` starts the group's own
-attribute chain. `first_member` references the first `MEMBER_OF_GROUP`
-node. A member's `owning_group` points back to the group, and its `owner`
-references the member entity. The member-chain directions and the entity's
-attribute-chain directions are distinct pointer fields.
-
-Each GROUP pointer has a nonzero biased index token. The owning-part pointer
-is non-null; the other four pointers permit null XMT 1.
-
-Type 91 is `MEMBER_OF_GROUP`, named `MEMBER_OF_FEATURE` in schemas 11004 and
-13006. Its fields are `dummy_node_id:u32 BE`, `owning_group`, `owner`, `next`,
-`previous`, `next_member`, and `previous_member`. The integer occupies four
-bytes and is separate from the six pointer fields. The
-`owning_group` and `owner` pointers are non-null; the four chain pointers
-permit null XMT 1. A primary record uses six plain biased pointers and ends
-immediately after `previous_member`.
-
-The GROUP `type` names its allowed member family:
-
-| Value | Family |
-| --- | --- |
-| 1 | INSTANCE |
-| 2 | FACE |
-| 3 | LOOP |
-| 4 | EDGE |
-| 5 | VERTEX |
-| 6 | SURFACE |
-| 7 | CURVE |
-| 8 | POINT |
-| 9 | Mixed |
-| 10 | REGION |
-
-The concrete member kinds are INSTANCE (11), FACE (14), LOOP (15), EDGE (16),
-VERTEX (18), REGION (19), and POINT (29). CURVE comprises LINE (30), CIRCLE
-(31), ELLIPSE (32), INTERSECTION (38), PE_CURVE (130), TRIMMED_CURVE (133),
-B_CURVE (134), and SP_CURVE (137). SURFACE comprises PLANE (50), CYLINDER
-(51), CONE (52), SPHERE (53), TORUS (54), BLEND_SURF (56), BLEND_BOUND (59),
-OFFSET_SURF (60), SWEPT_SURF (67), SPUN_SURF (68), PE_SURF (120), and
-B_SURFACE (124). Schemas 11004 and 13006 name kind 56 `BLENDED_EDGE`.
-Every listed primary kind starts with a transmitted `node_id:u32 BE` field.
-Kind 100 is TRANSFORM, not INSTANCE. BODY, SHELL, FIN, ASSEMBLY, and TRANSFORM
-are outside the member union.
-
-**Deletion framing:** complete enclosing fields own their bytes. A six-byte
-`kind, xmt, 00 01` shape does not establish a deletion event. A node that the
-change from `P` to `M` deletes is a restored node of the delta of `M`
-(§4.2 "Main-line replay"); its frame, node index, and byte extent are those of
-that node image.
-
 ---
 
 ## 5. Topology
 
-### 5.1 Ownership graph
-
-```text
-body → shell → [region] → face → loop → fin → edge → vertex → point
-                                    ↑ face → surface, edge → curve
-```
-
-**Common header** for analytic curve/surface types 30–32, 50–54: `attributes +8`, `owner +10`, `next +12`, `previous +14`, `group +16`, `sense +18`.
-
-A FACE on a SPHERE with a null loop reference covers the whole sphere. Its body is closed although it has no EDGE. The neutral model bounds the face with a one-vertex loop at each pole. No face covers a PLANE, CYLINDER, or CONE whole, so a FACE with a null loop reference on one of them states no boundary; the neutral face is partial.
-
-Fixed-record lengths are logical lengths before framing bytes. A frame begins at
-the owned type tag, consumes its first-use schema information, reads the compact
-or extended xmt, and then parses the complete family field grammar. Each
-extended xmt in a field that the family grammar admits inserts two bytes before
-the remaining logical fields and extends the frame by two bytes. The complete
-frame therefore establishes every shifted field offset and the first byte after
-the record.
-
-At the first use of an unchanged base-schema type, `ff` is the schema-match
-marker and the ordinary fields begin one byte later. At subsequent uses,
-`ff` can begin an extended XMT. The stream-local schema ledger selects these
-forms before the instance fields are decoded. Neither reading has priority
-merely because both local field grammars are complete.
-
-Topology node layouts (logical offsets, pre-shift):
-
-| Type        | Fields                                                                                                                                                                                                                           |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BODY (12)   | `node_id +4`; owner of shells/faces/edges/vertices                                                                                                                                                                               |
-| SHELL (13)  | `node_id +4`, `attributes +8` (=1), `body_ref +10`, `next_shell +12` (=1), `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`)                                                 |
-| FACE (14)   | `attributes +8`, `tolerance:f64 +10`, `next_face +18`, `prev_face +20`, `loop +22`, `shell +24`, `surface +26`, `sense +28`, `next_on_surface +29`, `prev_on_surface +31`, `next_front +33`, `prev_front +35`, `front_shell +37` |
-| LOOP (15)   | `attributes +8`, `fin +10`, `face +12`, `next_loop +14`                                                                                                                                                                          |
-| EDGE (16)   | `attributes +8`, `tolerance:f64 +10`, `fin +18`, `prev_edge +20`, `next_edge +22`, `curve +24`, `next_on_curve +26`, `prev_on_curve +28`, `owner +30`                                                                            |
-| FIN (17)    | `attributes +4`, `loop +6`, `forward_fin +8`, `backward_fin +10`, `vertex +12`, `other_fin +14`, `edge +16`, `curve +18`, `next_at_vertex +20`, `sense +22`                                                                      |
-| VERTEX (18) | `attributes +8`, `fin +10`, `prev_vertex +12`, `next_vertex +14`, `point +16`, `tolerance:f64 +18`, `owner +26`                                                                                                                  |
-| POINT (29)  | `attributes +8`, `owner +10`, `next +12`, `prev +14`, `xyz:3×f64 +16` (meters)                                                                                                                                                   |
-| REGION (19) | `node_id +4`; referenced by SHELL                                                                                                                                                                                                |
-
-A **body-shape SHELL** requires the invariant fields `attributes`, `next_shell`, and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
-
-A FIN has one of two forms. An edge FIN has `sense` `+` (`2b`) or `-` (`2d`) and bounds the EDGE that `FIN.edge` names. A vertex-loop FIN has `sense` `?` (`3f`), `forward_fin` and `backward_fin` equal to its own xmt, null `other_fin`, and null `edge`; its `vertex` names the VERTEX at which its LOOP bounds the face. A vertex-loop FIN is the single FIN of its LOOP. The vertex-loop form is the complete grammar of a FIN with `sense` `?`.
-
-Within one physical graph view, each fixed-record `(type, XMT)` identity is
-unique. When a byte scan finds several complete records with the same identity,
-the one record among them that ends at a record boundary transfers. When several
-of them end at a record boundary, or none does, the identity is invalid and
-transfers no node. Delta replacements are resolved before graph
-construction and do not form duplicate identities.
-
-For SHELL, FACE, LOOP, FIN, EDGE, and VERTEX, a non-null `attributes`
-reference identifies the stream-local attribute list owned by that exact topology
-record. The topology type and xmt together identify the owner. Attribute-list
-identity does not assign a class, value, or presentation meaning until the
-referenced list and its instances resolve.
-
-### 5.2 Reference domains
-
-- Ordinary BREP references (`FACE.surface`, `EDGE.curve`, `FIN.curve`, `VERTEX.point`, BLEND_SURF/INTERSECTION support refs) resolve within the same stream.
-- SHELL ownership records resolve within the primary stream. A SHELL's non-null BODY and REGION references remain ownership identities when either referenced record is not serialized.
-
-### 5.3 Topology assembly
-
-| Entity   | Rule                                                                                                                                                                                                                                                                                                                                       |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| vertices | FIN-referenced VERTEX nodes; coordinates from same-stream POINT nodes                                                                                                                                                                                                                                                                      |
-| edges    | one per EDGE node; `FIN.vertex` is the vertex at the end of its FIN, and a FIN begins at `FIN.other_fin → FIN.vertex`, or at `FIN.backward_fin → FIN.vertex` when `other_fin` is null; a forward `EDGE.fin` runs along its EDGE and a reversed one against it; the EDGE runs along its curve when the curve's common-header sense is `+` and against it when the sense is `-`; canonical start/end order follows the curve direction and each coedge sense is relative to that order; the carrier resolves through non-null `EDGE.curve`, otherwise through the owning `FIN.curve` |
-| loops    | walked from `FACE.loop` through the null-terminated LOOP chain; each FIN ring closes at its first FIN with reciprocal forward/backward links; non-null partner FINs reciprocally reference one another and carry the same EDGE; a LOOP whose `fin` is a vertex-loop FIN of that LOOP is a vertex loop, and its boundary is the vertex at `FIN.vertex → VERTEX.point`; a vertex loop whose vertex has no resolved POINT is omitted from its FACE; a FACE from which a LOOP is omitted is partial |
-| faces    | one per FACE node, with resolved surface when available; its orientation relative to an analytic surface's stored parameter frame is the composition of the FACE sense and the surface common-header sense                                                                                                                               |
-| bodies   | one per validated body-shape SHELL                                                                                                                                                                                                                                                                                                         |
-
-POINT is a geometric carrier. It becomes a topological vertex only through a validated `FIN.vertex → VERTEX.point` path. An unreferenced POINT is not a free vertex of an existing body.
-Distinct fixed analytic carrier records retain physical record order within each point, surface, or curve family. A graph-bounded fixed analytic carrier and a scanner candidate at the same type-tag offset are one carrier; graph framing and XMT identity are authoritative.
-An EDGE belongs to the assembled B-rep only when a FIN in a fully resolved owned LOOP references it.
-If either endpoint's `FIN.vertex → VERTEX.point` path does not resolve, the EDGE and its dependent loop are omitted. The only coincident-endpoint exception is the explicit closed null-FIN witness: both FIN vertex references are null, both FIN links self-reference, and the FIN is its own forward and backward partner.
-A non-null endpoint that has no resolved POINT remains unresolved; it does not
-become the other endpoint or a ring-edge witness. Only null token `1` in
-`FIN.other_fin` selects the forward-FIN fallback. Zero is an unresolved
-reference and does not select that fallback. Procedural-curve endpoint
-witnesses use the same partner-FIN incidence as the assembled EDGE.
-An unresolved carrier placeholder belongs to the transferred model only when an
-emitted FACE or EDGE references it. Fixed-record scanner candidates outside the
-resolved body closure do not create free unknown carriers.
-An edge's two serialized trim limits are an unordered interval. Canonical start/end order follows evaluation at the ascending limits. A periodic interval is then normalized by reducing its start modulo `2π` and preserving its nonnegative sweep; a seam-crossing interval therefore ends above `2π`.
-The interval binds to the referenced typed curve only when evaluating its two limits reaches the edge vertices within the edge and vertex tolerances. A failed interval binding omits the parameter range but does not replace or discard the referenced curve carrier.
-For a procedural carrier without a solved evaluator, the ascending native trim
-interval remains authoritative and FIN incidence supplies endpoint order. Lack
-of an evaluator does not replace an exact procedural construction with an
-unknown carrier.
-
-An EDGE may carry null curve reference `1` with a finite tolerance. With a null
-owning `FIN.curve`, this is a tolerant intersection edge: its carrier is the
-intersection relation between the two distinct surfaces reached through its
-radial FIN pair, bounded by the EDGE vertices, within the serialized edge
-tolerance. Transfer represents the relation as a procedural intersection
-carrier with the two face surfaces, the ordered EDGE vertex positions, and the
-serialized tolerance. The relation initially has no solved-curve parameter
-interval and the EDGE therefore has no parameter range. When the endpoints
-identify a constant-parameter boundary on a NURBS support and the corresponding
-chart on the other support is coincident throughout the edge tolerance,
-transfer assigns both charts the neutral interval `[0,1]` and assigns that
-interval to the EDGE. The parameterization is atomic: both charts and their
-common interval are present or all three are absent. Evaluation maps the common
-parameter through both charts and succeeds only while the resulting support
-points agree within the EDGE tolerance. Inverse parameterization on a
-constant-parameter NURBS support extracts the exact rational isocurve from the
-surface tensor product. Chart coincidence is certified over the complete
-interval. Affine analytic charts and degree-one equal-weight NURBS isocurves
-use the union of their exact knot breaks; endpoint agreement on each resulting
-piece bounds the complete affine piece. Other rational isocurves subdivide
-against the sum of the two model-space speed bounds; an interval is accepted
-only when its midpoint separation plus the maximum possible travel to either
-endpoint is within tolerance. Search exhaustion, non-finite evaluation, or an
-interval that cannot be certified leaves the parameterization absent. A
-supplied branch seed selects among repeated
-model-space points; interval rejection uses a rational speed bound, and the
-selected parameter must forward-evaluate through both support charts within
-the EDGE tolerance. Transfer does not synthesize a model-space line between
-the vertices. A null EDGE and FIN curve without exactly two distinct adjacent
-support surfaces, two resolved endpoint positions, or endpoint incidence on
-both surfaces within the EDGE tolerance remains carrierless.
-A null `EDGE.curve` may instead have a non-null owning `FIN.curve`. The FIN
-reference is the carrier path. When it resolves through
-`TRIMMED_CURVE → SP_CURVE` whose original 3D curve is null, the SP_CURVE's
-surface and pcurve define a procedural parametric surface curve. Its finite
-domain is the trim interval, or the solved NURBS pcurve knot domain when the FIN
-references the SP_CURVE directly. Each FIN of a tolerant edge can carry its own
-curve. When the curve of the first FIN does not resolve, the curve of the radial
-partner FIN is the carrier path. The first FIN of such an edge can be on a swept
-surface; open item PS-44 holds the parameterization of that surface.
-A FIN pcurve attaches to a coedge only when its `SP_CURVE.surface` and the
-owning `FACE.surface` reference the same surface in the same physical stream,
-and evaluation through that surface reaches both edge vertices within the
-larger of the edge, vertex, and pcurve fit tolerances. Coincident surface
-geometry does not establish this identity. A pcurve carried on a different
-support remains part of the procedural curve construction but is not attached
-to that face. This relation also applies to plane and quadric supports without
-a chart. The serialized pcurve's control points, weights, and knots define its
-parameter-space interior; endpoint inversion does not define that interior.
-A body is solid when every assembled EDGE has exactly two FIN uses in that body. A body with faces and any edge-use count other than two is a sheet body.
-
-BODY, REGION, and SHELL records contain no placement reference. POINT coordinates and the origins and axes stored by curve and surface carriers are part-model coordinates. An inline Parasolid body's part placement is therefore the identity transform.
-
-Body-shape SHELL validation: invariant/ref predicate passes; `body_ref` and `region_ref` are non-null; `first_face`→FACE in the SHELL's stream. A null `face_anchor` requires the `FACE.next` walk to close at null with visited faces back-referencing the SHELL. A non-null `face_anchor` equals `first_face` and selects all FACE records that back-reference the SHELL.
-
-**Periodic faces / closed edges.** Parasolid stores a periodic surface as one face. A full-circle/ellipse edge stores no trim interval or wrap-count field and references the bare CIRCLE/ELLIPSE. Its one-FIN loop has `forward_fin == backward_fin == self`. The FIN vertex is either a VERTEX shared by both edge ends or the null reference; the null form's canonical topological point is the analytic curve point at parameter zero. The full revolution has parameter identity `[0, 2π]`. An EDGE with `curve == 1` has no curve record and is the surface-intersection locus of its incident faces. A null-vertex EDGE can have a partner FIN with a null loop, null forward and backward references, and a null vertex. This partner closes the EDGE at the same point as the FIN in the loop.
+[`parasolid.md`](parasolid.md) §5 defines the ownership graph, reference domains, and topology assembly rules.
 
 ---
 
 ## 6. Geometry carriers
 
-All geometric doubles are finite binary64 values in meters → ×1000 for mm, and their converted millimeter values are finite. The format imposes no model-magnitude bound. Directions and axes are unit vectors (not scaled); angular parameters are radians; linear curve parameters are meters of arc length.
-
-### 6.1 Analytic curves and surfaces
-
-Payload offsets are relative to the record's type tag, after the common header (§5.1).
-
-| Type          | Payload                                                                              |
-| ------------- | ------------------------------------------------------------------------------------ |
-| LINE (30)     | point `+19`, direction `+43`                                                         |
-| CIRCLE (31)   | center `+19`, normal `+43`, x_axis `+67`, radius `+91`                               |
-| ELLIPSE (32)  | center `+19`, normal `+43`, x_axis `+67`, major `+91`, minor `+99`                   |
-| PLANE (50)    | origin `+19`, normal `+43`, x_axis `+67`                                             |
-| CYLINDER (51) | origin `+19`, axis `+43`, radius `+67`, x_axis `+75`                                 |
-| CONE (52)     | origin `+19`, axis `+43`, radius `+67`, sin_half `+75`, cos_half `+83`, x_axis `+91` |
-| SPHERE (53)   | center `+19`, radius `+43`, axis `+51`, x_axis `+75`                                 |
-| TORUS (54)    | center `+19`, axis `+43`, major `+67`, minor `+75`, x_axis `+83`                     |
-
-Every analytic normal or axis and its x-axis are finite unit vectors with an absolute dot product below `1e-6`. A non-unit or non-orthogonal frame rejects the analytic carrier.
-
-Each extended reference in the five-reference common header shifts the analytic payload and record end by two bytes. The shifts accumulate across the header. Analytic scanner candidates use this same complete fixed-record frame as graph-owned carriers; a candidate is not admitted from a payload field shift alone. Bytes before that shifted end remain owned by the record and cannot open another analytic carrier.
-
-Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPSE has `major >= minor`. CONE reference radius is nonnegative. Each of `sin_half` and `cos_half` is in the open interval (0, 1), and `|sin_half² + cos_half² − 1| ≤ 1e-9`. The half-angle is `atan2(sin_half, cos_half)`. SPHERE has a unit axis. TORUS major and minor radii are positive, and the minor radius can equal or exceed the major radius.
-
-**OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. Outside a B_SURFACE support's active knot rectangle, clamp each out-of-domain parameter to its nearest boundary value and continue from that boundary point in the boundary tangent plane: `base(u,v) = base(uc,vc) + (u-uc)·Pu(uc,vc) + (v-vc)·Pv(uc,vc)`. The continued offset uses the B_SURFACE-oriented boundary normal. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
-
-```text
-Pu = (Au·W − A·Wu)/W²,  Pv = (Av·W − A·Wv)/W²,  normal = normalize(Pu × Pv)
-```
-
-An OFFSET_SURF used by a FACE transfers as a procedural surface carrier. The carrier and offset construction reference each other and the carrier references a complete typed source record. The source record retains the discriminator, true-offset flag, base-surface reference, signed millimeter offset, and inflated-stream offset. Model evaluation follows the base reference recursively, computes the normalized parameter-tangent cross product, and applies the signed offset; cyclic base graphs do not evaluate.
-
-A graph-only OFFSET_SURF produces a FACE-owned B_SURFACE cache when exactly one construction and exactly one cache satisfy the full-domain fit contract. A B_SURFACE support with positive weights has a constant oriented normal when its control net is a separable planar translation grid, every consecutive U increment is a positive multiple of one nonzero U direction, every consecutive V increment is a positive multiple of one nonzero V direction, the two directions are independent, and every derivative knot denominator is positive. A candidate cache with identical degrees, knots, counts, weights, and periodicity is a full-domain fit when every cache pole differs from the corresponding support pole plus the signed normal translation by at most the document linear tolerance. The maximum pole residual is the cache-fit tolerance because the surface residual is a convex combination of the pole residuals. Ambiguous construction-to-cache relations do not transfer.
-
-For a nonplanar support, every weight is finite and strictly positive. The homogeneous position and weight control nets and their first and second U/V derivatives bound the rational support partials by the quotient rule over the complete active knot rectangle, including periodic directions; the minimum pole weight is a positive lower bound for the evaluated weight. A cache with the same active parameter rectangle and periodicity may use a different spline basis. For a shared basis and weights, the same construction applied to the weighted cache-minus-support poles bounds the rational residual derivatives. For differing bases, the sum of the independently bounded support and cache derivatives bounds the residual derivative. Let `N = Pu × Pv`, with derivative bounds `|Pu|≤U`, `|Pv|≤V`, `|Puu|≤UU`, `|Puv|≤UV`, and `|Pvv|≤VV`. Then `|Nu|≤UU·V + U·UV` and `|Nv|≤UV·V + U·VV`. Adaptive subdivision begins on every nonempty U/V knot-span product. At each rectangle, the midpoint value of `|N|` minus its two derivative bounds times the parameter half-widths must be a positive lower bound `m`; the unit-normal derivative bounds are then `|Nu|/m` and `|Nv|/m`. The rational residual-derivative bounds plus the signed unit-normal-derivative bounds give directional Lipschitz bounds for cache error. A rectangle is a full-domain fit when its evaluated midpoint error plus each directional bound times its parameter half-width does not exceed the document linear tolerance. Every rectangle subdivides on the larger unresolved directional contribution, or on the other axis when the preferred binary64 interval is indivisible, until it certifies or both intervals are indivisible. The largest certified rectangle bound is the cache-fit tolerance. A nonpositive weight, mismatched active parameter rectangle or periodicity, discontinuous derivative knot denominator, malformed basis, nonfinite evaluation, or a fully indivisible uncertified rectangle rejects the cache relation.
-
-### 6.2 B-spline carriers (B_SURFACE 124 / B_CURVE 134)
-
-B_SURFACE / B_CURVE are compact: header through sense `+18`, then `nurbs` ref `+19` and `data` ref `+21` (both large-index capable). B_SURFACE sense `+` selects the parametric normal `normalize(Pu × Pv)` and sense `-` selects its negative without changing the point parameterization. The full NURBS resolves through support records:
-
-| Type | Tag    | Role                                                                                                                                                        |
-| ---: | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|   45 | `002d` | B-spline control values (`BSPLINE_VERTICES`): `double_count`, xmt, `double_count × f64`                                                                    |
-|  125 | `007d` | B-surface data (`SURFACE_DATA`)                                                                                                                             |
-|  126 | `007e` | B-surface descriptor: `u_periodic +4`, `v_periodic +5`, `u_degree +6`, `v_degree +8`, `u_pole_count +10`, `v_pole_count +14`, U/V knot types `+18/+19`, distinct-knot counts `+20/+24`, rational `+28`, U/V closed `+29/+30`, form `+31`, vertex dimension `+32`, control-value/mult/knot refs |
-|  127 | `007f` | multiplicity arrays (`alloc`, ref, `alloc × u16`)                                                                                                           |
-|  128 | `0080` | knot arrays (`alloc`, ref, `alloc × f64`)                                                                                                                   |
-|  135 | `0087` | B-curve data (`CURVE_DATA`)                                                                                                                                 |
-|  136 | `0088` | B-curve descriptor: `degree +4`, `pole_count +6`, `dimension +10` (2=UV, 3=XYZ), distinct-knot `+12`, knot type `+16`, periodic/closed/rational `+17/+18/+19`, curve form `+20`, control-value/mult/knot refs from `+21`                  |
-
-Types 45, 125, 126, 135, and 136 may place an `ff` envelope escape before their
-count or xmt. This shifts every subsequent logical field by one byte. The
-type-126 and type-136 `bspline_vertices` field names the type-45 node that holds
-the control values; the type-124 and type-134 `data` field names the type-125 or
-type-135 node. Multiplicity and knot references in type 136 are
-sequential encoded xmts, so an extended multiplicity reference shifts the knot
-reference. Type 136 admits dimensions 2, 3, and 4; dimension 4 is homogeneous
-three-dimensional control data. The periodic, closed, and rational fields are
-binary logical bytes; the curve-form field is one byte. The curve-form byte
-does not select reference cardinality. The status-framed form has three
-`ref, 00` entries ordered as control-array, multiplicity, and knot references. Every reference is
-non-null and may use compact or extended XMT encoding. The complete form ends
-after the knot-reference status.
-
-Control-grid stride = `double_count / (u_pole_count · v_pole_count)`; `3` = non-rational xyz and `4` = rational xyzw. A complete status-reference descriptor's declared vertex dimension and rational logical must agree with that stride. Within one physical stream, each support-record XMT is unique. A merged partition-and-delta view may contain compact and status-framed descriptors with the same XMT. They denote one descriptor only when their degree, pole counts, dimension or directional knot types, distinct-knot counts, and control-value, multiplicity, and knot references agree; any differing field rejects the descriptor. In each direction, degree is less than pole count and multiplicities satisfy `sum(mults) = n_poles + degree + 1`. Pole-grid ordering is u-major.
-
-The type-126 `u_periodic` and `v_periodic` bytes are binary logical flags at `+4` and `+5`, after the optional envelope/index shift. The bytes at `+18` and `+19` are U/V knot-type values, not periodicity flags. Type 136 stores its knot type at `+16` and its periodic logical flag at `+17`. A type-136 dimension-2 carrier is a pcurve and uses the same periodic flag. Knot types use the Parasolid values `1` = unset, `2` = non-uniform, `3` = uniform, `4` = quasi-uniform, `5` = piecewise Bézier, and `6` = Bézier ends. Knot type is admission metadata only; it does not determine rationality, periodicity, parameter direction, or control-grid stride. A type-136 dimension-4 carrier is homogeneous. For other dimensions, rationality comes from the declared rational logical when the descriptor carries one, and otherwise from the control-grid stride. A type-136 dimension-3 carrier with the rational logical set is a pcurve with homogeneous `(u·w, v·w, w)` control points.
-
-Degree, pole-count, and distinct-knot-count fields have no additional numeric ceiling beyond their encoded integer widths. The basis cardinality and the complete counted control, multiplicity, and knot lanes are the validity bounds. Multiplicity and knot arrays hold at least the distinct-knot count of entries, and every entry past that count has zero multiplicity. Every distinct knot has a positive multiplicity, and the expanded knot count is exactly `pole_count + degree + 1` in each direction. Every weight is positive.
-
-#### 6.2.1 Swept surface (SWEPT_SURF 67)
-
-**SWEPT_SURF (67):** header through sense `+18`, section curve ref `+19` (large-index capable), unit `sweep` vector `+21`, `scale:f64 +45`, length `53`. Transfer gives a linear sweep of the section curve along `sweep × scale`, in millimetres. The header sense gives the face normal in the same way as an analytic surface. Open item PS-44 holds the surface parameterization.
-
-### 6.3 Procedural intersection curves (type 38)
-
-NX stores freeform edges and blend rails as construction relations with branch witnesses. The modern type-38 record has a compact header through sense `+18` and five construction xmt references at `+19,+21,+23,+25,+27`. A first-use declaration that appends `intersection_data` adds a sixth reference at `+29`; without that declaration the record ends after `+27`, as in older schemas such as `SCH_2400143`. A byte scan reads every type-38 record after that declaration in its stream with six references. A type-38 record that no such declaration precedes has five references when a record tag is at the sixth reference and no record tag is after it.
-
-The neutral curve carrier references a complete typed source record. The source record retains the five common-header references, orientation sense, construction references, and the type-38 nodetype’s inflated-stream offset. First-use and subsequent instances share one type identity.
-
-A type-38 edit appending the type-204 pointer has this complete declaration:
-`00260c43434343434343434343434111696e74657273656374696f6e5f6461746100cc00015a`.
-Its final byte is ASCII `Z`, the end of the schema-edit program. The first
-instance begins immediately afterward, with compact references in a partition
-or plain transmit stream and reference/status pairs in a Deltas stream. A
-later unrelated `5a` byte is not an instance of that declaration. Subsequent
-instances begin with the ordinary two-byte nodetype `0026`.
-
-`cache_fit_tolerance` belongs to a separately solved 3D curve cache. An intersection represented directly by its procedural construction has no cache-fit tolerance; its incident edge tolerance bounds support-chart completion and transfers to each derived pcurve fit contract.
-
-CHART_s, term-use, support-UV, and blend-bound XMT identities are unique within one physical stream. A duplicate identity rejects that auxiliary relation. A second chart record may supply native parameters and support-UV lanes only when its point count and model-space points agree with the geometric chart within the larger chordal tolerance. Unselected Deltas CHART_s records do not replace primary charts or supply auxiliary geometry inputs.
-
-The stream-local intersection-construction identity is the type-38 XMT. A
-first-use schema declaration and an ordinary subsequent nodetype do not create
-separate construction families or identity namespaces. A selected image has
-one construction per XMT. Duplicate XMTs leave that construction unresolved,
-including records with identical fields. Record spelling provides no priority. Repeated XMTs in a Deltas aggregate are
-images at different main-line marks. Their chart, supports, witnesses and sense
-belong to the type-38 node of the replayed state that holds the image (§4.2
-"Main-line replay"). Physical order alone does not identify a state; the paired
-partition supplies the current image.
-
-The chart/start-term/end-term witness slots `ref[2:5]` are atomic: all three are null reference `1`, or all three are non-null. Mixed null and non-null witness slots do not form a complete intersection witness relation. Type-38 common-header `attributes` is null reference `1`. Deltas type-38 pointer fields carry binary status bytes (`00` or `01`); the status is separate from the reference identity.
-
-A topology-referenced record with a non-null chart reference that does not resolve remains a typed unresolved intersection only when at least one serialized support resolves as a surface and its endpoint relation is independently witnessed by both term-use records or by one unique edge-endpoint pair. The all-null witness form remains a typed construction when a serialized support resolves. A type marker with no resolved support, or with a non-null unresolved chart and no endpoint relation, is not an intersection construction.
-
-When the chart is absent, two resolved distinct serialized supports and one
-unique carrying EDGE establish a bounded tolerant-intersection relation. The
-EDGE supplies its ordered endpoint positions and positive finite tolerance.
-The carrier retains no parameterization or parameter range until both support
-charts are established. Missing, repeated, or equal supports, multiple carrying
-edges, unresolved endpoint positions, and absent or invalid EDGE tolerance do
-not establish this bounded relation.
-
-For a planar support, inverse mapping of the two distinct EDGE endpoints defines
-one affine line pcurve candidate over the neutral interval `[0,1]`. The
-candidate is a bounded parameterization only when a directly evaluable affine
-3D carrier reproduces it at the union of the carrier breakpoints and the
-support breakpoints within the EDGE tolerance. Endpoint agreement alone does
-not establish the candidate. Two accepted planar candidates must also have
-coincident model-space images throughout the interval. Forward evaluation
-requires both support points to agree. Inverse evaluation projects onto the
-exact model-space line and accepts the parameter only after the two-support
-forward check. A procedural carrier without a directly evaluable affine 3D
-carrier remains unresolved.
-
-For a cylindrical or conical support, the two endpoint inverses establish a
-generator pcurve only when fixing the first endpoint's azimuth and varying the
-axial parameter reproduces both EDGE endpoints within tolerance and a directly
-evaluable affine 3D carrier reproduces the generator at every affine break.
-The resulting chart is linear in the common parameter. Its inverse recovers
-the analytic surface parameters, solves the axial affine map, and applies the
-complete two-support forward check. Other cylindrical and conical endpoint
-relations do not become generator charts.
-
-A FIN-carried SP_CURVE is a serialized terminal-branch witness when its original-curve reference resolves to the same type-38 construction and its support reference is the FIN's FACE carrier. Two such witnesses establish the bounded parameterization when exactly one belongs to each ordered support, their effective trimmed parameter intervals are bit-identical and increasing, both interval endpoints reproduce the ordered EDGE vertices within the EDGE tolerance, and the sum of their finite SP_CURVE fit tolerances does not exceed the EDGE tolerance. The shared interval becomes the EDGE and tolerant-intersection parameter range. A witness running from the second EDGE vertex to the first is reflected over the shared interval before transfer. When both endpoint orders match, exactly one orientation must have a positive model-space tangent alignment with the 3D carrier at the interval start. Line, circle, harmonic, hyperbolic, polar-harmonic, polar-NURBS, and ordinary NURBS carriers have an exact reflection over any finite interval. A signed offset reflects its basis and negates its distance. Ellipse, parabola, and hyperbola carriers reflect without changing family when the interval endpoints sum exactly to zero; their positive transverse axes reverse. Over any other finite increasing interval, an ellipse reflects as exact first-order cosine/sine coefficients, a parabola as the exact degree-2 non-rational NURBS polynomial, and a hyperbola as exact first-order hyperbolic-cosine/hyperbolic-sine coefficients over that same interval. The two canonical pcurves retain their exact geometry; their fit contracts bound their separation throughout the interval through their common original curve. Missing, repeated, differently bounded, unreflectable, endpoint-inconsistent, or insufficiently precise witnesses do not select a branch.
-
-| Ref | Role                                                                                       |
-| --- | ------------------------------------------------------------------------------------------ |
-| 0/1 | primary support surface + type-59 second-support bridge (order set by the `0x00cc` marker) |
-| 2   | `0x28` CHART_s seed/control polyline                                                       |
-| 3/4 | `0x29` term_use start / end endpoint                                                       |
-| 5   | `0x00cc` values-array (support UV parameters)                                              |
-
-Type-38 constructions use the type-204 `0x00cc` marker to
-associate values with the original serialized support slots. Marker 2 stores
-one `(u,v)` lane for reference 0. Marker 3 stores one `(u,v)` lane for reference
-1 and makes that support primary. Marker 4 stores `(u0,v0,u1,v1)` tuples for
-references 0 and 1 in that order and preserves support order. Normalizing a
-marker-3 construction changes the support association, not the scalar order
-within its values array. The opposite reference can name a type-59 bridge to
-the second surface.
-
-Without one unique values array, the construction retains its serialized
-reference order. Missing or repeated arrays do not supply a selector.
-Sentinel-bearing or unevaluable lanes do not establish a validated pcurve.
-
-When completing a support lane, a complete finite serialized values lane for
-the same established support precedes inverse candidates when its sample count
-matches the chart and every sample forward-evaluates within the effective
-chart and cache fit tolerance. A constant UV curve cannot represent spatially
-distinct chart points, so such a derived lane does not complete the support at
-any numerical tolerance. Native values retain their raw identity. A sample certificate does not establish a continuous
-inverse or resolve indistinguishable branches.
-
-When exactly one serialized support is null, an edge using the construction
-supplies the missing support if its incident face surfaces contain exactly one
-surface not already named by the construction. That unique complement occupies
-the null support slot. Two null slots or more than one unmatched incident
-surface do not establish support order and remain unresolved.
-
-After support completion, an incident FIN supplies a missing support-UV chart
-when its coedge has a validated pcurve, its owning face uses that exact support
-surface, and no second distinct pcurve satisfies the same curve/surface pair.
-The pcurve geometry transfers into the matching construction side.
-
-Support and chart incidence is evaluated over the complete decoded model across
-all decoded Parasolid streams in the part. The loop, face, edge, coedge, pcurve, and
-intersection-construction identity joins are not limited by stream order. A
-relation completed by a later stream is admitted when the complete model is
-evaluated. A derived coedge pcurve retains the stream identity of its owning
-coedge and requires one unique construction chart plus the validated endpoint
-contract for that coedge; a chart from another stream does not supply ownership.
-
-**CHART_s (`0x28`):** branch selector and native-parameter certificate:
-
-```text
-00 28 [ff] count:u32 BE  xmt
-base_parameter:f64  base_scale:f64  chart_count:u32  chordal_error:f64  angular_error:f64
-parameter_error[2]:f64   (sentinel pair -31415800000000.0)
-count × Hvec              (Hvec block always starts at pre+52, pre = end of count+xmt)
-```
-
-The counted description in the physical Parasolid transmit header selects the Hvec row width. The big-endian u32 at offset 2 after `PS` counts the description bytes that start at offset 6. A `TRANSMIT FILE (partition)` description or a `TRANSMIT FILE created` description without a subtype selects **`xyz3`**: 24-byte `(x,y,z)` rows in metres. A `TRANSMIT FILE (deltas)` description selects **`ext11`**: 88-byte `(x,y,z, p3,p4,p5,p6, tx,ty,tz, t)` rows. The schema token and record-local coordinates do not select the width. A malformed or unrecognized description, including `MESH FILE`, does not establish a Hvec layout. Layout selection precedes the semantic checks for a unit tangent and strictly increasing native `t`; failure of those checks does not select another row width. The two ext11 surface-parameter lanes are `(p3,p5)` and `(p4,p6)`. A non-sentinel lane belongs to a support when evaluating every lane pair on that support reproduces the corresponding chart point within `chordal_error` and no other support satisfies the same lane. Two assigned lanes address distinct supports. When exactly one of two complete lanes has a unique support assignment, the other lane belongs to the other distinct support. A sentinel-bearing, multiply matching, non-evaluating, or conflicting lane otherwise supplies no support chart. For an `xyz3` chart, `t_0 = base_parameter` and `t_{k+1} = t_k + chord_k · base_scale`, with chords in metres. An `ext11` chart retains its serialized native `t` values; accumulated chords do not replace them. `chordal_error` defines the verification tolerance for chart-hosted carriers. A chart with points on one straight line can state a `chordal_error` of zero, because the points give the line exactly. A curved chart states a positive `chordal_error`. `base_parameter` is finite, and `base_scale` is finite and nonzero. Procedural-spine charts have `chart_count == count`, sentinel `parameter_error`, and finite non-zero `base_scale`. When `xyz3` and `ext11` records have the same xmt, count, and point sequence within the larger chordal error, the `ext11` native `t` sequence and surface-parameter lanes govern the shared chart carrier.
-
-The leading count is positive and the complete Hvec lane is the record boundary. A chart carrier requires at least two distinct model-space points. No additional numeric ceiling applies.
-
-Each physical direct or escaped CHART_s record remains a distinct typed source record, including duplicate XMT records. It retains both counts, all preamble scalars, the sentinel pair, ordered points, ext11 parameter and UV lanes, Hvec layout, framing, and inflated-stream offset. Carrier construction merges compatible duplicate XMT records only after retaining them separately.
-
-**LIMIT (`0x29`, inserted field `term_use`)** records contain a leading count,
-XMT, the one-byte limit type and inserted one-byte `term_use` field, and exactly
-that many Hvec rows. Their two bytes form the endpoint discriminator.
-Form `L?` has count `1`; forms `TF` and `TS` have count `2`. Older schemas, such
-as `SCH_2400143`, store the limit type alone. Their one-byte forms are `L` with
-count `1` and `T` with count `2`. Form `L` before a coordinate that starts with
-byte `3f` has the same two bytes as form `L?`. The form is the one whose rows end
-at a record tag. The count and
-discriminator remain separate fields. Partition `xyz3` rows
-contain three model-space coordinates in metres. Deltas `ext11` rows contain
-`x, y, z, u0, u1, v0, v1, tx, ty, tz, t`, all big-endian binary64. The support
-parameter pairs are `(u0,v0)` and `(u1,v1)`. Only `x,y,z` are model lengths and
-convert to millimetres. UV values, tangent components, and native `t` remain
-unscaled. A missing UV component retains the sentinel `-31415800000000.0`.
-Each row must be complete and finite; an `ext11` tangent has unit length
-within `1e-9`, without normalizing the stored components. The record ends after its last row,
-including the second point in a count-2 partition record.
-
-A LIMIT whose stream schema has no inserted `term_use` field holds the
-leading count, XMT, the one-byte limit type, and the Hvec rows. Its rows start
-directly after the limit type.
-
-The first Hvec identifies the exact hard limit or singularity. A terminator's
-second Hvec selects a nearby branch point; it is distinct from the singularity
-and can coincide with a chart endpoint while the singularity lies outside the
-chart. Its native parameter is distinct from the singularity parameter. A
-chart's accumulated chord length does not replace either serialized parameter.
-The typed source record retains all rows, their layout, count, form, framing,
-and inflated-stream offset. Its identity includes the source offset; duplicate
-XMT records remain distinct source records. A tag inside an owned Deltas field does not identify a separate LIMIT.
-
-The chart-backed carrier's hard-point admission requires each resolved hard
-limit (`ref[3]` start, `ref[4]` end) to lie within CHART_s `chordal_error` of the
-corresponding chart endpoint. A branch selector alone does not satisfy this
-hard-point admission. When a term reference does not resolve, exactly one EDGE
-must carry the intersection curve, both edge vertices must resolve through
-VERTEX and POINT, and exactly one ordering must match the chart endpoints
-within `chordal_error`. The matching topology point replaces only the missing
-term witness. Direct tagged, `0xff`-escaped, and descriptor-inline record framing
-is retained. Within one physical stream a duplicate term-use XMT invalidates
-that endpoint identity for carrier construction. Unselected Deltas records do not replace primary endpoint witnesses.
-
-**`0x00cc` values-array** packs support UV samples by marker byte:
-
-| Marker | Packing | Meaning                                                       |
-| -----: | ------- | ------------------------------------------------------------- |
-|    2/3 | `2·n`   | `(u,v)` on support 0                                          |
-|      4 | `4·n`   | `(u0,v0,u1,v1)`: first pair on support 0, second on support 1 |
-
-The typed source record retains the scalar count, marker, ordered scalar lane, direct/escaped/descriptor-inline framing, and inflated-stream offset. Tuple grouping derives only from the marker and never reorders the serialized lane.
-
-The value `-31415800000000.0` is a missing-parameter sentinel. Preserve the
-tuple position and test for the sentinel before converting surface parameter
-units. A serialized support lane transfers only when every evaluable lane point
-reproduces its corresponding 3D chart point within the effective chart
-tolerance. A finite lane that demonstrably misses the chart supplies no support
-pcurve and remains eligible for independent inversion or coupled continuation.
-
-CHART_s and its serialized or uniquely topology-backed endpoint witnesses define the bounded 3D carrier independently of the values-array. A null, sentinel-bearing, or count-mismatched values-array omits the corresponding pcurve; it does not invalidate the 3D chart carrier. A missing endpoint without a unique topology-backed match rejects the carrier atomically.
-
-When independent support inversion still leaves a procedural support lane incomplete and that lane retains a finite non-sentinel first parameter pair, a transverse support pair continues the chart-selected intersection branch in the combined parameter space `(u0,v0,u1,v1)`. The retained pair seeds the unresolved support and the first chart point seeds the other inverse parameterization. Each later chart point is inversely mapped on both supports using the preceding corrected pair as the branch seed. Periodic analytic coordinates are lifted by integral periods to the representative nearest the preceding corrected coordinate. A periodic B_SURFACE uses the difference between its active knot-domain endpoints as its period; evaluation and first derivatives reduce an unwrapped coordinate modulo that period. OFFSET_SURF inherits the periods of its recursive support. The null vector of the three-row surface-equality Jacobian supplies the parameter-space tangent, and its mapped model-space direction must agree with the chart chord. When a tangential support pair makes that null vector non-unique, the chart chord independently maps into each support tangent plane; both normalized mapped tangents must reproduce the chord direction within `1e-8`, and identical support identity is rejected. Correction solves the three surface-equality equations plus the predictor's tangent-normal hyperplane. Every corrected support pair evaluates to one common model point and that point lies within `chordal_error` of the corresponding chart point. A rank-deficient predictor that does not already satisfy surface equality, reversed or stationary progress, non-finite steps, non-convergence, or a chart-tolerance failure rejects the coupled derived completion atomically.
-
-Each CHART_s point first maps independently through one support carrier's inverse parameterization. Analytic planes, cylinders, cones, spheres, and tori use their closed-form inverse. A positive-weight NURBS surface decomposes over every nonempty knot-span product into rational Bézier patches in homogeneous residual coordinates relative to the model point. The Euclidean residual control hull of each patch bounds its squared distance from the origin. Tensor de Casteljau subdivision at each parameter midpoint produces child patches with exact inherited domains. Branch-and-bound retains every patch whose lower bound can equal the best evaluated upper bound and subdivides until the patch squared-distance range is within the square of the governing geometric fit tolerance or its parameter interval is indivisible. When no geometric fit tolerance governs the inverse, binary64 arithmetic tolerance supplies this threshold. Safeguarded refinement remains inside the candidate patch; failed refinement retains the evaluated patch midpoint as its upper-bound witness. The closest solution is selected over the complete bounded knot domain to the governing tolerance, and each point after the first uses the preceding solution only to select between equal-distance solutions. A finite non-sentinel serialized point at the same ordinal is the preferred inverse seed. OFFSET_SURF preserves its support's parameterization. Inversion uses the support inverse before an offset-surface domain grid and refines against the offset surface; refinement terminates as soon as the mapped point lies within `chordal_error` of the CHART_s point. The complete derived lane atomically replaces an absent or sentinel-bearing lane only when forward evaluation reproduces every chart point within `chordal_error`. Consecutive analytic azimuth parameters unwrap by integral turns to preserve chart continuity. A complete serialized lane that already has a unique support assignment takes precedence.
-
-Before OFFSET_SURF inversion, a positive-weight B_SURFACE support supplies a conservative spatial rejection bound. The rational support lies inside the axis-aligned bounds of its Euclidean control points. Expand those bounds by `chordal_error` plus the sum of the absolute distances of every OFFSET_SURF in the recursive support chain. A CHART_s point outside the expanded bounds has no admissible parameter on the offset carrier and rejects that derived lane point without closest-point subdivision. Nonpositive weights, nonfinite controls, cyclic support chains, and non-B_SURFACE terminal supports do not supply this rejection bound.
-
-Two support carriers have identical parameterization when their typed surface geometries are equal, or when both are OFFSET_SURF constructions with bit-identical signed offsets, equal U/V senses, equal support-continuation laws, equal extension flags, and recursively identical support parameterizations. Distinct carriers with identical parameterization use the same complete support-UV lane. A cyclic comparison does not establish identity.
-
-When a FIN carries the intersection and its owning FACE uses one of the intersection supports, that support's UV chart is the FIN pcurve. Transfer requires both pcurve endpoints, mapped through the FACE surface, to coincide with the EDGE vertices within the stored edge, vertex, face, or chart-fit tolerance. A chart that fails this incidence relation remains construction data and is not attached to the coedge.
-
-```text
-cylinder: P = O_mm + (v·1000)·A + r_mm·(cos u · X + sin u · (A×X))
-plane:    P = O_mm + (u·1000)·X + (v·1000)·(N×X)
-torus:    Y = A×X;  P = C_mm + (R + r·cos v)·(cos u · X + sin u · Y) + r·sin v · A
-```
-
-**UV validation.** The first and last evaluated UV samples reproduce the term endpoints within `1e-6` mm.
-
-**Type-59 BLEND_BOUND (`0x003b`)** contains the XMT, five common-header references, sense, `boundary_index` (0/1), and `blend_surface_ref` to a BLEND_SURF construction surface. The optional `0xff` after the tag is an envelope escape. The typed source record retains every field, the escape form, and the inflated-stream offset. For participating support `A`, `B.support_refs[1 - boundary_index] == A`. `B.support_refs[boundary_index]` identifies the support that closes the blend rolling-ball law at the cap.
-
-### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
-
-**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`; parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. Unscaled meter spans on a LINE basis place the trim interval 1000× too small. When the basis is a surface pcurve, the ordered interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain.
-
-The typed source record retains the basis reference, both stored model-space points in millimetres, both parameters in basis units, and the inflated-stream offset. Topological transfer aliases the wrapper to its terminal basis carrier and applies the validated parameter range to the owning edge.
-
-TRIMMED_CURVE and SP_CURVE references form an XMT graph, not a record-order stack. A wrapper may reference another wrapper serialized later; resolve wrapper chains to a terminal curve carrier independent of record order.
-
-**SP_CURVE (137):** surface ref `+19`, b_curve ref `+21`, original ref `+23`, `tolerance_to_original:f64 +25` (after ref shifts). It represents a curve-on-surface: a 2D B-curve in the surface parameter space. `tolerance_to_original` uses the same missing-tolerance sentinel as FACE and EDGE; the sentinel transfers as no tolerance.
-
-The typed source record retains the support-surface, parameter-space B-curve, and nullable original-curve references, the serialized meter tolerance including its sentinel form, and the inflated-stream offset.
-
-A B_CURVE descriptor with `dimension = 2` stores `(u,v)` control points rather than model-space coordinates. Rational payloads store homogeneous `(u·w,v·w,w)` triples. The coordinates use the supporting surface's native parameter units. Transfer to canonical IR multiplies both plane parameters by 1000 and multiplies the axial parameter of cylinders and cones by 1000; angular parameters and NURBS knot-space parameters remain unchanged. The SP_CURVE tolerance is a model-space distance in meters and transfers to millimeters.
-
-Surface-intersection continuation uses the ordered `CHART_s` points to select
-and orient one branch. Each step independently inverts both support surfaces,
-lifts periodic parameters relative to the preceding step, and corrects the four
-support parameters against three surface-equality equations and one
-chart-tangent gauge equation. A full-rank correction uses pivoted Newton
-elimination. A rank-deficient tangential correction uses a diagonally damped
-minimum-norm least-squares step. Either path is accepted only when the two
-surface evaluations agree and the corrected point remains inside the serialized
-chart tolerance.
-
-### 6.5 Rolling-ball blend surface (BLEND_SURF 56)
-
-A subtype `E` record has the same fields as a subtype `R` record. One support of a subtype `E` record is a subtype `R` record with zero offsets. That zero-radius record has collapsed onto its spine, so the ball touches the other support and passes through that spine. In a type-38 record without a support-UV reference, a type-59 blend bound can be in the first support slot. The bound resolves to its blend surface in either slot. A blend face with closed edges on a closed spine covers the complete spine domain, independent of the parameters that its pcurves reach.
-
-A BLEND_SURF FACE is a procedural canal or envelope surface. Record layout:
-
-```text
-compact header through sense +18
-subtype byte +19            (`0x52` / `R` = rolling-ball, `0x45` / `E` = cliff-edge)
-support refs +20,+22,+24    (large-index capable): support 0, support 1, spine
-4 × f64                     values = (range[0], range[1], thumb_weight[0], thumb_weight[1])
-4 × xmt tail refs           `1` (null references)
-```
-
-A constant circular BLEND_SURF without a section cache has a surface parameter
-`u` along its spine and a parameter `v` across the section, from the contact on
-support 0 at `v = 0` to the contact on support 1 at `v = 1`. The section center is
-at the blend radius from both supports. A blend rail is that contact, where the
-blend and its support are tangent. A degree-one CHART_s node parameter is cumulative chord length in metres.
-
-A BLEND_SURF used by a FACE transfers as a procedural surface carrier. The
-carrier references the complete typed source record. The carrier and blend
-construction reference each other; oriented supports, spine, radius law, and
-cross-section remain in the construction. The source record retains both
-signed support offsets and both dimensionless thumb weights in serialized
-support order.
-
-`values[0:2]` are nonzero signed support offsets `range[2]` in meters. Their magnitudes are equal within `1e-9` meter and give the rolling-ball radius `r = |range|`. The neutral constant-radius law retains the sign of `range[0]`; each oriented support independently retains its own range sign. `values[2:4]` are dimensionless `thumb_weight[2]`. Support reference 2 identifies the ball-centre spine. Spine families include:
-
-- **Offset-intersection spine:** a type-38 whose two supports are both OFFSET_SURF, with base refs and offsets mirroring the blend's supports and `range` (`O_i = base_i + range_i · oriented_normal_i`). Freeform (NURBS-offset) bases.
-- **Direct-supports spine:** a type-38 on the original analytic supports directly.
-- **Fixed-curve spine:** an ELLIPSE (type 32); ellipse non-circularity encodes plane draft angle (`major/minor = 1/cos(draft)`).
-- **Tool-body delta spine:** a type-38 intersection with a real (non-sentinel) `geometric_owner`.
-
-**Canal law** `B(t,s)` uses the two supports, signed range, and the spine marker-4 UV chart:
-
-```text
-B(t,s) = C(t) + r · Rot_about_T(t)( s·α(t) ) · E0(t)
-  C(t)   = ball-centre spine = S0(u0,v0) + σ0·r·N0 = S1(u1,v1) + σ1·r·N1
-  Q_i(t) = contact rail on support i = S_i(u_i(t), v_i(t))
-  E_i(t) = (Q_i(t) − C(t)) / r        (unit; |Q_i − C| = r exactly)
-  T(t)   = unit spine tangent C'(t)/|C'(t)|
-  α(t)   = atan2((E0×E1)·T, E0·E1)    signed ball-arc angle, varying along the spine
-  rails:  B(t,0) = Q0(t),  B(t,1) = Q1(t)
-  normal: n(t,s) = (B(t,s) − C(t)) / r   (radial from ball centre; envelope-of-spheres, no differentiation)
-```
-
-`σ0, σ1 ∈ {+1,−1}` are the `range` signs, with `|range| = r`. The spine identity is `S0+σ0·r·N0 == S1+σ1·r·N1`. Rail incidence is `B(t,0)=Q0(t)`. At each rail, the canal normal equals the support surface normal.
-
-For an offset-intersection spine, each complete spine-side pcurve maps the spine parameter directly to the corresponding blend-support parameters. The spine side and blend support correspond when their recursive OFFSET_SURF lineages have the same base carrier and the magnitude of their accumulated signed-offset difference equals `r` within binary64 arithmetic tolerance. Separately serialized planes have the same offset lineage when their normals and u-axes are equal and the origin displacement is parallel to the normal; the signed normal projection is the lineage offset. Separately serialized cylinders have the same offset lineage when their origins, axes, and reference directions are equal; their signed-radius difference is the lineage offset. Separately serialized spheres require equal centers, axes, reference directions, and radius signs; their lineage offset is the radius difference multiplied by the support-radius sign. Opposite radius signs do not establish lineage across the singular center. Separately serialized circular cones have the same offset lineage when their axes are collinear, their axis and reference directions and half-angles are equal, and both elliptic ratios are exactly one. For cone-origin displacement `Δo`, radius difference `Δr`, common unit axis `a`, and half-angle `α`, parameter-preserving lineage additionally requires `Δr sin(α) + dot(Δo,a) cos(α) = 0` within binary64 arithmetic tolerance; the signed lineage offset is `Δr cos(α) - dot(Δo,a) sin(α)`. Separately serialized tori require equal centers, axes, reference directions, and major radii; both major radii exceed the absolute minor radii, and the minor-radius signs are equal. Their lineage offset is the minor-radius difference multiplied by the support minor-radius sign. Opposite minor-radius signs and horn or spindle tori do not establish one global lineage. Two circular constant-radius blends have the same offset lineage when they use the same spine, exactly one support correspondence preserves both support senses, every corresponding support pair has offset magnitude equal to the blend-radius difference, and the blend-radius difference is the lineage offset. Offset sign varies with support ordinal and surface sense and does not select the support. The mapping is used only when exactly one same-lineage spine side has the required magnitude; zero or multiple candidates reject the mapping. Degree-1 non-rational pcurves invert piecewise linearly in support-parameter space. Higher-degree and rational NURBS pcurves invert over their complete active knot domain. Equal-distance inverse branches select the parameter nearest the preceding accepted parameter. Circular and elliptical blend spines use their angular parameterization; periodic inverses retain the branch nearest the preceding support-control parameter. A blend-boundary inverse transfers only when exactly one boundary reproduces the model-space point within the intersection `chordal_error`. Reconstructed support charts become available to dependent blend spines in monotone dependency order; reconstruction terminates when a complete pass adds no support lane. When exactly one intersection side has a complete chart, the opposite chart is its inverse image on the other support. The solved 3D intersection carrier supplies the shared model point when the complete side is an unevaluable procedural boundary. For a direct blend support, the complete support pcurve inverts the blend spine's same-lineage contact pcurve and fixes the blend boundary ordinal. When the contact pcurve is unavailable, the nearest blend-spine parameter fixes the same boundary only when the solved point lies at radius `r` from the spine and its normalized radial vector is perpendicular to the spine tangent. Radius error is bounded by the effective chart tolerance; angular error is bounded by `max(chordal_error / r, 1e-8)`. The inverse chart first walks sixteen equal source-parameter intervals in order, seeding each target inverse from the preceding accepted target parameter. It then subdivides each interval until its piecewise-linear UV evaluation reproduces the complete side in model space or satisfies those canal-boundary invariants within the curve's cache-fit or edge tolerance. Failure at the subdivision bound rejects the entire chart. A tolerant edge with two absent charts uses a NURBS support boundary only when exactly one candidate from the two domain boundaries and two constant-parameter axes has a nonzero varying lane, both edge endpoints map to the candidate within the edge tolerance, and a directly evaluable affine 3D carrier and affine support isocurve agree at the union of their breakpoints. A same-vertex tolerant edge with a direct circular or elliptical carrier has the native full-turn interval `[0, 2π]`; an analytic rotational support supplies an affine isoparametric chart only when its position, first derivative, and second derivative equal the carrier throughout that native angular parameterization. The second support chart transfers from that boundary, or two independently identified boundary charts transfer together, only when the complete parameter range evaluates coincidently within the edge tolerance.
-
-For an intersection CHART_s point on a constant-radius BLEND_SURF, the nearest resolved spine point over the complete active knot domain supplies an initial `t`. The normalized ball-centre-to-chart vector supplies the initial section direction. Its signed angle from `E0` about `T`, divided by `α`, supplies an initial `s`, including integral-turn alternatives. When this pair does not reproduce the chart within `chordal_error`, coupled least-squares refinement minimizes the three-dimensional canal residual in `(t,s)`. Each accepted refinement step decreases squared model-space distance; backtracking rejects an increasing step, and a finite NURBS spine domain bounds `t`. The derived `(t,s)` lane transfers only when the spine is an evaluable line or NURBS carrier, both support contact points resolve, and forward canal evaluation reproduces every CHART_s point within `chordal_error`. Continuation seeds select between equal-distance spine branches after the first chart point; they do not restrict the closest-point domain.
-
-A nested circular-blend support obtains its contact direction from the closest spine station and the nearest admissible section-angle branch, including both section boundaries. This construction-specific contact solve precedes general surface inversion. Canonical grid search is not recursively entered while evaluating a nested support; failure of the construction-specific solve rejects that nested evaluation and leaves the bounded grid fallback to the outer inverse.
-
-For a finite NURBS spine, failure of the nearest-centre initial pair invokes a bounded canonical-patch search over the complete active spine domain and section interval `s ∈ [0,1]`. A `9 × 5` grid includes both domain boundaries. Undefined canal evaluations reject only their grid positions. The closest finite grid position seeds the same decreasing-residual refinement, and a refined fallback leaving the closed section interval is rejected. Forward evaluation within `chordal_error` remains mandatory.
-
-When a BLEND_SURF spine is itself a procedural curve represented by a cached carrier, forward support-chart evaluation uses the sum of the chart's `chordal_error` and the spine carrier's cache-fit tolerance. A completed support lane raises the dependent intersection curve's cache-fit tolerance to at least that sum. An exact line or NURBS spine contributes no additional tolerance. This propagation preserves the independently serialized radius and bounds the accumulated deviation of nested cached constructions.
-
-When pcurve inversion produces multiple equal-distance parameters, every parameter remains available to the model-space boundary witness. The preceding accepted parameter orders those candidates but does not eliminate a candidate before forward boundary evaluation. The first candidate whose boundary point reproduces the solved intersection point within `chordal_error` selects the branch.
-
-**Chained blend-on-blend** recurses into the support blend canal. A cyclic support graph does not define a canal and is invalid. Offsetting a constant-radius canal along its normal gives a canal with radius `r+δ`: `B(t,s; r+δ) = B(t,s; r) + δ·n(t,s)`. A spine uses one branch pair `(i0,i1)` for each polyline point.
-
-**Primitive reduction.** A constant-radius blend with a circular spine has torus parameters `major = circle radius`, `minor = r`. A line spine has cylinder radius `r`. Reduction requires `|range[0]| == |range[1]|` and a circular or linear spine with at least five points.
+[`parasolid.md`](parasolid.md) §6 defines the shared analytic, B-spline, intersection, TRIMMED_CURVE, SP_CURVE, blend, offset, mesh, and B-spline payload semantics of the carriers that NX streams carry.
 
 ---
 
@@ -2210,7 +1332,7 @@ of the plain cached-body history relation and does not equate a partition tuple
 alias with a body identity.
 
 A Parasolid GROUP uses the primary or status-framed Deltas field grammar in
-§4.2. Its `first_member` pointer is the head of the MEMBER_OF_GROUP chain.
+[`parasolid.md`](parasolid.md) §4.2. Its `first_member` pointer is the head of the MEMBER_OF_GROUP chain.
 A member row has six pointers. Slot zero references the owning GROUP, slot one
 references the member entity, slots two and three are `next` and `previous` in
 the entity's attribute/group chain, and slots four and five are `next_member`
@@ -3159,7 +2281,7 @@ in different partition namespaces do not identify one GROUP.
 
 - Geometric doubles are meters; multiply by 1000 for mm. Applies to point coordinates, radii, offsets, tolerances, chart chords, TRIMMED_CURVE LINE parameters.
 - Do not scale unit axes/directions/normals, `thumb_weight`, angular parameters (radians), UV surface parameters, knot values, or ratios.
-- The part's linear tolerance comes from BODY `res_linear` of each body that the document holds after the body selections of §7.2, and its angular tolerance is the Parasolid angular precision ([`parasolid.md`](parasolid.md) §4). The geometry of a Parasolid stream is evaluated at the largest linear precision among the bodies that a SHELL of that stream names and that the stream preselection keeps. The value is read from the BODY node the primary records frame, or from a BODY node past the primary stop offset that reads as a primary record under the field lists declared before that offset. A body that the document holds and for which neither read gives a `res_linear` is charged `body.resolution-unread`, which names the body.
+- The part's linear tolerance comes from BODY `res_linear` of each body that the document holds after the body selections of §7.2, and its angular tolerance is the Parasolid angular precision ([`parasolid.md`](parasolid.md) §8). The geometry of a Parasolid stream is evaluated at the largest linear precision among the bodies that a SHELL of that stream names and that the stream preselection keeps. The value is read from the BODY node the primary records frame, or from a BODY node past the primary stop offset that reads as a primary record under the field lists declared before that offset. A body that the document holds and for which neither read gives a `res_linear` is charged `body.resolution-unread`, which names the body.
 - The native feature recognisers compare evaluated B-rep geometry at the document tolerances, each raised to a floor of `1e-9` mm or `1e-12` rad. The hole recognisers run on a part that holds a simple hole template, and the block recogniser on a BLOCK operation with stored dimensions. Where a recogniser runs and a document tolerance is below its floor, the part is charged `feature.recognition-tolerance-floor`. The native attachment keeps every record.
 - `chordal_error` defines the verification tolerance for chart-hosted procedural carriers.
 - Exactness certificates for procedural geometry are floor bounds `max(1e-12, 128·eps·scale)` mm; the relations are zero in exact arithmetic (S0==S1 spine identity, envelope-of-spheres normal).
@@ -3168,11 +2290,11 @@ in different partition namespaces do not identify one GROUP.
 
 ### 9.1 `EXTREFSTREAM`
 
-An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + nonempty control-free UTF-8)`. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
+An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. A tail token starts with a byte in `80..9f`, `a0..bf`, `c0..df`, or `e0` and has a length of two, three, four, or five bytes. The tail ends before the next byte below `80` or at the record end. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
 
 Each of the four ID slots indexes the trailing string table in the same `EXTREFSTREAM`. A complete record-to-string relation retains the record, slot, serialized index and byte offset, and target string identity. If any slot is out of range or its `(stream, ordinal)` target is not unique, none of the record's four relations transfer.
 
-Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. A record with exactly one complete ordered four-slot relation and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
+Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. A record with exactly one complete ordered four-slot relation and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
 
 ### 9.2 Stream and deltas framing
 
@@ -3180,56 +2302,22 @@ The `00 ce` stream-root schema declares `index_map`, `node_id_index_map`,
 and `schema_embedding_map`. An empty array supplies no relation between a
 reference and a deletion target.
 
-BODY and WORLD field roles are defined in §4.2. The partition's current
-roots and pmark identity identify its current state; §4.2 "Delta assignment"
-binds the Deltas sections to their marks. A BODY's highest node
+BODY and WORLD field roles are defined in [`parasolid.md`](parasolid.md) §4.2. The partition's current
+roots and pmark identity identify its current state. Each Deltas section
+holds the delta of one mark by [`parasolid.md`](parasolid.md) §4.2 "Delta
+assignment". A BODY's highest node
 identifier and physical position do not define a revision counter or
 snapshot delimiter.
 
 ### 9.3 B-spline payloads
 
-The scanner layouts below apply to primary semantic input. Deltas physical
-instances use their effective field plans from §4.2, retain floating bits, and
-supply no current geometry or auxiliary replacement input.
-
-A type-45 control-value node is `002d [ff], double_count:u32 BE, xmt, value[double_count]:f64 BE`. The count is nonzero, the XMT is non-null, and every value is finite. A type-125 surface-data header is `007d [ff], xmt, value[8]:f64 BE, marker, marker_lane[12], ref 01, ref 01, ref 01, ref 01`. The XMT is non-null, every value is finite, and `marker` is `01` or `02`. `marker_lane` contains either `marker * 4` bytes `42` followed by `(3 - marker) * 4` bytes `3f`, or, for marker `01`, eight bytes `42` followed by four bytes `3f`.
-
-A type-135 curve-data header is `0087 [ff], xmt, mode, ref 01`, where `mode`
-is `01` or `02`. Its XMT is non-null.
-
-A type-126 B-surface descriptor stores U/V periodic logical flags, degrees, pole counts, U/V knot types, distinct-knot counts, rational and U/V closed logical flags, surface form, vertex dimension, and the control-value, multiplicity, and knot references. A deltas layout instead stores the five references as non-null variable-width references, each followed by status `00`.
-
-Type 136 stores degree, pole count, dimension, distinct-knot count, knot type, periodic/closed/rational logical flags, curve form, control-value reference, multiplicity reference, and knot reference.
-
-Type 127 stores `00 7f [ff], count:u32 BE, xmt, value[count]:u16 BE`. Type 128 uses the same envelope and stores `value[count]:f64 BE`; every type-128 value is finite. Counts are nonzero and XMT identities are non-null. Each record ends after its declared value lane. Without the optional envelope, the count starts at offset 2 and the XMT at offset 6 for types 127 and 128. The envelope shifts both positions by one byte. The count is one four-byte integer; a zero high word does not form a separate field.
-
-Degrees and individual knot multiplicities use 16-bit fields. Pole counts, distinct-knot counts, and variable-node element counts use 32-bit fields. The declared count determines the complete value-lane length in units of the element width. The complete lane lies within its owning stream.
-
-The B-spline knot type does not determine whether a control grid is rational or periodic. A complete status-reference descriptor's vertex dimension and rational logical select its control representation. Non-rational dimensions 2 and 3 store UV and XYZ respectively. Rational dimensions 3 and 4 store UVW and XYZW respectively, with a positive final weight. The declared control-array count equals the pole count times the complete vertex dimension; a surface uses the product of its U and V pole counts. A contradictory count, dimension, or rational flag has no neutral control grouping.
-
-The knot-type byte is `SCH_knot_type_t` metadata. The order is the degree plus one.
-
-| Value | Name | Declared knot property |
-| ---: | --- | --- |
-| 1 | `SCH_unset` | Unknown or not classified. |
-| 2 | `SCH_non_uniform` | Non-uniform; not classified as a special knot set. |
-| 3 | `SCH_uniform` | Equally spaced distinct knots, each with multiplicity one. |
-| 4 | `SCH_quasi_uniform` | Equally spaced distinct knots, end multiplicities equal to the order, and interior multiplicities one. |
-| 5 | `SCH_piecewise_bezier` | Interior multiplicities equal to the degree. |
-| 6 | `SCH_bezier_ends` | End multiplicities equal to the order; no other property declared. |
-
-These classifications can overlap. Preserve the transmitted value rather than
-derive a replacement from the knot vector. The code does not replace the stored
-knots, multiplicities, or periodic, closed, and rational logical fields. A periodic
-vector can store imaginary knots outside its valid parameter interval. Its outer
-stored multiplicities do not supply an additional admission rule from the
-knot-type code.
+[`parasolid.md`](parasolid.md) §6.7 defines the type-45, type-125, type-126, type-127, type-128, type-135, and type-136 payload layouts.
 
 ### 9.4 Attributes and expressions
 
 Parasolid type-79 attribute identifiers are `00 4f [ff], name_len:u32 BE, xmt, name[name_len]`. The name is non-empty printable ASCII. Type-79 records are independent nodes and need not be adjacent to the type-80 definition that references them.
 
-A type-80 attribute definition is `00 50 [ff], field_count:u32 BE, xmt, next_definition, identifier, type_id:u32 BE, action[8], field_names, legal_owner[field_owner_count], field_code[field_count]`. `field_owner_count` is the extent of `legal_owners` in the stream's effective type-80 definition: 14 in base schema 13006, or 16 when an embedded schema edit declares it. Base schema 11004 has no `field_names` field. XMT and reference fields use the compact or extended XMT encoding. The definition XMT, identifier reference, and type ID are non-null. `identifier` must resolve uniquely to a type-79 record in the same stream; otherwise the definition remains untyped. `next_definition` and `field_names` may be null reference `1`. Each action code is in `0..=6`, and each legal-owner flag is binary. Each field code is in `0..=10`; zero is an ignored user-field extension, and codes 1 through 10 denote integer, real, character, point, vector, direction, axis, tag, pointer, and Unicode storage respectively. The definition identity is the type-80 XMT, not its type-79 identifier XMT. Definition order and physical adjacency do not participate in the join.
+A type-80 attribute definition is `00 50 [ff], field_count:u32 BE, xmt, next_definition, identifier, type_id:u32 BE, action[8], field_names, legal_owner[field_owner_count], field_code[field_count]`. `field_owner_count` is the extent of `legal_owners` in the stream's effective type-80 definition: 14 in base schema 13006, and 16 or 17 when an embedded schema edit declares the wider extent. Base schema 11004 has no `field_names` field. XMT and reference fields use the compact or extended XMT encoding. The definition XMT, identifier reference, and type ID are non-null. `identifier` must resolve uniquely to a type-79 record in the same stream; otherwise the definition remains untyped. `next_definition` and `field_names` may be null reference `1`. Each action code is in `0..=6`, and each legal-owner flag is binary. Each field code is in `0..=10`; zero is an ignored user-field extension, and codes 1 through 10 denote integer, real, character, point, vector, direction, axis, tag, pointer, and Unicode storage respectively. The definition identity is the type-80 XMT, not its type-79 identifier XMT. Definition order and physical adjacency do not participate in the join.
 
 A type-99 field-name list is `00 63 [ff], field_count:u32 BE, xmt, name[field_count]`. The count is nonzero, and the XMT and every name reference are non-null. A type-80 `field_names` reference resolves only when exactly one same-stream type-99 record has that XMT, its count equals the definition's field count, and every ordered name reference resolves uniquely to a same-stream type-84 character or type-98 Unicode value. The resulting names correspond positionally to the definition's field codes.
 
@@ -3304,7 +2392,7 @@ an unambiguous complete type-81 trailing lane or an owned type-99 field-name
 list. An unreferenced value-shaped byte sequence does not claim a frame or
 exclude later referenced records inside its apparent counted span. Complete
 referenced frames retain their payload boundaries; duplicate snapshot value
-identities remain unresolved. Deltas ownership follows §4.2 and retains repeated sequential events separately.
+identities remain unresolved. Deltas ownership follows [`parasolid.md`](parasolid.md) §4.2 and retains repeated sequential events separately.
 
 The named `UG2/CMOD_FEAT_ATTRIBUTE` instances with one trailing reference carry
 one scalar type-82 value. The named `UG2/CMOD_FACR_ATTRIBUTE` instances with two
@@ -3360,7 +2448,7 @@ handle:u8  04  length:u8  "(Number [units]) name: expression; "  00
 
 ## 10. Given-up records
 
-A Parasolid record is a part (CADIR §3.3): the bytes of the complete record, from its offset in the inflated stream. The decoder gives up a record that it reads and then refuses as a `parasolid-record` part in the stream `nx:parasolid#<index>:<kind>`, where `<index>` is the stream index and `<kind>` is the stream kind. The part is contained in the retained record `nx:container:parasolid#<index>`, which holds the inflated stream, so the part keeps the length and the digest of its bytes. These records are a refused NURBS carrier, a carrier whose control values do not resolve, a CONE or TORUS whose fields state a form that has no surface, a primary node or EDGE frame that has no typed projection, each copy of a surface-intersection record whose identity another surface-intersection record of the stream also has, a surface-intersection record whose references state no construction (a null reference, two surface references that name no record, or chart and term references that are neither a chart with its terms nor all null), a SHELL that has no admitted FACE or whose REGION another BODY owns, and a topology record that names a record that does not resolve. When the primary framing of a stream stops before the end of the stream, each span past the stop that no record the decoder reads holds is one `parasolid-unframed` part of that stream. The records that the decoder reads past the stop are the topology nodes of the fixed scan, the surface-intersection records, the NURBS arrays, control values and descriptors, and the charts. A refused carrier record is a part also when the file has no carrier that decodes and the document holds the metadata of the file only. When the stream graph holds no node for a BODY that has no emitted SHELL and no given-up SHELL, the decoder withholds the body and charges `topology.shell-withheld`, which names the BODY.
+A Parasolid record is a part (CADIR §3.3): the bytes of the complete record, from its offset in the inflated stream. The decoder gives up a record that it reads and then refuses as a `parasolid-record` part in the stream `nx:parasolid#<index>:<kind>`, where `<index>` is the stream index and `<kind>` is the stream kind. The part is contained in the retained record `nx:container:parasolid#<index>`, which holds the inflated stream, so the part keeps the length and the digest of its bytes. These records are a refused NURBS carrier, a carrier whose control values do not resolve, a CONE whose fields state a form that has no surface, a primary node or EDGE frame that has no typed projection, each copy of a surface-intersection record whose identity another surface-intersection record of the stream also has, a surface-intersection record whose references state no construction (a null reference, two surface references that name no record, or chart and term references that are neither a chart with its terms nor all null), a SHELL that has no admitted FACE or whose REGION another BODY owns, and a topology record other than a FACE, LOOP, or EDGE that names a record that does not resolve. A FACE, LOOP, or EDGE record that names a record that does not resolve is given up under its own record id, with no part. When the primary framing of a stream stops before the end of the stream, each span past the stop that no record the decoder reads holds is one `parasolid-unframed` part of that stream. The records that the decoder reads past the stop are the topology nodes of the fixed scan, the surface-intersection records, the NURBS arrays, control values and descriptors, and the charts. A refused carrier record is a part also when the file has no carrier that decodes and the document holds the metadata of the file only. When the stream graph holds no node for a BODY that has no emitted SHELL and no given-up SHELL, the decoder withholds the body and charges `topology.shell-withheld`, which names the BODY.
 
 A topology record that needs a given-up record is dropped with it, and the charge of the given-up record names it by its id `nx:s<index>:<kind>#<xmt>`: a FACE with its SHELL, a LOOP with its FACE or with the EDGE or VERTEX of a FIN of its ring, a FIN with its LOOP, an EDGE with the VERTEX at one of its ends, with the FIN that names it, or with the FIN that its fin field or end FIN names, and a VERTEX with the POINT it names or with the EDGE or FIN that names it. A LOOP whose ring or loop chain fails on a given-up FIN, EDGE, or VERTEX is dropped with that record. When emission states a FACE partial because it omits a LOOP, the charge of the given-up record that the LOOP needs, or of the LOOP itself, marks the FACE. A LOOP whose FACE has a loop chain or FIN ring that does not resolve is a `parasolid-record` part when the FACE is kept, and is dropped with the FACE when the FACE is given up or dropped. Each FIN of that LOOP is dropped with the LOOP, the VERTEX of a vertex LOOP is dropped with the LOOP, and an EDGE or VERTEX that no kept FIN names is dropped with the FIN that names it. A BODY that has no emitted SHELL and has a given-up SHELL is dropped with that SHELL when an admitted SHELL or a BODY record carries the body id `nx:s<index>:body#<xmt>`. A BODY record that has no emitted SHELL and no given-up SHELL is a `parasolid-record` part of its own.
 
@@ -3372,10 +2460,10 @@ Each given-up part is one entry. Its cause is:
 
 | Part kind | Bytes | Cause |
 |---|---|---|
-| `parasolid-record` | A NURBS carrier that a terminated node sequence frames and that stores a control-point weight that is zero or negative, a dimension, count, or multiplicity that contradicts its fields or arrays, or a degree that is not less than its pole count (§6.2). | `record.unreadable` |
+| `parasolid-record` | A NURBS carrier that a terminated node sequence frames and that stores a control-point weight that is zero or negative, or a dimension, count, or multiplicity that contradicts its fields or arrays ([`parasolid.md`](parasolid.md) §6.2). | `record.unreadable` |
 | `parasolid-record` | A CONE whose half-angle sine and cosine have a squared sum that differs from one by more than 1e-9. | `record.unreadable` |
 | `parasolid-record` | Each copy of a surface-intersection record whose identity another surface-intersection record of the stream also has. | `record.unreadable` |
-| `parasolid-record` | A NURBS carrier that a byte scan reads and that the IR refuses, a NURBS carrier that a terminated node sequence frames and whose lanes state no IR carrier for another reason, a carrier whose control values do not resolve, a CONE with a negative half-angle sine or cosine, or a TORUS with a negative major radius. | `record.undecoded` |
+| `parasolid-record` | A NURBS carrier that a byte scan reads and that the IR refuses, a NURBS carrier that a terminated node sequence frames and whose lanes state no IR carrier for another reason, a carrier whose control values do not resolve, or a CONE with a negative half-angle sine or cosine. | `record.undecoded` |
 | `parasolid-record` | A primary node or EDGE frame that has no typed projection, and a surface-intersection record whose references state no construction. | `record.undecoded` |
 | `parasolid-record` | A SHELL that has no admitted FACE or whose REGION another BODY owns, a BODY that the stream graph holds as a node and that has no emitted or given-up SHELL, and a topology record that names a record that does not resolve. | `record.undecoded` |
 | `parasolid-unframed` | A span past a primary framing stop that no record the decoder reads holds. | `record.undecoded` |

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-owner unit tests.
 
-use crate::decode::support_uv::{invalidate_inconsistent_support_uv, SerializedSupportUv};
 use crate::test_support::test_streams::{
     prt_with_ext11_intersection,
     two_support_charted_intersection_curve_stream_with_second_plane_axis,
@@ -12,6 +11,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
+use cadmpeg_parasolid::xt::carrier::support_uv::{
+    invalidate_inconsistent_support_uv, SerializedSupportUv,
+};
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 use std::io::Cursor;
 
@@ -50,8 +53,8 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
                             .try_map_control_points(|pole_index, point| {
                                 if pole_index == 1 {
                                     cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                                        crate::decode::MISSING_TOLERANCE,
-                                        crate::decode::MISSING_TOLERANCE,
+                                        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+                                        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
                                     ))
                                     .ok_or(())
                                 } else {
@@ -87,7 +90,7 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
         };
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
+            ChartSamples::from_test_values(
                 vec![
                     cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                     cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
@@ -99,7 +102,7 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
             SerializedSupportUv::default(),
         )];
 
-        crate::decode::support_uv::complete_support_uv(
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv(
             geometry_ctx,
             &mut result.ir_mut(),
             &pending,
@@ -177,7 +180,7 @@ fn analytic_uv_completion_replaces_a_finite_mismatched_support_lane() {
         }
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
+            ChartSamples::from_test_values(
                 vec![
                     cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                     cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
@@ -189,8 +192,9 @@ fn analytic_uv_completion_replaces_a_finite_mismatched_support_lane() {
             SerializedSupportUv::default(),
         )];
 
-        invalidate_inconsistent_support_uv(geometry_ctx, &mut result.ir_mut(), &pending);
-        crate::decode::support_uv::complete_support_uv(
+        invalidate_inconsistent_support_uv(geometry_ctx, &mut result.ir_mut(), &pending)
+            .expect("evaluation stays within session limits");
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv(
             geometry_ctx,
             &mut result.ir_mut(),
             &pending,

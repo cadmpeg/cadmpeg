@@ -1,0 +1,590 @@
+//! Sketch records: plane-backed curves, dimension handles, texts, sketch
+//! tails, profile bodies and spline words.
+
+use super::super::reader::Reader;
+use super::put_cstring;
+use crate::test_support::carchive::{
+    inline_declaration, put_empty_cstring, put_f64s, put_u32, reader_over,
+};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use std::collections::HashMap;
+
+/// A 3D plane-backed curve record of `kind`: an attribute record whose
+/// `sgExtEnt_c` pointer holds a `mo3DPlaneBackedUpData_c`, then the plane
+/// block, the plane name, eight zero bytes, the point flag, the point when
+/// the flag is set, and u32 `0`.
+fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&[
+        0xff, 0xff, 0x1f, 0, 0x03, 0xff, 0xff, 0xff, 0xff, 0x02, 0, 0xff, 0xff, 0, 0, 0x80, 0xbf,
+    ]);
+    bytes.extend_from_slice(&kind.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
+    // The `sgExtEnt_c` object holds the plane's nine frame values.
+    bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    bytes.extend_from_slice(&u16::try_from("sgExtEnt_c".len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(b"sgExtEnt_c");
+    bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    bytes.extend_from_slice(
+        &u16::try_from("mo3DPlaneBackedUpData_c".len())
+            .unwrap()
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(b"mo3DPlaneBackedUpData_c");
+    for _ in 0..9 {
+        bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+    }
+    // The record: u32 4, seven zero bytes, f64 1, two nine-f64 frames.
+    bytes.extend_from_slice(&4_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 7]);
+    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    for _ in 0..18 {
+        bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+    }
+    // The plane's selector, name and closing fields.
+    bytes.extend_from_slice(&0x0100_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 5]);
+    for c in ['P', 'l', 'a', 'n', '5'] {
+        bytes.extend_from_slice(&u16::try_from(u32::from(c)).unwrap().to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(u8::from(point));
+    if point {
+        for _ in 0..3 {
+            bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_spline_dimension_handle_ends_with_an_f64() {
+    use std::sync::Arc;
+    let mut bytes = vec![0; 206];
+    for _ in 0..4 {
+        put_empty_cstring(&mut bytes);
+    }
+    bytes.extend_from_slice(&[0; 92]);
+    put_empty_cstring(&mut bytes);
+    put_empty_cstring(&mut bytes);
+    bytes.extend_from_slice(&[0; 12]);
+    put_empty_cstring(&mut bytes);
+    bytes.extend_from_slice(&[0; 40]);
+    put_empty_cstring(&mut bytes);
+    put_f64s(&mut bytes, &[0.630_9]);
+    let end = bytes.len();
+    bytes.extend_from_slice(&inline_declaration("moX_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, &bytes);
+    for class in ["moSkDimHandleSpline_c", "moFavoriteHandle_c"] {
+        reader.trace.push(super::super::reader::Trace {
+            class: Arc::from(class),
+            body: 0,
+            at: 0,
+        });
+    }
+    super::super::rules::favhandle::favhandle(&mut reader).expect("spline dimension handle");
+    assert_eq!(reader.p, end);
+}
+
+#[test]
+fn an_edge_circle_follows_its_handle_block() {
+    let mut bytes = vec![0; 20];
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&[0; 6]);
+    put_f64s(&mut bytes, &[0.25, 0.03, -0.127, 1.0, 0.0, 0.0, 0.11]);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = reader_over(&ctx, &bytes);
+    assert_eq!(
+        super::super::rules::sketch::edge_circle_mark(&reader, 0),
+        Some(20)
+    );
+    let mut flagged = bytes.clone();
+    let flag_at = flagged.len() - 8;
+    flagged[flag_at] = 2;
+    let reader = reader_over(&ctx, &flagged);
+    assert_eq!(
+        super::super::rules::sketch::edge_circle_mark(&reader, 0),
+        None
+    );
+}
+
+#[test]
+fn a_3d_plane_backed_curve_record_reads_to_its_closing_u32() {
+    for (kind, point) in [(1, true), (2, false)] {
+        let bytes = plane3d_record(kind, point);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = reader_over(&ctx, &bytes);
+        let value = super::super::rules::sketch::line(&mut reader).expect("3D plane record");
+        assert_eq!(value.get("name").as_str(), Some("Plan5"));
+        assert_eq!(reader.p, bytes.len());
+    }
+}
+
+/// The tail of a sketch without groups after its marker: marker `3`, a
+/// flag byte, u32 `0`, no references, u32 `0`, u32 `100000`, u16 `0` and
+/// two null pointers.
+fn marked_sketch_tail() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 3);
+    bytes.push(1);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 100_000);
+    bytes.extend_from_slice(&[0; 6]);
+    bytes
+}
+
+/// An inline `sgBlock` object with null pointers and an empty entity-handle
+/// table.
+fn block_object() -> Vec<u8> {
+    let mut bytes = inline_declaration("sgBlock");
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 7);
+    bytes.extend_from_slice(&[0xff, 0xff, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&[0; 2 + 8]);
+    bytes.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    bytes.extend_from_slice(&[0; 2 + 2 + 9]);
+    put_f64s(&mut bytes, &[1.0]);
+    bytes.extend_from_slice(&[0; 8]);
+    put_f64s(&mut bytes, &[0.0; 9]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0);
+    put_f64s(&mut bytes, &[0.0; 4]);
+    bytes.extend_from_slice(&[0; 8]);
+    put_f64s(&mut bytes, &[0.0; 10]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(inline_declaration("sgEntHandleData_c"));
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&[0, 0]);
+    put_u32(&mut bytes, 3);
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0; 7 + 8]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[test]
+fn a_sketch_tail_follows_an_empty_slot_map() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = vec![0; 18];
+    put_u32(&mut bytes, 5);
+    put_u32(&mut bytes, 0);
+    let tail = marked_sketch_tail();
+    bytes.extend_from_slice(&tail);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::sktail(&mut reader).expect("sketch tail after an empty slot map");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_sketch_tail_after_a_block_list_starts_with_its_references() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 2);
+    bytes.extend(block_object());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&[5, 0]);
+    for value in [4, 16, 1, 1, 9, 0, 100_000] {
+        put_u32(&mut bytes, value);
+    }
+    bytes.extend_from_slice(&[0; 6]);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::sktail(&mut reader).expect("sketch tail after a block list");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_text_writes_a_normal_and_a_font_identifier_per_character() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    // Two characters: three f64 and a u32 each, then a normal and a font
+    // identifier each, then the flags and u32 0.
+    let mut bytes = text_head_of(&TEXT_AB, 2);
+    put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 2);
+    put_f64s(&mut bytes, &[-1.0, 0.0]);
+    bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    put_f64s(&mut bytes, &[0.0, -1.0]);
+    bytes.extend_from_slice(&[9, 10, 11, 12, 13, 14, 15, 16]);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT_AB);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("text with a vertical normal");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_text_on_a_path_finds_its_frame_after_a_line_reference_gap() {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(b"x").expect("encode");
+    let compressed = encoder.finish().expect("finish");
+    let b = 24_usize.checked_add(compressed.len()).expect("length");
+    let mut body = vec![0];
+    body.extend_from_slice(&u32::try_from(b + 5).expect("a fits u32").to_le_bytes());
+    body.push(0);
+    body.extend_from_slice(&u32::try_from(b).expect("b fits u32").to_le_bytes());
+    body.extend_from_slice(&[0; 16]);
+    put_u32(&mut body, 1);
+    put_u32(
+        &mut body,
+        u32::try_from(compressed.len()).expect("cl fits u32"),
+    );
+    body.extend_from_slice(&compressed);
+    for gap in [0, 4] {
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+        let mut bytes = text_head(0);
+        bytes.extend(text_after_characters());
+        bytes.extend_from_slice(&[5, 0]);
+        bytes.extend(std::iter::repeat_n(0, gap));
+        put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&body);
+        bytes.extend_from_slice(&TEXT);
+        bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+        let mut reader = reader_over(&ctx, &bytes);
+        super::super::rules::sketch::dimtext(&mut reader).expect("text on a path");
+        assert_eq!(reader.p, bytes.len(), "gap {gap}");
+    }
+}
+
+/// The text `A` as a Unicode `CString`.
+const TEXT: [u8; 6] = [0xff, 0xfe, 0xff, 0x01, b'A', 0];
+
+/// The text `AB` as a Unicode `CString`.
+const TEXT_AB: [u8; 8] = [0xff, 0xfe, 0xff, 0x02, b'A', 0, b'B', 0];
+
+/// A `moDimText_c` up to its character data: the text, its position, u32
+/// `3`, a null format with empty outlines, two u32 and the character count.
+fn text_head(characters: u32) -> Vec<u8> {
+    text_head_of(&TEXT, characters)
+}
+
+/// [`text_head`] for the text `text`.
+fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
+    let mut bytes = text.to_vec();
+    put_f64s(&mut bytes, &[1.0, 2.0, 3.0]);
+    put_u32(&mut bytes, 3);
+    bytes.extend_from_slice(&[0, 0]);
+    put_u32(&mut bytes, 0);
+    put_f64s(&mut bytes, &[0.0; 4]);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, characters);
+    bytes
+}
+
+/// A `moDimText_c` after its character data: two f64, 18 zero bytes, f64
+/// `1` and u32 `0`.
+fn text_after_characters() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[1e-6, 1e-6]);
+    bytes.extend_from_slice(&[0; 18]);
+    put_f64s(&mut bytes, &[1.0]);
+    put_u32(&mut bytes, 0);
+    bytes
+}
+
+/// A compressed body (spec §2.3) that inflates to `payload`.
+fn compressed_body(payload: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(payload).expect("encode");
+    let compressed = encoder.finish().expect("finish");
+    let b = 24 + compressed.len() + 8;
+    let mut bytes = vec![0];
+    bytes.extend_from_slice(&u32::try_from(b + 5).expect("a fits u32").to_le_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&u32::try_from(b).expect("b fits u32").to_le_bytes());
+    bytes.extend_from_slice(&[
+        0x23, 0x1d, 0xd5, 0x71, 0xda, 0x81, 0x48, 0xa2, 0xa8, 0x58, 0x98, 0xb2, 0x1b, 0x89, 0xef,
+        0x99,
+    ]);
+    bytes.extend_from_slice(
+        &u32::try_from(payload.len())
+            .expect("ul fits u32")
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(
+        &u32::try_from(compressed.len())
+            .expect("cl fits u32")
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(&compressed);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes
+}
+
+/// An `sgSketch` tail: u32 `3`, a compressed body, then the fields after it
+/// with no references, groups or plane.
+fn sketch_tail() -> (Vec<u8>, usize) {
+    let mut bytes = 3_u32.to_le_bytes().to_vec();
+    let stream = bytes.len() + 6;
+    bytes.extend(compressed_body(b"profile"));
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&100_000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    (bytes, stream)
+}
+
+#[test]
+fn a_sketch_tail_body_is_the_profile_body_of_the_innermost_profile_feature() {
+    let (bytes, stream) = sketch_tail();
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    reader
+        .open
+        .push((std::sync::Arc::from("moProfileFeature_c"), 1));
+    reader.open.push((std::sync::Arc::from("moExtrusion_c"), 3));
+    reader
+        .open
+        .push((std::sync::Arc::from("moProfileFeature_c"), 7));
+    reader.open.push((std::sync::Arc::from("sgSketch"), 9));
+    super::super::rules::sketch::sktail(&mut reader).expect("sketch tail");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.profile_bodies,
+        [super::super::reader::ProfileBody { stream, owner: 7 }]
+    );
+
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    reader.open.push((std::sync::Arc::from("sgSketch"), 9));
+    super::super::rules::sketch::sktail(&mut reader).expect("sketch tail");
+    assert!(reader.profile_bodies.is_empty());
+}
+
+#[test]
+fn a_profile_body_takes_the_extent_of_its_holding_object() {
+    use super::super::reader::ProfileBody;
+    let bodies = [
+        ProfileBody {
+            stream: 40,
+            owner: 10,
+        },
+        ProfileBody {
+            stream: 90,
+            owner: 80,
+        },
+    ];
+    let ends = HashMap::from([(10, 60)]);
+    assert_eq!(
+        super::super::sketch_profiles(&bodies, &ends),
+        [super::super::SketchProfile {
+            stream: 40,
+            owner_start: 10,
+            owner_end: 60,
+        }]
+    );
+}
+
+/// Runs `check` on a reader over `bytes`.
+fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    check(&mut reader_over(&ctx, bytes));
+}
+
+#[test]
+fn a_named_vertex_handle_block_can_write_a_zero_version() {
+    for (version, named) in [(0, true), (16000, true), (16000, false)] {
+        let mut bytes = vec![0; 10];
+        put_u32(&mut bytes, 3268);
+        bytes.extend_from_slice(&[0; 12]);
+        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0, 0, 0, 0]);
+        put_u32(&mut bytes, version);
+        bytes.extend_from_slice(&[0; 18]);
+        let end = if named { bytes.len() } else { bytes.len() + 4 };
+        if named {
+            put_cstring(&mut bytes, "Vertex");
+        } else {
+            bytes.extend_from_slice(&[0; 4]);
+        }
+        with_reader(&bytes, |r| {
+            assert_eq!(
+                super::super::rules::sketch::vertex_handle_len(r, 0),
+                Some(end)
+            );
+        });
+    }
+}
+
+#[test]
+fn a_plain_spline_record_list_ends_after_twenty_zero_bytes() {
+    let mut bytes = vec![0; 20];
+    bytes.extend_from_slice(&[2, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    put_u32(&mut bytes, u32::MAX);
+    bytes.extend_from_slice(&[0; 20]);
+    let plain = super::super::reader::V::map([(
+        "spline",
+        super::super::reader::V::List(vec![super::super::reader::V::from("plain")]),
+    )]);
+    with_reader(&bytes, |r| {
+        assert_eq!(
+            super::super::rules::sketch::list_trailer(r, &[plain]),
+            Ok(20)
+        );
+    });
+}
+
+#[test]
+fn a_3d_plane_record_list_ends_at_its_dimension_count() {
+    for zeros in [12, 14, 20, 24] {
+        let mut bytes = vec![0; zeros];
+        bytes.extend_from_slice(&[0x0b, 0, 0x73, 0x9d]);
+        bytes.extend_from_slice(&[0; 8]);
+        let plane =
+            super::super::reader::V::map([("plane3d", super::super::reader::V::Bool(true))]);
+        with_reader(&bytes, |r| {
+            assert_eq!(
+                super::super::rules::sketch::list_trailer(r, &[plane]),
+                Ok(zeros)
+            );
+        });
+    }
+}
+
+#[test]
+fn spline_words_are_two_u16_flags_and_a_small_u32() {
+    let accepted: [[u8; 8]; 4] = [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, 1, 0, 1, 0, 0, 0],
+        [0, 0, 1, 0, 0, 0, 0, 0],
+    ];
+    for bytes in accepted {
+        with_reader(&bytes, |r| {
+            assert!(super::super::rules::sketch::spline_flags(r, 0));
+        });
+    }
+    with_reader(&[2, 0, 0, 0, 0, 0, 0, 0], |r| {
+        assert!(!super::super::rules::sketch::spline_flags(r, 0));
+    });
+}
+
+#[test]
+fn a_spline_relation_helper_word_holds_two_small_u16() {
+    for (bytes, expected) in [
+        ([1, 0, 3, 0], true),
+        ([2, 0, 2, 0], true),
+        ([0, 0, 2, 0], false),
+    ] {
+        with_reader(&bytes, |r| {
+            assert_eq!(super::super::rules::sketch::helper_word(r, 0), expected);
+        });
+    }
+}
+
+#[test]
+fn a_3d_plane_handle_reads_a_handle_slot() {
+    let rule = super::super::rules::rule("sg3DPlaneHandle").expect("3D plane handle rule");
+    let mut body = 5_u16.to_le_bytes().to_vec();
+    put_u32(&mut body, u32::MAX);
+    put_u32(&mut body, 0);
+    with_reader(&body, |r| {
+        assert_eq!(rule(r), Ok(super::super::reader::V::Int(5)));
+        assert_eq!(r.p, body.len());
+    });
+}
+
+#[test]
+fn a_dimension_handle_list_tail_can_write_flag_words() {
+    let words = [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0xff, 0xfe, 0xff, 0];
+    let mut zeros = vec![0; 10];
+    zeros.extend_from_slice(&[0xff, 0xfe, 0xff, 0]);
+    for bytes in [words.to_vec(), zeros] {
+        with_reader(&bytes, |r| {
+            super::super::rules::feature::dimension::unit_list_tail(r).expect("unit list tail");
+            assert_eq!(r.p, 10);
+        });
+    }
+}
+
+#[test]
+fn a_reference_display_dimension_reads_a_second_handle() {
+    for (first, handles) in [("moRefDimHandle_c", 3), ("moSkDimHandleValG2_c", 2)] {
+        let mut bytes = vec![0; 151];
+        put_u32(&mut bytes, 0);
+        bytes.extend_from_slice(&[0; 261]);
+        put_cstring(&mut bytes, "");
+        bytes.extend_from_slice(&[0; 132]);
+        let start = bytes.len();
+        for index in 1..=3_u16 {
+            bytes.extend_from_slice(&index.to_le_bytes());
+        }
+        with_reader(&bytes, |r| {
+            for (index, class) in [
+                (1, first),
+                (2, "moSkDimHandleValG2_c"),
+                (3, "moFavoriteHandle_c"),
+            ] {
+                r.objs.insert(index, class.into());
+            }
+            super::super::rules::feature::dimension::displaydim(r).expect("display dimension");
+            assert_eq!(r.p, start + 2 * handles);
+        });
+    }
+}
+
+#[test]
+fn a_reference_dimension_body_follows_its_frame_and_direction_flags() {
+    for (frame, direction, len) in [(0_u8, 1_u8, 86), (1, 1, 158), (1, 0, 134)] {
+        let mut bytes = Vec::new();
+        for word in [2, 0x172, 0x6f] {
+            put_u32(&mut bytes, word);
+        }
+        bytes.extend_from_slice(&[0; 16]);
+        bytes.push(frame);
+        put_f64s(&mut bytes, &vec![0.0; if frame == 1 { 12 } else { 3 }]);
+        put_f64s(&mut bytes, &[1.0]);
+        bytes.extend_from_slice(&[0, direction]);
+        if direction == 1 {
+            put_f64s(&mut bytes, &[0.0, 0.0, 1.0]);
+        }
+        bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        with_reader(&bytes, |r| {
+            super::super::rules::refdim::refdim(r).expect("reference dimension");
+            assert_eq!(r.p, 12 + len);
+        });
+    }
+}
