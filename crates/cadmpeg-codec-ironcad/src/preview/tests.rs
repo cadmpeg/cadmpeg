@@ -194,11 +194,8 @@ fn pixel_rows_that_do_not_end_at_the_stream_end_are_refused() {
 
 #[test]
 fn the_preview_asset_holds_the_stream_bytes_as_a_bitmap() {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
     let bytes = bitmap(24, 3, 2);
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let preview = asset(&ctx, &bytes).unwrap();
+    let preview = asset(&bytes).unwrap();
     assert_eq!(
         preview
             .name
@@ -220,14 +217,23 @@ fn the_preview_asset_holds_the_stream_bytes_as_a_bitmap() {
     assert_eq!(preview.native_ref, None);
 }
 
-/// The preview asset and the pending notes that `project` states for the
-/// corpus box scene, after `spend` has taken bytes from the session budget.
-fn projected(bytes: &[u8], spend: impl FnOnce(&DecodeContext<'_>)) -> (usize, Vec<String>) {
+/// The corpus box scene.
+fn scene() -> Vec<u8> {
+    corpus("Box_50x40x25.ics")
+}
+
+/// The preview assets and the pending notes that `project` states for
+/// `bytes` under `policy`, after `spend` has taken from the session budget.
+fn projected_under(
+    policy: &DecodePolicy,
+    bytes: &[u8],
+    spend: impl FnOnce(&DecodeContext<'_>, u64),
+) -> (usize, Vec<String>) {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, policy).unwrap();
     let snapshot = crate::container::open(&ctx, root).unwrap();
-    spend(&ctx);
+    let length = snapshot.stream(PREVIEW).unwrap().logical_size();
+    spend(&ctx, length);
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut losses = Vec::new();
     project(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
@@ -239,43 +245,101 @@ fn projected(bytes: &[u8], spend: impl FnOnce(&DecodeContext<'_>)) -> (usize, Ve
     )
 }
 
+fn projected(bytes: &[u8], spend: impl FnOnce(&DecodeContext<'_>, u64)) -> (usize, Vec<String>) {
+    projected_under(&DecodePolicy::default(), bytes, spend)
+}
+
+/// The one pending note of `notes`, which names `PREVIEW`.
+fn one_note(notes: &[String]) -> &str {
+    let [note] = notes else {
+        panic!("one pending note: {notes:?}");
+    };
+    assert!(note.contains(&format!("`{PREVIEW}`")));
+    note
+}
+
 #[test]
 fn a_corpus_preview_projects_as_one_asset() {
-    let (assets, notes) = projected(&corpus("Box_50x40x25.ics"), |_| {});
+    let (assets, notes) = projected(&scene(), |_, _| {});
     assert_eq!((assets, notes.len()), (1, 0));
 }
 
 #[test]
 fn a_corpus_preview_that_fails_a_check_is_charged_with_the_check() {
-    let mut bytes = corpus("Box_50x40x25.ics");
+    let mut bytes = scene();
     let start = bytes
         .windows(6)
         .position(|window| window == b"BM6\x04\x01\x00")
         .expect("the preview bitmap header");
     put_u32(&mut bytes, start + header::COLOURS_USED, 256);
-    let (assets, notes) = projected(&bytes, |_| {});
+    let (assets, notes) = projected(&bytes, |_, _| {});
     assert_eq!(assets, 0);
-    let [note] = notes.as_slice() else {
-        panic!("one pending note: {notes:?}");
-    };
-    assert!(note.contains(&format!("`{PREVIEW}`")));
-    assert!(note.ends_with(Refusal::ColoursUsed.check()));
+    assert!(one_note(&notes).ends_with(Refusal::ColoursUsed.check()));
+}
+
+/// Spends the retained-byte budget down to `left` bytes.
+fn leave_bytes(ctx: &DecodeContext<'_>, left: u64) {
+    let available = ctx.retained_bytes_available();
+    ctx.retain_bytes(available - left, "spend the session budget")
+        .unwrap();
 }
 
 #[test]
-fn a_preview_that_the_budget_cannot_hold_is_charged_and_the_decode_goes_on() {
-    let (assets, notes) = projected(&corpus("Box_50x40x25.ics"), |ctx| {
-        let available = ctx.retained_bytes_available();
-        ctx.retain_bytes(available - 1024, "spend the session budget")
-            .unwrap();
-    });
+fn a_preview_that_the_retained_byte_budget_cannot_hold_is_charged() {
+    let (assets, notes) = projected(&scene(), |ctx, length| leave_bytes(ctx, length - 1));
     assert_eq!(assets, 0);
-    let [note] = notes.as_slice() else {
-        panic!("one pending note: {notes:?}");
-    };
-    assert!(note.contains(&format!("`{PREVIEW}`")));
-    assert!(
-        note.ends_with("the retained-byte budget left by the scene cannot hold the preview asset"),
-        "{note}"
-    );
+    assert!(one_note(&notes)
+        .ends_with("the retained_bytes budget left by the scene cannot hold the preview asset"));
+}
+
+#[test]
+fn a_preview_that_the_retained_byte_budget_just_holds_projects() {
+    let (assets, notes) = projected(&scene(), leave_bytes);
+    assert_eq!((assets, notes.len()), (1, 0));
+}
+
+/// The entities that `policy` leaves for the box scene once its container
+/// is open, counted in a context of its own.
+fn entities_left(policy: &DecodePolicy) -> u64 {
+    let bytes = scene();
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, policy).unwrap();
+    let _snapshot = crate::container::open(&ctx, root).unwrap();
+    let mut left = 0;
+    while ctx.admit_optional(0, 1, "count the entity budget").is_ok() {
+        left += 1;
+    }
+    left
+}
+
+fn entity_policy() -> DecodePolicy {
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_entities = 4096;
+    policy
+}
+
+/// Spends the entity budget of `policy` down to `left` entities.
+fn leave_entities(policy: &DecodePolicy, left: u64) -> impl FnOnce(&DecodeContext<'_>, u64) {
+    let spend = entities_left(policy) - left;
+    move |ctx, _| {
+        for _ in 0..spend {
+            ctx.admit_optional(0, 1, "spend the entity budget").unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_preview_that_the_entity_budget_cannot_admit_is_charged() {
+    let policy = entity_policy();
+    let (assets, notes) = projected_under(&policy, &scene(), leave_entities(&policy, 0));
+    assert_eq!(assets, 0);
+    assert!(one_note(&notes)
+        .ends_with("the entities budget left by the scene cannot hold the preview asset"));
+}
+
+#[test]
+fn a_preview_that_the_entity_budget_just_admits_projects() {
+    let policy = entity_policy();
+    let (assets, notes) = projected_under(&policy, &scene(), leave_entities(&policy, 1));
+    assert_eq!((assets, notes.len()), (1, 0));
 }

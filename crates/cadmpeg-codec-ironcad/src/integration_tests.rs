@@ -257,6 +257,48 @@ fn the_preview_bitmaps_are_document_preview_assets() {
 }
 
 #[test]
+fn a_scene_whose_entity_budget_has_no_room_for_the_preview_decodes_without_it() {
+    let decode_with = |max_entities| {
+        let mut options = DecodeOptions::default();
+        options.policy.limits.max_entities = max_entities;
+        IronCadCodec.decode(&mut Cursor::new(corpus(BOX)), &options)
+    };
+    let has_preview = |max_entities| {
+        decode_with(max_entities).is_ok_and(|result| result.ir().model.assets.len() == 1)
+    };
+    let (mut low, mut high) = (
+        0,
+        u64::try_from(decode(BOX).ir().entity_count()).unwrap() * 4,
+    );
+    assert!(has_preview(high));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if has_preview(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let fits = decode_with(high).expect("the scene and its preview fit");
+    let short = decode_with(high - 1).expect("the scene decodes without its preview");
+    assert!(short.ir().model.assets.is_empty());
+    assert_eq!(
+        short.ir().geometry.bodies.len(),
+        fits.ir().geometry.bodies.len()
+    );
+    assert_eq!(
+        short.ir().geometry.faces.len(),
+        fits.ir().geometry.faces.len()
+    );
+    let pending = IronCadLossCode::SceneStreamsPending.note("").code;
+    assert!(short.report().losses.iter().any(|loss| loss.code == pending
+        && loss.message.contains("`Preview`")
+        && loss
+            .message
+            .ends_with("the entities budget left by the scene cannot hold the preview asset")));
+}
+
+#[test]
 fn container_depth_reads_no_records() {
     let options = DecodeOptions {
         demand: cadmpeg_core::decode::DecodeDepth::Container.into(),

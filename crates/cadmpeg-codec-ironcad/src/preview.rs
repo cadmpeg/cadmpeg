@@ -211,20 +211,20 @@ pub(crate) fn project(
         losses.push(pending(refusal.check()));
         return Ok(());
     }
-    if ctx.retained_bytes_available() < length {
-        losses.push(pending(
-            "the retained-byte budget left by the scene cannot hold the preview asset",
-        ));
+    if let Err(limit) = ctx.admit_optional(length, 1, "admit IronCAD preview asset") {
+        losses.push(pending(&format!(
+            "the {} budget left by the scene cannot hold the preview asset",
+            limit.dimension.as_str()
+        )));
         return Ok(());
     }
-    ir.model.assets.push(asset(ctx, stream.window())?);
+    ir.model.assets.push(asset(stream.window())?);
     Ok(())
 }
 
-/// The document preview asset that holds `bytes`.
-pub(crate) fn asset(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Asset, CodecError> {
-    ctx.charge_entities(1, "admit IronCAD preview asset entity")?;
-    ctx.retain_bytes(u64_from_index(bytes.len()), "retain IronCAD preview asset")?;
+/// The document preview asset that holds `bytes`, whose bytes and entity the
+/// caller has admitted.
+pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
     Asset::try_new(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("ironcad", "document", "asset"),

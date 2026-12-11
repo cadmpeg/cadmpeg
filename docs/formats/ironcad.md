@@ -67,10 +67,10 @@ a multiple of four bytes, and the last row ends at the end of the stream.
 After it has decoded the rest of the scene, the decoder states a `Preview` of
 this form as the model asset `document preview` of media type `image/bmp`, with
 the stream bytes. A `Preview` that does not open, that has another form, or
-whose copy the remaining retained-byte budget cannot hold stays undecoded with
-`ironcad/scene.decode-pending`, whose message names the reason or the first
-check that the stream fails. An empty `Preview` holds no bitmap and is not
-charged.
+that the retained-byte or entity budget left by the scene cannot admit stays
+undecoded with `ironcad/scene.decode-pending`, whose message names the reason or
+the first check that the stream fails. An empty `Preview` holds no bitmap and is
+not charged.
 
 ## 2. Compressed stream frame
 
