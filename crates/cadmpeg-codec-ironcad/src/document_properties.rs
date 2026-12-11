@@ -65,13 +65,34 @@ const USER_PROPERTIES: [(&str, u16, &str); 8] = [
     ("File Name With Full Path", VT_LPWSTR, "file_path"),
 ];
 
+/// The most `ironcad/property.unread` notes that name a part of one stream.
+const UNREAD_NOTES: usize = 32;
+
+/// The most characters of a property name that a note shows.
+const NOTE_NAME_CHARS: usize = 64;
+
 /// What one property-set stream states.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Properties {
     /// The source attributes, by key, in stored order, then `locale`.
     pub(crate) attributes: Vec<(&'static str, String)>,
-    /// One clause for each part of the stream that is not read.
+    /// One clause for each of the first `UNREAD_NOTES` parts of the stream
+    /// that are not read.
     pub(crate) unread: Vec<String>,
+    /// The number of other parts of the stream that are not read.
+    pub(crate) unread_more: usize,
+}
+
+impl Properties {
+    /// Records the clause of a part that is not read, or counts the part once
+    /// `UNREAD_NOTES` clauses are recorded.
+    fn skip(&mut self, clause: impl FnOnce() -> String) {
+        if self.unread.len() < UNREAD_NOTES {
+            self.unread.push(clause());
+        } else {
+            self.unread_more += 1;
+        }
+    }
 }
 
 /// The reason a property-set stream or a section does not read.
@@ -268,22 +289,16 @@ pub(crate) fn read(stream: View<'_>, sets: &[[u8; 16]]) -> Result<Properties, Re
         fmtid.skip(section_entry::FMTID).ok_or(TRUNCATED)?;
         let fmtid: [u8; 16] = fmtid.array().ok_or(TRUNCATED)?;
         let Some(set) = set_name(fmtid) else {
-            properties.unread.push(format!(
-                "the section of format identifier {} is not read",
-                guid(entry)?
-            ));
+            let fmtid = guid(entry)?;
+            properties.skip(|| format!("the section of format identifier {fmtid} is not read"));
             continue;
         };
         if !sets.contains(&fmtid) {
-            properties
-                .unread
-                .push(format!("a {set} section in this stream is not read"));
+            properties.skip(|| format!("a {set} section in this stream is not read"));
             continue;
         }
         if read_sets.contains(&set) {
-            properties
-                .unread
-                .push(format!("a repeated {set} section is not read"));
+            properties.skip(|| format!("a repeated {set} section is not read"));
             continue;
         }
         let offset = u64::from(field_u32(entry, section_entry::SECTION_OFFSET)?);
@@ -297,9 +312,9 @@ pub(crate) fn read(stream: View<'_>, sets: &[[u8; 16]]) -> Result<Properties, Re
             });
         match read {
             Ok(()) => read_sets.push(set),
-            Err(refusal) => properties.unread.push(format!(
-                "a {set} section does not read ({refusal}); its properties are not read"
-            )),
+            Err(refusal) => properties.skip(|| {
+                format!("a {set} section does not read ({refusal}); its properties are not read")
+            }),
         }
     }
     if let Some(locale) = locale {
@@ -358,10 +373,12 @@ fn section_properties(
 ) -> Result<(), Refusal> {
     let (stored, repeated) = entries(section)?;
     if repeated > 0 {
-        properties.unread.push(format!(
-            "the {set} section repeats a property identifier in {repeated} later entries, \
+        properties.skip(|| {
+            format!(
+                "the {set} section repeats a property identifier in {repeated} later entries, \
              which are not read"
-        ));
+            )
+        });
     }
     let offset_of = |wanted: u32| {
         stored
@@ -375,34 +392,37 @@ fn section_properties(
         None => None,
         Some(Ok(Some(Value::I2(code_page)))) => Some(code_page),
         Some(Ok(_)) => {
-            properties.unread.push(format!(
-                "the code page of the {set} section has another type and is not read"
-            ));
+            properties.skip(|| {
+                format!("the code page of the {set} section has another type and is not read")
+            });
             None
         }
         Some(Err(refusal)) => {
-            properties.unread.push(format!(
-                "the code page of the {set} section is not read: {refusal}"
-            ));
+            properties
+                .skip(|| format!("the code page of the {set} section is not read: {refusal}"));
             None
         }
     };
     let names = match offset_of(PID_DICTIONARY) {
         None => BTreeMap::new(),
         Some(_) if code_page != Some(CODE_PAGE_UTF16) => {
-            properties.unread.push(format!(
-                "the dictionary of the {set} section, which does not state code page 1200, is \
+            properties.skip(|| {
+                format!(
+                    "the dictionary of the {set} section, which does not state code page 1200, is \
                  not read"
-            ));
+                )
+            });
             BTreeMap::new()
         }
         Some(offset) => {
             let (names, refusal) = dictionary(section, offset);
             if let Some(refusal) = refusal {
-                properties.unread.push(format!(
+                properties.skip(|| {
+                    format!(
                     "the dictionary of the {set} section is not read from the first entry that \
                      does not read: {refusal}"
-                ));
+                )
+                });
             }
             names
         }
@@ -415,9 +435,7 @@ fn section_properties(
         let kind = match kind(section, offset) {
             Ok(kind) => kind,
             Err(refusal) => {
-                properties
-                    .unread
-                    .push(format!("{set} property {id:#x} is not read: {refusal}"));
+                properties.skip(|| format!("{set} property {id:#x} is not read: {refusal}"));
                 continue;
             }
         };
@@ -425,24 +443,21 @@ fn section_properties(
             let stated_locale = match (kind, value(section, offset, kind)) {
                 (VT_UI4, Ok(Some(Value::Ui4(stated)))) => stated,
                 (VT_UI4, Err(refusal)) => {
-                    properties
-                        .unread
-                        .push(format!("the locale property is not read: {refusal}"));
+                    properties.skip(|| format!("the locale property is not read: {refusal}"));
                     continue;
                 }
                 _ => {
-                    properties.unread.push(format!(
-                        "the locale property of type {kind:#06x} is not read"
-                    ));
+                    properties
+                        .skip(|| format!("the locale property of type {kind:#06x} is not read"));
                     continue;
                 }
             };
             match *locale {
                 None => *locale = Some(stated_locale),
                 Some(first) if first == stated_locale => {}
-                Some(_) => properties
-                    .unread
-                    .push("a locale that differs from the first stated locale is not read".into()),
+                Some(_) => properties.skip(|| {
+                    "a locale that differs from the first stated locale is not read".into()
+                }),
             }
             continue;
         }
@@ -464,13 +479,15 @@ fn section_properties(
         };
         let described = describe(set, id, kind, name);
         let Some(key) = listed else {
-            properties.unread.push(format!("{described} is not read"));
+            properties.skip(|| format!("{described} is not read"));
             continue;
         };
         if stated.contains(&key) {
-            properties.unread.push(format!(
-                "{described}, whose name an earlier property of the section has, is not read"
-            ));
+            properties.skip(|| {
+                format!(
+                    "{described}, whose name an earlier property of the section has, is not read"
+                )
+            });
             continue;
         }
         stated.push(key);
@@ -480,9 +497,7 @@ fn section_properties(
                     properties.attributes.push((key, text));
                 }
             }
-            Err(refusal) => properties
-                .unread
-                .push(format!("{described} is not read: {refusal}")),
+            Err(refusal) => properties.skip(|| format!("{described} is not read: {refusal}")),
         }
     }
     Ok(())
@@ -492,12 +507,35 @@ fn section_properties(
 /// name.
 fn describe(set: &str, id: u32, kind: u16, name: Option<&Option<String>>) -> String {
     match name {
-        Some(Some(name)) => format!("{set} property `{name}` of type {kind:#06x}"),
+        Some(Some(name)) => format!("{set} property `{}` of type {kind:#06x}", shown(name)),
         Some(None) => format!(
             "{set} property {id:#x} of type {kind:#06x}, which the dictionary names more than once,"
         ),
         None => format!("{set} property {id:#x} of type {kind:#06x}"),
     }
+}
+
+/// The first `NOTE_NAME_CHARS` characters of `name`, followed by `...` when
+/// `name` is longer.
+fn shown(name: &str) -> String {
+    match name.char_indices().nth(NOTE_NAME_CHARS) {
+        Some((end, _)) => format!("{}...", name.get(..end).unwrap_or_default()),
+        None => name.to_owned(),
+    }
+}
+
+/// The first `UNREAD_NOTES` of `notes` for stream `name`, then one note that
+/// counts the other parts that are not read, `more` of them beyond `notes`.
+fn capped(name: &str, mut notes: Vec<LossNote>, more: usize) -> Vec<LossNote> {
+    let beyond = notes.len().max(UNREAD_NOTES) - UNREAD_NOTES;
+    notes.truncate(UNREAD_NOTES);
+    let more = more + beyond;
+    if more > 0 {
+        notes.push(IronCadLossCode::PropertyUnread.note(format!(
+            "stream `{name}`: parts not read beyond these notes: {more}"
+        )));
+    }
+    notes
 }
 
 /// States the attributes of both property-set streams on the source of `ir`,
@@ -561,7 +599,9 @@ fn project_stream(
             return Ok(());
         }
     };
-    let (mut admitted, mut notes) = select(name, properties, attributes);
+    let more = properties.unread_more;
+    let (mut admitted, notes) = select(name, properties, attributes);
+    let mut notes = capped(name, notes, more);
     let bytes = admitted.iter().try_fold(0_u64, |total, (key, value)| {
         total
             .checked_add(u64_from_index(key.as_str().len()))?

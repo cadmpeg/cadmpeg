@@ -156,15 +156,17 @@ states the attributes as follows:
 
 The decoder charges `ironcad/property.unread` for each part that it does not
 read, and for each property other than the code page and the dictionary that the
-table does not give or whose value does not read, with the reason. A section
-that lies outside the stream or whose property list does not read is charged in
-the same way, and the other sections of the stream are read. A property-set
-stream that does not open, that is shorter than its header, whose `byte_order`
-is not `FFFE`, whose section list lies outside the stream, or whose attribute
-text the retained-byte budget left by the scene cannot hold, stays undecoded
-with `ironcad/scene.decode-pending`, whose message names the reason; the decoder
-then states no attribute of that stream. An empty stream holds no property set
-and is not charged.
+table does not give or whose value does not read, with the reason. It names at
+most 32 such parts of one stream, each with at most 64 characters of a property
+name, and then charges one note that counts the other parts. A section that lies
+outside the stream or whose property list does not read is charged in the same
+way, and the other sections of the stream are read. A property-set stream that
+does not open, that is shorter than its header, whose `byte_order` is not
+`FFFE`, whose section list lies outside the stream, or whose attribute text the
+retained-byte budget left by the scene cannot hold, stays undecoded with
+`ironcad/scene.decode-pending`, whose message names the reason; the decoder then
+states no attribute of that stream. An empty stream holds no property set and is
+not charged.
 
 ## 2. Compressed stream frame
 

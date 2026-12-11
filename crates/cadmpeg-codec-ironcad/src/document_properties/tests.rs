@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::document::SourceMeta;
 
-use super::{project, select, USER_PROPERTIES};
+use super::{capped, project, select, shown, NOTE_NAME_CHARS, UNREAD_NOTES, USER_PROPERTIES};
 use super::{
     read, Properties, DOCUMENT_SUMMARY, PID_CODE_PAGE, PID_DICTIONARY, PID_LAST_AUTHOR, PID_LOCALE,
     SUMMARY, USER_DEFINED, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
@@ -909,6 +909,7 @@ fn every_corpus_scene_states_each_listed_property_and_nothing_unread() {
             let entry = snapshot.stream(path).expect("the property-set stream");
             let stream = snapshot.open_part(&ctx, entry).unwrap();
             let properties = read(stream, sets).unwrap();
+            assert_eq!(properties.unread_more, 0, "{name}");
             assert!(
                 properties.unread.is_empty(),
                 "{name}: {:?}",
@@ -965,7 +966,7 @@ fn selected(
             .into_iter()
             .map(|(key, value)| (key, value.to_owned()))
             .collect(),
-        unread: Vec::new(),
+        ..Properties::default()
     };
     let earlier: BTreeMap<_, _> = earlier
         .iter()
@@ -1119,4 +1120,69 @@ fn a_spent_entity_budget_leaves_the_properties_projected() {
     });
     assert_eq!(attributes.len(), 10);
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// A user-defined set of `count` properties of an unlisted name.
+fn unlisted(count: u32) -> Properties {
+    let extra = (2..2 + count).map(|id| (id, Stored::Ui4(id))).collect();
+    let names = (2..2 + count).map(|id| (id, "Material")).collect();
+    parsed(&user_defined(extra, names)).unwrap()
+}
+
+#[test]
+fn a_stream_names_up_to_the_cap_of_unread_parts() {
+    let cap = u32::try_from(UNREAD_NOTES).unwrap();
+    let below = unlisted(cap - 1);
+    assert_eq!(
+        (below.unread.len(), below.unread_more),
+        (UNREAD_NOTES - 1, 0)
+    );
+    let at = unlisted(cap);
+    assert_eq!((at.unread.len(), at.unread_more), (UNREAD_NOTES, 0));
+    let over = unlisted(cap + 1);
+    assert_eq!((over.unread.len(), over.unread_more), (UNREAD_NOTES, 1));
+    assert_eq!(over.unread, at.unread);
+}
+
+/// The messages that `capped` gives for `count` notes and `more` counted
+/// parts.
+fn capped_messages(count: usize, more: usize) -> Vec<String> {
+    let notes = (0..count)
+        .map(|index| IronCadLossCode::PropertyUnread.note(format!("part {index}")))
+        .collect();
+    capped(DOCUMENT_SUMMARY_INFORMATION, notes, more)
+        .into_iter()
+        .map(|note| note.message)
+        .collect()
+}
+
+fn count_note(more: usize) -> String {
+    format!("stream `{DOCUMENT_SUMMARY_INFORMATION}`: parts not read beyond these notes: {more}")
+}
+
+#[test]
+fn notes_below_and_at_the_cap_get_no_count_note() {
+    let below = capped_messages(UNREAD_NOTES - 1, 0);
+    assert_eq!(below.len(), UNREAD_NOTES - 1);
+    let at = capped_messages(UNREAD_NOTES, 0);
+    assert_eq!(at.len(), UNREAD_NOTES);
+    assert_eq!(at.last().unwrap(), &format!("part {}", UNREAD_NOTES - 1));
+}
+
+#[test]
+fn notes_beyond_the_cap_end_with_one_count_note() {
+    let over = capped_messages(UNREAD_NOTES + 1, 0);
+    assert_eq!(over.len(), UNREAD_NOTES + 1);
+    assert_eq!(over.last().unwrap(), &count_note(1));
+    let counted = capped_messages(UNREAD_NOTES + 2, 3);
+    assert_eq!(counted.len(), UNREAD_NOTES + 1);
+    assert_eq!(counted.last().unwrap(), &count_note(5));
+}
+
+#[test]
+fn a_property_name_in_a_note_is_cut_after_its_shown_characters() {
+    let at: String = "n".repeat(NOTE_NAME_CHARS);
+    assert_eq!(shown(&at), at);
+    let over = format!("{at}é");
+    assert_eq!(shown(&over), format!("{at}..."));
 }
