@@ -1989,6 +1989,41 @@ fn an_apex_vertex_within_the_document_tolerance_is_written_with_an_apex_trim() {
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
 }
 
+/// A sector whose two lines run along the axis past the apex, within the
+/// document tolerance, keeps its loss: its apex trim would lie inside the
+/// written patch.
+#[test]
+fn a_cone_sector_whose_lines_pass_the_apex_keeps_its_loss() {
+    let cone = Support::cone();
+    let mut ir = quarter_sector();
+    ir.tolerances = cadmpeg_ir::units::Tolerances::new(1.0e-3, 1.0e-10).expect("tolerances");
+    let past = Point3::new(0.0, 0.0, apex().z - 5.0e-4);
+    for point in &mut ir.geometry.points {
+        if point.id == id::<PointId>("point", "apex") {
+            point.set_position(FinitePoint3::new(past).expect("a point"));
+        }
+    }
+    for (key, from, to) in [
+        ("rise", past, cone.at(FRAC_PI_2, 0.0)),
+        ("fall", cone.at(0.0, 0.0), past),
+    ] {
+        let (curve, range) = line(from, to);
+        for record in &mut ir.geometry.curves {
+            if record.id == id::<CurveId>("curve", key) {
+                record.geometry = CurveGeometry::Solved(curve.clone());
+            }
+        }
+        for record in &mut ir.geometry.edges {
+            if record.id == id::<EdgeId>("edge", key) {
+                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
+                    .expect("a bounded edge");
+            }
+        }
+    }
+    ir.finalize();
+    assert_apex_kept_out("lines past the apex", &ir);
+}
+
 /// A sector of a body that the writer omits after its apex trim is added is
 /// charged no apex trim.
 #[test]

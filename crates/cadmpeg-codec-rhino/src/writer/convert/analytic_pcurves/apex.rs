@@ -15,6 +15,7 @@ use cadmpeg_ir::topology::{
 };
 
 use super::{chained, coedge_trace, joint_tolerance, Line, Revolved, Trace};
+use crate::writer::EPS_WRITE_DEGENERATE;
 
 /// A singular trim that the writer adds to a cone face at its apex: the
 /// face, the singular edge, and the apex vertex.
@@ -60,19 +61,20 @@ impl Apex {
 }
 
 /// The apex trim of a cone face and the traces of its loop. The face lies
-/// on a cone, states one loop in full with no stated vertex use, and every
+/// on a cone, states one loop with no stated vertex use, and every
 /// coedge's trace is the parameter line of a line along a generator or a
 /// circle about the axis. One coedge ends and the next starts at a vertex
 /// within the joint tolerance of the cone's apex, which only lines along
 /// generators reach, at exactly one place in the loop. The singular edge
 /// takes the vertex's distance from the apex as its tolerance. The traces
 /// of the loop run a net angle of more than zero and less than one turn,
-/// so that the two lines lie on two generators. The apex coedge follows
-/// the line that ends at the apex and runs at the apex height through the
-/// opposite of that net angle, so that the loop closes. The face has no
-/// apex trim where an identity of the apex edge, of its coedge or of a
-/// pcurve of the loop is taken, or where the loop with the apex coedge
-/// does not close in the parameters.
+/// so that the two lines lie on two generators, and no trace passes the
+/// apex height in `v`, so that the apex trim lies on a side of the written
+/// patch. The apex coedge follows the line that ends at the apex and runs
+/// at the apex height through the opposite of that net angle, so that the
+/// loop closes. The face has no apex trim where an identity of the apex
+/// edge, of its coedge or of a pcurve of the loop is taken, or where the
+/// loop with the apex coedge does not close in the parameters.
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -172,6 +174,28 @@ pub(super) fn trim(
         .sum::<f64>();
     let scale = form.radius.max(1.0);
     if travel.abs() * scale <= tolerance || (TAU - travel.abs()) * scale <= tolerance {
+        return Ok(None);
+    }
+    let offsets = traced
+        .iter()
+        .flat_map(Trace::ends)
+        .map(|point| point.v - height)
+        .collect::<Vec<_>>();
+    let side = offsets
+        .iter()
+        .copied()
+        .fold(0.0_f64, |far, offset| {
+            if offset.abs() > far.abs() {
+                offset
+            } else {
+                far
+            }
+        })
+        .signum();
+    if offsets
+        .iter()
+        .any(|offset| offset * side < -EPS_WRITE_DEGENERATE)
+    {
         return Ok(None);
     }
     let ids = || -> Option<(EdgeId, CoedgeId)> {
