@@ -1747,17 +1747,267 @@ fn a_cone_sector_with_a_hole_keeps_its_loss() {
     assert_apex_kept_out("sector with a hole", &ir);
 }
 
-/// On an elliptic cone the sector's arc is no parameter line, so the face
-/// keeps its loss.
+/// On an elliptic cone the sector's arc is an ellipse, which is no
+/// parameter line, so the face keeps its loss.
 #[test]
 fn a_cone_sector_on_an_elliptic_cone_keeps_its_loss() {
     let elliptic = Support {
-        ratio: 2.0,
+        ratio: 0.5,
         ..Support::cone()
     };
-    assert_apex_kept_out(
-        "elliptic sector",
-        &cone_sector(elliptic, Sense::Forward, [0.0, FRAC_PI_2], 0),
+    let mut ir = cone_sector(elliptic, Sense::Forward, [0.0, FRAC_PI_2], 0);
+    let end = Point3::new(0.0, 0.5 * RADIUS, 0.0);
+    let (rise, rise_range) = line(apex(), end);
+    let ellipse = SolvedCurveGeometry::Ellipse(
+        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            RADIUS,
+            0.5 * RADIUS,
+        )
+        .expect("an ellipse"),
+    );
+    for point in &mut ir.geometry.points {
+        if point.id == id::<PointId>("point", "end") {
+            point.set_position(FinitePoint3::new(end).expect("a point"));
+        }
+    }
+    for (key, curve, range) in [
+        ("rise", rise, rise_range),
+        ("arc", ellipse, [0.0, FRAC_PI_2]),
+    ] {
+        for record in &mut ir.geometry.curves {
+            if record.id == id::<CurveId>("curve", key) {
+                record.geometry = CurveGeometry::Solved(curve.clone());
+            }
+        }
+        for record in &mut ir.geometry.edges {
+            if record.id == id::<EdgeId>("edge", key) {
+                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
+                    .expect("a bounded edge");
+            }
+        }
+    }
+    assert_apex_kept_out("elliptic sector", &ir);
+}
+
+/// A sector whose arc is a NURBS curve has no parameter line for it, so the
+/// face keeps its loss, though the curve is a circle on the cone.
+#[test]
+fn a_cone_sector_whose_arc_is_a_nurbs_curve_keeps_its_loss() {
+    let mut ir = quarter_sector();
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == id::<CurveId>("curve", "arc"))
+        .expect("the arc curve");
+    curve.geometry = CurveGeometry::Solved(cone_cut(0.0, 0.0, 1, [0.0, FRAC_PI_2]));
+    assert_apex_kept_out("NURBS arc", &ir);
+}
+
+/// A loop whose lines meet at the apex on one generator closes without an
+/// apex trim, and gets none.
+#[test]
+fn a_loop_that_meets_at_the_apex_on_one_generator_gets_no_apex_trim() {
+    let cone = Support::cone();
+    let low = -10.0;
+    let mut ir = sheet(cone, Sense::Forward);
+    vertex(&mut ir, "apex", apex());
+    for (key, angle, z) in [
+        ("a", 0.0, 0.0),
+        ("b", FRAC_PI_2, 0.0),
+        ("c", FRAC_PI_2, low),
+        ("d", 0.0, low),
+    ] {
+        vertex(&mut ir, key, cone.at(angle, z));
+    }
+    let (rise, rise_range) = line(apex(), cone.at(0.0, 0.0));
+    edge(&mut ir, "rise", rise, rise_range, ("apex", "a"));
+    edge(&mut ir, "top", arc(cone, 0.0), [0.0, FRAC_PI_2], ("a", "b"));
+    let (down, down_range) = line(cone.at(FRAC_PI_2, 0.0), cone.at(FRAC_PI_2, low));
+    edge(&mut ir, "down", down, down_range, ("b", "c"));
+    edge(
+        &mut ir,
+        "bottom",
+        arc(cone, low),
+        [0.0, FRAC_PI_2],
+        ("d", "c"),
+    );
+    let (fall, fall_range) = line(cone.at(0.0, low), apex());
+    edge(&mut ir, "fall", fall, fall_range, ("d", "apex"));
+    let uses = [
+        ("rise", Sense::Forward),
+        ("top", Sense::Forward),
+        ("down", Sense::Forward),
+        ("bottom", Sense::Reversed),
+        ("fall", Sense::Forward),
+    ];
+    for (key, sense) in uses {
+        ir.geometry.coedges.push(Coedge {
+            id: id("coedge", key),
+            owner_loop: id("loop", "slit"),
+            edge: id::<EdgeId>("edge", key),
+            radial_next: id::<CoedgeId>("coedge", key),
+            sense,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+    }
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "slit"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(
+                uses.map(|(key, _)| id::<CoedgeId>("coedge", key)).to_vec(),
+                Vec::new(),
+            )
+            .expect("a ring"),
+        ),
+    });
+    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "slit")]);
+    ir.finalize();
+    let (decoded, losses) = written(&ir);
+    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
+    assert!(
+        !losses.iter().any(|loss| loss.starts_with(&code)),
+        "{losses:#?}"
+    );
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
+}
+
+/// A sector whose line down ends at one vertex record at the apex and
+/// whose line up starts at another keeps its loss.
+#[test]
+fn a_cone_sector_whose_lines_meet_at_two_apex_vertices_keeps_its_loss() {
+    let mut ir = quarter_sector();
+    vertex(&mut ir, "twin", apex());
+    let fall = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == id::<EdgeId>("edge", "fall"))
+        .expect("the line down");
+    fall.ends = Some(EdgeEnds::new(id("vertex", "start"), id("vertex", "twin")));
+    ir.finalize();
+    assert_apex_kept_out("two apex vertices", &ir);
+}
+
+/// A loop of two sectors on the two sides of one generator, which meets
+/// at the apex twice, keeps its loss.
+#[test]
+fn a_loop_that_meets_at_the_apex_twice_keeps_its_loss() {
+    let cone = Support::cone();
+    let high = 5.0;
+    let mut ir = sheet(cone, Sense::Forward);
+    vertex(&mut ir, "apex", apex());
+    for (key, angle, z) in [
+        ("a", 0.0, 0.0),
+        ("b", FRAC_PI_2, 0.0),
+        ("c", FRAC_PI_2, high),
+        ("d", PI, high),
+    ] {
+        vertex(&mut ir, key, cone.at(angle, z));
+    }
+    let (rise, rise_range) = line(apex(), cone.at(FRAC_PI_2, 0.0));
+    edge(&mut ir, "rise", rise, rise_range, ("apex", "b"));
+    edge(
+        &mut ir,
+        "near",
+        arc(cone, 0.0),
+        [0.0, FRAC_PI_2],
+        ("a", "b"),
+    );
+    let (fall, fall_range) = line(cone.at(0.0, 0.0), apex());
+    edge(&mut ir, "fall", fall, fall_range, ("a", "apex"));
+    let (climb, climb_range) = line(apex(), cone.at(PI, high));
+    edge(&mut ir, "climb", climb, climb_range, ("apex", "d"));
+    edge(&mut ir, "far", arc(cone, high), [FRAC_PI_2, PI], ("c", "d"));
+    let (drop, drop_range) = line(cone.at(FRAC_PI_2, high), apex());
+    edge(&mut ir, "drop", drop, drop_range, ("c", "apex"));
+    let uses = [
+        ("rise", Sense::Forward),
+        ("near", Sense::Reversed),
+        ("fall", Sense::Forward),
+        ("climb", Sense::Forward),
+        ("far", Sense::Reversed),
+        ("drop", Sense::Forward),
+    ];
+    for (key, sense) in uses {
+        ir.geometry.coedges.push(Coedge {
+            id: id("coedge", key),
+            owner_loop: id("loop", "pair"),
+            edge: id::<EdgeId>("edge", key),
+            radial_next: id::<CoedgeId>("coedge", key),
+            sense,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+    }
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "pair"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(
+                uses.map(|(key, _)| id::<CoedgeId>("coedge", key)).to_vec(),
+                Vec::new(),
+            )
+            .expect("a ring"),
+        ),
+    });
+    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "pair")]);
+    ir.finalize();
+    assert_apex_kept_out("two apex meetings", &ir);
+}
+
+/// An apex vertex off the apex within the document tolerance, on a face of
+/// a smaller tolerance, is written with its apex trim: the singular edge
+/// takes the vertex's distance from the apex as its tolerance.
+#[test]
+fn an_apex_vertex_within_the_document_tolerance_is_written_with_an_apex_trim() {
+    let mut ir = quarter_sector();
+    ir.tolerances = cadmpeg_ir::units::Tolerances::new(1.0e-3, 1.0e-10).expect("tolerances");
+    ir.geometry.faces[0].tolerance =
+        Some(cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).expect("a tolerance"));
+    let off = Point3::new(5.0e-4, 0.0, apex().z);
+    for point in &mut ir.geometry.points {
+        if point.id == id::<PointId>("point", "apex") {
+            point.set_position(FinitePoint3::new(off).expect("a point"));
+        }
+    }
+    let (decoded, losses) = written(&ir);
+    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
+    assert!(
+        losses.iter().any(|loss| loss.starts_with(&code)),
+        "{losses:#?}"
+    );
+    assert!(
+        !losses.iter().any(|loss| loss.contains("leaves its vertex")),
+        "{losses:#?}"
+    );
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
+}
+
+/// A sector of a body that the writer omits after its apex trim is added is
+/// charged no apex trim.
+#[test]
+fn an_apex_trim_of_an_omitted_body_is_not_charged() {
+    let mut ir = quarter_sector();
+    ir.geometry.bodies[0].transform = Some(
+        cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ])
+        .expect("finite rows"),
+    );
+    let (decoded, losses) = written(&ir);
+    assert!(decoded.geometry.faces.is_empty(), "{losses:#?}");
+    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
+    assert!(
+        !losses.iter().any(|loss| loss.starts_with(&code)),
+        "{losses:#?}"
     );
 }
 

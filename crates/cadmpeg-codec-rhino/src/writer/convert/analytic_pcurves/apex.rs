@@ -9,6 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, LoopBoundary, LoopRing, Sense,
 };
@@ -63,14 +64,15 @@ impl Apex {
 /// coedge's trace is the parameter line of a line along a generator or a
 /// circle about the axis. One coedge ends and the next starts at a vertex
 /// within the joint tolerance of the cone's apex, which only lines along
-/// generators reach. The traces of the loop run a net angle of more than
-/// zero and less than one turn, so that the two lines lie on two
-/// generators. The apex coedge follows the line that ends at the apex and
-/// runs at the apex height through the opposite of that net angle, so that
-/// the loop closes. The face has no apex trim where an
-/// identity of the apex edge, of its coedge or of a pcurve of the loop is
-/// taken, or where the loop with the apex coedge does not close in the
-/// parameters.
+/// generators reach, at exactly one place in the loop. The singular edge
+/// takes the vertex's distance from the apex as its tolerance. The traces
+/// of the loop run a net angle of more than zero and less than one turn,
+/// so that the two lines lie on two generators. The apex coedge follows
+/// the line that ends at the apex and runs at the apex height through the
+/// opposite of that net angle, so that the loop closes. The face has no
+/// apex trim where an identity of the apex edge, of its coedge or of a
+/// pcurve of the loop is taken, or where the loop with the apex coedge
+/// does not close in the parameters.
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -82,11 +84,8 @@ pub(super) fn trim(
     if form.slope == 0.0 {
         return Ok(None);
     }
-    let [coedges] = face_loops else {
-        return Ok(None);
-    };
     let stated = face.loops.stated().collect::<Vec<_>>();
-    let [loop_id] = stated.as_slice() else {
+    let ([coedges], [loop_id]) = (face_loops, stated.as_slice()) else {
         return Ok(None);
     };
     if !ir.geometry.loops.iter().any(|loop_| {
@@ -149,18 +148,19 @@ pub(super) fn trim(
             .find(|candidate| candidate.id == *point)?
             .position()
             .get();
-        (position.distance(apex) <= tolerance).then_some(())
+        let distance = position.distance(apex);
+        (distance <= tolerance).then_some(distance)
     };
     let count = coedges.len();
     let junctions = (0..count)
         .filter_map(|index| {
             let next = (index + 1) % count;
             let vertex = end_vertex(coedges[index])?;
-            (start_vertex(coedges[next])? == vertex && at_apex(&vertex).is_some())
-                .then_some((index, vertex))
+            let distance = at_apex(&vertex)?;
+            (start_vertex(coedges[next])? == vertex).then_some((index, vertex, distance))
         })
         .collect::<Vec<_>>();
-    let [(index, vertex)] = junctions.as_slice() else {
+    let [(index, vertex, distance)] = junctions.as_slice() else {
         return Ok(None);
     };
     let travel = traced
@@ -233,7 +233,7 @@ pub(super) fn trim(
                 id: edge_id.clone(),
                 carrier: EdgeCarrier::unbounded(None),
                 ends: Some(EdgeEnds::new(vertex.clone(), vertex.clone())),
-                tolerance: None,
+                tolerance: PositiveLength::new(*distance),
             },
             coedge: Coedge {
                 id: coedge_id.clone(),

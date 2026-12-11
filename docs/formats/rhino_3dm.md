@@ -4109,11 +4109,14 @@ The writer adds the apex trim only where all of these conditions hold:
 
 - The face states one loop in full, with no stated vertex use. Each trim
   of the loop is the parameter line of its edge.
-- One coedge ends and the next starts at a vertex within the joint
-  tolerance of the apex.
-- The net angle of the other trims is more than zero and less than one
-  turn, so the two lines lie on two generators. The angle is compared in
-  `u` times the larger of `1` and the radius at the support's origin.
+- At exactly one place in the loop, one coedge ends and the next starts
+  at the same vertex, and that vertex lies within the joint tolerance of
+  the apex. The singular edge takes the vertex's distance from the apex as
+  its tolerance.
+- The size of the net angle of the other trims, in `u` times the larger of
+  `1` and the radius at the support's origin, is more than the joint
+  tolerance and less than one turn by more than the joint tolerance. The
+  two lines then lie on two generators.
 - The identities of the singular edge and of its coedge are free, and so
   are the identities of the pcurves of the coedges of the loop.
 - The loop with the apex trim closes in the surface parameters.
