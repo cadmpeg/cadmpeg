@@ -1,0 +1,384 @@
+# Parasolid open items
+
+## Text transmit token grammar
+
+**Question.** Which text tokens state the transmit flag of a declared variable
+field, the declaration of a node type absent from the base schema, a null
+interval, Hvec, or box value, and the Deltas and `MESH FILE` node sequences?
+
+**Known.** `parasolid.md` §3.2 gives the token of every other binary value.
+The decoder reads the transmit flag as a decimal, the name and description of
+a new node type as strings, and a null token in place of an interval, Hvec, or
+box as a value of null reals. It reads the header of a text stream whose
+description names a Deltas or `MESH FILE` sequence and no node after it.
+
+**Need.** One model transmitted in text form and in binary form: a model with
+a node type that an embedded schema declares, a null interval, Hvec, and box
+value, a partition with its Deltas, and a mesh body. Compare the text tokens
+with the binary values in order.
+
+## Instance and transform values other than a rigid positive placement
+
+**Question.** How does an INSTANCE place its part when its `type` is not `1`,
+when its TRANSFORM `scale` is not `1`, or when its TRANSFORM
+`perspective_vector` holds values other than the null real?
+
+**Known.** `parasolid.md` §5.4 gives the rigid placement
+`p' = scale · R · p + t` for a positive instance. The TRANSFORM `flag` bits
+`1` and `2` mark translation and rotation. The decoder places an instance of
+another `type` as a positive instance, applies a non-unit scale to the
+rotation rows before the translation, and keeps the affine part of a transform
+with a perspective vector.
+
+**Need.** An assembly transmitted three times: with a component placed by a
+uniform scale and a translation, with a component placed by a perspective
+transform, and with each INSTANCE `type` that the application offers. Compare
+the INSTANCE `type`, ASSEMBLY `type`, TRANSFORM `flag`, `scale`, and
+`perspective_vector` fields with the placed position of one known vertex.
+
+## Root ASSEMBLY with identity BODY instances or one placed INSTANCE
+
+**Question.** Does an unreferenced ASSEMBLY whose INSTANCEs each place one
+BODY by the identity, each BODY placed by no other INSTANCE, state a root part
+that holds those bodies or an assembly with one component for each body? Does
+an unreferenced ASSEMBLY whose one INSTANCE places one part by a TRANSFORM
+state the root occurrence of that part at that placement, or an assembly with
+one component?
+
+**Known.** `parasolid.md` §5.4 states that an ASSEMBLY that no INSTANCE names
+is a root part and that a BODY has no placement field. The decoder reads the
+first form as a root part that holds the bodies in INSTANCE chain order, and
+reads the second form as the root occurrence of the placed part at that
+placement.
+
+**Need.** A part with two bodies, and an assembly with one component at a
+placement other than the identity, each transmitted. Compare the ASSEMBLY and
+INSTANCE records with the product structure that the application states for
+each model.
+
+**Conflict.** The one-component assembly reading is consistent with every
+field the records state.
+
+## Leading identity BODY instances of an ASSEMBLY
+
+**Question.** Do the leading INSTANCEs of an ASSEMBLY that each place a BODY
+by the null TRANSFORM, each BODY placed by no other INSTANCE, state bodies of
+the ASSEMBLY's part or child components of the assembly?
+
+**Known.** `parasolid.md` §5.4 states that an INSTANCE places its part in the
+coordinate space of its owning assembly. The `sub_instance` chain of such an
+ASSEMBLY holds these INSTANCEs first and INSTANCEs that place other parts
+after them. The decoder reads the leading INSTANCEs as bodies of the
+ASSEMBLY's part in chain order and the remaining INSTANCEs as child
+occurrences.
+
+**Need.** An assembly with two bodies in its own part and one child component,
+transmitted, and the same assembly with the two bodies moved into a child
+part. Compare the `sub_instance` chains with the product structure that the
+application states for each model.
+
+**Conflict.** The component reading is consistent with every field the
+records state.
+
+## MESH receive index and mesh node sequence pairing
+
+**Question.** Which rule pairs a MESH record with a null `psm_imesh` to its
+PSM_MESH: the receive index into the leading pointer-list block of the
+following mesh node sequence, or a key that `rcv_key` or BODY
+`mesh_offset_data` states?
+
+**Known.** `parasolid.md` §6.6 gives the mesh node sequence layout. A
+transmit node sequence with such a MESH record is followed by one mesh node
+sequence. The MESH record states a null `rcv_key` and receive index 1, the
+pointer-list block holds one entry, and BODY `mesh_offset_data` is null. The
+decoder applies the §6.6 reading.
+
+**Need.** A body with two or more mesh faces transmitted with its mesh node
+sequence, and a transmit that states a non-null `rcv_key`. Compare each MESH
+record with the PSM_MESH that it receives.
+
+**Conflict.** None.
+
+## MESH normal index layout
+
+**Question.** Which normal belongs to a triangle corner when a PSM_MESH states
+`normal_type` 2 with `normal_indices` that differ from `position_indices`, or
+`normal_type` 3?
+
+**Known.** `parasolid.md` §6.6 gives the PSM_MESH field list and the
+per-vertex form in which `normal_indices` equals `position_indices`. The
+decoder reads normals in that form and states them as a tessellation of the
+mesh faces.
+
+**Need.** A mesh with per-facet normals and a mesh with shared positions and
+split normals at a crease, each transmitted. Compare `normal_type`,
+`normal_indices`, and `position_indices` with the shading normals that the
+application states.
+
+**Conflict.** None.
+
+## Boundary of an open mesh face
+
+**Question.** Which records state the boundary of a face on a MESH whose
+triangle set is open or non-manifold, when the triangle set has degenerate
+triangles or sides that join more than two triangles?
+
+**Known.** `parasolid.md` §6.6 gives the loopless face of a closed triangle
+set and the POLYLINE edges of a MESH face with boundary loops. The decoder
+reads a loopless face on an open triangle set and its facets.
+
+**Need.** A sheet body on an open mesh with a degenerate triangle and a side
+that joins three triangles, transmitted. Compare the loops, edges, and
+POLYLINE records of its face with the open sides of the triangle set.
+
+**Conflict.** None.
+
+## Polyline parameterization
+
+**Question.** Which parameter does a POLYLINE record (200) assign to each
+position of its POLYLINE_DATA record (185)?
+
+**Known.** `parasolid.md` §6.6 gives the POLYLINE and POLYLINE_DATA layout.
+A POLYLINE_DATA record states `base_parm` 0, and no TRIMMED_CURVE or edge
+parameter names a polyline parameter. The decoder assigns position `i` the
+parameter `base_parm + i`.
+
+**Need.** A mesh body with a polyline edge that a TRIMMED_CURVE bounds, or
+with a polyline that states a nonzero `base_parm`, transmitted. Compare the
+trim parameters with the polyline positions.
+
+**Conflict.** None.
+
+## Intersection curve between a terminator branch point and its singularity
+
+**Question.** Which curve joins the last CHART_s point at a terminator branch
+point to the terminator singularity?
+
+**Known.** `parasolid.md` §6.3 gives the LIMIT terminator rows and the chart
+extension. The chart ends at the branch point, and the singularity lies
+outside `chordal_error` of it. The values array holds one sample more than
+the chart, and its last sample evaluates at the singularity. The decoder
+joins the branch point to the singularity by a chord.
+
+**Need.** An intersection curve that ends at a singular point of one support,
+such as a curve through a cone apex, transmitted as a partition and with its
+Deltas. Compare the `ext11` rows and the support evaluation between the
+branch point and the singularity with the chord.
+
+**Conflict.** None.
+
+## Field lists of a direct schema without established lists
+
+**Question.** Which field lists does a direct schema token
+`SCH_<modeller>_<schema>` state when its schema number has no established
+field lists, such as 12102, 16100, or 31001? Which field lists do the node
+type 176 of schema 26105 and the mesh and polyline types of schema 30000
+state?
+
+**Known.** `parasolid.md` §2, §2.1, and §2.2 give the base-11004,
+base-13006, schema-30100, schema-26105, and schema-30000 field lists. Schema
+32001 declares the same edits over base 13006 as schema 30100 for each type
+that both declare. A direct stream whose schema number is below 13006 frames
+to its terminator under the base-11004 lists, and one whose schema number is
+from 30100 to 32001 frames to its terminator under the schema-30100 lists. A
+schema-16100 stream frames to its terminator under the base-13006 lists with
+the schema-30100 LIST list. The schema-30100 ASSEMBLY list inserts pointers
+`mesh` 1006 and `polyline` 1008 after `point` and appends pointer
+`mesh_offset_data` 206. A direct schema-26105 stream that transmits several
+bodies starts with a type-176 node of u32 `n_entries`, u32
+`index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
+variable pointer array `entries` 1001. The entries name the BODY nodes of the
+stream. The schema-30000 mesh and polyline types 185, 189 to 193, 200, and 201
+frame under their schema-30100 lists.
+
+**Need.** One model with an assembly, several bodies, a mesh, and a polyline,
+transmitted with each of the schemas 12102, 16100, 26105, 30000, and 31001 in
+the embedded form. Compare the declared field lists with the node lengths of
+the same model transmitted in the direct form.
+
+**Conflict.** None.
+
+## Native parameter of an `xyz3` chart point
+
+**Question.** Which native parameter does an INTERSECTION state at each point
+of an `xyz3` CHART_s record?
+
+**Known.** `parasolid.md` §6.3 gives the CHART_s layout. An `xyz3` row states
+no parameter. The decoder gives the chart points the chord-rule parameters
+`base_parameter + base_scale · Σ chord`, with chords in metres. A
+TRIMMED_CURVE on an INTERSECTION basis states `point_1` and `point_2` at the
+edge vertex positions. Its `parm_1` and `parm_2` are the chord-rule
+parameters of those positions multiplied by a factor from 0.97 to 1.02. Where
+that factor moves an evaluated end off its vertex by more than the edge,
+vertex, and cache-fit tolerances, the decoder gives the EDGE the range that
+its vertices give on the chart (`parasolid.md` §5.3). The same parameter is
+the `t` lane of an SP_CURVE on a BLEND_SURF whose spine is an `xyz3` chart.
+Read as the chord-rule parameter of the spine chart, with the section in the
+plane normal to the chart chord, the stored end points of such an SP_CURVE
+miss the canal by 1e-4 mm to 1.5 mm. Each stored point lies on the canal
+within 1e-9 mm at a spine parameter that differs from the stored `t` by up to
+1.5 % of the parameter travelled. The two ends of one constant-`t` section
+curve lie on canal sections of two different spine parameters. On an exact
+spine (a line, circle, ellipse, or B-curve) every stored end point meets the
+canal within 1e-5 mm. The decoder does not admit an SP_CURVE on an `xyz3`
+spine, and its edge keeps an opaque curve.
+
+**Need.** One intersection curve transmitted as a partition and with its
+Deltas, so that one INTERSECTION has an `xyz3` chart and an `ext11` chart, and
+a constant-radius blend on that curve. Compare the native `t` lane with the
+chord-rule parameters of the chart points, the TRIMMED_CURVE `parm_1` and
+`parm_2`, and the SP_CURVE `t` lanes on the blend.
+
+**Conflict.** None.
+
+## Parameter of a closed chart outside its domain
+
+**Question.** Does a TRIMMED_CURVE on a closed INTERSECTION chart state a
+parameter outside the chart's domain as a chart parameter plus whole periods
+of the domain width?
+
+**Known.** A TRIMMED_CURVE whose interval crosses the seam of a closed chart
+states one parameter past an end of the chart domain, and its stored point
+lies near the chart at that parameter less the domain width. The decoder
+reduces such a parameter by whole periods of the domain width and admits the
+wrapper when each stored point lies within `chordal_error` of the chart there
+and the wrapper spans at most one period. Other seam-crossing wrappers miss
+the chart at the reduced parameter by up to 3 % of the domain width, which is
+the parameter difference of the item "Native parameter of an `xyz3` chart
+point". The decoder does not admit those wrappers, and their edges keep an
+opaque curve.
+
+**Need.** A closed intersection curve split into two edges, one of which
+crosses the chart seam, transmitted as a partition and with its Deltas.
+Compare the TRIMMED_CURVE parameters with the `ext11` native `t` lane.
+
+**Conflict.** None.
+
+## Chart Hvec rows after `chart_count`
+
+**Question.** What do the Hvec rows of a CHART_s record after its first
+`chart_count` rows state?
+
+**Known.** `parasolid.md` §6.3 gives the CHART_s layout. An `xyz3` chart can
+state `count` one greater than `chart_count`. Its first `chart_count` rows run
+from the start LIMIT point to the end LIMIT point, and its last row lies far
+from the curve. The decoder reads the first `chart_count` rows as the chart.
+
+**Need.** An intersection whose `xyz3` chart states `count` greater than
+`chart_count`, transmitted as a partition and with its Deltas. Compare the
+rows after `chart_count` with the `ext11` rows and with the records that name
+the chart.
+
+**Conflict.** None.
+
+## Byte order of a bare-binary stream
+
+**Question.** Does a bare-binary stream (`parasolid.md` §1.1) always store its
+multi-byte values in little-endian order, or in the byte order of the machine
+that writes it?
+
+**Known.** `parasolid.md` §1.1 gives the little-endian layout. The decoder
+reads a stream that begins with `B` in that layout. It frames no node of a
+stream whose little-endian header does not hold its description and schema
+token.
+
+**Need.** One model transmitted in bare-binary form on a big-endian machine
+and on a little-endian machine. Compare the header and node bytes.
+
+**Conflict.** None.
+
+## SWEPT_SURF scale
+
+**Question.** What does the SWEPT_SURF `scale` field state?
+
+**Known.** `parasolid.md` §6.1 gives the SWEPT_SURF record: `scale:f64` at
+`+45` after the unit `sweep` vector. The section moves along the unit `sweep`
+direction, and `v` is the distance along `sweep` in metres. A SWEPT_SURF can
+store a `scale` far from one, or the null real. The pcurve ends of its FIN
+curves then reach the edge vertices when `v` is a distance in metres, and miss
+them when `v` is a multiple of `sweep × scale`. The decoder reads a linear
+sweep along `sweep` and no other use of `scale`.
+
+**Need.** One extruded face saved with each extrusion length and draft control
+changed in turn. Compare `scale` with the extrusion length, the draft, and a
+surface point at a known parameter.
+
+**Conflict.** None.
+
+## Blend subtype `E`
+
+**Question.** Which blend law does the BLEND_SURF subtype byte `0x45` (`E`)
+select?
+
+**Known.** `parasolid.md` §6.5 gives the subtype `R` canal law and the
+subtype `E` record. An `E` record has the same three support references, four
+doubles, and tail references as an `R` record. Its two support offsets have
+equal magnitudes, and both thumb weights are `1.0`. Support 0 is a subtype `R`
+record with zero offsets, the zero-radius canal of an edge, and the `E` spine
+lies on the pipe about that edge. A circular rolling ball on the zero-radius
+canal touches the edge. The decoder reads an `E` record with the `R` fields
+and the `R` canal law.
+
+**Need.** A blend that rolls on an edge, saved once with each cross-section
+control that the application offers. Compare the subtype byte with the
+cross-section, and compare surface points at known `(t,s)` with the `R` canal
+law.
+
+**Conflict.** None.
+
+## SPUN_SURF frame fields
+
+**Question.** How do the SPUN_SURF `x_axis` and `scale` fields map the
+surface parameter to the revolution angle?
+
+**Known.** `parasolid.md` §6.1 gives the SPUN_SURF record: `x_axis:v` at
+`+133` and `scale:f64` at `+157`. Null `start`, `end`, `start_param`, and
+`end_param` values select a full revolution. A record with null angular
+limits states a finite `scale` and a unit `x_axis`. The decoder reads a record
+with angular limits as the same axis revolution of its profile.
+
+**Need.** A revolved face saved with a full revolution and with a partial
+revolution at two start angles. Compare `x_axis`, `scale`, and the angular
+limits with a surface point at a known parameter.
+
+**Conflict.** None.
+
+## Trim interval past the knot domain of a linear pcurve
+
+**Question.** Which parameter-space curve does a trim interval state when the
+interval leaves the knot domain of a non-periodic, non-rational degree-1
+parameter-space B-curve?
+
+**Known.** `parasolid.md` §6.4 gives the SP_CURVE and TRIMMED_CURVE records.
+Such a trim interval can leave the knot domain by more than `1e-6` of the
+domain width. The decoder continues the end span as its line to the interval
+end. It restates the B-curve with one new end knot pair and one new end pole
+on that line at each extended end, keeps every serialized knot and pole, and
+covers every trim interval that references the B-curve.
+
+**Need.** A tolerant edge with a linear pcurve whose trim interval leaves the
+knot domain, transmitted with and without the pcurve cache. Compare the
+model-space edge ends with the extended end span of the pcurve.
+
+**Conflict.** None.
+
+## Owner of a FACE with no LOOP and of a SHELL whose BODY record is absent
+
+**Question.** Does a FACE that names no LOOP on a surface that no face covers
+whole belong to its SHELL, and do the faces of a SHELL that names a BODY whose
+record the stream does not store belong to that BODY?
+
+**Known.** `parasolid.md` §5.1 states such a FACE partial and keeps the BODY
+reference of a SHELL as an ownership identity when the BODY record is absent.
+The decoder reads the streams of a `.sldprt` file with the other reading: it
+gives up such a FACE, and the faces of such a SHELL join the derived body of
+`parasolid.md` §5.3. The stream prologue and the node records show no
+difference between the two writers.
+
+**Need.** One model whose stream holds a FACE with a null `loop` on a PLANE,
+and one whose SHELL names a BODY that the stream does not store, each opened
+in the application that wrote it. Compare the faces and bodies that the
+application shows with the stored records.
+
+**Conflict.** `parasolid.md` §5.1 and §5.3 state an owner for these records
+that the `.sldprt` reading does not use.

@@ -133,6 +133,15 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
+/// The scale factors of a `moScale_c` object the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ScaleTail {
+    /// The feature's name, as its header gave it.
+    pub(crate) name: Option<String>,
+    /// The factors along the x, y, and z axes.
+    pub(crate) factors: [f64; 3],
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CabinetTail {
     pub(crate) name: Option<String>,
@@ -414,6 +423,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    pub(crate) scale_tails: Vec<ScaleTail>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
@@ -488,6 +498,7 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    scale_tails: usize,
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
@@ -527,6 +538,7 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
+            scale_tails: Vec::new(),
             layout_assumptions: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
@@ -559,6 +571,7 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            scale_tails: self.scale_tails.len(),
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -592,6 +605,7 @@ impl<'b> Reader<'b> {
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.scale_tails.truncate(snapshot.scale_tails);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);

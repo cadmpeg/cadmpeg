@@ -1698,8 +1698,8 @@ witness = "code:crates/cadmpeg-asm/src/dialect.rs"
 # its carrier: SLDPRT uses the 64-byte region after its u16-length description;
 # NX uses the first 512 inflated bytes. No complete token value causes refusal.
 #
-# There is no Parasolid transmit-file (.x_t/.x_b) support anywhere in the
-# workspace: Parasolid is reached only as an embedded stream.
+# A standalone transmit file (.x_b/.x_t) is the `xt` format below; its binary
+# stream classifies against these rows as an extra layer.
 #
 # The schema token selects one shared identity row. Admission remains a host
 # fact. SLDPRT verifies the named rows with its embedded-stream grammar. NX
@@ -1818,3 +1818,41 @@ unknown_kind = "refused-residual"
 title = "Onshape bundle with another schema"
 discriminants = { schema = "other" }
 witness = "code:crates/cadmpeg-codec-onshape/src/dialect.rs"
+# --------------------------------------------------------------------------
+# Standalone Parasolid transmit files (.x_b/.x_t)
+# --------------------------------------------------------------------------
+# A transmit file opens with two fixed banner lines and a `**PART<n>;`
+# preamble that ends at a `**END_OF_HEADER` line (`parasolid.md` §3.1). The
+# discriminant is the `FORMAT` preamble key, read by
+# `cadmpeg_parasolid::xt::file::read`. The stream schema token classifies a
+# separate `parasolid:` layer. `dialect::classify`
+# (crates/cadmpeg-codec-xt/src/dialect.rs) is the codec's single construction
+# path for a `DialectMatch`.
+[format.xt]
+complete = false
+
+[[dialect]]
+# `FORMAT=binary`, or an undeclared `FORMAT` whose stream opens with the
+# `PS` neutral-binary signature.
+id = "xt:transmit-binary"
+title = "Parasolid neutral-binary transmit file"
+discriminants = { preamble_format = "binary" }
+seam = "the neutral-binary stream of parasolid.md §1 and §2 starts after the end-of-header line"
+witness = "spec:docs/formats/parasolid.md §3.1"
+
+[[dialect]]
+# `FORMAT=text`.
+id = "xt:transmit-text"
+title = "Parasolid text transmit file"
+discriminants = { preamble_format = "text" }
+seam = "the text stream of parasolid.md §3.2 starts after the end-of-header line and states the neutral-binary stream as tokens"
+witness = "spec:docs/formats/parasolid.md §3.2"
+
+[[dialect]]
+# Mandatory `unknown` row. The banner lines and the end-of-header line frame,
+# but `FORMAT` names neither form and the stream does not open with `PS`.
+id = "xt:unknown"
+unknown_kind = "refused-residual"
+title = "Transmit file with an undeclared stream form"
+discriminants = { preamble_format = "none, and no PS stream signature" }
+witness = "spec:docs/formats/parasolid.md §3.1"

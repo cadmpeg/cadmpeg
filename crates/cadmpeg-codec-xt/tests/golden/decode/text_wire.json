@@ -1,0 +1,347 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "xt:s0:body#2",
+          "kind": "wire"
+        }
+      ],
+      "coedges": [],
+      "curves": [],
+      "edges": [
+        {
+          "carrier": {},
+          "ends": {
+            "end": "xt:s0:vertex#9",
+            "start": "xt:s0:vertex#10"
+          },
+          "id": "xt:s0:edge#6",
+          "tolerance": 0.3
+        }
+      ],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "xt:s0:pt#0",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#1",
+          "position": {
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "xt:s0:body#2",
+          "id": "xt:s0:region#wire-shell-3",
+          "shells": [
+            "xt:s0:shell#3"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "xt:s0:shell#3",
+          "members": [
+            {
+              "id": "xt:s0:edge#6",
+              "kind": "wire_edge"
+            }
+          ],
+          "region": "xt:s0:region#wire-shell-3"
+        }
+      ],
+      "subds": [],
+      "surfaces": [],
+      "vertices": [
+        {
+          "id": "xt:s0:vertex#10",
+          "point": "xt:s0:pt#1",
+          "tolerance": 0.1
+        },
+        {
+          "id": "xt:s0:vertex#9",
+          "point": "xt:s0:pt#0",
+          "tolerance": 0.1
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [
+            "xt:s0:body#2"
+          ],
+          "bom_properties": {},
+          "id": "xt:s0:part#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "xt": {
+        "unknowns": [
+          {
+            "id": "xt:container:parasolid#0",
+            "links": []
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "parasolid_schema": "SCH_999_999_13006",
+        "preamble.1.FORMAT": "text",
+        "preamble.1.GUISE": "transmit",
+        "preamble.1.MC": "fixture",
+        "preamble.2.SCH": "SCH_999_999",
+        "preamble.2.USFLD_SIZE": "0",
+        "transmit_description": ": TRANSMIT FILE (partition)"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [
+            {
+              "admission": {
+                "kind": "residual"
+              },
+              "declared": {
+                "carrier": "xt:stream",
+                "schema": "SCH_999_999_13006"
+              },
+              "dialect": "parasolid:format-13006"
+            }
+          ],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "xt:transmit-text"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-11,
+      "linear": 0.00001
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [
+          {
+            "admission": {
+              "kind": "residual"
+            },
+            "declared": {
+              "carrier": "xt:stream",
+              "schema": "SCH_999_999_13006"
+            },
+            "dialect": "parasolid:format-13006"
+          }
+        ],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "xt:transmit-text"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "xt"
+          }
+        },
+        "message": "The Parasolid stream at xt:stream declares schema \"SCH_999_999_13006\", which maps to the named `parasolid:format-13006` row, but the host did not verify that row's schema grammar. It was admitted without substituting another schema grammar; bounded structural recovery retains the source stream.",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {
+        "xt:container:parasolid#0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "xt:s0:pt#0": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#1": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        }
+      },
+      "provenance": {
+        "xt:container:parasolid#0": {
+          "offset": 353,
+          "stream": "xt:container",
+          "tag": "plain"
+        },
+        "xt:s0:body#2": {
+          "offset": 60,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "BODY"
+        },
+        "xt:s0:edge#6": {
+          "offset": 147,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:pt#0": {
+          "offset": 284,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#1": {
+          "offset": 325,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:shell#3": {
+          "offset": 122,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "SHELL"
+        },
+        "xt:s0:vertex#10": {
+          "offset": 256,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#9": {
+          "offset": 227,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        }
+      }
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "ac5384c75c94299079d48cb8864e61daf37503d7f888fc27eb8cfb05df6c5b5f",
+    "file_digests": {},
+    "retained_records": {
+      "xt:container:parasolid#0": {
+        "bytes": {
+          "data": "VDI3IDogVFJBTlNNSVQgRklMRSAocGFydGl0aW9uKTE3IFNDSF85OTlfOTk5XzEzMDA2MjUwIDAgMTIgMjU1IDEgMjAgMCAwIDAgMCAwIDANCiAxZS04IDFlLTggMCAwIDAgMSAwIDIgMSAyIDAgMCAwIDAgMCAwIDEzIDI1NSAyIDMgMCAxIDAgMCA1IDAgMCAwIDE2IDI1NSA1IDYwIDAgDQozZS00IDYgMCAwIDAgMCAwIDAgMTcgMjU1IDYgMCAwIDYgNiA4IDcgNSAwIDAgKzE3IDcgMCAwIDcgNyA5IDYgNSAwIDAgKzE4IDI1NSA4IA0KOSAwIDYgMCAwIDExIDFlLTQgMCAxOCA5IDEwIDAgNyAwIDAgMTIgMWUtNCAwIDI5IDI1NSAxMSAxMiAwIDAgMCAwIDAgMCAwIDI5IDEyIDENCjMgMCAwIDAgMCAuMDEgMCAwIDEgMA0K",
+          "kind": "inline"
+        },
+        "offset": 353,
+        "stream": "xt:container",
+        "untyped": [
+          "model"
+        ]
+      }
+    },
+    "unrepresented": [
+      "model"
+    ]
+  }
+}

@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Shared Parasolid transmit-stream identity, schema-token parsing, and
-//! neutral-binary record reading for cadmpeg codecs.
+//! Shared Parasolid transmit-stream identity, schema-token parsing,
+//! neutral-binary record reading, and the shared XT decode and emit layer for
+//! cadmpeg codecs.
 //!
 //! Owns the `parasolid:` dialect rows ([`registry_ids`]) and `SCH_*` schema
-//! token grammar ([`find_schema_token`],
-//! [`find_u8_length_prefixed_schema_token`]) shared by host codecs such as
-//! `SolidWorks`, Siemens NX, Solid Edge, and `IronCAD`. [`records`] decodes
+//! token grammar ([`find_schema_token`]) shared by the host codecs that embed
+//! Parasolid streams. [`records`] decodes
 //! neutral-binary node sequences, [`deltas`] parses Deltas streams,
-//! [`topology`] and [`geometry`] handle topology and geometry nodes,
+//! `topology` and [`geometry`] handle topology and geometry nodes,
 //! [`mod@pointer`] and [`xmt`] track stream-local references, and [`precision`]
-//! stores modeller tolerances.
+//! stores modeller tolerances. [`xt`] holds the shared contract: the stream and
+//! record-boundary types, the fixed-record layout profile generated from
+//! `docs/layouts/parasolid.toml`, the per-stream graph, the carrier and
+//! topology model, neutral IR projection with its default identity,
+//! annotation, and projection profiles, the host-facing decode driver, and the
+//! stream emitter. Host codecs supply their containers, stream selection,
+//! native object models, loss vocabularies, and the profiles in which they
+//! differ from the Parasolid defaults.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +33,9 @@ use self::registry_ids::{
     PARASOLID_UNKNOWN,
 };
 
+/// Byte-offset constants generated from `docs/layouts/parasolid.toml`.
+mod layout;
+
 pub mod deltas;
 pub mod geometry;
 pub mod native;
@@ -35,6 +45,7 @@ pub mod records;
 pub mod test_support;
 pub mod topology;
 pub mod xmt;
+pub mod xt;
 
 /// Declared-key name for the source schema token.
 pub const DECLARED_SCHEMA: &str = "schema";
@@ -85,8 +96,9 @@ pub fn find_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
 
 /// Find a complete schema token whose byte length immediately precedes it.
 ///
-/// This is the `SLDPRT` embedded-header form. The declared length bounds the
-/// token even when the first record begins with an ASCII token character.
+/// The windowed transmit-header reading takes the token this way. The declared
+/// length bounds the token even when the first record begins with an ASCII
+/// token character.
 #[must_use]
 pub fn find_u8_length_prefixed_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
     prologue
@@ -183,12 +195,6 @@ impl Carrier {
     pub const fn new(location: String) -> Self {
         Self(location)
     }
-
-    /// The location text, as the report records it.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl std::fmt::Display for Carrier {
@@ -262,19 +268,8 @@ pub struct ClassifiedLayer {
 }
 
 impl ClassifiedLayer {
-    /// The dialect match this layer contributes.
-    #[must_use]
-    pub const fn matched(&self) -> &DialectMatch {
-        &self.matched
-    }
-
-    /// The host location the classified stream was read from.
-    #[must_use]
-    pub const fn carrier(&self) -> &Carrier {
-        &self.carrier
-    }
-
     /// Consumes the layer, yielding the match alone.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn into_matched(self) -> DialectMatch {
         self.matched
@@ -305,7 +300,7 @@ pub fn extra_layers(
 /// Adds classified Parasolid layers and reports every uniqueness collision.
 ///
 /// Hosts own their loss-code vocabulary. This helper owns the shared layer-set
-/// operation and its explanation so NX and SLDPRT cannot describe the same
+/// operation and its explanation so two hosts cannot describe the same
 /// Parasolid collision differently.
 #[must_use]
 pub fn push_extras(
@@ -442,11 +437,11 @@ mod tests {
                 LayerInstance::Sole,
                 &ALL_ROWS,
             );
-            assert_eq!(matched.matched().dialect().as_str(), expected);
-            assert_eq!(matched.matched().admission(), &Admission::Admitted);
-            assert_eq!(matched.matched().declared()[DECLARED_SCHEMA], schema);
-            assert_eq!(matched.matched().declared()[DECLARED_CARRIER], "stream@12");
-            assert_eq!(matched.matched().instance(), None);
+            assert_eq!(matched.matched.dialect().as_str(), expected);
+            assert_eq!(matched.matched.admission(), &Admission::Admitted);
+            assert_eq!(matched.matched.declared()[DECLARED_SCHEMA], schema);
+            assert_eq!(matched.matched.declared()[DECLARED_CARRIER], "stream@12");
+            assert_eq!(matched.matched.instance(), None);
         }
     }
 
@@ -459,19 +454,19 @@ mod tests {
             &ALL_ROWS,
         );
 
-        assert_eq!(matched.matched().dialect().as_str(), "parasolid:unknown");
-        assert_eq!(matched.matched().admission(), &Admission::Residual);
+        assert_eq!(matched.matched.dialect().as_str(), "parasolid:unknown");
+        assert_eq!(matched.matched.admission(), &Admission::Residual);
         assert_eq!(
-            matched.matched().declared()[DECLARED_SCHEMA],
+            matched.matched.declared()[DECLARED_SCHEMA],
             "SCH_TEST_1_9999"
         );
         assert_eq!(
-            matched.matched().declared()[DECLARED_CARRIER],
+            matched.matched.declared()[DECLARED_CARRIER],
             "block@7:body+3"
         );
-        assert_eq!(matched.matched().instance(), Some("block@7:body+3"));
+        assert_eq!(matched.matched.instance(), Some("block@7:body+3"));
         let message =
-            unverified_message(matched.matched()).expect("residual layer explains its recovery");
+            unverified_message(&matched.matched).expect("residual layer explains its recovery");
         assert!(message.contains("SCH_TEST_1_9999"));
         assert!(message.contains("block@7:body+3"));
     }
@@ -485,14 +480,14 @@ mod tests {
             ],
             &ALL_ROWS,
         );
-        assert_eq!(layers[0].matched().instance(), Some("stream@12"));
-        assert_eq!(layers[1].matched().instance(), Some("stream@48"));
+        assert_eq!(layers[0].matched.instance(), Some("stream@12"));
+        assert_eq!(layers[1].matched.instance(), Some("stream@48"));
 
         let one = extra_layers(
             vec![(token("SCH_SW_33103_11000"), carrier("stream@12"))],
             &ALL_ROWS,
         );
-        assert_eq!(one[0].matched().instance(), None);
+        assert_eq!(one[0].matched.instance(), None);
     }
 
     #[test]
@@ -515,7 +510,7 @@ mod tests {
 
         let collisions = push_extras(&mut layers, [first.clone(), later]);
 
-        assert_eq!(layers.iter().skip(1).collect::<Vec<_>>(), [first.matched()]);
+        assert_eq!(layers.iter().skip(1).collect::<Vec<_>>(), [&first.matched]);
         assert_eq!(
             collisions,
             [
@@ -540,7 +535,7 @@ mod tests {
                 LayerInstance::Sole,
                 &ALL_ROWS,
             )
-            .matched()
+            .matched
             .dialect()
             .to_string()
         })
@@ -561,13 +556,10 @@ mod tests {
             &[PARASOLID_SCH_SW_33103],
         );
 
-        assert_eq!(
-            matched.matched().dialect().as_str(),
-            "parasolid:format-13006"
-        );
-        assert_eq!(matched.matched().admission(), &Admission::Residual);
+        assert_eq!(matched.matched.dialect().as_str(), "parasolid:format-13006");
+        assert_eq!(matched.matched.admission(), &Admission::Residual);
         let message =
-            unverified_message(matched.matched()).expect("unverified row explains its admission");
+            unverified_message(&matched.matched).expect("unverified row explains its admission");
         assert!(message.contains("host did not verify"));
         assert!(message.contains("parasolid:format-13006"));
     }
