@@ -3534,7 +3534,11 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 .copied()
                 .filter(|interval| {
                     let [lower, upper] = candidate.1;
-                    interval[0] >= lower.min(upper) && interval[1] <= lower.max(upper)
+                    let (lower, upper) = (lower.min(upper), lower.max(upper));
+                    let noise = (upper - lower) * EDGE_INTERVAL_RELATIVE_NOISE;
+                    interval[0] >= lower
+                        && interval[1] <= upper
+                        && (interval[0] - lower > noise || upper - interval[1] > noise)
                 })
                 .unwrap_or(candidate.1);
             let statement_budget = geometry_budget.phase(COMPLETED_PCURVE_STATEMENT_WORK);
@@ -3676,6 +3680,10 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     }
     Ok(())
 }
+
+/// Share of a lane's range within which an edge interval end is the lane's
+/// end.
+const EDGE_INTERVAL_RELATIVE_NOISE: f64 = 1.0e-6;
 
 /// Work of the statement of one completed pcurve: its ends and its
 /// departure from its edge curve, read apart from the model-wide attachment
