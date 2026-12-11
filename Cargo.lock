@@ -517,6 +517,7 @@ dependencies = [
  "encoding_rs",
  "hashbrown",
  "hdf5-reader",
+ "itoa",
  "roxmltree",
  "serde",
  "serde_json",
