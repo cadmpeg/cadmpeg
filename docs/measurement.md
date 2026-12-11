@@ -321,6 +321,12 @@ unavailable reason. A session resource refusal ends the measurement. A
 curve-bounded construction whose own boundary is the outer boundary is not
 sampled: its stored pcurves bound only its holes, so they do not give the
 patch domain, and the carrier keeps `carrier.procedural-unevaluated`.
+The fit of a constant-radius circular blend with no native construction
+takes the normal of its canal chart: it points away from the ball centre.
+At the middle of the fit's `u` domain the section is an arc shorter than a
+half circle, so its middle point lies away from the centre beyond the chord
+between its `v` ends; where `S_u x S_v` points the other way, the fit states
+a reversed normal.
 
 Sampling has the IR sampler's shared evaluation, sample and pole limits.
 The reported measurement work covers chart integration and boundary work;
