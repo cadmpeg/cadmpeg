@@ -1137,6 +1137,10 @@ pub(super) struct BlendSurfaceFrameCache {
     /// Blends whose rail order was read by assumption. Clearing the
     /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
+    /// The rail orders each blend read from its sections, as serialized
+    /// ordinals of the `s = 0` support. Clearing the certificates keeps this
+    /// record.
+    section_orders_read: BTreeMap<String, BTreeSet<usize>>,
     /// The settled rail order of each blend.
     settled_section_starts: BTreeMap<String, SettledRailOrder>,
 }
@@ -1148,6 +1152,7 @@ impl Default for BlendSurfaceFrameCache {
             boundary_points: VecDeque::with_capacity(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
             section_starts: VecDeque::with_capacity(MAX_BLEND_SECTION_START_CACHE_ENTRIES),
             section_orders_assumed: BTreeSet::new(),
+            section_orders_read: BTreeMap::new(),
             settled_section_starts: BTreeMap::new(),
         }
     }
@@ -1257,6 +1262,7 @@ impl BlendSurfaceFrameCache {
     }
 
     fn remember_section_start(&mut self, surface: &SurfaceId, start: usize) {
+        self.note_section_order_read(surface, start);
         if let Some(entry) = self
             .section_starts
             .iter_mut()
@@ -1279,6 +1285,28 @@ impl BlendSurfaceFrameCache {
     fn settle_section_start(&mut self, surface: &SurfaceId, settled: SettledRailOrder) {
         self.settled_section_starts
             .insert(surface.as_str().to_owned(), settled);
+    }
+
+    fn note_section_order_read(&mut self, surface: &SurfaceId, start: usize) {
+        self.section_orders_read
+            .entry(surface.as_str().to_owned())
+            .or_default()
+            .insert(start);
+    }
+
+    /// Take the rail orders each blend read from its sections.
+    pub(super) fn take_section_orders_read(&mut self) -> BTreeMap<String, BTreeSet<usize>> {
+        std::mem::take(&mut self.section_orders_read)
+    }
+
+    /// Record the rail orders another cache read.
+    pub(super) fn extend_section_orders_read(&mut self, read: BTreeMap<String, BTreeSet<usize>>) {
+        for (surface, starts) in read {
+            self.section_orders_read
+                .entry(surface)
+                .or_default()
+                .extend(starts);
+        }
     }
 
     /// Take the blends whose rail order was read by assumption.
@@ -1738,6 +1766,9 @@ fn blend_section_start_with_index_and_budget(
         }
     };
     let mut cache = geometry_budget.blend_frame_cache().borrow_mut();
+    if let Some(start) = settled {
+        cache.note_section_order_read(surface, start);
+    }
     Ok(settled
         .or_else(|| cache.section_start(surface))
         .unwrap_or_else(|| {
@@ -5263,6 +5294,188 @@ fn settled_blend_rail_start(
     blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
 }
 
+/// A support lane that pcurve completion derived on a blend: the
+/// intersection construction, its side, and the geometry the lane had.
+type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
+
+/// The rail orders in which pcurve completion stated its lanes on blends,
+/// which [`state_blend_supports_in_rail_order`] reads.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct CompletedRailOrders {
+    /// The blends whose rail order completion read from their sections only
+    /// as the serialized order.
+    serialized: BTreeSet<String>,
+    /// The NURBS lanes that completion derived on each blend whose rail order
+    /// it assumed and did not read from a section.
+    assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
+}
+
+impl CompletedRailOrders {
+    /// The sides of the intersection constructions from `procedural_start`
+    /// that state a support pcurve.
+    pub(crate) fn stated_lanes(
+        ir: &cadmpeg_ir::document::CadIr,
+        procedural_start: usize,
+    ) -> BTreeSet<(usize, usize)> {
+        let mut stated = BTreeSet::new();
+        for (index, procedural) in ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .skip(procedural_start)
+        {
+            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            else {
+                continue;
+            };
+            for (side, support) in context.sides().iter().enumerate() {
+                if support.pcurve.is_some() {
+                    stated.insert((index, side));
+                }
+            }
+        }
+        stated
+    }
+
+    /// Record the rail orders of one completion: `read` holds the orders
+    /// each blend read from its sections, and `assumed` the blends whose
+    /// order it assumed. The lanes it derived are the lanes from
+    /// `procedural_start` that are not in `stated_before` and do not copy one
+    /// of the first `stored_pcurves` pcurve carriers, which the source
+    /// stores.
+    pub(crate) fn record(
+        &mut self,
+        ir: &cadmpeg_ir::document::CadIr,
+        (procedural_start, stated_before, stored_pcurves): (
+            usize,
+            &BTreeSet<(usize, usize)>,
+            usize,
+        ),
+        assumed: &BTreeSet<String>,
+        read: &BTreeMap<String, BTreeSet<usize>>,
+    ) {
+        for (surface, starts) in read {
+            if starts.len() == 1 && starts.contains(&0) {
+                self.serialized.insert(surface.clone());
+            }
+        }
+        for (index, procedural) in ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .skip(procedural_start)
+        {
+            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            else {
+                continue;
+            };
+            for (side, support) in context.sides().iter().enumerate() {
+                let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
+                    continue;
+                };
+                if stated_before.contains(&(index, side))
+                    || !matches!(pcurve.geometry, PcurveGeometry::Nurbs { .. })
+                    || !assumed.contains(surface.as_str())
+                    || read.contains_key(surface.as_str())
+                    || ir
+                        .geometry
+                        .pcurves
+                        .iter()
+                        .take(stored_pcurves)
+                        .any(|stored| stored.geometry == pcurve.geometry)
+                {
+                    continue;
+                }
+                self.assumed.entry(surface.clone()).or_default().push((
+                    procedural.id.clone(),
+                    side,
+                    pcurve.geometry.clone(),
+                ));
+            }
+        }
+    }
+
+    /// Restate in the swapped rail order of the blend `surface` the lanes
+    /// that completion derived on it under an assumed order, and the coedge
+    /// pcurves of its faces that copy them: `s` becomes `1 - s`.
+    fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, surface: &SurfaceId) {
+        let Some(lanes) = self.assumed.get(surface) else {
+            return;
+        };
+        for procedural in &mut ir.geometry.procedural_curves {
+            let id = procedural.id.clone();
+            for (_, side, derived) in lanes.iter().filter(|lane| lane.0 == id) {
+                procedural.edit_definition(|definition| {
+                    let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                        return;
+                    };
+                    let flipped = context.sides()[*side]
+                        .pcurve
+                        .as_ref()
+                        .filter(|pcurve| {
+                            pcurve.parameter_range.is_none() && pcurve.geometry == *derived
+                        })
+                        .and_then(|_| section_parameter_flipped(derived));
+                    if let Some(flipped) = flipped {
+                        context.set_unmapped_pcurve(*side, Some(flipped));
+                    }
+                });
+            }
+        }
+        let faces: BTreeSet<&cadmpeg_ir::ids::FaceId> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| face.surface == *surface)
+            .map(|face| &face.id)
+            .collect();
+        let loops: BTreeSet<&cadmpeg_ir::ids::LoopId> = ir
+            .geometry
+            .loops
+            .iter()
+            .filter(|loop_| faces.contains(&loop_.face))
+            .map(|loop_| &loop_.id)
+            .collect();
+        let used: BTreeSet<cadmpeg_ir::ids::PcurveId> = ir
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| loops.contains(&coedge.owner_loop))
+            .flat_map(|coedge| coedge.pcurves.iter().map(|used| used.pcurve.clone()))
+            .collect();
+        for pcurve in &mut ir.geometry.pcurves {
+            if !used.contains(&pcurve.id)
+                || !lanes
+                    .iter()
+                    .any(|(_, _, derived)| pcurve.geometry == *derived)
+            {
+                continue;
+            }
+            if let Some(flipped) = section_parameter_flipped(&pcurve.geometry) {
+                pcurve.geometry = flipped;
+            }
+        }
+    }
+}
+
+/// The NURBS pcurve `geometry` on a blend with its section parameter `s`
+/// reversed to `1 - s`.
+fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
+    let PcurveGeometry::Nurbs { nurbs } = geometry else {
+        return None;
+    };
+    let mut nurbs = nurbs.clone();
+    nurbs
+        .try_map_control_points(|_, point| {
+            let Point2 { u, v } = point.get();
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, 1.0 - v)).ok_or(())
+        })
+        .ok()?;
+    Some(PcurveGeometry::Nurbs { nurbs })
+}
+
 /// State each constant-radius circular blend that no solved cache carries
 /// with its supports in rail order: the support whose contact is the `s = 0`
 /// rail of the stored `(t, s)` parameterization (`parasolid.md` §6.5) comes
@@ -5271,7 +5484,11 @@ fn settled_blend_rail_start(
 /// The rail order is read at the spine parameters nearest the vertices of the
 /// blend's faces; a blend whose sections there do not evaluate, or disagree,
 /// keeps its serialized order. Each blend reads its rail order under a work
-/// slice of its own. Returns the number of blends reordered.
+/// slice of its own. A blend whose lanes `completed` states in the serialized
+/// order, read from its sections, keeps that order. A reordered blend whose
+/// lanes completion derived under an assumed order takes those lanes, and the
+/// coedge pcurves that copy them, in its new order. Returns the number of
+/// blends reordered.
 ///
 /// # Errors
 ///
@@ -5279,6 +5496,7 @@ fn settled_blend_rail_start(
 pub fn state_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
+    completed: &CompletedRailOrders,
 ) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
         let vertices = super::pcurves::vertex_point_positions(ir);
@@ -5316,7 +5534,7 @@ pub fn state_blend_supports_in_rail_order(
             }
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let mut reordered = BTreeSet::new();
+        let mut reordered = BTreeMap::new();
         for surface in &ir.geometry.surfaces {
             let SurfaceGeometry::Procedural {
                 construction,
@@ -5325,6 +5543,9 @@ pub fn state_blend_supports_in_rail_order(
             else {
                 continue;
             };
+            if completed.serialized.contains(surface.id.as_str()) {
+                continue;
+            }
             let Some(procedural) = index.procedural_surface_for_surface(
                 surface.id.as_str(),
                 cadmpeg_ir::index::StandardIndex,
@@ -5349,15 +5570,16 @@ pub fn state_blend_supports_in_rail_order(
                 continue;
             };
             if blend_rail_start_at_points(&index, &surface.id, spine, points, 0, ctx)? == Some(1) {
-                reordered.insert(procedural.id.clone());
+                reordered.insert(procedural.id.clone(), surface.id.clone());
             }
         }
         reordered
     };
+    let mut swapped = Vec::new();
     for procedural in &mut ir.geometry.procedural_surfaces {
-        if !reordered.contains(&procedural.id) {
+        let Some(surface) = reordered.get(&procedural.id) else {
             continue;
-        }
+        };
         procedural.edit_definition(|definition| {
             let ProceduralSurfaceDefinition::Blend(payload) = definition else {
                 return;
@@ -5378,8 +5600,12 @@ pub fn state_blend_supports_in_rail_order(
             if let Some(radius) = radius {
                 payload.set_supports([second, first]);
                 payload.set_radius(radius);
+                swapped.push(surface.clone());
             }
         });
+    }
+    for surface in &swapped {
+        completed.restate_swapped(ir, surface);
     }
     Ok(reordered.len())
 }

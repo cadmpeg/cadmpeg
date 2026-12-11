@@ -270,7 +270,11 @@ fn decode_site(
             "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
         )));
     }
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(ctx, &mut decode.ir)?;
+    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+        ctx,
+        &mut decode.ir,
+        &decode.completed_rail_orders,
+    )?;
     let facts = &decode.losses;
     extras
         .losses
@@ -343,6 +347,8 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         given_up: Vec::new(),
         parts: None,
         chart_edges: std::collections::BTreeMap::new(),
+        completed_rail_orders: cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(
+        ),
     }
 }
 

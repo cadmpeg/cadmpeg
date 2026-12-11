@@ -505,8 +505,8 @@ pub(super) struct SurfaceCarrier {
     pub(super) transfer: Transfer,
     /// Whether the carrier's normal is the face's natural normal.
     pub(super) agrees: bool,
-    /// Whether the face is a blend whose definition the carrier drops.
-    pub(super) blend: bool,
+    /// The procedural definition that the carrier drops.
+    pub(super) reduced: Option<crate::loss::SolidcraftLossCode>,
 }
 
 fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
@@ -657,7 +657,7 @@ fn plane(origin: V3, u_axis: V3, v_axis: V3) -> Result<SurfaceCarrier, Refusal> 
         geometry,
         transfer: Transfer::Map(map, [0.0, 0.0]),
         agrees: true,
-        blend: false,
+        reduced: None,
     })
 }
 
@@ -667,7 +667,7 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
         geometry,
         transfer: IDENTITY,
         agrees: true,
-        blend: false,
+        reduced: None,
     };
     let mut carrier = match &face.surface {
         Surface::Plane {
@@ -730,13 +730,20 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
             }
             return Ok(carrier);
         }
-        Surface::BallPatch { .. } | Surface::Blend { .. } | Surface::PlacedRevolution { .. } => {
+        Surface::BallPatch { .. }
+        | Surface::Blend { .. }
+        | Surface::Sweep { .. }
+        | Surface::PlacedRevolution { .. } => {
             let form = face
                 .nurbs
                 .as_ref()
                 .ok_or("the surface has no neutral form and the face carries no NURBS form")?;
             return Ok(SurfaceCarrier {
-                blend: matches!(face.surface, Surface::Blend { .. }),
+                reduced: match face.surface {
+                    Surface::Blend { .. } => Some(crate::loss::SolidcraftLossCode::BlendReduced),
+                    Surface::Sweep { .. } => Some(crate::loss::SolidcraftLossCode::SweepReduced),
+                    _ => None,
+                },
                 ..analytic(nurbs_surface(form)?)
             });
         }
@@ -801,6 +808,37 @@ pub(super) fn pcurve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn procedural_faces_transfer_their_saved_net() {
+        for (surface, expected) in [
+            (
+                cadmpeg_core::json!({"kind": "blend", "definition": {"offset": {"distance": 2.0, "bound": 0.01, "base": {}, "map": {}}}}),
+                crate::loss::SolidcraftLossCode::BlendReduced,
+            ),
+            (
+                cadmpeg_core::json!({"kind": "blend", "definition": {"blend_offset": {"distance": 2.0, "net_bound": 0.01, "blend": {}}}}),
+                crate::loss::SolidcraftLossCode::BlendReduced,
+            ),
+            (
+                cadmpeg_core::json!({"kind": "sweep", "definition": {}}),
+                crate::loss::SolidcraftLossCode::SweepReduced,
+            ),
+        ] {
+            let face: Face = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "surface": surface,
+                "nurbs": {"kind": "spline", "u_knots": [0.0, 0.0, 1.0, 1.0],
+                    "v_knots": [0.0, 0.0, 1.0, 1.0],
+                    "points": [[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                               [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]]},
+                "domain": [[0.0, 1.0], [0.0, 1.0]], "loops": []
+            }))
+            .unwrap();
+            let carrier = face_carrier(&face).unwrap();
+            assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
+            assert_eq!(carrier.reduced, Some(expected));
+        }
+    }
 
     #[test]
     fn a_quarter_arc_form_evaluates_on_its_circle() {

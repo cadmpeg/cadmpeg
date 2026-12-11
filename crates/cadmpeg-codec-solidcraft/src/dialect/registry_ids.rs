@@ -11,6 +11,17 @@ const UNUSED_REGISTRY_SENTINEL: () = ();
 /// Registry-owned format namespace.
 pub(crate) const FORMAT: &str = "solidcraft";
 
+/// Registry-owned dialect id `solidcraft:container-1-v87`.
+pub(crate) const SOLIDCRAFT_CONTAINER_1_V87: DialectId =
+    cadmpeg_core::dialect_id!("solidcraft:container-1-v87");
+/// Registry-owned dialect id `solidcraft:json-v87`.
+pub(crate) const SOLIDCRAFT_JSON_V87: DialectId = cadmpeg_core::dialect_id!("solidcraft:json-v87");
+/// Registry-owned dialect id `solidcraft:container-1-v58-86`.
+pub(crate) const SOLIDCRAFT_CONTAINER_1_V58_86: DialectId =
+    cadmpeg_core::dialect_id!("solidcraft:container-1-v58-86");
+/// Registry-owned dialect id `solidcraft:json-v58-86`.
+pub(crate) const SOLIDCRAFT_JSON_V58_86: DialectId =
+    cadmpeg_core::dialect_id!("solidcraft:json-v58-86");
 /// Registry-owned dialect id `solidcraft:container-1-v57`.
 pub(crate) const SOLIDCRAFT_CONTAINER_1_V57: DialectId =
     cadmpeg_core::dialect_id!("solidcraft:container-1-v57");

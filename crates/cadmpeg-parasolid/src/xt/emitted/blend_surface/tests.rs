@@ -454,3 +454,57 @@ fn a_vertex_miss_is_the_largest_vertex_distance_from_the_cache() {
     vertices.push(Point3::new(5.0, 2.0 - out * half, 2.0 - out * half));
     assert!((miss(&vertices) - 0.01).abs() <= 10.0 * FIT_TOLERANCE);
 }
+
+#[test]
+fn a_spine_knot_beside_a_stretch_end_cuts_no_patch() {
+    // A fillet of radius 2 between the floor and the wall rolls along x on a
+    // degree-one spine whose knot lies 1e-6 inside the widened stretch end
+    // 10.5. The knot merges with that end, and every cache span is wider
+    // than a millionth of the stretch.
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let knot = 10.5 - 1.0e-6;
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![-5.0, -5.0, knot, 20.0, 20.0],
+            NurbsPoles3::Polynomial {
+                points: vec![
+                    Point3::new(-5.0, 2.0, 2.0),
+                    Point3::new(knot, 2.0, 2.0),
+                    Point3::new(20.0, 2.0, 2.0),
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let boundary = [
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(10.0, 2.0, 0.0),
+        Point3::new(0.0, 0.0, 2.0),
+        Point3::new(10.0, 0.0, 2.0),
+    ];
+    let cache = solve_holding(
+        &ctx,
+        &BlendInputs {
+            spine: &spine,
+            supports: [&floor, &wall],
+            radius: 2.0,
+            boundary: &boundary,
+            vertices: &boundary,
+            tolerance: FIT_TOLERANCE,
+        },
+    )
+    .unwrap()
+    .expect("a quarter cylinder");
+    let [low, high] = u_range(&cache.surface);
+    assert!((high - 10.5).abs() <= FIT_TOLERANCE, "{high}");
+    let mut knots = cache.surface.u_knots().as_slice().to_vec();
+    knots.dedup();
+    for pair in knots.windows(2) {
+        assert!(pair[1] - pair[0] > (high - low) * 1.0e-6, "{knots:?}");
+    }
+}

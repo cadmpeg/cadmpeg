@@ -58,6 +58,23 @@ fn a_document_agrees_with_itself_and_with_a_renamed_copy() {
 }
 
 #[test]
+fn incomplete_decode_prevents_agreement_but_preserves_disagreement() {
+    let cube = cube();
+    let mut equal = comparison(&cube, &cube);
+    equal.add_inconclusive_cause(CompareCause::IncompleteDecode);
+    equal.add_inconclusive_cause(CompareCause::IncompleteDecode);
+    assert_eq!(equal.verdict(), Verdict::Inconclusive);
+    assert_eq!(
+        equal.inconclusive_causes(),
+        &[CompareCause::IncompleteDecode]
+    );
+
+    let mut different = comparison(&cube, &translated(&cube, 5.0));
+    different.add_inconclusive_cause(CompareCause::IncompleteDecode);
+    assert_eq!(different.verdict(), Verdict::Disagree);
+}
+
+#[test]
 fn a_moved_copy_pairs_by_signature_and_disagrees_by_its_box() {
     let cube = cube();
     let moved = translated(&cube, 5.0);

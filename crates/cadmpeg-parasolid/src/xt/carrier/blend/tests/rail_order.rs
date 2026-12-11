@@ -163,7 +163,12 @@ fn a_blend_whose_first_rail_is_on_its_second_support_states_that_support_first()
         // contact on y = 0 along -y; (-x) × (-y) = +z, so on a spine along
         // +z the s = 0 rail is on the second support.
         let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
-        let reordered = super::super::state_blend_supports_in_rail_order(ctx, &mut ir).unwrap();
+        let reordered = super::super::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &super::super::CompletedRailOrders::default(),
+        )
+        .unwrap();
         assert_eq!(reordered, 1);
         let payload = blend(&ir);
         let [Some(first), Some(second)] = payload.supports() else {
@@ -174,7 +179,12 @@ fn a_blend_whose_first_rail_is_on_its_second_support_states_that_support_first()
         assert_eq!(second.surface, id!(SurfaceId, "first-plane"));
         assert!(second.reversed);
         assert_eq!(payload.radius(), &BlendRadiusLaw::constant(RADIUS).unwrap());
-        let again = super::super::state_blend_supports_in_rail_order(ctx, &mut ir).unwrap();
+        let again = super::super::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &super::super::CompletedRailOrders::default(),
+        )
+        .unwrap();
         assert_eq!(again, 0);
     });
 }
@@ -184,7 +194,12 @@ fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, -1.0));
         let before = blend(&ir).clone();
-        let reordered = super::super::state_blend_supports_in_rail_order(ctx, &mut ir).unwrap();
+        let reordered = super::super::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &super::super::CompletedRailOrders::default(),
+        )
+        .unwrap();
         assert_eq!(reordered, 0);
         assert_eq!(blend(&ir), &before);
     });
@@ -380,5 +395,170 @@ fn a_ball_off_its_support_pair_edge_by_its_spine_fit_has_no_section() {
         )
         .unwrap();
         assert!(frame.is_none());
+    });
+}
+
+/// The degree-one pcurve from `(0, s)` to `(1, s)`.
+fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    let points = [[0.0, s], [1.0, s]]
+        .map(|[u, v]| {
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).unwrap()
+        })
+        .to_vec();
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial { points },
+            false,
+        )
+        .unwrap(),
+    }
+}
+
+/// [`blend_between_planes`] with a spine along +z, and a lane on the blend
+/// of an intersection construction, at the rail `s` of the blend's first
+/// support in the serialized order. The face's coedge uses a pcurve that
+/// copies the lane.
+fn blend_with_a_completed_lane(s: f64) -> CadIr {
+    let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
+    let rail = id!(CurveId, "first-rail");
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: rail.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, RADIUS, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        )),
+        source_object: None,
+    });
+    ir.geometry
+        .add_procedural_curve(
+            &rail,
+            ProceduralCurve::new(
+                id!(ProceduralCurveId, "first-rail-construction"),
+                ProceduralCurveDefinition::Intersection {
+                    context: IntcurveSupportContext::try_new(
+                        [
+                            IntcurveSupportSide {
+                                surface: Some(id!(SurfaceId, "first-plane")),
+                                pcurve: None,
+                            },
+                            IntcurveSupportSide {
+                                surface: Some(id!(SurfaceId, "blend")),
+                                pcurve: Some(rail_pcurve(s).into()),
+                            },
+                        ],
+                        [0.0, 1.0],
+                        [Vec::new(), Vec::new(), Vec::new()],
+                    )
+                    .unwrap(),
+                    asm: None,
+                    cache: None,
+                },
+            ),
+        )
+        .unwrap();
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: id!(cadmpeg_ir::ids::PcurveId, "section-pcurve"),
+            geometry: rail_pcurve(s),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+    ir.geometry.coedges[0]
+        .pcurves
+        .push(cadmpeg_ir::topology::PcurveUse {
+            pcurve: id!(cadmpeg_ir::ids::PcurveId, "section-pcurve"),
+            isoparametric: None,
+            parameter_range: None,
+        });
+    ir
+}
+
+fn lane(ir: &CadIr) -> Option<&cadmpeg_ir::geometry::pcurve::PcurveGeometry> {
+    ir.geometry
+        .procedural_curves
+        .iter()
+        .find_map(|procedural| match procedural.definition() {
+            ProceduralCurveDefinition::Intersection { context, .. } => context.sides()[1]
+                .pcurve
+                .as_ref()
+                .map(|pcurve| &pcurve.geometry),
+            _ => None,
+        })
+}
+
+#[test]
+fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_rails() {
+    crate::test_support::with_decode_context(|ctx| {
+        // Completion assumed the serialized order and put the first support's
+        // rail at s = 0. The s = 0 rail is on the second support, so the
+        // reordered blend has the first support's rail at s = 1.
+        let mut ir = blend_with_a_completed_lane(0.0);
+        let mut completed = super::super::CompletedRailOrders::default();
+        let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
+        completed.record(
+            &ir,
+            (0, &std::collections::BTreeSet::new(), 0),
+            &assumed,
+            &std::collections::BTreeMap::new(),
+        );
+        let reordered =
+            super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+        assert_eq!(reordered, 1);
+        assert_eq!(
+            blend(&ir).supports()[0].as_ref().unwrap().surface,
+            id!(SurfaceId, "second-plane")
+        );
+        assert_eq!(lane(&ir), Some(&rail_pcurve(1.0)));
+        assert_eq!(ir.geometry.pcurves[0].geometry, rail_pcurve(1.0));
+    });
+}
+
+#[test]
+fn a_blend_whose_completion_read_its_serialized_order_keeps_it_and_its_lanes() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(0.0);
+        let before = blend(&ir).clone();
+        let mut completed = super::super::CompletedRailOrders::default();
+        let read = std::collections::BTreeMap::from([(
+            id!(SurfaceId, "blend").to_string(),
+            std::collections::BTreeSet::from([0]),
+        )]);
+        completed.record(
+            &ir,
+            (0, &std::collections::BTreeSet::new(), 0),
+            &std::collections::BTreeSet::new(),
+            &read,
+        );
+        let reordered =
+            super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+        assert_eq!(reordered, 0);
+        assert_eq!(blend(&ir), &before);
+        assert_eq!(lane(&ir), Some(&rail_pcurve(0.0)));
+        assert_eq!(ir.geometry.pcurves[0].geometry, rail_pcurve(0.0));
+    });
+}
+
+#[test]
+fn a_reordered_blend_keeps_the_lanes_that_completion_did_not_derive() {
+    crate::test_support::with_decode_context(|ctx| {
+        // A lane stated before completion is in the order the reorder reads.
+        let mut ir = blend_with_a_completed_lane(1.0);
+        let mut completed = super::super::CompletedRailOrders::default();
+        let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
+        let stated = super::super::CompletedRailOrders::stated_lanes(&ir, 0);
+        completed.record(
+            &ir,
+            (0, &stated, 0),
+            &assumed,
+            &std::collections::BTreeMap::new(),
+        );
+        let reordered =
+            super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+        assert_eq!(reordered, 1);
+        assert_eq!(lane(&ir), Some(&rail_pcurve(1.0)));
+        assert_eq!(ir.geometry.pcurves[0].geometry, rail_pcurve(1.0));
     });
 }

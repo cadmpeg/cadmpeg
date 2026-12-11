@@ -18,13 +18,16 @@ pub(crate) fn fit_nurbs_surface_parameter(
     tolerance: f64,
     budget: &WorkBudget,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let local = fit_nurbs_surface_parameter_locally(ctx, surface, point, seed, tolerance, budget)?;
-    if local.is_some() {
-        return Ok(local);
-    }
-    cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance_with_budget(
-        ctx, surface, point, seed, tolerance, budget,
-    )
+    super::geometry_work::projections::solve(ctx, surface, point, seed, tolerance, budget, |work| {
+        let local =
+            fit_nurbs_surface_parameter_locally(ctx, surface, point, seed, tolerance, work)?;
+        if local.is_some() {
+            return Ok(local);
+        }
+        cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance_with_budget(
+            ctx, surface, point, seed, tolerance, work,
+        )
+    })
 }
 
 /// Return a forward-certified local candidate without starting a complete

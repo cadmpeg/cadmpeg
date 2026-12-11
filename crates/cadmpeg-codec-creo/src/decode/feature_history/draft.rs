@@ -335,6 +335,17 @@ pub(in super::super) fn schema_operation(
     if let Some(definition) = reference_named_operation(kind) {
         return Ok(definition);
     }
+    if schema_class == Some(SchemaClass::Shell) {
+        let thickness =
+            crate::feature::dimensions::shell_thickness(&scan.features.dimensions, feature_id)
+                .and_then(|value| PositiveLength::new(value.get()));
+        let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
+        return Ok(Operation::Shell {
+            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            thickness,
+            side,
+        });
+    }
     if schema_class == Some(SchemaClass::Section) {
         let definition = match section_definition_for_history_feature(scan, feature_id) {
             Some(definition) => match definition.section_3d.as_ref() {
@@ -782,6 +793,11 @@ pub(in super::super) fn schema_operation(
             preceding_features_establish_body(source_carriers.features()),
         );
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
+    }
+    if schema_class == Some(SchemaClass::Surface) {
+        if let Some(wall) = super::wall::wall_operation(scan, source_carriers, feature_id) {
+            return Ok(wall);
+        }
     }
     if schema_class == Some(SchemaClass::Surface)
         && class_942_boundary_surface_entity_graph(

@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
 
+pub mod projections;
+
 /// Floor of the adaptive geometry work admitted for one decoded model.
 // resource-cap: MAX_ADAPTIVE_GEOMETRY_WORK = 4
 pub const MAX_ADAPTIVE_GEOMETRY_WORK: usize = 8_000_000;
@@ -165,12 +167,14 @@ impl<'a> GeometryWorkBudget<'a> {
         }
     }
 
-    /// Record the blends whose rail order `slice` read by assumption.
+    /// Record the rail orders that `slice` read, from sections or by
+    /// assumption.
     pub(super) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
         let assumed = slice.take_blend_section_orders_assumed();
-        self.blend_frame_cache
-            .borrow_mut()
-            .extend_section_orders_assumed(assumed);
+        let read = slice.take_blend_section_orders_read();
+        let mut cache = self.blend_frame_cache.borrow_mut();
+        cache.extend_section_orders_assumed(assumed);
+        cache.extend_section_orders_read(read);
     }
 
     /// Drop the blend surface-frame certificates cached in this slice.
@@ -184,6 +188,16 @@ impl<'a> GeometryWorkBudget<'a> {
         self.blend_frame_cache
             .borrow_mut()
             .take_section_orders_assumed()
+    }
+
+    /// Take the rail orders each blend read from its sections under this
+    /// budget, as serialized ordinals of the `s = 0` support.
+    pub(crate) fn take_blend_section_orders_read(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<usize>> {
+        self.blend_frame_cache
+            .borrow_mut()
+            .take_section_orders_read()
     }
 
     pub(super) fn blend_frame_cache(&self) -> &RefCell<super::blend::BlendSurfaceFrameCache> {

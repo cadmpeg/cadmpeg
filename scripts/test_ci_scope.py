@@ -164,7 +164,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(select(ROOT, ['crates/cadmpeg-codec-inventor/src/lib.rs'])['codec_scope'], ['inventor'])
         self.assertEqual(select(ROOT, ['crates/cadmpeg-core/src/lib.rs'])['codec_scope'], [])
         self.assertEqual(select(ROOT, ['crates/cadmpeg-codec-step/src/lib.rs'])['codec_scope'],
-                         ['alibre', 'f3d', 'freecad', 'ironcad', 'onshape', 'step'])
+                         ['alibre', 'f3d', 'freecad', 'ironcad', 'onshape', 'solidcraft', 'step'])
 
     def test_codec_scope_widens_for_noncodec_fuzz_dependents(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -452,7 +452,7 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(other['sldprt_cli'])
         self.assertFalse(other['step_cli'])
         step = select(ROOT, ['crates/cadmpeg-codec-step/src/lib.rs'])
-        self.assertFalse(step['sldprt_cli'])
+        self.assertTrue(step['sldprt_cli'])
         self.assertTrue(step['step_cli'])
         for path in ('crates/cadmpeg-registry/src/lib.rs', 'crates/cadmpeg-core/src/lib.rs'):
             with self.subTest(path=path):

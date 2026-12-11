@@ -303,6 +303,15 @@ impl<'ir> Measurer<'ir> {
                 } else {
                     approximator.residual_limit()
                 };
+                let geometry = match self.owners.surface(id) {
+                    Some(surface) => crate::canonical::domain::sampled_blend_facing_away(
+                        ctx,
+                        &self.owners,
+                        surface,
+                        geometry,
+                    )?,
+                    None => geometry,
+                };
                 sampled.insert(id.to_owned(), (geometry, fit));
             }
         }
