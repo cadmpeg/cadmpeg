@@ -1,14 +1,254 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+//! Byte-level tests of the sketch rules.
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
+use super::super::super::reader::{Reader, V};
 use super::{
     core, cseh_tail, line, listed_point_follows, planetrailer, settings_zeros_behind, sketchextref,
     tempaxis, Rel,
 };
-use crate::carchive::reader::{Reader, Stop, V};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
+use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32, reader_over};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A chain that carries offset profile data up to its profile object: one
+/// identifier, u32 `12`, u32 `0`, seven f64, u16 `2` and an
+/// `sgPGMProfileData_c` declaration.
+fn offset_chain() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0x71);
+    put_u32(&mut bytes, 12);
+    put_u32(&mut bytes, 0);
+    put_f64s(
+        &mut bytes,
+        &[-0.00635, -0.248, 0.102, 0.0, -0.248, 0.096, 0.0],
+    );
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&inline_declaration("sgPGMProfileData_c"));
+    bytes
+}
+
+#[test]
+fn empty_fourteen_byte_entries_precede_an_offset_chain() {
+    for (zeros, expected) in [(14, Some(14)), (84, Some(84)), (154, Some(154)), (16, None)] {
+        let mut bytes = vec![0; zeros];
+        bytes.extend_from_slice(&offset_chain());
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let reader = reader_over(&ctx, &bytes);
+        assert_eq!(
+            super::empty_chain_entries(&reader),
+            expected,
+            "{zeros} zero bytes"
+        );
+    }
+}
+
+/// Runs `check` on a reader over `bytes`.
+fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    check(&mut reader_over(&ctx, bytes));
+}
+
+/// An inline class declaration of schema 1.
+fn declaration(name: &str) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xff, 1, 0];
+    bytes.extend_from_slice(&u16::try_from(name.len()).expect("short name").to_le_bytes());
+    bytes.extend_from_slice(name.as_bytes());
+    bytes
+}
+
+/// The bytes of a plane record up to its name, with `mark` before the name.
+fn plane_record_head(mark: u16) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 4);
+    bytes.extend_from_slice(&[0; 7]);
+    put_f64s(&mut bytes, &[1.0]);
+    put_f64s(&mut bytes, &[0.0; 18]);
+    bytes.extend_from_slice(&mark.to_le_bytes());
+    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 1, b'P', 0]);
+    bytes
+}
+
+#[test]
+fn a_named_plane_record_follows_a_reference_plane() {
+    for (mark, ref_plane, expected) in
+        [(0x100, true, true), (0x100, false, false), (0, true, false)]
+    {
+        let bytes = plane_record_head(mark);
+        with_reader(&bytes, |r| {
+            r.st.sk.set_ref_plane(ref_plane);
+            assert_eq!(super::plane_record_at(r, 0, false), expected);
+        });
+    }
+}
+
+#[test]
+fn a_named_plane_record_follows_a_null_pointer() {
+    let mut bytes = plane_record_head(0x100);
+    bytes[0] = 5;
+    with_reader(&bytes, |r| {
+        assert!(super::plane_record_at(r, 0, true));
+        assert!(!super::plane_record_at(r, 0, false));
+    });
+}
+
+#[test]
+fn a_wire_contact_can_write_a_flag_or_a_contact_list() {
+    let mut flagged = Vec::new();
+    put_f64s(&mut flagged, &[0.0, 0.0, 1.0]);
+    flagged.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+    put_u32(&mut flagged, 1);
+    let end = flagged.len();
+    flagged.extend(declaration("moX_c"));
+    with_reader(&flagged, |r| {
+        super::wirecontact(r).expect("flagged wire contact");
+        assert_eq!(r.p, end);
+    });
+    let mut list = 1_u16.to_le_bytes().to_vec();
+    list.extend(declaration("moNodeName_c"));
+    list.extend_from_slice(&[0xff, 0xfe, 0xff, 1, b'A', 0]);
+    with_reader(&list, |r| {
+        let value = super::wirecontact(r).expect("wire contact list");
+        assert!(matches!(value, V::List(ref items) if items.len() == 1));
+        assert_eq!(r.p, list.len());
+    });
+}
+
+#[test]
+fn a_reference_curve_tail_ends_after_its_zero_bytes() {
+    let mut bytes = vec![0; 16];
+    put_f64s(&mut bytes, &[1.0]);
+    bytes.push(0);
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&[0; 10]);
+    let end = bytes.len();
+    bytes.extend_from_slice(&[1, 0, 0, 0]);
+    with_reader(&bytes, |r| {
+        assert_eq!(super::ref_curve_tail_end(r, 0), Some(end));
+    });
+}
+
+#[test]
+fn a_reference_curve_group_reads_its_chains() {
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0, 0]);
+    put_f64s(&mut bytes, &[0.0]);
+    bytes.extend_from_slice(&[0, 0]);
+    put_u32(&mut bytes, 6);
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    for word in [1, 1, 0] {
+        put_u32(&mut bytes, word);
+    }
+    put_f64s(&mut bytes, &[0.1, 0.2, 0.3, 0.1, 0.2, 0.3]);
+    bytes.extend_from_slice(&[0; 2]);
+    let end = bytes.len();
+    bytes.extend_from_slice(&[0, 0, 0, 0, 2, 0, 1, 0]);
+    with_reader(&bytes, |r| {
+        assert_eq!(super::ingroup(r, 1), Ok(0));
+        assert_eq!(r.p, end);
+    });
+}
+
+#[test]
+fn a_profile_point_form_ends_after_its_scale() {
+    let mut bytes = vec![0; 8];
+    put_f64s(&mut bytes, &[-0.59, 0.715, -2.075]);
+    bytes.extend_from_slice(&[0; 8]);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0x41);
+    bytes.extend_from_slice(&[0; 8]);
+    put_f64s(&mut bytes, &[1.0]);
+    let end = bytes.len();
+    bytes.extend(declaration("moX_c"));
+    with_reader(&bytes, |r| {
+        assert_eq!(super::point_profile_end(r), Some(end));
+        let (_, words) = super::point_profile(r, end).expect("point form");
+        assert_eq!(words, V::List(vec![V::Int(1), V::Int(0x41)]));
+        assert_eq!(r.p, end);
+    });
+}
+
+#[test]
+fn a_sketch_arc_circle_follows_its_parameter_range() {
+    let mut bytes = vec![0];
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&[0; 6]);
+    put_f64s(&mut bytes, &[0.0, -0.0273, -0.0746, 1.0, 0.0, 0.0, 0.103]);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&[0; 2]);
+    let end = bytes.len();
+    bytes.extend(declaration("moX_c"));
+    with_reader(&bytes, |r| {
+        assert!(super::arc_circle_at(r, 0));
+        assert!(!super::arc_circle_at(r, 1));
+        let (circle, flag) = super::arc_circle(r).expect("circle");
+        assert_eq!(flag, 0);
+        let V::List(values) = circle else {
+            panic!("circle values");
+        };
+        assert_eq!(values.len(), 7);
+        assert_eq!(r.p, end);
+    });
+}
+
+#[test]
+fn a_loft_synchronization_edge_handle_ends_before_the_next_object() {
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        put_u32(&mut bytes, 0xffff_cfc7);
+    }
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 11000);
+    bytes.extend_from_slice(&[0; 8]);
+    put_f64s(&mut bytes, &[-0.0597, -0.0327, -0.0357, 22.5]);
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0; 12]);
+    put_f64s(&mut bytes, &[1.0]);
+    bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0]);
+    put_f64s(
+        &mut bytes,
+        &[
+            -1.0, -1.0, 3.108, -1.0, -0.0597, -0.0551, 0.0, 5000.0, 5000.0, 5000.0,
+        ],
+    );
+    put_u32(&mut bytes, 0);
+    let end = bytes.len();
+    bytes.extend(declaration("moX_c"));
+    with_reader(&bytes, |r| {
+        assert_eq!(end, super::SYNCH_EDGE_HANDLE);
+        assert!(super::synch_edge_handle_at(r, 0));
+        assert!(!super::synch_edge_handle_at(r, 4));
+    });
+}
+
+#[test]
+fn a_profile_valued_handle_form_ends_after_ten_values() {
+    let mut bytes = vec![0; 8];
+    put_u32(&mut bytes, 0x65);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, u32::MAX);
+    bytes.extend_from_slice(&[0; 2]);
+    put_f64s(
+        &mut bytes,
+        &[
+            -1.0, 0.0, -1.0, -1.0, 5000.0, 5000.0, 5000.0, 5000.0, 5000.0, 5000.0,
+        ],
+    );
+    put_u32(&mut bytes, 0);
+    let end = bytes.len();
+    bytes.extend(declaration("moX_c"));
+    with_reader(&bytes, |r| {
+        assert_eq!(super::valued_handle_profile_end(r, 0), Some(end));
+        assert_eq!(super::valued_handle_profile_end(r, 2), None);
+    });
+}
 
 /// A framed UTF-16 `CString` of `text`.
 fn cstring(text: &str) -> Vec<u8> {
@@ -74,9 +314,15 @@ fn a_handle_tail_with_a_string_and_a_zero_version_reads() {
 }
 
 #[test]
-fn a_handle_tail_with_a_string_and_a_version_below_4400_stops() {
-    let bytes = named_handle_tail(4300);
-    assert!(matches!(read_tail(&bytes), Err(Stop::Bad(_))));
+fn a_handle_tail_with_a_string_holds_a_version_from_3000_below_9000() {
+    for version in [3000, 4300, 7050, 8999] {
+        let bytes = named_handle_tail(version);
+        assert_eq!(
+            read_tail(&bytes),
+            Ok((Some("e".to_owned()), bytes.len())),
+            "{version}"
+        );
+    }
 }
 
 /// The tail of a handle with no string: the u32, u16 `0`, a null pointer, the 20 bytes before the two
@@ -105,14 +351,16 @@ fn a_handle_tail_before_data_reads_for_a_zero_version_and_for_a_version_from_440
 }
 
 #[test]
-fn a_handle_tail_before_data_with_a_version_below_4400_stops() {
+fn a_handle_tail_before_data_reads_a_version_from_3000_below_4400() {
     let bytes = handle_tail_before_data(4300, 20);
-    assert!(matches!(read_tail(&bytes), Err(Stop::Bad(_))));
+    let (name, end) = read_tail(&bytes).expect("a tail");
+    assert_eq!(name, None);
+    assert_eq!(end, 4 + 2 + 2 + 56);
 }
 
 #[test]
-fn a_handle_tail_with_a_string_and_a_version_that_is_not_a_hundred_stops() {
-    let bytes = named_handle_tail(7050);
+fn a_handle_tail_with_a_string_and_a_version_below_3000_stops() {
+    let bytes = named_handle_tail(2900);
     assert!(matches!(read_tail(&bytes), Err(Stop::Bad(_))));
 }
 
@@ -348,6 +596,9 @@ fn a_record_with_a_null_object_pointer_is_not_probed() {
     assert_eq!(probe_listed_point(&bytes), (Ok(false), 0));
 }
 
+/// The declaration of a class that follows a plane trailer.
+const NEXT_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x08\x00sgSketch";
+
 /// A plane trailer for a block definition: the zero bytes, the kind byte, 12 more bytes, the u32,
 /// the two counts, a 16-byte GUID, a u32, `zeros` zero bytes and a class declaration.
 fn block_definition_trailer(zeros: usize) -> Vec<u8> {
@@ -358,7 +609,7 @@ fn block_definition_trailer(zeros: usize) -> Vec<u8> {
     bytes.extend((1_u8..=16).map(|byte| byte.wrapping_mul(7)));
     bytes.extend_from_slice(&0x0012_0034_u32.to_le_bytes());
     bytes.resize(bytes.len() + zeros, 0);
-    bytes.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+    bytes.extend_from_slice(NEXT_DECLARATION);
     bytes
 }
 
@@ -379,7 +630,7 @@ fn a_plane_trailer_holds_a_block_definition_identity_before_six_or_eight_zero_by
         let bytes = block_definition_trailer(zeros);
         assert_eq!(
             read_plane_trailer(&bytes),
-            (Ok(()), bytes.len() - 4),
+            (Ok(()), bytes.len() - NEXT_DECLARATION.len()),
             "{zeros}"
         );
     }
@@ -534,11 +785,13 @@ fn a_vertex_with_a_name_before_10000_holds_its_handle_block_four_bytes_nearer() 
 }
 
 #[test]
-fn a_vertex_with_a_name_in_the_other_layout_is_not_read_as_named() {
+fn a_vertex_block_of_the_later_layout_before_10000_reads_its_name_and_the_earlier_layout_from_10000_does_not(
+) {
     let bytes = external_vertex(9000, 0, 7000, 18);
-    let (name, end) = read_external_vertex(&bytes, 9000).expect("an entry");
-    assert_eq!(name, None);
-    assert!(end < bytes.len());
+    assert_eq!(
+        read_external_vertex(&bytes, 9000),
+        Ok((Some("v".to_owned()), bytes.len()))
+    );
     let bytes = external_vertex(11000, 4, 7000, 18);
     let (name, end) = read_external_vertex(&bytes, 11000).expect("an entry");
     assert_eq!(name, None);
@@ -755,6 +1008,7 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
 }
 
 mod reference_curve;
+
 mod spatial_sketch;
 
 mod block_map;
