@@ -117,6 +117,9 @@ fn missing(operation: &Operation) -> Option<&'static str> {
         Operation::AttachedPlate { .. } => {
             Some("the attached plate has an attachment edge outside the v11 wall contract")
         }
+        Operation::Bend(_) => Some(
+            "the developed bend line, angle, fixed side, relief, and transition remain unresolved",
+        ),
         _ => None,
     }
 }
@@ -393,13 +396,15 @@ fn project(
         )?)),
         Operation::Contour { .. }
         | Operation::Wall { .. }
+        | Operation::WallWithUnreadAttachment { .. }
+        | Operation::BendWithUnreadLine { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
         | Operation::Corner { .. }
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: sheet_metal::kind(operation, sketches)?,
-            native_options: BTreeMap::default(),
+            native_options: sheet_metal::native_options(operation)?,
             source_settings: BTreeMap::default(),
         })),
         Operation::Stored { bodies, .. } => stored(bodies),

@@ -24,6 +24,35 @@ fn contour_operands_read_travel_distance_thickness_and_radius() {
 }
 
 #[test]
+fn an_attached_contour_reports_its_unresolved_position() {
+    let operation = crate::feature::operation::Operation::Contour {
+        profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
+        direction: UnitVector3::Z_AXIS,
+        distance: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("distance"),
+        thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
+        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
+        neutral: None,
+        attachment: Some(crate::feature::operation::operands::ContourAttachment {
+            native: "selection".to_owned(),
+            selectors: vec![903],
+        }),
+    };
+    let losses = super::super::retained_control_losses(crate::test_support::records::read(vec![(
+        native("contour", "plate"),
+        Some(operation),
+    )]));
+    assert_eq!(losses.len(), 4);
+    assert_eq!(
+        losses[2].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalContourPositionUnresolved.kind()
+    );
+    assert_eq!(
+        losses[3].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalProfileUnresolved.kind()
+    );
+}
+
+#[test]
 fn contour_other_plate_side_keeps_thickness_side_unresolved() {
     let mut fixture = ContourFixture::new();
     fixture.edit(3, |kind| {
@@ -476,6 +505,7 @@ fn projected_contours_report_retained_controls_and_style_forms() {
         thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
         neutral: None,
+        attachment: None,
     };
     let losses = super::super::retained_control_losses(crate::test_support::records::read(vec![(
         feature,

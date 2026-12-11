@@ -175,6 +175,14 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalCornerControlsRetained,
     /// Projected attached plates retain construction controls in native records.
     FeatureSheetMetalAttachmentControlsRetained,
+    /// A wall states its profile and thickness while its joining edge stays unread.
+    FeatureSheetMetalAttachmentUnresolved,
+    /// A wall retains a thickness-side control without a mapped direction.
+    FeatureSheetMetalThicknessSideUnresolved,
+    /// A sheet-metal profile retains its native reference without neutral curves.
+    FeatureSheetMetalProfileUnresolved,
+    /// A bend states its inside radius while its developed line stays unread.
+    FeatureSheetMetalBendLineUnresolved,
     /// Projected bends retain construction controls in native records.
     FeatureSheetMetalBendControlsRetained,
     /// Projected sheet-metal relief and transition forms remain in native style records.
@@ -193,6 +201,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalPlateRefused,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
+    /// An attached contour keeps its setback and width controls unresolved.
+    FeatureSheetMetalContourPositionUnresolved,
     /// The legacy feature record of a contour flange stays native; the note
     /// names the first refused admission check.
     FeatureSheetMetalContourFlangeRefused,
@@ -499,6 +509,14 @@ impl InventorLossCode {
             Self::FeatureSheetMetalAttachmentControlsRetained => {
                 "feature.sheet-metal-attachment-controls-retained"
             }
+            Self::FeatureSheetMetalAttachmentUnresolved => {
+                "feature.sheet-metal-attachment-unresolved"
+            }
+            Self::FeatureSheetMetalThicknessSideUnresolved => {
+                "feature.sheet-metal-thickness-side-unresolved"
+            }
+            Self::FeatureSheetMetalProfileUnresolved => "feature.sheet-metal-profile-unresolved",
+            Self::FeatureSheetMetalBendLineUnresolved => "feature.sheet-metal-bend-line-unresolved",
             Self::FeatureSheetMetalBendControlsRetained => {
                 "feature.sheet-metal-bend-controls-retained"
             }
@@ -515,6 +533,9 @@ impl InventorLossCode {
             Self::FeatureSheetMetalPlateRefused => "feature.sheet-metal-plate-refused",
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
+            }
+            Self::FeatureSheetMetalContourPositionUnresolved => {
+                "feature.sheet-metal-contour-position-unresolved"
             }
             Self::FeatureSheetMetalContourFlangeRefused => {
                 "feature.sheet-metal-contour-flange-refused"
@@ -697,6 +718,10 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalCornerRoundOperandsNative
             | Self::FeatureSheetMetalCornerControlsRetained
             | Self::FeatureSheetMetalAttachmentControlsRetained
+            | Self::FeatureSheetMetalAttachmentUnresolved
+            | Self::FeatureSheetMetalThicknessSideUnresolved
+            | Self::FeatureSheetMetalProfileUnresolved
+            | Self::FeatureSheetMetalBendLineUnresolved
             | Self::FeatureSheetMetalBendControlsRetained
             | Self::FeatureSheetMetalStyleFormsNative
             | Self::FeatureSheetMetalUnfoldFactorNative
@@ -706,6 +731,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalStyleFactorAssumed
             | Self::FeatureSheetMetalPlateRefused
             | Self::FeatureSheetMetalContourControlsRetained
+            | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
             | Self::FeatureSheetMetalFoldControlsRetained
             | Self::FeatureSheetMetalRefoldSourceUnresolved
@@ -924,6 +950,10 @@ mod tests {
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
                 "feature.sheet-metal-attachment-controls-retained",
+                "feature.sheet-metal-attachment-unresolved",
+                "feature.sheet-metal-thickness-side-unresolved",
+                "feature.sheet-metal-profile-unresolved",
+                "feature.sheet-metal-bend-line-unresolved",
                 "feature.sheet-metal-bend-controls-retained",
                 "feature.sheet-metal-style-forms-native",
                 "feature.sheet-metal-unfold-factor-native",
@@ -933,6 +963,7 @@ mod tests {
                 "feature.sheet-metal-style-factor-assumed",
                 "feature.sheet-metal-plate-refused",
                 "feature.sheet-metal-contour-controls-retained",
+                "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
                 "feature.sheet-metal-fold-controls-retained",
                 "feature.sheet-metal-refold-source-unresolved",

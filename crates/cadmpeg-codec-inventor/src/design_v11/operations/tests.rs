@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod sheet_metal;
+
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -870,6 +872,7 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             bend: feature_id("inventor:design:feature#bend"),
         },
         operation::Operation::Bend(Box::new(operands::Bend {
+            native: "inventor:pmdc:feature#bend".to_owned(),
             plate: feature_id("inventor:design:feature#plate"),
             attachment: edges(SELECTION),
             inside_radius: positive(2.0),
@@ -888,13 +891,42 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             losses[0].code,
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
-        assert!(matches!(
-            ir.design.features[0].definition.operation,
-            FeatureOperation::Unresolved {
-                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
-                ..
+        if matches!(recorded, operation::Operation::Bend(_)) {
+            let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
+            else {
+                panic!("sheet metal bend");
+            };
+            assert!(matches!(
+                sheet.kind,
+                SheetMetalKind::Bend {
+                    radius: Some(_),
+                    angle: None,
+                    ..
+                }
+            ));
+            for (key, value) in [
+                (cadmpeg_ir::codec_name!("inventor:relief_width"), 1.0),
+                (cadmpeg_ir::codec_name!("inventor:relief_depth"), 3.0),
+                (cadmpeg_ir::codec_name!("inventor:minimum_remnant"), 0.5),
+                (cadmpeg_ir::codec_name!("inventor:seam_gap"), 0.25),
+                (cadmpeg_ir::codec_name!("inventor:transition_radius"), 1.0),
+            ] {
+                assert_eq!(
+                    sheet.native_options.get(&key),
+                    Some(&cadmpeg_ir::design::options::NativeOption::Length(
+                        Dimension::Literal(length(value))
+                    ))
+                );
             }
-        ));
+        } else {
+            assert!(matches!(
+                ir.design.features[0].definition.operation,
+                FeatureOperation::Unresolved {
+                    family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                    ..
+                }
+            ));
+        }
         if matches!(recorded, operation::Operation::Corner { .. }) {
             let FeatureOperation::Unresolved { native_options, .. } =
                 &ir.design.features[0].definition.operation
@@ -1612,6 +1644,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
         neutral: None,
+        attachment: None,
     };
     (recorded, source)
 }
