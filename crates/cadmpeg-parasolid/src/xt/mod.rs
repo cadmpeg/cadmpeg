@@ -163,6 +163,12 @@ pub struct XtDecode {
     /// The parts of the streams that the decode gives up once the host
     /// states their loss text, when the decode read streams.
     pub parts: Option<give_up::PendingParts>,
+    /// The edges whose tolerance their intersection chart's fit tolerance
+    /// raised, with the tolerance each EDGE record states.
+    pub chart_edges: std::collections::BTreeMap<
+        cadmpeg_ir::ids::EdgeId,
+        Option<cadmpeg_ir::scalar::PositiveLength>,
+    >,
 }
 
 impl XtDecode {

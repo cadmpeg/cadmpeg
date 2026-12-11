@@ -531,13 +531,15 @@ fn metadata_part_streams(
         .enumerate()
         .filter(|(_, stream)| stream.kind != cadmpeg_parasolid::xt::XtKind::Preview)
         .map(|(index, stream)| {
+            let name = identity
+                .stream_handle(index, stream.kind.label())?
+                .name()
+                .clone();
             Ok(cadmpeg_parasolid::xt::give_up::PartStream {
                 index,
                 ordinal: index,
-                name: identity
-                    .stream_handle(index, stream.kind.label())?
-                    .name()
-                    .clone(),
+                name: name.clone(),
+                part_name: name,
                 holder: container
                     .id_from_display_kind(identity.kind(XtIdentityKind::RetainedStream), index)?,
             })
