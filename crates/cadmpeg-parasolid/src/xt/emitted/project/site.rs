@@ -1347,6 +1347,24 @@ fn solve_blend_faces(
             Some((&surface.id, patch))
         })
         .collect();
+    let face_edges = |face: &'_ cadmpeg_ir::topology::Face| -> std::collections::HashSet<_> {
+        face.loops
+            .stated()
+            .filter_map(|loop_id| match &loops.get(loop_id)?.boundary {
+                cadmpeg_ir::topology::LoopBoundary::Ring(ring) => Some(ring.coedges()),
+                cadmpeg_ir::topology::LoopBoundary::Vertex { .. } => None,
+            })
+            .flatten()
+            .filter_map(|coedge| Some(&coedges.get(coedge)?.edge))
+            .collect()
+    };
+    let mut surface_edges: HashMap<_, std::collections::HashSet<_>> = HashMap::new();
+    for face in &brep.faces {
+        surface_edges
+            .entry(&face.surface)
+            .or_default()
+            .extend(face_edges(face));
+    }
     let surface_positions: HashMap<_, _> = brep
         .surfaces
         .iter()
@@ -1433,18 +1451,36 @@ fn solve_blend_faces(
                 }
             }
         }
+        let edges_of_face = face_edges(face);
+        let adjacent = |member: &cadmpeg_ir::ids::SurfaceId| {
+            surface_edges
+                .get(member)
+                .is_some_and(|edges| !edges.is_disjoint(&edges_of_face))
+        };
+        let solved_support = |surface| {
+            solved_surfaces
+                .get(surface)
+                .copied()
+                .or_else(|| sweep_patches.get(surface))
+        };
         let mut supports = [None, None];
+        let mut members = [None, None];
         for (slot, support) in blend.supports().iter().enumerate() {
             let Some(support) = support else {
                 continue;
             };
-            supports[slot] = match solved_surfaces
-                .get(&support.surface)
-                .copied()
-                .or_else(|| sweep_patches.get(&support.surface))
-            {
+            supports[slot] = match solved_support(&support.surface) {
                 Some(solved) => Some(solved),
-                None => rolling.pair_support(&support.surface, spine, *signed_radius, &vertices)?,
+                None => {
+                    members[slot] = rolling.pair_support(
+                        &support.surface,
+                        spine,
+                        *signed_radius,
+                        &vertices,
+                        adjacent,
+                    )?;
+                    members[slot].and_then(solved_support)
+                }
             };
         }
         let mut sections = match supports {
@@ -1485,8 +1521,18 @@ fn solve_blend_faces(
                 for blend in memo.borrow().values().flatten() {
                     blend.reset_seed();
                 }
+                // A support pair that is not two solved surfaces rolls the
+                // ball on the member the blend face meets.
                 sides[slot] = match support {
-                    Some(support) => rolling.side(&support.surface, spine, &vertices, 0, &memo)?,
+                    Some(support) => {
+                        match rolling.side(&support.surface, spine, &vertices, 0, &memo)? {
+                            Some(side) => Some(side),
+                            None => match members[slot] {
+                                Some(member) => rolling.side(member, spine, &vertices, 0, &memo)?,
+                                None => None,
+                            },
+                        }
+                    }
                     None => None,
                 };
             }
@@ -1932,7 +1978,7 @@ const MAX_BLEND_NESTING: usize = 3;
 
 /// The rolling balls of one face's blend supports, shared between its two
 /// sides by `(construction, depth)`.
-type RollingMemo<'a, 'ctx> = std::cell::RefCell<
+pub(super) type RollingMemo<'a, 'ctx> = std::cell::RefCell<
     HashMap<
         (&'a cadmpeg_ir::ids::ProceduralSurfaceId, usize),
         Option<std::rc::Rc<super::super::blend_fit::BlendGeometry<'a, 'ctx>>>,
@@ -1955,7 +2001,7 @@ fn solved_spine(
 
 /// The surfaces and blend constructions of a B-rep that rolling-ball fit
 /// sides read.
-struct RollingIndex<'a> {
+pub(super) struct RollingIndex<'a> {
     surfaces: HashMap<&'a cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::SurfaceGeometry>,
     blends: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -1977,7 +2023,7 @@ struct RollingIndex<'a> {
 }
 
 impl<'a> RollingIndex<'a> {
-    fn new(brep: &'a ProjectedBrep) -> Self {
+    pub(super) fn new(brep: &'a ProjectedBrep) -> Self {
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         let curves: HashMap<_, _> = brep
             .curves
@@ -2041,10 +2087,10 @@ impl<'a> RollingIndex<'a> {
 /// The supports of a B-rep's blends as rolling-ball fit sides: a solved
 /// surface, a support pair's wedge, or the rolling ball of the blend that a
 /// support surface states.
-struct RollingSides<'a, 'ctx> {
-    ctx: &'a DecodeContext<'ctx>,
-    index: &'a RollingIndex<'a>,
-    solved_spines: &'a super::super::blend_fit::SolvedSpines,
+pub(super) struct RollingSides<'a, 'ctx> {
+    pub(super) ctx: &'a DecodeContext<'ctx>,
+    pub(super) index: &'a RollingIndex<'a>,
+    pub(super) solved_spines: &'a super::super::blend_fit::SolvedSpines,
 }
 
 impl<'a, 'ctx> RollingSides<'a, 'ctx> {
@@ -2083,36 +2129,71 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
     }
 
     /// The member of the support pair at `surface` that a blend of
-    /// `signed_radius` along `spine` rolls on over the face with `vertices`,
-    /// when one member qualifies.
+    /// `signed_radius` along `spine` rolls on over the face with `vertices`:
+    /// the one member the ball's distances qualify when both members are
+    /// solved surfaces, else the one member a face of which shares an edge
+    /// with the blend face, by `adjacent`.
     ///
     /// # Errors
     ///
     /// Propagates an evaluator's resource refusal.
-    fn pair_support(
+    pub(super) fn pair_support(
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
         spine: &cadmpeg_ir::geometry::CurveGeometry,
         signed_radius: cadmpeg_ir::scalar::Length,
         vertices: &[cadmpeg_ir::math::Point3],
-    ) -> Result<Option<&'a cadmpeg_ir::geometry::SolvedSurfaceGeometry>, CodecError> {
+        adjacent: impl Fn(&cadmpeg_ir::ids::SurfaceId) -> bool,
+    ) -> Result<Option<&'a cadmpeg_ir::ids::SurfaceId>, CodecError> {
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Some(SurfaceGeometry::Procedural { construction, .. }) =
             self.index.surfaces.get(surface)
         else {
             return Ok(None);
         };
-        let Some(members) = self.support_pair(construction) else {
+        let Some(members) = self.pair_members(construction) else {
             return Ok(None);
         };
-        let member = super::super::blend_fit::pair_member(
-            self.ctx,
-            spine,
-            members,
-            signed_radius.magnitude().get(),
-            vertices,
-        )?;
-        Ok(member.and_then(|member| members[member].solved()))
+        if let Some(solved) = self.support_pair(construction) {
+            if let Some(member) = super::super::blend_fit::pair_member(
+                self.ctx,
+                spine,
+                solved,
+                signed_radius.magnitude().get(),
+                vertices,
+            )? {
+                return Ok(Some(members[member]));
+            }
+        }
+        let mut touching = members.into_iter().filter(|member| adjacent(member));
+        Ok(match (touching.next(), touching.next()) {
+            (Some(member), None) => Some(member),
+            _ => None,
+        })
+    }
+
+    /// The two members of the support pair that the blend `construction`
+    /// states with a zero radius.
+    fn pair_members(
+        &self,
+        construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
+    ) -> Option<[&'a cadmpeg_ir::ids::SurfaceId; 2]> {
+        use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+        let blend = self.index.blends.get(construction)?;
+        let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
+            return None;
+        };
+        if signed_radius.magnitude().get() != 0.0 {
+            return None;
+        }
+        let [Some(first), Some(second)] = blend
+            .supports()
+            .each_ref()
+            .map(|support| support.as_ref().map(|support| &support.surface))
+        else {
+            return None;
+        };
+        Some([first, second])
     }
 
     /// The two solved members of the support pair that the blend
@@ -2121,22 +2202,52 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         &self,
         construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
     ) -> Option<[&'a cadmpeg_ir::geometry::SurfaceGeometry; 2]> {
-        use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
         use cadmpeg_ir::geometry::SurfaceGeometry;
-        let blend = self.index.blends.get(construction)?;
-        let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
-            return None;
-        };
-        if signed_radius.magnitude().get() != 0.0 {
-            return None;
-        }
-        let [Some(first), Some(second)] = blend.supports().each_ref().map(|support| {
-            let geometry = *self.index.surfaces.get(&support.as_ref()?.surface)?;
+        let [Some(first), Some(second)] = self.pair_members(construction)?.map(|member| {
+            let geometry = *self.index.surfaces.get(member)?;
             matches!(geometry, SurfaceGeometry::Solved(_)).then_some(geometry)
         }) else {
             return None;
         };
         Some([first, second])
+    }
+
+    /// The support `surface` as the candidates of one side of a rolling
+    /// ball along `spine`, `depth` supports below the blend asked for: each
+    /// member of a support pair that is not two solved surfaces, else the
+    /// one side [`Self::side`] gives.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an evaluator's resource refusal.
+    pub(super) fn candidates(
+        &'a self,
+        surface: &cadmpeg_ir::ids::SurfaceId,
+        spine: &cadmpeg_ir::geometry::CurveGeometry,
+        vertices: &[cadmpeg_ir::math::Point3],
+        depth: usize,
+        memo: &RollingMemo<'a, 'ctx>,
+    ) -> Result<Option<Vec<super::super::blend_fit::Side<'a, 'ctx>>>, CodecError> {
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        if let Some(SurfaceGeometry::Procedural { construction, .. }) =
+            self.index.surfaces.get(surface)
+        {
+            if self.support_pair(construction).is_none() {
+                if let Some(members) = self.pair_members(construction) {
+                    let mut sides = Vec::with_capacity(2);
+                    for member in members {
+                        let Some(side) = self.side(member, spine, vertices, depth, memo)? else {
+                            return Ok(None);
+                        };
+                        sides.push(side);
+                    }
+                    return Ok(Some(sides));
+                }
+            }
+        }
+        Ok(self
+            .side(surface, spine, vertices, depth, memo)?
+            .map(|side| vec![side]))
     }
 
     /// The rolling ball of the blend `construction`, when its spine solves
@@ -2174,10 +2285,12 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                 let Some(support) = support else {
                     return Ok(None);
                 };
-                let Some(side) = self.side(&support.surface, spine, vertices, depth, memo)? else {
+                let Some(candidates) =
+                    self.candidates(&support.surface, spine, vertices, depth, memo)?
+                else {
                     return Ok(None);
                 };
-                sides[slot].push(side);
+                sides[slot] = candidates;
             }
             Ok(super::super::blend_fit::BlendGeometry::new(
                 self.ctx,

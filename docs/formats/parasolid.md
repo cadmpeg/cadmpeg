@@ -1416,6 +1416,12 @@ the blend on the pair side is one member of the pair:
   the radius at every station;
 - else the member that shares an edge with the face.
 
+The first rule applies only when both members are surfaces. A member that is
+itself a constant-radius blend is that blend's rolling ball, and the pair is
+then no wedge of two surfaces. Where such a pair supports a blend that another
+blend rolls on, the inner ball at each spine station rolls on the member
+whose distance from the station differs least from the radius.
+
 A support reference that names neither a surface node nor a support pair
 states no blend surface.
 

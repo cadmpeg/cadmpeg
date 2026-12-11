@@ -15,6 +15,8 @@ mod charted_blend;
 
 mod blend_levels;
 
+mod pair_supports;
+
 mod periodic_loop;
 
 mod curve_orientation;
