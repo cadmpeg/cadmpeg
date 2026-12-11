@@ -22,22 +22,20 @@ const EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9: f64 = 1.0e-9;
 
 /// The projection tolerance of one edge projected onto a sketch plane.
 ///
-/// The projection resolves to [`EPS_SKETCH_EDGES_PROJECT_EDGE_E9`], so an edge
-/// stating a finer tolerance states a resolution the projection does not
-/// carry. [`EdgeProjectionTolerance::of`] is the only constructor: a stated
-/// tolerance under that bound is refused, so no stated value is floored, and an
-/// edge that states no tolerance projects at the bound.
+/// The projection resolves to [`EPS_SKETCH_EDGES_PROJECT_EDGE_E9`]. An edge
+/// that states a finer tolerance, or no tolerance, projects at that bound.
 #[derive(Debug, Clone, Copy)]
 struct EdgeProjectionTolerance(f64);
 
 impl EdgeProjectionTolerance {
-    /// The projection tolerance of `edge`, or `None` when the edge states a
-    /// tolerance finer than the projection resolves.
-    fn of(edge: &cadmpeg_ir::topology::Edge) -> Option<Self> {
-        let Some(stated) = edge.tolerance else {
-            return Some(Self(EPS_SKETCH_EDGES_PROJECT_EDGE_E9));
-        };
-        (stated.get() >= EPS_SKETCH_EDGES_PROJECT_EDGE_E9).then_some(Self(stated.get()))
+    /// The projection tolerance of `edge`.
+    fn of(edge: &cadmpeg_ir::topology::Edge) -> Self {
+        Self(
+            edge.tolerance
+                .map_or(EPS_SKETCH_EDGES_PROJECT_EDGE_E9, |stated| {
+                    stated.get().max(EPS_SKETCH_EDGES_PROJECT_EDGE_E9)
+                }),
+        )
     }
 
     /// The tolerance value.
@@ -200,7 +198,7 @@ pub(super) fn nurbs_edge_trim_range(
             .unwrap_or(0.0)
     };
     let tolerance = EdgeProjectionTolerance::of(edge)
-        .map_or(0.0, EdgeProjectionTolerance::get)
+        .get()
         .max(vertex_tolerance(&ends.start))
         .max(vertex_tolerance(&ends.end))
         .max(EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM);
@@ -348,7 +346,7 @@ pub(super) fn project_edge(
     curves: &HashMap<&cadmpeg_ir::ids::CurveId, &CurveGeometry>,
     frame: SketchPlaneFrame,
     nurbs_trim: Option<[f64; 2]>,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
+    refusal: &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals,
 ) -> Option<(SketchGeometry, bool)> {
     let SketchPlaneFrame {
         origin,
@@ -361,14 +359,17 @@ pub(super) fn project_edge(
     let end_point = points.get(vertices.get(&ends.end)?)?;
     let end = project_point(*end_point, origin, u_axis, v_axis);
     let line = || SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).ok();
-    let tolerance = EdgeProjectionTolerance::of(edge)?.get();
+    let tolerance = EdgeProjectionTolerance::of(edge).get();
     if let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))) =
         edge.curve().and_then(|id| curves.get(id).copied())
     {
         let clamped = nurbs_trim.and_then(|[start, end]| {
-            crate::brep::graph::clamp_nurbs_curve_to_domain(nurbs, [start.min(end), start.max(end)])
-                .ok()
-                .flatten()
+            cadmpeg_parasolid::xt::emitted::project::nurbs::clamp_nurbs_curve_to_domain(
+                nurbs,
+                [start.min(end), start.max(end)],
+            )
+            .ok()
+            .flatten()
         });
         let nurbs_trim = nurbs_trim.filter(|_| clamped.is_some());
         let whole = nurbs.periodic() || ends.start == ends.end;
@@ -492,7 +493,10 @@ pub(super) fn project_edge(
                             v_axis,
                         );
                         let sweep = end_parameter - start_parameter;
-                        start_angle + if handedness < 0.0 { -sweep } else { sweep }
+                        nearest_turn(
+                            (end.v - center.v).atan2(end.u - center.u),
+                            start_angle + if handedness < 0.0 { -sweep } else { sweep },
+                        )
                     }
                     None => (end.v - center.v).atan2(end.u - center.u),
                 };
@@ -567,14 +571,19 @@ pub(super) fn project_edge(
                     bounds: if full {
                         None
                     } else {
+                        let start_parameter = parameter(start);
+                        let end_parameter = parameters.map_or_else(
+                            || parameter(end),
+                            |range| {
+                                nearest_turn(
+                                    parameter(end),
+                                    start_parameter + hand * (range[1] - range[0]),
+                                )
+                            },
+                        );
                         Some([
-                            cadmpeg_ir::scalar::Angle::new(
-                                parameters
-                                    .map_or_else(|| parameter(start), |range| hand * range[0]),
-                            )?,
-                            cadmpeg_ir::scalar::Angle::new(
-                                parameters.map_or_else(|| parameter(end), |range| hand * range[1]),
-                            )?,
+                            cadmpeg_ir::scalar::Angle::new(start_parameter)?,
+                            cadmpeg_ir::scalar::Angle::new(end_parameter)?,
                         ])
                     },
                 })
@@ -589,6 +598,11 @@ pub(super) fn project_edge(
         Some(_) => native,
     })();
     projected.map(|geometry| (geometry, true))
+}
+
+/// The angle congruent to `angle` modulo a full turn that lies nearest `target`.
+fn nearest_turn(angle: f64, target: f64) -> f64 {
+    angle + std::f64::consts::TAU * ((target - angle) / std::f64::consts::TAU).round()
 }
 
 fn circle_contains_point(

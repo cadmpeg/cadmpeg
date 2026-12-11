@@ -1224,10 +1224,14 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         InputVersion,
         InputBase,
         DuplicateSelection,
+        RecipeVersion,
+        RecipeBase,
+        RecipeTwice,
     }
     struct Case {
         selections: Option<[u64; 2]>,
         input_guid: &'static str,
+        recipes: [bool; 2],
         rotate: Option<f64>,
         extra: f64,
         values: bool,
@@ -1259,7 +1263,8 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         (Relation::Angle, 410, true),
         (Relation::Coincident, 415, false),
     ];
-    const NOT_ORIGIN: &str = "an input is not an entity selection of one origin axis or plane";
+    const NOT_ORIGIN: &str =
+        "an input is neither a recipe selection nor an entity selection of one origin axis or plane";
     const TABLE: &str = "its reference table is not the RotateAngle owner";
     const REFERENCES: &str = "its placement names references that the rule does not read";
     const NOT_IN_PLANE: &str = "its origin axis does not lie in its origin plane";
@@ -1269,10 +1274,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     const OTHER_PAIR: Option<&str> =
         Some("the sign of the turn for its origin axis and plane is open");
     const UNSIGNED: Option<&str> = Some("its normal is not the turn of the origin plane's normal");
+    const RECIPE: Option<&str> = Some("does not resolve its recipe-selection inputs");
 
     let base = |expect: Expect| Case {
         selections: Some([Y_AXIS, XY_PLANE]),
         input_guid: SELECTION_GUID,
+        recipes: [false, false],
         rotate: Some(110.0_f64.to_radians()),
         extra: 0.0,
         values: true,
@@ -1317,7 +1324,58 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             ..base(Expect::Reason(NOT_ORIGIN))
         },
         Case {
-            input_guid: RECIPE_GUID,
+            recipes: [true, true],
+            ..base(Expect::Roles(AXIS_FIRST, RECIPE))
+        },
+        Case {
+            selections: Some([X_AXIS, XY_PLANE]),
+            recipes: [false, true],
+            ..base(Expect::Roles(AXIS_FIRST, RECIPE))
+        },
+        Case {
+            recipes: [true, false],
+            ..base(Expect::Roles(AXIS_FIRST, RECIPE))
+        },
+        Case {
+            recipes: [true, false],
+            stored: Stored::Fixture,
+            ..base(Expect::Roles(AXIS_FIRST, RECIPE))
+        },
+        Case {
+            selections: Some([XY_PLANE, Y_AXIS]),
+            recipes: [false, true],
+            ..base(Expect::Roles(PLANE_FIRST, RECIPE))
+        },
+        Case {
+            selections: Some([Y_AXIS, Z_AXIS]),
+            recipes: [true, false],
+            ..base(Expect::Roles(PLANE_FIRST, RECIPE))
+        },
+        Case {
+            recipes: [false, true],
+            alter: Alter::RecipeVersion,
+            ..base(Expect::Reason(NOT_ORIGIN))
+        },
+        Case {
+            recipes: [true, true],
+            alter: Alter::RecipeBase,
+            ..base(Expect::Reason(NOT_ORIGIN))
+        },
+        Case {
+            recipes: [false, true],
+            alter: Alter::RecipeTwice,
+            ..base(Expect::Reason(NOT_ORIGIN))
+        },
+        Case {
+            recipes: [true, true],
+            rotate: None,
+            ..base(Expect::Reason(
+                "its placement value names no evaluated RotateAngle parameter",
+            ))
+        },
+        Case {
+            input_guid: "00000000-0000-0000-0000-000000000000",
+            recipes: [false, true],
             ..base(Expect::Reason(NOT_ORIGIN))
         },
         Case {
@@ -1578,18 +1636,18 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             placement.fields.z_flip.value = 1;
         }
         if let Some([first, second]) = case.selections {
-            let mut selections = vec![
-                DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
-                    record_index: FIRST,
-                    primary_identity: first,
-                    primary_identity_offset: 0,
-                }),
-                DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
-                    record_index: SECOND,
-                    primary_identity: second,
-                    primary_identity_offset: 0,
-                }),
-            ];
+            let mut selections = [(FIRST, first), (SECOND, second)]
+                .into_iter()
+                .zip(case.recipes)
+                .filter(|(_, recipe)| !recipe)
+                .map(|((record_index, primary_identity), _)| {
+                    DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
+                        record_index,
+                        primary_identity,
+                        primary_identity_offset: 0,
+                    })
+                })
+                .collect::<Vec<_>>();
             if case.alter == Alter::DuplicateSelection {
                 selections.push(DesignWorkPlaneInput::Entity(
                     DesignWorkPlaneInputSelection {
@@ -1639,12 +1697,20 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             )
             .unwrap()
         };
-        let input_version = match (case.input_guid == RECIPE_GUID, case.alter) {
-            (true, _) => 3,
-            (false, Alter::InputVersion) => 2,
-            (false, _) => 1,
+        let input_version = if case.alter == Alter::InputVersion {
+            2
+        } else {
+            1
         };
         let input_base = (case.alter != Alter::InputBase).then_some(SELECTION_BASE);
+        let registered = |recipe: bool| {
+            [FIRST, SECOND]
+                .into_iter()
+                .zip(case.recipes)
+                .filter(|(_, input_recipe)| *input_recipe == recipe)
+                .map(|(record, _)| u64::from(record))
+                .collect::<Vec<_>>()
+        };
         document.records.design_types = vec![
             design_type(
                 0,
@@ -1652,7 +1718,19 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                 input_base,
                 "Fusion",
                 input_version,
-                vec![u64::from(FIRST), u64::from(SECOND)],
+                registered(false),
+            ),
+            design_type(
+                50,
+                RECIPE_GUID,
+                (case.alter != Alter::RecipeBase).then_some(SELECTION_BASE),
+                "Fusion",
+                if case.alter == Alter::RecipeVersion {
+                    1
+                } else {
+                    3
+                },
+                registered(true),
             ),
             design_type(
                 100,
@@ -1679,6 +1757,16 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                 vec![1],
             ),
         ];
+        if case.alter == Alter::RecipeTwice {
+            document.records.design_types.push(design_type(
+                450,
+                RECIPE_GUID,
+                Some(SELECTION_BASE),
+                "Fusion",
+                2,
+                registered(true),
+            ));
+        }
         if case.alter == Alter::TwoRegistrations {
             document.records.design_types.push(design_type(
                 400,
@@ -1770,7 +1858,19 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                         container: None,
                     }]
                 });
-                assert_eq!(targets, expected_targets);
+                assert_eq!(targets.len(), 2);
+                for ((target, expected), recipe) in
+                    targets.iter().zip(&expected_targets).zip(case.recipes)
+                {
+                    if recipe {
+                        assert!(
+                            matches!(target.as_slice(), [target] if !matches!(target, PickTarget::Principal { .. })),
+                            "{target:?}"
+                        );
+                    } else {
+                        assert_eq!(target, expected);
+                    }
+                }
                 let stated_roles = plane
                     .inputs
                     .iter()

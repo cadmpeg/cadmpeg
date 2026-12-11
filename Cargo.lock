@@ -201,6 +201,7 @@ dependencies = [
  "cadmpeg-codec-nx",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sldprt",
+ "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
@@ -208,6 +209,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-registry",
+ "cadmpeg-tessellate",
  "cadmpeg-test-support",
  "clap",
  "crc32fast",
@@ -480,6 +482,7 @@ dependencies = [
 name = "cadmpeg-codec-solidcraft"
 version = "0.7.4"
 dependencies = [
+ "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -512,6 +515,7 @@ dependencies = [
  "cadmpeg-tessellate",
  "cadmpeg-test-support",
  "encoding_rs",
+ "hashbrown",
  "hdf5-reader",
  "itoa",
  "roxmltree",

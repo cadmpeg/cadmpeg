@@ -85,7 +85,6 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | `cadmpeg-codec-creo` | `src/container.rs` | `data.len()` | input length | `#UGC_TOC` header/row scan (`container.toc-scan-capped`). |
 | `cadmpeg-codec-creo` | `src/decode/sweep/profiles.rs` | `PROFILE_VALIDATION_WORK_PER_PIECE` | `max(256 * pieces, 1 << 22)` | Extrusion profile validation (`topology.extrusion-body-rejected`). |
 | `cadmpeg-parasolid` | `src/xt/emitted/evaluate.rs` (2 sites) | `SURFACE_SOLVER_LOCAL_WORK` | `1_000_000` | NURBS inversion and chord bound (`geometry.surface-solver-work-capped`). |
-| `cadmpeg-codec-sldprt` | `src/brep/evaluation.rs` (2 sites) | `SURFACE_SOLVER_LOCAL_WORK` | `1_000_000` | NURBS inversion and chord bound (`geometry.surface-solver-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/parasolid.rs` | `PROBE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | Zlib header candidate probes (`container.parasolid-probe-capped`). |
 | `cadmpeg-codec-sldprt` | `src/tessellation.rs` | `TESSELLATION_OWNER_WORK` | `max(1 << 30, (1 << 17) * rows)` | Surface-owner trims/containment (`tessellation.owner-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/pmi.rs`, `src/pmi/patch_slots.rs` | `PMI_PARSE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | MessagePack PMI parse (`pmi.semantic-parse-capped`). |

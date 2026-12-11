@@ -59,6 +59,8 @@ pub(crate) enum AlibreLossCode {
     HistoryConstraintUnmapped,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
+    HistorySpatialGeometryUnmapped,
+    HistorySpatialConstraintUnmapped,
     /// A driving dimension holds annotation geometry that the history does not map.
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
@@ -149,6 +151,8 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceStreamsUndecoded => "source.streams-undecoded",
+            Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
+            Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
             Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
@@ -210,6 +214,8 @@ impl AlibreLossCode {
             | Self::SourceStreamsUndecoded
             | Self::HistoryOperationUnmapped
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
@@ -271,6 +277,8 @@ impl AlibreLossCode {
             }
             Self::HistoryOperationUnmapped
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
@@ -351,6 +359,8 @@ mod tests {
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
                 "history.sketch-geometry-unmapped",
+                "history.spatial-sketch-geometry-unmapped",
+                "history.spatial-sketch-constraint-unmapped",
                 "history.dimension-annotation-unmapped",
                 "history.edge-selection-unresolved",
                 "history.face-selection-unresolved",

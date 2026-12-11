@@ -15,9 +15,10 @@ use cadmpeg_ir::topology::BodyKind;
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::{
-    entity51, fixture_vertex_owner_class, owned_triangle_with_resolution, untyped_triangle,
+    owned_triangle_with_resolution, triangle_face, triangle_sheet, Triangle,
 };
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
@@ -41,8 +42,11 @@ fn tolerances(body: &[u8]) -> (usize, f64, f64) {
 
 #[test]
 fn bodies_with_two_stored_resolutions_state_the_larger() {
-    let mut body = owned_triangle_with_resolution(0, 700, 0.0, 1.0e-8);
-    body.extend(owned_triangle_with_resolution(200, 701, 2.0, 1.0e-6));
+    let body = triangle_sheet(&[
+        owned_triangle_with_resolution(0, 700, 0.0, 1.0e-8),
+        owned_triangle_with_resolution(200, 701, 2.0, 1.0e-6),
+    ])
+    .stream_body();
     let (bodies, linear, angular) = tolerances(&body);
     assert_eq!(bodies, 2);
     assert!((linear - 1.0e-3).abs() <= COMPARISON_SLACK, "{linear}");
@@ -51,17 +55,12 @@ fn bodies_with_two_stored_resolutions_state_the_larger() {
 
 #[test]
 fn faces_without_a_body_node_state_the_modeller_default() {
-    let mut body = untyped_triangle(0.0);
-    let typed_start = body
-        .windows(3)
-        .position(|window| window == [0x00, 0x0c, 0xff])
-        .expect("typed ownership suffix");
-    body.truncate(typed_start);
-    body.extend(fixture_vertex_owner_class(900));
-    body.extend(entity51(2, 500, 0x0017, &[510, 700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(1, 510, 0x001b, &[520, 0, 0, 0, 0, 0]));
-    body.extend(entity51(1, 520, 0x001f, &[530, 0, 0, 0, 0, 0]));
-    body.extend(entity51(1, 530, 0x0021, &[10, 0, 0, 0, 0, 0]));
+    let mut nodes = XtNodes::new();
+    nodes
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10);
+    triangle_face(&mut nodes, &Triangle::at(10, [0.0; 3]), 901);
+    let body = nodes.stream_body();
     let (bodies, linear, angular) = tolerances(&body);
     assert_eq!(bodies, 1);
     assert!(
@@ -92,7 +91,8 @@ fn faces_without_a_body_node_state_the_modeller_default() {
 
 #[test]
 fn a_negative_stored_resolution_is_not_a_tolerance() {
-    let body = owned_triangle_with_resolution(0, 700, 0.0, -1.0e-6);
+    let body =
+        triangle_sheet(&[owned_triangle_with_resolution(0, 700, 0.0, -1.0e-6)]).stream_body();
     let (bodies, linear, angular) = tolerances(&body);
     assert_eq!(bodies, 1);
     assert!(
@@ -145,8 +145,11 @@ fn charges_linear_tolerance(losses: &[LossNote]) -> bool {
 
 #[test]
 fn a_written_part_keeps_the_resolution_its_bodies_store() {
-    let mut body = owned_triangle_with_resolution(0, 700, 0.0, 1.0e-7);
-    body.extend(owned_triangle_with_resolution(200, 701, 2.0, 1.0e-8));
+    let body = triangle_sheet(&[
+        owned_triangle_with_resolution(0, 700, 0.0, 1.0e-7),
+        owned_triangle_with_resolution(200, 701, 2.0, 1.0e-8),
+    ])
+    .stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -240,12 +243,15 @@ fn a_regenerated_part_writes_a_resolution_that_states_its_tolerance() {
     const STORED_RESOLUTION_METRES: f64 = 1.0e-9;
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&owned_triangle_with_resolution(
-                0,
-                700,
-                0.0,
-                STORED_RESOLUTION_METRES,
-            ))),
+            &mut Cursor::new(sldprt_with_body(
+                &triangle_sheet(&[owned_triangle_with_resolution(
+                    0,
+                    700,
+                    0.0,
+                    STORED_RESOLUTION_METRES,
+                )])
+                .stream_body(),
+            )),
             &DecodeOptions::default(),
         )
         .expect("synthetic part decodes");

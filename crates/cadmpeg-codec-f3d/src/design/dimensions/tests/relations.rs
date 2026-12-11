@@ -817,6 +817,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         &[source_curve.clone(), result_curve.clone()],
         &projected,
         1.0e-6,
+        false,
     )
     .expect("single-curve annotation offset");
     assert!(matches!(
@@ -881,6 +882,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         &[source_curve.clone(), result_curve.clone()],
         &projected,
         1.0e-6,
+        false,
     )
     .expect("explicit two-curve annotation offset");
     assert!(matches!(
@@ -899,6 +901,131 @@ fn single_curve_annotation_projects_parameterized_offset() {
         }] && actual_parameter == parameter_id
     ));
 
+    let one_operand_frame = |source_record_index, role| {
+        DesignDimensionAnnotationFrame::try_new(
+            crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+                operands: vec![DesignDimensionAnnotationOperand {
+                    geometry_record_index: std::num::NonZeroU32::new(source_record_index),
+                    geometry_reference_offset: 25,
+                    role,
+                    role_offset: 35,
+                }],
+                return_members: vec![crate::records::identity::Located {
+                    value: std::num::NonZeroU32::new(source_record_index).unwrap(),
+                    offset: 112,
+                }],
+                annotation_byte_offset: 96,
+                governing_owner_reference_offset: 97,
+                ..frame.clone().into_draft()
+            },
+        )
+        .unwrap()
+    };
+    let one_operand_definition = crate::design::dimensions::annotation_offset_dimension_definition(
+        &one_operand_frame(10, 6),
+        (&parameter, &parameter_id),
+        stream,
+        &[source_curve.clone(), result_curve.clone()],
+        &projected,
+        1.0e-6,
+        false,
+    )
+    .expect("one-operand annotation offset");
+    assert!(matches!(
+        one_operand_definition,
+        SketchConstraintDefinition::Offset {
+            pairs,
+            distance,
+            parameter: Some(crate::design::sketches::OffsetParameter {
+                id: actual_parameter,
+                negated: false,
+            }),
+        } if pairs.as_slice() == [crate::design::sketches::SketchOffsetPair {
+            source: source.id().clone(),
+            result: result.id().clone(),
+            source_reversed: true,
+        }] && (distance.get() - 2.0).abs() <= 1.0e-9
+            && actual_parameter == parameter_id
+    ));
+    assert!(
+        crate::design::dimensions::annotation_offset_dimension_definition(
+            &one_operand_frame(11, 6),
+            (&parameter, &parameter_id),
+            stream,
+            &[source_curve.clone(), result_curve.clone()],
+            &projected,
+            1.0e-6,
+            false,
+        )
+        .is_none()
+    );
+
+    let refused = |frame: &DesignDimensionAnnotationFrame,
+                   governed_by_offset_group: bool,
+                   curves: &[SketchCurveIdentity],
+                   projected: &HashMap<(&str, u32), &SketchEntity>| {
+        crate::design::dimensions::annotation_offset_dimension_definition(
+            frame,
+            (&parameter, &parameter_id),
+            stream,
+            curves,
+            projected,
+            1.0e-6,
+            governed_by_offset_group,
+        )
+        .is_none()
+    };
+    let pair = [source_curve.clone(), result_curve.clone()];
+    assert!(refused(&one_operand_frame(10, 3), false, &pair, &projected));
+    assert!(refused(&one_operand_frame(10, 6), true, &pair, &projected));
+    assert!(!refused(&frame, true, &pair, &projected));
+
+    let short_source = entity(
+        "synthetic:test:id#short-source",
+        format!("{stream}:sketch-curve#10"),
+        Point2::new(0.0, 0.0),
+        Point2::new(2.0, 0.0),
+    );
+    let projected_short = HashMap::from([((stream, 10), &short_source), ((stream, 11), &result)]);
+    assert!(refused(
+        &one_operand_frame(10, 6),
+        false,
+        &pair,
+        &projected_short
+    ));
+    assert!(!refused(&frame, false, &pair, &projected_short));
+
+    let unprojected_curve = curve(format!("{stream}:sketch-curve#12"), 12, 22, 8);
+    let with_unprojected = [
+        source_curve.clone(),
+        result_curve.clone(),
+        unprojected_curve.clone(),
+    ];
+    assert!(refused(
+        &one_operand_frame(10, 6),
+        false,
+        &with_unprojected,
+        &projected
+    ));
+
+    let opposite = entity(
+        "synthetic:test:id#opposite",
+        format!("{stream}:sketch-curve#12"),
+        Point2::new(0.0, 2.0),
+        Point2::new(10.0, 2.0),
+    );
+    let projected_two_sided = HashMap::from([
+        ((stream, 10), &source),
+        ((stream, 11), &result),
+        ((stream, 12), &opposite),
+    ]);
+    assert!(refused(
+        &one_operand_frame(10, 6),
+        false,
+        &with_unprojected,
+        &projected_two_sided
+    ));
+
     let duplicate_curve_id = format!("{stream}:sketch-curve#12");
     let duplicate_curve = curve(duplicate_curve_id.clone(), 12, 22, 8);
     let duplicate = entity(
@@ -912,21 +1039,24 @@ fn single_curve_annotation_projects_parameterized_offset() {
         ((stream, 11), &result),
         ((stream, 12), &duplicate),
     ]);
-    assert!(
-        crate::design::dimensions::annotation_offset_dimension_definition(
-            &frame,
-            (&parameter, &parameter_id),
-            stream,
-            &[
-                curve(format!("{stream}:sketch-curve#10"), 10, 20, 0),
-                curve(format!("{stream}:sketch-curve#11"), 11, 21, 7),
-                duplicate_curve,
-            ],
-            &projected_with_duplicate,
-            1.0e-6
-        )
-        .is_none()
-    );
+    for frame in [frame.clone(), one_operand_frame(10, 6)] {
+        assert!(
+            crate::design::dimensions::annotation_offset_dimension_definition(
+                &frame,
+                (&parameter, &parameter_id),
+                stream,
+                &[
+                    curve(format!("{stream}:sketch-curve#10"), 10, 20, 0),
+                    curve(format!("{stream}:sketch-curve#11"), 11, 21, 7),
+                    duplicate_curve.clone(),
+                ],
+                &projected_with_duplicate,
+                1.0e-6,
+                false,
+            )
+            .is_none()
+        );
+    }
 }
 
 #[test]

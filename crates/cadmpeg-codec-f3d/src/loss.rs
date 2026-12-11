@@ -149,6 +149,9 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// A `Linear Dimension*` annotation frame that stores one curve operand
+    /// and no null locus is read as the single-source offset form.
+    SketchOffsetOneOperandAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -771,6 +774,10 @@ pub(crate) enum F3dLossCode {
     FeatureThreadSuppressionConflict,
     /// A reciprocal Hole stores a Thread suppression flag for a record that has no decoded Thread scope.
     FeatureThreadSuppressionUnbound,
+    /// A Thread companion tail stores `01 00 00` and no marked reciprocal Hole tail corroborates the marked form. Read the first form.
+    FeatureThreadFlagFormAssumed,
+    /// A Thread companion tail stores `01 00 00` and the marked reciprocal Hole tails that name the Thread store Thread flag `0`. Read the marked form of an active Thread.
+    FeatureThreadFlagMarkedFormAssumed,
     /// Extrude profile selections skipped the sketch arrangement search at a local cap.
     FeatureProfileArrangementCapped,
     FeatureProfileJoinEnvelopeCapped,
@@ -1412,6 +1419,7 @@ impl F3dLossCode {
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
             Self::ChamferReferenceFaceAssumed => "feature.chamfer-reference-face-assumed",
@@ -1771,6 +1779,8 @@ impl F3dLossCode {
             Self::FeatureHoleSuppressionConflict => "feature.hole-suppression-conflict",
             Self::FeatureThreadSuppressionConflict => "feature.thread-suppression-conflict",
             Self::FeatureThreadSuppressionUnbound => "feature.thread-suppression-unbound",
+            Self::FeatureThreadFlagFormAssumed => "feature.thread-flag-form-assumed",
+            Self::FeatureThreadFlagMarkedFormAssumed => "feature.thread-flag-marked-form-assumed",
             Self::FeatureExtrudeProfileGroupNative => "feature.extrude-profile-group-native",
             Self::FeatureExtrudeSketchTextSkipped => "feature.extrude-sketch-text-skipped",
             Self::FeatureExtrudeProfileGroupUnionAssumed => {
@@ -2361,6 +2371,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2628,6 +2639,8 @@ impl F3dLossCode {
             | Self::FeatureHoleSuppressionConflict
             | Self::FeatureThreadSuppressionConflict
             | Self::FeatureThreadSuppressionUnbound
+            | Self::FeatureThreadFlagFormAssumed
+            | Self::FeatureThreadFlagMarkedFormAssumed
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -2948,6 +2961,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -3217,6 +3231,8 @@ impl F3dLossCode {
             | Self::FeatureHoleSuppressionConflict
             | Self::FeatureThreadSuppressionConflict
             | Self::FeatureThreadSuppressionUnbound
+            | Self::FeatureThreadFlagFormAssumed
+            | Self::FeatureThreadFlagMarkedFormAssumed
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -3656,6 +3672,7 @@ mod tests {
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
                 "feature.chamfer-reference-face-assumed",
@@ -3946,6 +3963,8 @@ mod tests {
                 "feature.hole-suppression-conflict",
                 "feature.thread-suppression-conflict",
                 "feature.thread-suppression-unbound",
+                "feature.thread-flag-form-assumed",
+                "feature.thread-flag-marked-form-assumed",
                 "feature.profile-arrangement-capped",
                 "feature.profile-join-envelope-capped",
                 "feature.profile-crossing-runs-capped",

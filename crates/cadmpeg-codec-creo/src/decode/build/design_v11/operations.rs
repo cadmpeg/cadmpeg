@@ -122,6 +122,18 @@ pub(super) fn operation(
         Operation::Round(round) => dressup::round(round, &record.id, stated, options),
         Operation::Chamfer(chamfer) => dressup::chamfer(chamfer, &record.id, stated, options),
         Operation::Draft { neutral } => dressup::draft(neutral, &record.id, stated, options),
+        Operation::Shell {
+            removed,
+            thickness,
+            side,
+        } => dressup::shell(
+            removed,
+            *thickness,
+            side.clone(),
+            &record.id,
+            stated,
+            options,
+        ),
         Operation::Thicken(thicken) => dressup::thicken(thicken, &record.id, stated, options),
         // A Creo merge is a knit in join mode and a mutual split in intersect
         // mode; its role codes are not read, so it stays native (§6.6 Knit).

@@ -362,6 +362,11 @@ pub(super) enum Operation {
         neutral: Faces,
     },
     Thicken(Thicken),
+    Shell {
+        removed: Faces,
+        thickness: Option<PositiveLength>,
+        side: Option<cadmpeg_ir::design::options::WallSide>,
+    },
     /// A surface merge of quilts.
     Merge {
         faces: Faces,
@@ -442,6 +447,10 @@ impl Operation {
                 distance: Some(length),
                 ..
             })
+            | Self::Shell {
+                thickness: Some(length),
+                ..
+            }
             | Self::Thicken(Thicken {
                 offset: Some((length, _)),
                 ..
@@ -470,6 +479,7 @@ impl Operation {
             | Self::Chamfer(_)
             | Self::Draft { .. }
             | Self::Thicken(_)
+            | Self::Shell { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
             | Self::BoundaryBlend
@@ -490,7 +500,8 @@ impl Operation {
                 entry: Some(faces), ..
             })
             | Self::Thicken(Thicken { faces, .. })
-            | Self::Merge { faces } => Box::new(faces.producers()),
+            | Self::Merge { faces }
+            | Self::Shell { removed: faces, .. } => Box::new(faces.producers()),
             Self::Round(Round { edges, .. }) | Self::Chamfer(Chamfer { edges, .. }) => {
                 Box::new(edges.producers())
             }

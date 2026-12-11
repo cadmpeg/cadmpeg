@@ -75,7 +75,8 @@ fn catalogue_tail_checks_its_fixed_words() {
 #[test]
 fn suffix_padding_ends_at_the_next_archive_object_or_stream_end() {
     for count in [0, 12, 24, 40, 128] {
-        for next in [&[][..], &[1, 128][..], &[0, 129][..], &[255, 255, 1, 0][..]] {
+        let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+        for next in [&[][..], &[1, 128][..], &[0, 129][..], &declaration[..]] {
             let mut bytes = vec![0; count];
             bytes.extend_from_slice(next);
             let arena = DecodeArena::new();
