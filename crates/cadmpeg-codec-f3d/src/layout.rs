@@ -7975,7 +7975,7 @@ pub(crate) mod paramesh_flagged_mesh_collection_prefix {
 /// Spec §3.1. Record length 50 B.
 ///
 /// ```text
-/// Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49.
+/// Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49. The 350- and 372-byte token-independent frames use this prefix.
 /// ```
 pub(crate) mod referenced_angle_revolve_prologue {
     /// Offset of `marker` (`u8`). Spec §3.1.
@@ -14773,4 +14773,16 @@ pub(crate) mod coil_matrix_new_body_section {
     pub(crate) const SECTION_PLACEMENT: usize = 216;
     /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SECTION_SHAPE: usize = 231;
+}
+
+/// Byte offsets for the `assembly_version_four_short_connector_prefix` record.
+///
+/// Spec §Assembly operands. Record length 17 B.
+///
+/// ```text
+/// Offsets are relative to a version-four connector with the five-zero prefix.
+/// ```
+pub(crate) mod assembly_version_four_short_connector_prefix {
+    /// Stated value of `zeros` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZEROS_VALUE: [u8; 5] = [0x00, 0x00, 0x00, 0x00, 0x00];
 }

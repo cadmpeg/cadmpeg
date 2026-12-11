@@ -9234,7 +9234,7 @@ Spec §3.1 · layout: byte offsets · size: 42 B
 
 Spec §3.1 · layout: byte offsets · size: 50 B
 
-Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49.
+Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49. The 350- and 372-byte token-independent frames use this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
@@ -17625,6 +17625,21 @@ Unstated regions:
 
 - `0..216` (216 B): The scope prologue and matrix precede the section fields.
 - `220..231` (11 B): The section fields have eleven intervening bytes.
+
+## `assembly_version_four_short_connector_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 17 B
+
+Offsets are relative to a version-four connector with the five-zero prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_v3.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `reference` | `bytes[11]` | little | spec | between its plain local reference and identity byte |
+| 11 | 5 | `zeros` | `bytes[5]` | little | spec | can store five zero bytes instead of six · value `[0, 0, 0, 0, 0]` |
+| 16 | 1 | `identity` | `u8` | little | spec | The identity byte is at offset 16 |
 
 ## Not tabulated
 

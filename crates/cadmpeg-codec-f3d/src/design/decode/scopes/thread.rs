@@ -97,6 +97,10 @@ pub(super) fn exact_thread_construction(
         face_group_record_indices,
     )?;
     construction.angle = bytes.get(start..).and_then(prologue_thread_angle)?;
+    if construction.form == DesignThreadForm::Standard {
+        construction.face_group_record_indices =
+            construction.form.scoped_face_groups(scope, owners);
+    }
     if matches!(
         construction.form,
         DesignThreadForm::CompactExtended(_)

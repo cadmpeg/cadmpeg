@@ -83,6 +83,60 @@ fn thread_scope_decodes_standard_size_and_face_group() {
     assert_eq!(decoded.class(), Some("6g"));
     assert_thread_construction(Some(decoded), &expected);
 
+    scope.id = "f3d:test:standard-thread#987".into();
+    scope
+        .try_edit(|draft| {
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![990, 993, 988, 989]);
+            draft.frame_length += 22;
+            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let owners = [990, 993]
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, index)| {
+            let owner = crate::design::decode::parameters::parse_parameter_owner(
+                &crate::design::test_support::parameter_owner_frame(),
+            )
+            .unwrap()
+            .into_record("test", 1000 + u64_from_index(ordinal) * 200)
+            .unwrap();
+            let mut wire = crate::records::parameters::DesignParameterOwnerWire::from(owner);
+            wire.record_index = index;
+            wire.scope_record_index = 987;
+            wire.local_ordinal = u32::try_from(ordinal).unwrap();
+            wire.evaluated_value = f64::from(u32::try_from(ordinal).unwrap());
+            wire.parameter_record_index = index + 1;
+            wire.companion_record_index = index + 2;
+            crate::records::parameters::DesignParameterOwner::try_from(wire).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        DesignThreadForm::Standard.owner_ordinals(&scope, &owners),
+        Some((0, 1))
+    );
+    assert_thread_construction(
+        exact_thread_construction(&bytes, &scope, &owners),
+        &expected,
+    );
+    assert_eq!(
+        DesignThreadForm::Standard.scoped_face_groups(&scope, &[]),
+        vec![990]
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
+            draft.frame_length -= 22;
+            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+
     let mut owner_marked = bytes;
     owner_marked.splice(20..20, [1, 0, 0, 0]);
     let shifted_expected =

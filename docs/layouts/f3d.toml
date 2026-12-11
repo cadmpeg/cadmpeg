@@ -30873,9 +30873,9 @@ name = "referenced_angle_revolve_prologue"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The referenced-angle form has a 351-byte token-independent frame and six ordered references"
+anchor = "The referenced-angle form has a 350- or 351-byte token-independent frame and six ordered references"
 size = 50
-note = "Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49."
+note = "Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49. The 350- and 372-byte token-independent frames use this prefix."
 
 [[record.gap]]
 offset = 0
@@ -61599,3 +61599,34 @@ offset = 231
 type = "u32"
 source = "spec"
 anchor = "The section-shape word is 15 bytes after the position word"
+
+[[record]]
+name = "assembly_version_four_short_connector_prefix"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A version-four connector without a connector GUID can store five zero bytes instead of six"
+size = 17
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_v3.rs"
+note = "Offsets are relative to a version-four connector with the five-zero prefix."
+
+[[record.field]]
+name = "reference"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "between its plain local reference and identity byte"
+
+[[record.field]]
+name = "zeros"
+offset = 11
+type = "bytes[5]"
+value = [0, 0, 0, 0, 0]
+source = "spec"
+anchor = "can store five zero bytes instead of six"
+
+[[record.field]]
+name = "identity"
+offset = 16
+type = "u8"
+source = "spec"
+anchor = "The identity byte is at offset 16"
