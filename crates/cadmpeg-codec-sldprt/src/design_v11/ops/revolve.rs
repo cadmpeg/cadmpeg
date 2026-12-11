@@ -22,11 +22,11 @@ use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
-use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::axes::{axis_in_plane, profile_axis, PlacedProfile, RevolutionInput};
 use crate::resolved_features::component_paths::is_profile_feature_object;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// Two angles within this many radians are one angle.
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;

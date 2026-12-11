@@ -1,215 +1,743 @@
-// SPDX-License-Identifier: Apache-2.0
+//! Tests for the `joints` module.
 
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{
+    Alignment, Coupling, Joint, JointConnector, JointKind, JointMotion, JointOffset,
+};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{PickContext, StepRef};
+use cadmpeg_ir::design::selection::{
+    OrderedSelection, PickContext, PickTarget, Picked, Picks, StepRef,
+};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::stated;
-use crate::assembly::mates::sides::MateSide;
+use super::{project, Joints, Tree};
 use crate::assembly::mates::{MateAlignment, MateComponent, MateRecord};
+use crate::carchive::reader::V;
 
-fn occurrence(key: &str) -> OccurrenceId {
-    format!("sldprt:assembly:occurrence#{key}")
-        .try_into()
-        .expect("an occurrence id")
+/// `Shaft-1` at 10 mm along x, unrotated; `Bush-1` rotated +90 degrees about
+/// z (row-vector form) at 20 mm along y.
+const TREE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<swSolidWorks xmlns="http://www.solidworks.com/sw2003/schema" swVersion="17000">
+ <swHeader>
+  <swFile id="3" swDocType="ASSEMBLY" swPath="C:\work\Top.SLDASM"/>
+  <swFile id="9" swDocType="PART" swPath="C:\work\Shaft.SLDPRT"/>
+  <swFile id="12" swDocType="PART" swPath="C:\work\Bush.SLDPRT"/>
+ </swHeader>
+ <swModelList>
+  <swModel id="8" swName="Shaft" swConfigurationName="Default" swFileRef="9"/>
+  <swModel id="13" swName="Bush" swConfigurationName="Default" swFileRef="12"/>
+  <swModel id="2" swName="Top" swConfigurationName="Default" swFileRef="3">
+   <swReference id="4" swName="Shaft" swReferenceNumber="1" swModelRef="8" swSuppressed="NO" swHidden="NO" swIsVirtualComponent="NO" swTransform="1 0 0 0 0 1 0 0 0 0 1 0 0.01 0 0 1"/>
+   <swReference id="7" swName="Bush" swReferenceNumber="1" swModelRef="13" swSuppressed="NO" swHidden="NO" swIsVirtualComponent="NO" swTransform="0 1 0 0 -1 0 0 0 0 0 1 0 0 0.02 0 1"/>
+  </swModel>
+ </swModelList>
+ <swConfigurationList>
+  <swConfiguration id="1" swName="Default" swMostRecentConfiguration="YES" swModelRef="2"/>
+ </swConfigurationList>
+</swSolidWorks>"#;
+
+const SHAFT: &str = "sldprt:assembly:occurrence#4";
+const BUSH: &str = "sldprt:assembly:occurrence#7";
+const EPS: f64 = 1e-9;
+
+fn tree() -> Tree {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let projection = crate::assembly::project(&ctx, TREE).expect("project the component tree");
+    let root = projection
+        .definitions()
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("a root definition")
+        .id
+        .clone();
+    Tree::new(
+        &ctx,
+        &root,
+        projection.definitions(),
+        projection.occurrences(),
+    )
+    .expect("walk the occurrence paths")
 }
 
-fn face_side(class: &str, instance: &str, surface: &str) -> MateSide {
-    MateSide {
-        class: Some(class.to_owned()),
-        listed: true,
-        instances: vec![instance.to_owned()],
-        surfaces: vec![surface.to_owned()],
-        features: Vec::new(),
-    }
-}
-
-fn record(class: &str) -> MateRecord {
+fn record(class: &str, name: &str, alignment: Option<MateAlignment>) -> MateRecord {
     MateRecord {
-        id: "sldprt:assembly:mate#0-0".to_owned(),
+        id: format!("sldprt:assembly:mate#0-{name}"),
         configuration: 0,
         ordinal: 0,
         source_id: 30,
-        name: "Mate1".to_owned(),
+        name: name.to_owned(),
         class: Some(class.to_owned()),
         suppressed: Some(false),
-        alignment: Some(MateAlignment::Aligned),
+        alignment,
         operand_count: Some(2),
         components: vec![
             MateComponent {
-                instance: "left-1@top".to_owned(),
-                occurrence: Some(occurrence("4")),
+                instance: "Shaft-1@Top".to_owned(),
+                occurrence: OccurrenceId::mint(SHAFT).ok(),
             },
             MateComponent {
-                instance: "right-1@top".to_owned(),
-                occurrence: Some(occurrence("7")),
+                instance: "Bush-1@Top".to_owned(),
+                occurrence: OccurrenceId::mint(BUSH).ok(),
             },
         ],
         distance: None,
         angle: None,
         dimension_flip: None,
         lock_rotation: None,
-        sides: vec![
-            face_side("moPlaneRef_w", "left-1@top", "face-a"),
-            face_side("moPlaneRef_w", "right-1@top", "face-b"),
-        ],
+        sides: Vec::new(),
     }
 }
 
-fn kind_of(record: &MateRecord) -> Option<JointKind> {
-    stated(record).map(|stated| stated.joint.kind)
+fn values(geometry: &[f64]) -> V {
+    V::List(geometry.iter().copied().map(V::F).collect())
+}
+
+fn operand(instance: &str, kind: &str, geometry: &[f64]) -> V {
+    identified(instance, "moFromSktEntSurfIdRep_c,34,1, \n", kind, geometry)
+}
+
+fn identified(instance: &str, identity: &str, kind: &str, geometry: &[f64]) -> V {
+    V::map([
+        ("instance", V::from(instance)),
+        ("identity", V::from(identity)),
+        ("placement", V::None),
+        ("kind", V::from(kind)),
+        ("geometry", values(geometry)),
+    ])
+}
+
+fn assembly_plane(geometry: &[f64]) -> V {
+    V::map([
+        ("reference", V::from("moPlaneRef_w")),
+        ("owner", V::from("assembly")),
+        ("kind", V::from("plane")),
+        ("geometry", values(geometry)),
+    ])
+}
+
+fn mate(class: &str, name: &str, operands: Vec<V>) -> V {
+    V::map([
+        ("class", V::from(class)),
+        ("name", V::from(name)),
+        ("operands", V::List(operands)),
+    ])
+}
+
+/// A plane of `Shaft-1` at x = 15 mm in the assembly, facing +x.
+fn shaft_plane() -> V {
+    operand("Shaft-1@Top", "plane", &[0.015, 0.0, 0.0, 1.0, 0.0, 0.0])
+}
+
+/// A plane of `Bush-1` at x = 15 mm in the assembly, facing -x.
+fn bush_plane() -> V {
+    operand("Bush-1@Top", "plane", &[0.015, 0.0, 0.0, -1.0, 0.0, 0.0])
+}
+
+fn joints(record: &MateRecord, walked: Option<&[V]>) -> Joints {
+    project(&[record], walked, &tree())
+}
+
+fn only(joints: &Joints) -> (&Feature, &Joint) {
+    let [feature] = joints.features.as_slice() else {
+        panic!("one joint feature");
+    };
+    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+        panic!("a joint operation");
+    };
+    (feature, joint)
+}
+
+fn inputs(connector: &JointConnector) -> &[ConstructionInput] {
+    match connector {
+        JointConnector::Plane(construction) => &construction.inputs,
+        JointConnector::Axis(construction) => &construction.inputs,
+        JointConnector::Point(construction) => &construction.inputs,
+        JointConnector::Frame(construction) => &construction.inputs,
+        JointConnector::Entity(_) => &[],
+    }
+}
+
+fn selection(connector: &JointConnector) -> &OrderedSelection {
+    if let JointConnector::Entity(selection) = connector {
+        return selection;
+    }
+    let [input] = inputs(connector) else {
+        panic!("one input");
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("a pick reference");
+    };
+    selection
+}
+
+fn pick(connector: &JointConnector) -> &Picked {
+    let Picks::Named(members) = &selection(connector).picks else {
+        panic!("named picks");
+    };
+    members.as_slice().first().expect("one pick")
+}
+
+fn relation(connector: &JointConnector) -> &Relation {
+    &inputs(connector)[0].role.as_ref().expect("a role").relation
+}
+
+fn occurrence_path(pick: &Picked) -> Vec<String> {
+    match &pick.context {
+        Some(PickContext::Occurrence(path)) => path
+            .0
+            .iter()
+            .map(|step| match &step.occurrence {
+                StepRef::Occurrence(id) => id.to_string(),
+                StepRef::Native(_) => "native".to_owned(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn rigid() -> JointKind {
+    JointKind::Motion {
+        motion: JointMotion::Rigid,
+        axes: None,
+        offset: JointOffset {
+            x: None,
+            y: None,
+            z: None,
+            angle: None,
+        },
+        limits: Vec::new(),
+        drives: Vec::new(),
+    }
 }
 
 #[test]
-fn each_mate_class_with_a_joint_kind_states_it() {
+fn a_coincident_mate_of_two_component_planes_relates_their_planes_in_component_coordinates() {
+    let record = record(
+        "moMateCoincident",
+        "Coincident1",
+        Some(MateAlignment::AntiAligned),
+    );
+    let walked = vec![mate(
+        "moMateCoincident",
+        "Coincident1",
+        vec![shaft_plane(), bush_plane()],
+    )];
+    let joints = joints(&record, Some(&walked));
+    assert!(joints.unresolved.is_empty());
+    let (feature, joint) = only(&joints);
+    assert_eq!(feature.name.as_deref(), Some("Coincident1"));
+    assert_eq!(feature.suppressed, Some(Dimension::Literal(false)));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some("sldprt:assembly:mate#0-Coincident1")
+    );
+    assert_eq!(joint.kind, JointKind::Coincident { offset: None });
+    assert_eq!(joint.alignment, Some(Alignment::Opposed));
+    let [JointConnector::Plane(shaft), JointConnector::Plane(bush)] = &joint.connectors else {
+        panic!("two plane connectors");
+    };
+    let shaft = shaft.resolved.as_ref().expect("a resolved plane");
+    let origin = shaft.origin.get();
+    assert!((origin.x - 5.0).abs() < EPS && origin.y.abs() < EPS && origin.z.abs() < EPS);
+    assert!((shaft.normal.as_raw().x - 1.0).abs() < EPS);
+    let bush = bush.resolved.as_ref().expect("a resolved plane");
+    let origin = bush.origin.get();
+    assert!((origin.x + 20.0).abs() < EPS && (origin.y + 15.0).abs() < EPS);
+    assert!((bush.normal.as_raw().y - 1.0).abs() < EPS);
+    let shaft_pick = pick(&joint.connectors[0]);
+    assert_eq!(shaft_pick.target, PickTarget::Native { within: None });
+    assert!(shaft_pick.native.is_some());
+    assert_eq!(occurrence_path(shaft_pick), [SHAFT]);
+    assert_eq!(occurrence_path(pick(&joint.connectors[1])), [BUSH]);
+}
+
+#[test]
+fn the_alignment_word_states_aligned_opposed_or_no_sense() {
+    for (stored, expected) in [
+        (Some(MateAlignment::Aligned), Some(Alignment::Aligned)),
+        (Some(MateAlignment::AntiAligned), Some(Alignment::Opposed)),
+        (Some(MateAlignment::None), None),
+        (None, None),
+    ] {
+        let record = record("moMateParallel", "Parallel1", stored);
+        let walked = vec![mate(
+            "moMateParallel",
+            "Parallel1",
+            vec![shaft_plane(), bush_plane()],
+        )];
+        let joints = joints(&record, Some(&walked));
+        let (_, joint) = only(&joints);
+        assert_eq!(joint.kind, JointKind::Parallel);
+        assert_eq!(joint.alignment, expected);
+        if stored == Some(MateAlignment::None) {
+            assert_eq!(joints.values_unread, ["Parallel1 (alignment word 0)"]);
+        } else {
+            assert!(joints.values_unread.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_perpendicular_mate_stores_alignment_word_0_with_no_loss() {
+    let record = record(
+        "moMatePerpendicular",
+        "Perpendicular1",
+        Some(MateAlignment::None),
+    );
+    let walked = vec![mate(
+        "moMatePerpendicular",
+        "Perpendicular1",
+        vec![shaft_plane(), bush_plane()],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let (_, joint) = only(&joints);
+    assert_eq!(joint.kind, JointKind::Perpendicular);
+    assert_eq!(joint.alignment, None);
+    assert!(joints.values_unread.is_empty());
+}
+
+#[test]
+fn a_concentric_mate_relates_the_axes_of_its_cylinders_and_keeps_its_rotation_lock() {
+    let mut record = record(
+        "moMateConcentric",
+        "Concentric1",
+        Some(MateAlignment::Aligned),
+    );
+    record.lock_rotation = Some(true);
+    let walked = vec![mate(
+        "moMateConcentric",
+        "Concentric1",
+        vec![
+            operand(
+                "Shaft-1@Top",
+                "cylinder",
+                &[0.015, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002],
+            ),
+            operand(
+                "Bush-1@Top",
+                "cylinder",
+                &[0.015, 0.0, 0.004, 0.0, 0.0, -1.0, 0.002],
+            ),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let (_, joint) = only(&joints);
+    assert_eq!(joint.kind, JointKind::Concentric);
+    let [JointConnector::Axis(shaft), JointConnector::Axis(bush)] = &joint.connectors else {
+        panic!("two axis connectors");
+    };
+    assert_eq!(relation(&joint.connectors[0]), &Relation::AxisOf);
+    let shaft = shaft.resolved.as_ref().expect("a resolved axis");
+    assert!((shaft.origin.get().x - 5.0).abs() < EPS);
+    assert!((shaft.direction.as_raw().z - 1.0).abs() < EPS);
+    let bush = bush.resolved.as_ref().expect("a resolved axis");
+    assert!((bush.origin.get().z - 4.0).abs() < EPS);
+    assert!((bush.direction.as_raw().z + 1.0).abs() < EPS);
+    let lock = joint
+        .native_options
+        .iter()
+        .find(|(name, _)| name.to_string() == "sldprt:lock_rotation")
+        .map(|(_, value)| value);
+    assert_eq!(lock, Some(&NativeOption::Bool(Dimension::Literal(true))));
+}
+
+#[test]
+fn a_distance_mate_states_its_value_in_millimetres() {
+    let mut record = record(
+        "moMateDistanceDim_c",
+        "Distance1",
+        Some(MateAlignment::Aligned),
+    );
+    record.distance = FiniteReal::new(12.5);
+    let walked = vec![mate(
+        "moMateDistanceDim_c",
+        "Distance1",
+        vec![shaft_plane(), bush_plane()],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let (_, joint) = only(&joints);
+    let JointKind::Distance {
+        distance: Some(Dimension::Literal(distance)),
+        limits: None,
+    } = &joint.kind
+    else {
+        panic!("a distance joint with a literal distance");
+    };
+    assert!((distance.get() - 12.5).abs() < EPS);
+}
+
+#[test]
+fn an_angle_mate_states_its_value_in_radians_and_keeps_its_flip() {
+    let mut record = record(
+        "moMatePlanarAngleDim_c",
+        "Angle1",
+        Some(MateAlignment::Aligned),
+    );
+    record.angle = FiniteReal::new(std::f64::consts::FRAC_PI_4);
+    record.dimension_flip = Some(false);
+    let walked = vec![mate(
+        "moMatePlanarAngleDim_c",
+        "Angle1",
+        vec![shaft_plane(), bush_plane()],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let (_, joint) = only(&joints);
+    let JointKind::Angle {
+        angle: Some(Dimension::Literal(angle)),
+        limits: None,
+    } = &joint.kind
+    else {
+        panic!("an angle joint with a literal angle");
+    };
+    assert!((angle.get() - std::f64::consts::FRAC_PI_4).abs() < EPS);
+    assert!(joint
+        .native_options
+        .keys()
+        .any(|name| name.to_string() == "sldprt:dimension_flip"));
+}
+
+#[test]
+fn parallel_and_perpendicular_mates_are_named_kinds() {
     for (class, kind) in [
-        ("moMateCoincident", JointKind::Coincident { offset: None }),
-        ("moMateConcentric", JointKind::Concentric),
         ("moMateParallel", JointKind::Parallel),
         ("moMatePerpendicular", JointKind::Perpendicular),
+    ] {
+        let record = record(class, "Mate1", None);
+        let walked = vec![mate(class, "Mate1", vec![shaft_plane(), bush_plane()])];
+        let joints = joints(&record, Some(&walked));
+        assert_eq!(only(&joints).1.kind, kind);
+    }
+}
+
+#[test]
+fn tangent_and_in_place_mates_relate_the_picked_entities() {
+    for (class, kind) in [
         ("moMateTangent", JointKind::Tangent { contact: None }),
+        ("moMateInPlace", rigid()),
     ] {
-        assert_eq!(kind_of(&record(class)), Some(kind), "{class}");
+        let record = record(class, "Mate1", None);
+        let walked = vec![mate(class, "Mate1", vec![shaft_plane(), bush_plane()])];
+        let joints = joints(&record, Some(&walked));
+        let (_, joint) = only(&joints);
+        assert_eq!(joint.kind, kind);
+        assert!(joint
+            .connectors
+            .iter()
+            .all(|connector| matches!(connector, JointConnector::Entity(_))));
+        assert_eq!(occurrence_path(pick(&joint.connectors[0])), [SHAFT]);
     }
-    for class in ["moMateSymmetric", "moMateWidth", "moMateCoordinate"] {
-        assert_eq!(kind_of(&record(class)), None, "{class}");
-    }
 }
 
 #[test]
-fn a_distance_and_an_angle_state_their_value_in_millimetres_and_radians() {
-    let mut distance = record("moMateDistanceDim_c");
-    distance.distance = FiniteReal::new(12.0);
-    let Some(JointKind::Distance {
-        distance: Some(Dimension::Literal(length)),
-        ..
-    }) = kind_of(&distance)
-    else {
-        panic!("a distance joint");
-    };
-    assert!((length.get() - 12.0).abs() < 1e-12);
-
-    let mut angle = record("moMatePlanarAngleDim_c");
-    angle.angle = FiniteReal::new(0.5);
-    let Some(JointKind::Angle {
-        angle: Some(Dimension::Literal(value)),
-        ..
-    }) = kind_of(&angle)
-    else {
-        panic!("an angle joint");
-    };
-    assert!((value.get() - 0.5).abs() < 1e-12);
-
-    assert_eq!(kind_of(&record("moMateDistanceDim_c")), None);
-    assert_eq!(kind_of(&record("moMatePlanarAngleDim_c")), None);
-}
-
-#[test]
-fn the_flip_and_the_rotation_lock_are_native_options() {
-    let mut concentric = record("moMateConcentric");
-    concentric.lock_rotation = Some(true);
-    concentric.dimension_flip = Some(false);
-    let joint = stated(&concentric).expect("a joint").joint;
+fn a_gear_mate_is_a_gear_coupling() {
+    let record = record("moMateGearDim_c", "Gear1", None);
+    let walked = vec![mate(
+        "moMateGearDim_c",
+        "Gear1",
+        vec![
+            operand(
+                "Shaft-1@Top",
+                "cylinder",
+                &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.01],
+            ),
+            operand(
+                "Bush-1@Top",
+                "cylinder",
+                &[0.0, 0.03, 0.0, 0.0, 0.0, 1.0, 0.02],
+            ),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
     assert_eq!(
-        joint
-            .native_options
-            .get(&cadmpeg_ir::codec_name!("sldprt:lock_rotation")),
-        Some(&NativeOption::Bool(Dimension::Literal(true)))
+        only(&joints).1.kind,
+        JointKind::Coupling {
+            coupling: Coupling::Gear {
+                ratio: None,
+                radii: [None, None],
+            },
+            joints: None,
+        }
     );
-    assert_eq!(
-        joint
-            .native_options
-            .get(&cadmpeg_ir::codec_name!("sldprt:dimension_flip")),
-        Some(&NativeOption::Bool(Dimension::Literal(false)))
-    );
+    assert_eq!(joints.values_unread, ["Gear1 (gear ratio)"]);
 }
 
 #[test]
-fn the_stored_alignment_is_the_joint_alignment() {
-    for (stored, alignment) in [
-        (MateAlignment::Aligned, Some(Alignment::Aligned)),
-        (MateAlignment::AntiAligned, Some(Alignment::Opposed)),
-        (MateAlignment::None, None),
+fn limit_mates_state_no_value_and_charge_their_bounds() {
+    for (class, kind, bounds) in [
+        (
+            "moMateLimitDistanceDim_c",
+            JointKind::Distance {
+                distance: None,
+                limits: None,
+            },
+            "distance limits",
+        ),
+        (
+            "moMateLimitPlanarAngleDim_c",
+            JointKind::Angle {
+                angle: None,
+                limits: None,
+            },
+            "angle limits",
+        ),
     ] {
-        let mut mate = record("moMateCoincident");
-        mate.alignment = Some(stored);
-        assert_eq!(stated(&mate).expect("a joint").joint.alignment, alignment);
+        let record = record(class, "Limit1", None);
+        let walked = vec![mate(class, "Limit1", vec![shaft_plane(), bush_plane()])];
+        let joints = joints(&record, Some(&walked));
+        assert_eq!(only(&joints).1.kind, kind);
+        assert_eq!(joints.limits_unread, [format!("Limit1 ({bounds})")]);
+        assert!(joints.unresolved.is_empty());
     }
-    let mut unread = record("moMateCoincident");
-    unread.alignment = None;
-    assert!(stated(&unread).is_none());
 }
 
 #[test]
-fn a_connector_picks_the_face_string_in_the_occurrence_of_its_component() {
-    let joint = stated(&record("moMateCoincident")).expect("a joint").joint;
-    let [JointConnector::Entity(first), JointConnector::Entity(second)] = &joint.connectors else {
-        panic!("two entity connectors");
+fn lock_slot_and_path_mates_are_native_kinds_on_constructions() {
+    for class in ["moMateLock", "moMateSlot", "moMatePath"] {
+        let record = record(class, "Mate1", None);
+        let walked = vec![mate(class, "Mate1", vec![shaft_plane(), bush_plane()])];
+        let joints = joints(&record, Some(&walked));
+        let (_, joint) = only(&joints);
+        let JointKind::Native(text) = &joint.kind else {
+            panic!("a native kind for {class}");
+        };
+        assert_eq!(text.as_str(), format!("sldprt:{class}"));
+        assert!(joint
+            .connectors
+            .iter()
+            .all(|connector| matches!(connector, JointConnector::Plane(_))));
+    }
+}
+
+#[test]
+fn a_mate_class_of_no_typed_kind_is_a_native_kind() {
+    let record = record("moMateHinge", "Hinge1", None);
+    let walked = vec![mate(
+        "moMateHinge",
+        "Hinge1",
+        vec![shaft_plane(), bush_plane()],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let JointKind::Native(text) = &only(&joints).1.kind else {
+        panic!("a native kind");
     };
-    for (selection, key, surface) in [(first, "4", "face-a"), (second, "7", "face-b")] {
-        let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks else {
-            panic!("named picks");
-        };
-        let [pick] = picks.as_slice() else {
-            panic!("one pick");
-        };
-        let Some(PickContext::Occurrence(path)) = &pick.context else {
-            panic!("an occurrence context");
-        };
-        assert_eq!(
-            path.0
-                .iter()
-                .map(|step| &step.occurrence)
-                .collect::<Vec<_>>(),
-            [&StepRef::Occurrence(occurrence(key))]
-        );
-        let Some(name) = &pick.native else {
-            panic!("a native name");
-        };
-        assert!(
-            format!("{:?}", name.value).contains(surface),
-            "{:?}",
-            name.value
-        );
-    }
+    assert_eq!(text.as_str(), "sldprt:moMateHinge");
 }
 
 #[test]
-fn a_mate_that_is_not_two_faces_of_two_components_states_no_joint() {
-    let mut edge = record("moMateCoincident");
-    edge.sides[1].class = Some("moLineRef_w".to_owned());
-    assert!(stated(&edge).is_none());
-
-    let mut unknown_class = record("moMateCoincident");
-    unknown_class.sides[0].class = None;
-    assert!(stated(&unknown_class).is_none());
-
-    let mut feature = record("moMateCoincident");
-    feature.sides[0].features.push("Top Plane".to_owned());
-    assert!(stated(&feature).is_none());
-
-    let mut extra = record("moMateCoincident");
-    extra.sides.push(MateSide {
-        class: Some("moPlaneRef_w".to_owned()),
-        listed: false,
-        instances: Vec::new(),
-        surfaces: Vec::new(),
-        features: Vec::new(),
-    });
-    assert!(stated(&extra).is_none());
-
-    let mut one_operand = record("moMateCoincident");
-    one_operand.operand_count = Some(1);
-    assert!(stated(&one_operand).is_none());
-
-    let mut two_faces = record("moMateCoincident");
-    two_faces.sides[0].surfaces.push("face-c".to_owned());
-    assert!(stated(&two_faces).is_none());
-
-    let mut unplaced = record("moMateCoincident");
-    unplaced.components[1].occurrence = None;
-    assert!(stated(&unplaced).is_none());
+fn a_coordinate_mate_of_two_points_is_a_coincidence_of_points() {
+    let record = record("moMateCoordinate", "Coordinate1", None);
+    let walked = vec![mate(
+        "moMateCoordinate",
+        "Coordinate1",
+        vec![
+            operand("Shaft-1@Top", "point", &[0.01, 0.0, 0.0]),
+            operand("Bush-1@Top", "point", &[0.01, 0.0, 0.0]),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let (_, joint) = only(&joints);
+    assert_eq!(joint.kind, JointKind::Coincident { offset: None });
+    let [JointConnector::Point(shaft), JointConnector::Point(_)] = &joint.connectors else {
+        panic!("two point connectors");
+    };
+    let origin = shaft.resolved.as_ref().expect("a resolved point").get();
+    assert!(origin.x.abs() < EPS && origin.y.abs() < EPS);
 }
+
+#[test]
+fn a_mate_on_a_plane_of_the_assembly_picks_that_plane_in_the_assembly() {
+    let mut record = record(
+        "moMateCoincident",
+        "Coincident1",
+        Some(MateAlignment::Aligned),
+    );
+    record.components.truncate(1);
+    let walked = vec![mate(
+        "moMateCoincident",
+        "Coincident1",
+        vec![
+            shaft_plane(),
+            assembly_plane(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    assert!(joints.unresolved.is_empty());
+    let (_, joint) = only(&joints);
+    let JointConnector::Plane(plane) = &joint.connectors[1] else {
+        panic!("a plane connector");
+    };
+    let datum = pick(&joint.connectors[1]);
+    assert_eq!(datum.target, PickTarget::Native { within: None });
+    assert!(datum.context.is_none());
+    assert!(datum.native.is_none());
+    assert!(datum.witness.is_some());
+    let value = plane.resolved.as_ref().expect("a resolved plane");
+    assert!(value.origin.get().x.abs() < EPS);
+    assert!((value.normal.as_raw().x - 1.0).abs() < EPS);
+}
+
+#[test]
+fn a_symmetric_mate_takes_the_plane_of_the_assembly_as_its_symmetry_plane() {
+    let record = record("moMateSymmetric", "Symmetric1", None);
+    let walked = vec![mate(
+        "moMateSymmetric",
+        "Symmetric1",
+        vec![
+            shaft_plane(),
+            bush_plane(),
+            assembly_plane(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    assert!(joints.assumed.is_empty());
+    let (_, joint) = only(&joints);
+    let JointKind::Symmetric { plane } = &joint.kind else {
+        panic!("a symmetric joint");
+    };
+    let value = plane.resolved.as_ref().expect("a resolved plane");
+    assert!((value.normal.as_raw().y - 1.0).abs() < EPS);
+    assert_eq!(occurrence_path(pick(&joint.connectors[0])), [SHAFT]);
+    assert_eq!(occurrence_path(pick(&joint.connectors[1])), [BUSH]);
+}
+
+#[test]
+fn a_width_mate_holds_the_last_two_entities_between_the_first_two() {
+    let record = record("moMateWidth", "Width1", None);
+    let walked = vec![mate(
+        "moMateWidth",
+        "Width1",
+        vec![
+            identified(
+                "Bush-1@Top",
+                "face 1",
+                "plane",
+                &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ),
+            identified(
+                "Bush-1@Top",
+                "face 2",
+                "plane",
+                &[0.01, 0.0, 0.0, -1.0, 0.0, 0.0],
+            ),
+            identified(
+                "Shaft-1@Top",
+                "face 3",
+                "plane",
+                &[0.002, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ),
+            identified(
+                "Shaft-1@Top",
+                "face 4",
+                "plane",
+                &[0.008, 0.0, 0.0, -1.0, 0.0, 0.0],
+            ),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    assert_eq!(joints.assumed.len(), 1);
+    let (_, joint) = only(&joints);
+    let JointKind::Width { pair, mode: None } = &joint.kind else {
+        panic!("a centred width joint");
+    };
+    assert!(pair
+        .iter()
+        .all(|element| matches!(element, JointConnector::Plane(_))));
+    assert_eq!(occurrence_path(pick(&pair[0])), [BUSH]);
+    let Picks::Named(tab) = &selection(&joint.connectors[1]).picks else {
+        panic!("named picks");
+    };
+    assert_eq!(tab.as_slice().len(), 2);
+    assert_eq!(occurrence_path(pick(&joint.connectors[1])), [SHAFT]);
+}
+
+#[test]
+fn an_operand_whose_component_does_not_resolve_keeps_its_stored_names() {
+    let record = record("moMateCoincident", "Coincident1", None);
+    let walked = vec![mate(
+        "moMateCoincident",
+        "Coincident1",
+        vec![
+            shaft_plane(),
+            operand("Pin-3@Top", "plane", &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    let [unresolved] = joints.unresolved.as_slice() else {
+        panic!("one unresolved joint");
+    };
+    assert!(unresolved.starts_with("Coincident1"));
+    let (feature, joint) = only(&joints);
+    assert_eq!(feature.name.as_deref(), Some("Coincident1"));
+    let lost = pick(&joint.connectors[1]);
+    assert_eq!(lost.target, PickTarget::Native { within: None });
+    assert!(lost.context.is_none());
+    assert!(lost.native.is_some());
+    assert!(lost.witness.is_none());
+}
+
+#[test]
+fn a_mate_that_is_not_walked_picks_its_named_components() {
+    let record = record("moMateCoincident", "Coincident1", None);
+    let joints = joints(&record, None);
+    assert_eq!(joints.unresolved.len(), 1);
+    let (_, joint) = only(&joints);
+    assert_eq!(joint.kind, JointKind::Coincident { offset: None });
+    let shaft = pick(&joint.connectors[0]);
+    assert_eq!(shaft.target, PickTarget::Native { within: None });
+    assert_eq!(occurrence_path(shaft), [SHAFT]);
+    let mut one = record.clone();
+    one.components.truncate(1);
+    let joints = project(&[&one], None, &tree());
+    let (_, joint) = only(&joints);
+    assert!(matches!(
+        selection(&joint.connectors[1]).picks,
+        Picks::Unread
+    ));
+}
+
+#[test]
+fn a_suppressed_mate_is_a_suppressed_feature() {
+    let mut record = record("moMateCoincident", "Coincident1", None);
+    record.suppressed = Some(true);
+    let joints = joints(&record, None);
+    assert_eq!(only(&joints).0.suppressed, Some(Dimension::Literal(true)));
+}
+
+#[test]
+fn a_concentric_mate_with_a_third_entity_relates_its_two_axial_entities() {
+    let record = record("moMateConcentric", "Concentric1", None);
+    let walked = vec![mate(
+        "moMateConcentric",
+        "Concentric1",
+        vec![
+            operand(
+                "Shaft-1@Top",
+                "cylinder",
+                &[0.015, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002],
+            ),
+            V::map([
+                ("reference", V::from("moConeRef_w")),
+                ("kind", V::from("other")),
+            ]),
+            operand(
+                "Bush-1@Top",
+                "cylinder",
+                &[0.015, 0.0, 0.004, 0.0, 0.0, -1.0, 0.002],
+            ),
+        ],
+    )];
+    let joints = joints(&record, Some(&walked));
+    assert!(joints.unresolved.is_empty());
+    let (_, joint) = only(&joints);
+    assert_eq!(joint.kind, JointKind::Concentric);
+    assert_eq!(occurrence_path(pick(&joint.connectors[0])), [SHAFT]);
+    assert_eq!(occurrence_path(pick(&joint.connectors[1])), [BUSH]);
+}
+
+mod face_sides;

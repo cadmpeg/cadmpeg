@@ -355,6 +355,39 @@ fn direct_feature_input_operations_require_unique_history_bindings() {
     lane.names[0].offset += 1;
     native.feature_input_lanes = vec![lane];
     assert_eq!(unbound_feature_input_operation_objects(&native), 0);
+
+    let origin = "moOriginProfileFeature_c";
+    native.feature_histories.clear();
+    native.feature_input_lanes = vec![FeatureInputLane {
+        id: "origin-lane".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: vec![FeatureInputClass {
+            id: "origin-class".into(),
+            parent: "origin-lane".into(),
+            ordinal: 0,
+            offset: 10,
+            name: origin.into(),
+        }],
+        names: vec![FeatureInputName {
+            id: "origin-name".into(),
+            parent: "origin-lane".into(),
+            ordinal: 0,
+            offset: 10 + 6 + cadmpeg_core::decode::u64_from_index(origin.len()),
+            object_id: ObjectId::from_value(42),
+            value: "Origin".into(),
+        }],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }];
+    assert_eq!(unbound_feature_input_operation_objects(&native), 0);
 }
 
 #[test]

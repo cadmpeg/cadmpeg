@@ -862,7 +862,7 @@ fn elliptical_arc_and_nurbs_ends_are_curve_marks() {
         assert!(marks
             .iter()
             .any(|point| (point.u - expected.u).hypot(point.v - expected.v)
-                <= crate::brep::graph::LINEAR_RESOLUTION_MM));
+                <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM));
     }
     let ends = [Point2::new(1.0, 2.0), Point2::new(4.0, 6.0)];
     let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
