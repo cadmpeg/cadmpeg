@@ -9,26 +9,15 @@ use super::{
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::Stop;
 use crate::carchive::reader::V;
-use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
+use crate::test_support::carchive::{
+    axis_tail, chooser_with_unheld_reference, counted_profile_chains, named_feature_object,
+    revolve_mark, AFTER_NAMED_OBJECT,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 const LIST: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
-
-fn chooser_with_unheld_reference() -> Vec<u8> {
-    use crate::layout::identity_reference_header as header;
-    let mut body = vec![0; header::LEN];
-    body[header::FORM..header::FORM + 4].copy_from_slice(&header::FORM_VALUE.to_le_bytes());
-    body[header::MARKER..header::MARKER + header::MARKER_VALUE.len()]
-        .copy_from_slice(&header::MARKER_VALUE);
-    let mut bytes = 1_u16.to_le_bytes().to_vec();
-    bytes.extend((0x8000_u16 | 0x012c).to_le_bytes());
-    bytes.extend(body);
-    bytes.extend([0; 8]);
-    bytes.extend([0, 0, 1, 0]);
-    bytes
-}
 
 #[test]
 fn a_chooser_identifies_an_unheld_face_reference_from_its_header() {
@@ -58,17 +47,6 @@ fn a_chooser_keeps_an_unheld_tag_unknown_without_the_identity_header() {
     assert!(super::perbody(&mut reader).is_err());
     assert!(!reader.known.contains_key(&300));
     assert!(reader.layout_assumptions.is_empty());
-}
-
-/// `zeros` zero bytes, the turn block with `reverse` at +2 and `word` at +5,
-/// and a declared `suObList`.
-fn revolve_mark(zeros: usize, reverse: u8, word: u32) -> Vec<u8> {
-    let mut bytes = vec![0; zeros];
-    bytes.extend([0, 0, reverse, 0, 0]);
-    bytes.extend(word.to_le_bytes());
-    bytes.extend(LIST);
-    bytes.extend([0, 0]);
-    bytes
 }
 
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
@@ -115,21 +93,6 @@ fn zero_bytes_in_place_of_the_mark_record_end_at_the_turn_block() {
         with_reader(&short, |r| turn_block_after_zeros(r, 0)),
         Ok(None)
     );
-}
-
-/// A handle block's version `version`, twenty zero bytes, the seven f64 of an
-/// axis tail (a value, a point and a direction) and its zero byte, with the
-/// offset of the first f64.
-fn axis_tail(version: u32) -> (Vec<u8>, usize) {
-    let mut bytes = version.to_le_bytes().to_vec();
-    bytes.extend([0; 20]);
-    let start = bytes.len();
-    for value in [0.005, 0.0375, 0.0025, 0.0, 0.0, -1.0, 0.0] {
-        bytes.extend(f64::to_le_bytes(value));
-    }
-    bytes.push(0);
-    bytes.extend([0xaa; 4]);
-    (bytes, start)
 }
 
 #[test]
@@ -1840,6 +1803,7 @@ mod bend;
 mod bend_table;
 mod block_ends;
 mod break_corner;
+mod component_dimension_handle;
 mod corner_relief;
 mod cut_list;
 mod detail_cabinet;
@@ -1992,27 +1956,6 @@ fn an_extrusion_block_can_follow_four_zero_bytes() {
     plain.drain(..4);
     plain.extend([0; 8]);
     assert!(!with_reader(&plain, block_after_zero_word));
-}
-
-fn counted_profile_chains(count: u32, actual: usize) -> Vec<u8> {
-    let mut bytes = count.to_le_bytes().to_vec();
-    bytes.extend(count.to_le_bytes());
-    for index in 0..actual {
-        if index == 0 {
-            bytes.extend(declaration("moSketchChain_c"));
-        } else {
-            bytes.extend(0x8000_u16.to_le_bytes());
-        }
-        bytes.extend([0; 2 + 2 + 6 * 4]);
-        bytes.extend([0xff, 0xfe, 0xff, 0]);
-        bytes.extend([0; 2 + 4 + 20]);
-    }
-    bytes.extend(3_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend([0; 4 + 2 + 4]);
-    bytes.extend(100_000_u32.to_le_bytes());
-    bytes.extend([0; 2 + 2 + 2]);
-    bytes
 }
 
 #[test]

@@ -802,7 +802,13 @@ fn framed_axis_tail(r: &Reader<'_>) -> bool {
         })
         && unit_direction_at(r, r.p + record_tail::DIRECTION)
         && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE)
-        && objat(r, r.p + record_tail::LEN)
+        && (objat(r, r.p + record_tail::LEN)
+            || (r
+                .open
+                .last()
+                .is_some_and(|(class, _)| &**class == "moCirPattern_c")
+                && r.byte(r.p + record_tail::LEN).is_ok_and(|flag| flag <= 1)
+                && isclass(r, r.p + record_tail::LEN + 1, DISPLAY).unwrap_or(false)))
 }
 
 /// Whether the three f64 at `at` are a unit direction.
@@ -1742,8 +1748,12 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
     };
     if !(2..=4096).contains(&count)
         || r.pu32(r.p + std::mem::size_of::<u32>()).ok() != Some(count)
-        || !isclass(r, r.p + 2 * std::mem::size_of::<u32>(), &["moSketchChain_c"])
-            .unwrap_or(false)
+        || !isclass(
+            r,
+            r.p + 2 * std::mem::size_of::<u32>(),
+            &["moSketchChain_c"],
+        )
+        .unwrap_or(false)
     {
         return Ok(false);
     }
@@ -2136,8 +2146,16 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
             Ok(value)
         }
         Err(stop) => {
-            if circular {
+            let owner = reader.open.last().map(|(_, at)| *at);
+            let body = reader
+                .pattern_seeds
+                .iter()
+                .skip(lists)
+                .any(|list| Some(list.at) == owner && list.body_sources.is_some());
+            if circular && !body {
                 reader.pattern_seeds.truncate(lists);
+            } else if body {
+                reader.note_pattern_parameters(from, opened);
             }
             Err(stop)
         }
@@ -2148,7 +2166,7 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
 fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = reader.last_class().ok_or(Stop::End(reader.p))?;
     let class = &*class;
-    let count = feature(reader, class)?;
+    let mut count = feature(reader, class)?;
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
     reader.ptr(Some(&["moPMarkRecord_c"]))?;
@@ -2161,6 +2179,8 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                     seeds: Vec::new(),
                     parameters: Vec::new(),
                     axis: None,
+                    body_sources: None,
+                    axis_reference: None,
                     other_sources: false,
                 });
         }
@@ -2174,8 +2194,27 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad("pattern head"));
     }
     reader.skip(11);
-    reader.ptr(Some(&["suObList"]))?;
-    let block = pattern_block(reader, class);
+    let bodies_at = reader.p;
+    let bodies = reader.ptr(Some(&["suObList"]))?;
+    let body_count = pattern_body_count(&bodies);
+    let body_block = match (class, body_count) {
+        ("moCirPattern_c", Some(count)) => pattern_body_block(reader, count)?,
+        _ => None,
+    };
+    let block = if let Some(block) = body_block {
+        if matches!(seeds.value(), Some(V::List(entries)) if entries.is_empty()) {
+            if let Some(count) = body_count {
+                reader.note_pattern_body_sources(bodies_at, count);
+                reader.layout_assumptions.push(
+                    "circular pattern: assume the framed body list supplies the body seeds"
+                        .to_owned(),
+                );
+            }
+        }
+        block
+    } else {
+        pattern_block(reader, class)
+    };
     reader.skip(block.length);
     reader.ptr(Some(&["suObList"]))?;
     if block.flagged {
@@ -2226,6 +2265,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     if class == "moCirPattern_c" {
         reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        let axis_at = reader.p;
         let ax = reader.ptr(None)?;
         item1(reader, &ax)?;
         let tail = axistail(reader)?;
@@ -2234,15 +2274,26 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             return Err(bad("cirpattern flag byte"));
         }
         reader.note_pattern_axis(&tail, flag);
+        if !ax.is_null() {
+            reader.note_pattern_axis_reference(axis_at);
+        }
         if block.flagged && reader.eq(reader.p, &[0]) && isclass(reader, reader.p + 1, DISPLAY)? {
             // The later form writes one zero byte before the display objects.
             reader.skip(1);
         }
         display_objects(reader)?;
-        reader.expect_bytes(
-            &[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            "cirpattern end",
-        )?;
+        let body_end = match block.body_ids.as_deref() {
+            Some(ids) => pattern_body_end(reader, ids)?,
+            None => None,
+        };
+        if let Some(value) = body_end {
+            count.set("body_end", value);
+        } else {
+            reader.expect_bytes(
+                &[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "cirpattern end",
+            )?;
+        }
         if !objat(reader, reader.p) && reader.p < reader.len() && reader.zeros(reader.p, 8) {
             reader.skip(8);
             for _ in 0..5 {
@@ -2273,6 +2324,137 @@ struct PatternBlock {
     /// (228) and 233 for a linear pattern (192), and a flag byte `01` after the
     /// eleven zero bytes that follow the fourth `suObList`.
     flagged: bool,
+    body_ids: Option<Vec<V>>,
+}
+
+fn pattern_body_count(list: &Ptr) -> Option<usize> {
+    let V::List(entries) = list.value()? else {
+        return None;
+    };
+    if entries.is_empty() {
+        return None;
+    }
+    entries
+        .iter()
+        .all(|entry| {
+            let V::Ptr(pointer) = entry else {
+                return false;
+            };
+            let class = match &**pointer {
+                Ptr::Obj { class, .. }
+                | Ptr::Ref {
+                    class: Some(class), ..
+                } => &**class,
+                _ => return false,
+            };
+            matches!(class, "moCompSolidBody_c" | "moCompSurfaceBody_c")
+        })
+        .then_some(entries.len())
+}
+
+fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
+    let count = reader.u32()?;
+    if count > 64 {
+        return Err(bad("pattern body identifier count"));
+    }
+    let ids = u32s(reader, count)?;
+    reader.expect_bytes(&[0xff; 4], "pattern body identifier sentinel")?;
+    reader.expect_zeros(8, "pattern body identifier zeros")?;
+    Ok(ids)
+}
+
+fn pattern_body_block(reader: &mut Reader<'_>, body_count: usize) -> Res<Option<PatternBlock>> {
+    let saved = reader.snapshot();
+    let result = (|| -> Res<PatternBlock> {
+        let first = pattern_body_ids(reader)?;
+        reader.expect_bytes(&[1], "pattern body helper flag")?;
+        if !isclass(reader, reader.p, &["moMatrixIndexHelper_c"])? {
+            return Err(bad("pattern body matrix helper"));
+        }
+        reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
+        let second = pattern_body_ids(reader)?;
+        reader.u8()?;
+        let mut block = pattern_block(reader, "moCirPattern_c");
+        if !isclass(reader, reader.p + block.length, &["suObList"])? {
+            return Err(bad("pattern body block boundary"));
+        }
+        if first == second && first.len() == body_count {
+            block.body_ids = Some(first);
+        }
+        Ok(block)
+    })();
+    match result {
+        Ok(block) => Ok(Some(block)),
+        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(_) => {
+            reader.restore(saved);
+            Ok(None)
+        }
+    }
+}
+
+fn pattern_body_end(reader: &mut Reader<'_>, expected_ids: &[V]) -> Res<Option<V>> {
+    if expected_ids.is_empty() || expected_ids.len() > 64 {
+        return Ok(None);
+    }
+    let saved = reader.snapshot();
+    let result = (|| -> Res<V> {
+        reader.expect_bytes(&[1, 0, 0, 0, 0, 1, 0, 0], "circular body end marker")?;
+        let count = reader.u32()?;
+        if count > 4096 {
+            return Err(bad("circular body end row count"));
+        }
+        let mut view = View::over_retained(reader.b);
+        view.seek(reader.p).ok_or(Stop::End(reader.p))?;
+        let count = view
+            .counted(u64::from(count), 8 + 4 * expected_ids.len())
+            .ok_or_else(|| bad("circular body end row extent"))?
+            .get();
+        let mut entries = Vec::new();
+        for _ in 0..count {
+            let key = reader.u32()?;
+            let width = reader.u32()?;
+            if usize::try_from(width).ok() != Some(expected_ids.len()) {
+                return Err(bad("circular body end row width"));
+            }
+            entries.push(V::map([
+                ("key", V::from(key)),
+                ("values", V::List(u32s(reader, width)?)),
+            ]));
+        }
+        let count = reader.u32()?;
+        if usize::try_from(count).ok() != Some(expected_ids.len()) {
+            return Err(bad("circular body end identifier count"));
+        }
+        let ids = u32s(reader, count)?;
+        if ids.as_slice() != expected_ids {
+            return Err(bad("circular body end identifiers"));
+        }
+        let name_at = reader.p + 4;
+        if !objat(reader, reader.p)
+            || named_object_start(reader, name_at, false)? != Some(reader.p)
+            || !named_object_has_id(reader, name_at)
+        {
+            return Err(bad("circular body end named-object boundary"));
+        }
+        Ok(V::map([
+            ("entries", V::List(entries)),
+            ("body_ids", V::List(ids)),
+        ]))
+    })();
+    match result {
+        Ok(value) => {
+            reader.layout_assumptions.push(
+                "circular pattern: assume the matching counted end map belongs to its body identifiers".to_owned(),
+            );
+            Ok(Some(value))
+        }
+        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(_) => {
+            reader.restore(saved);
+            Ok(None)
+        }
+    }
 }
 
 /// The block of the pattern `class` whose third `suObList` has just been
@@ -2289,12 +2471,14 @@ fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
             return PatternBlock {
                 length,
                 flagged: length == later,
+                body_ids: None,
             };
         }
     }
     PatternBlock {
         length: earlier,
         flagged: false,
+        body_ids: None,
     }
 }
 
@@ -3517,14 +3701,23 @@ fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
         if isver(r, r.p) {
             r.skip(4);
         }
-        r.skip(if ver_or(r, 99999) < 12000 {
-            2
-        } else if ver_or(r, 99999) < 13000 {
-            10
-        } else {
-            14
-        });
+        return dimhandle_tail(r);
     }
+    dimhandle_sentinel(r)
+}
+
+fn dimhandle_tail(r: &mut Reader<'_>) -> Res<()> {
+    r.skip(if ver_or(r, 99999) < 12000 {
+        2
+    } else if ver_or(r, 99999) < 13000 {
+        10
+    } else {
+        14
+    });
+    dimhandle_sentinel(r)
+}
+
+fn dimhandle_sentinel(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
     r.expect_zeros(6, "dim handle 6 zero")?;
     Ok(())
@@ -3646,13 +3839,61 @@ fn placement(r: &mut Reader<'_>) -> Res<()> {
 
 /// `moFeatureDimHandle_c`.
 pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    if ver_or(r, 0) >= DIM_HANDLE_FF_VERSION && isclass(r, r.p, &["moUnitComponent_c"])? {
+        if let Some(value) = component_dimension_handle(r)? {
+            return Ok(value);
+        }
+    }
     dimhandle_prefix(r)?;
+    feature_dimension_value(r)
+}
+
+fn feature_dimension_value(r: &mut Reader<'_>) -> Res<V> {
     let d = r.ptr(None)?;
     if d.is_ref() && r.eq(r.p + 6, &FFFEFF) {
         r.skip(6);
         placement(r)?;
     }
     Ok(V::from(d))
+}
+
+fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
+    let saved = r.snapshot();
+    let result = (|| -> Res<V> {
+        r.ptr(Some(&["moUnitComponent_c"]))?;
+        dimhandle_tail(r)?;
+        let pointer = r.ptr(None)?;
+        if !pointer.is_ref() {
+            return Err(bad("component dimension back-reference"));
+        }
+        r.skip(6);
+        let mut end = r.p;
+        for _ in 0..4 {
+            end = cstring_end(r, end).ok_or_else(|| bad("component dimension strings"))?;
+        }
+        if !r.eq(end + 234, &FFFEFF) && !r.eq(end + 262, &FFFEFF) {
+            return Err(bad("component dimension placement frame"));
+        }
+        placement(r)?;
+        if !isclass(r, r.p, &["moFavoriteHandle_c"])? {
+            return Err(bad("component dimension favourite boundary"));
+        }
+        Ok(V::from(pointer))
+    })();
+    match result {
+        Ok(value) => {
+            r.layout_assumptions.push(
+                "feature dimension handle: assume the opening unit-component tag names an object"
+                    .to_owned(),
+            );
+            Ok(Some(value))
+        }
+        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(_) => {
+            r.restore(saved);
+            Ok(None)
+        }
+    }
 }
 
 const REF_DIM_ZEROS: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;

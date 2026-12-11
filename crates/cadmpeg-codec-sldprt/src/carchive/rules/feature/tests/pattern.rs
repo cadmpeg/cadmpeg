@@ -68,6 +68,8 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     seeds: vec![Some(3)],
                     parameters: Vec::new(),
                     axis: None,
+                    body_sources: None,
+                    axis_reference: None,
                     other_sources: false,
                 });
             assert!(super::super::featpattern(reader).is_err());
@@ -217,4 +219,224 @@ fn a_flag_byte_other_than_one_stops_a_mirror_pattern_of_the_later_form() {
     read_pattern(&bytes, "moMirrorPattern_c", |reader| {
         assert!(super::super::featpattern(reader).is_err());
     });
+}
+
+fn body_pattern_block(flag: u8, footer: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in [1_u32, 7, u32::MAX, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(flag);
+    bytes.extend(declaration("moMatrixIndexHelper_c"));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(declaration("suUIntArray"));
+    bytes.extend([0; 4 + 4 + 2]);
+    for value in [1_u32, 7, u32::MAX, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(3);
+    bytes.extend([0; 228]);
+    bytes.extend(declaration(footer));
+    bytes.extend([0; 2]);
+    bytes
+}
+
+#[test]
+fn a_body_pattern_reads_its_matrix_objects_before_the_fixed_block() {
+    let bytes = body_pattern_block(1, "suObList");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let block = super::super::pattern_body_block(&mut reader, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(block.length, 228);
+    assert!(!block.flagged);
+    assert_eq!(reader.counter, 4);
+    assert!(super::super::isclass(&reader, reader.p + block.length, &["suObList"]).unwrap());
+}
+
+#[test]
+fn a_body_pattern_trial_restores_state_without_its_full_frame() {
+    for (flag, footer) in [(0, "suObList"), (1, "moNodeName_c")] {
+        let bytes = body_pattern_block(flag, footer);
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert!(super::super::pattern_body_block(&mut reader, 1)
+            .unwrap()
+            .is_none());
+        assert_eq!(reader.p, 0);
+        assert_eq!(reader.counter, 0);
+        assert!(reader.known.is_empty());
+    }
+}
+
+#[test]
+fn body_seed_lists_require_whole_body_reference_classes() {
+    use crate::carchive::reader::Ptr;
+    for (class, expected) in [
+        ("moCompSolidBody_c", Some(1)),
+        ("moCompSurfaceBody_c", Some(1)),
+        ("moCompFace_c", None),
+    ] {
+        let list = Ptr::Obj {
+            class: "suObList".into(),
+            value: V::List(vec![V::from(Ptr::Ref {
+                index: 7,
+                class: Some(class.into()),
+            })]),
+        };
+        assert_eq!(super::super::pattern_body_count(&list), expected);
+    }
+    let list = Ptr::Obj {
+        class: "suObList".into(),
+        value: V::List(vec![V::from(Ptr::Null)]),
+    };
+    assert_eq!(super::super::pattern_body_count(&list), None);
+}
+
+fn circular_axis_frame(flag: u8, following: &str) -> (Vec<u8>, usize) {
+    let (mut bytes, start) = axis_tail(16000);
+    bytes.truncate(start + crate::layout::revolution_line_reference_record_tail::LEN);
+    bytes.push(flag);
+    bytes.extend(declaration(following));
+    (bytes, start)
+}
+
+#[test]
+fn a_circular_axis_tail_keeps_its_separate_pattern_flag_before_the_display() {
+    for flag in [0, 1] {
+        let (bytes, start) = circular_axis_frame(flag, "moDisplayDim_c");
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
+        reader.open.push(("moCirPattern_c".into(), 0));
+        let value = axistail(&mut reader).unwrap();
+        assert!(matches!(value, V::List(values) if values.len() == 7));
+        assert_eq!(reader.u8().unwrap(), flag);
+        assert!(super::super::isclass(&reader, reader.p, &["moDisplayDim_c"]).unwrap());
+    }
+}
+
+#[test]
+fn a_circular_axis_frame_requires_its_flag_owner_and_following_display() {
+    for (flag, owner, following) in [
+        (2, "moCirPattern_c", "moDisplayDim_c"),
+        (0, "moLPattern_c", "moDisplayDim_c"),
+        (0, "moCirPattern_c", "moNodeName_c"),
+    ] {
+        let (bytes, start) = circular_axis_frame(flag, following);
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
+        reader.open.push((owner.into(), 0));
+        assert!(!super::super::framed_axis_tail(&reader));
+        assert_eq!(reader.p, start);
+    }
+}
+
+fn body_end_frame(width: u32, body_id: u32, named: bool) -> (Vec<u8>, usize) {
+    let mut bytes = vec![1, 0, 0, 0, 0, 1, 0, 0];
+    bytes.extend(2_u32.to_le_bytes());
+    for key in [2_u32, 1] {
+        bytes.extend(key.to_le_bytes());
+        bytes.extend(width.to_le_bytes());
+        for _ in 0..width {
+            bytes.extend(0x800c_u32.to_le_bytes());
+        }
+    }
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(body_id.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend(0x800c_u16.to_le_bytes());
+    if named {
+        bytes.extend(named_feature_object(false, false));
+    } else {
+        bytes.extend([0; 24]);
+    }
+    (bytes, end)
+}
+
+#[test]
+fn a_body_pattern_end_reads_counted_native_rows_without_opening_numeric_tags() {
+    let (bytes, end) = body_end_frame(1, 17, true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([
+        (1, Arc::<str>::from("moNodeName_c")),
+        (12, Arc::<str>::from("moProfileFeature_c")),
+    ]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, 20, Some(15000));
+    let native = super::super::pattern_body_end(&mut reader, &[V::from(17_u32)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(native.get("entries").as_list().unwrap().len(), 2);
+    assert_eq!(
+        native.get("body_ids").as_list().unwrap(),
+        &[V::from(17_u32)]
+    );
+    assert_eq!(reader.p, end);
+    assert_eq!(reader.counter, 20);
+    assert!(reader.trace.is_empty());
+    assert_eq!(reader.layout_assumptions.len(), 1);
+}
+
+#[test]
+fn a_body_pattern_end_restores_state_without_matching_identifiers_rows_and_boundary() {
+    for (width, body_id, named) in [(2, 17, true), (1, 18, true), (1, 17, false)] {
+        let (bytes, _) = body_end_frame(width, body_id, named);
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let known = HashMap::from([
+            (1, Arc::<str>::from("moNodeName_c")),
+            (12, Arc::<str>::from("moProfileFeature_c")),
+        ]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known.clone(), 20, Some(15000));
+        assert!(
+            super::super::pattern_body_end(&mut reader, &[V::from(17_u32)])
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(reader.p, 0);
+        assert_eq!(reader.counter, 20);
+        assert_eq!(reader.known, known);
+        assert!(reader.layout_assumptions.is_empty());
+    }
+}
+
+#[test]
+fn a_body_block_keeps_its_reading_when_its_identifiers_do_not_settle_an_end_roster() {
+    let bytes = body_pattern_block(1, "suObList");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let block = super::super::pattern_body_block(&mut reader, 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(block.length, 228);
+    assert!(block.body_ids.is_none());
+}
+
+#[test]
+fn an_empty_ordinary_pattern_end_does_not_become_a_body_identifier_end() {
+    let bytes = [vec![1, 0, 0, 0, 0, 1, 0, 0], vec![0; 8]].concat();
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
+    assert!(
+        super::super::pattern_body_end(&mut reader, &[V::from(17_u32)])
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(reader.p, 0);
+    assert!(reader.layout_assumptions.is_empty());
 }

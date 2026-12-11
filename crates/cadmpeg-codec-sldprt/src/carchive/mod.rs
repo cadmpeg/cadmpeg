@@ -107,6 +107,10 @@ pub(crate) struct PatternSeeds {
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
+    /// The serialized body list position and its member count.
+    pub(crate) body_sources: Option<(usize, usize)>,
+    /// The position of the serialized axis pointer.
+    pub(crate) axis_reference: Option<usize>,
 }
 
 /// The seeds of `lists`, named through `positions` and `names`.
@@ -132,6 +136,8 @@ fn pattern_seeds(
             parameters: list.parameters.clone(),
             axis: list.axis,
             other_sources: list.other_sources,
+            body_sources: list.body_sources,
+            axis_reference: list.axis_reference,
         })
         .collect()
 }
