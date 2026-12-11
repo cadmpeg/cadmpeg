@@ -128,8 +128,7 @@ pub(super) fn record(
                 + (point.y - origin[1]) * normal[1]
                 + (point.z - origin[2]) * normal[2];
             if offset.abs() > ORIGIN_PLANE_OFFSET_TOLERANCE {
-                extent["start_offset"] =
-                    json!(format!("{} mm", if reversed { -offset } else { offset }));
+                extent["start_offset"] = json!(format!("{offset} mm"));
             }
         }
         _ => return Err(refuse("has an unsupported origin")),

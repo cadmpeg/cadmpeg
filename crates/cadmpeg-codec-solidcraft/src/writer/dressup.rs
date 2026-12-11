@@ -75,7 +75,22 @@ fn edges<O: MemberOrder>(
 
 fn tangent_off<O: MemberOrder>(selection: &Selection<O>) -> bool {
     use cadmpeg_ir::design::selection::Propagation;
-    matches!(&selection.picks, Picks::Rule { terms, .. } if !terms.is_empty() && terms.iter().all(|term| matches!(term.propagation, Some(Propagation::Off))))
+    match &selection.picks {
+        Picks::Unread
+        | Picks::Named(_)
+        | Picks::Rule {
+            resolved: Some(_), ..
+        } => true,
+        Picks::Rule { terms, .. } => !terms.iter().any(|term| {
+            matches!(
+                term.propagation,
+                Some(Propagation::Connected {
+                    continuity: Some(cadmpeg_ir::design::selection::Continuity::G1),
+                    ..
+                })
+            )
+        }),
+    }
 }
 
 fn record(
@@ -170,7 +185,7 @@ pub(super) fn fillet(
     let mut output = record("fillet", id, name, suppressed, &selected, lineage)?;
     output.insert("radius".into(), json!(radii[0]));
     if chord {
-        output.insert("style".into(), json!("chord"));
+        output.insert("style".into(), json!({"type":"chord"}));
     }
     if value.sets.len() > 1 {
         output.insert("edge_radii".into(), json!(radii));

@@ -1502,21 +1502,7 @@ mod replay {
             with_expression(&json, "w", "35 mm"),
         )
         .unwrap();
-        let scenarios: [Scenario; 10] = [
-            ("assembly.sc", super::sketch_writer::assembly_ir),
-            ("shell.sc", super::sketch_writer::shell_ir),
-            ("pattern.sc", super::sketch_writer::rectangular_pattern_ir),
-            ("dependency-cut.sc", super::sketch_writer::dependency_cut_ir),
-            ("scenario-a.sc", super::sketch_writer::scenario_a_ir),
-            ("scenario-b.sc", super::sketch_writer::scenario_b_ir),
-            ("revolve.sc", super::sketch_writer::revolve_ir),
-            ("scenario-c1.sc", super::sketch_writer::scenario_c1_ir),
-            ("scenario-c.sc", super::sketch_writer::scenario_c_ir),
-            (
-                "scenario-chamfer.sc",
-                super::sketch_writer::scenario_chamfer_ir,
-            ),
-        ];
+        let scenarios: [Scenario; 14] = super::sketch_writer::native_scenarios();
         for (name, scenario) in scenarios {
             let scenario = scenario();
             let plan = crate::test_support::encoder()

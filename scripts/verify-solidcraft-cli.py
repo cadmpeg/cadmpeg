@@ -369,6 +369,37 @@ def verify_pattern_and_mirror(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_conventions(cli: Path, folder: Path) -> list[str]:
+    failures = []
+    for label, bounds in (("partial-revolve", (-10, 0)), ("reversed-plane", (-5, 5)), ("chord-fillet", None)):
+        result = evaluate(cli, folder / f"{label}.sc", folder / f"{label}.json")
+        failures += check_report(result, label)
+        bodies = result.get("bodies", [])
+        if len(bodies) != 1:
+            failures.append(f"{label}: expected one body, got {bodies}")
+        elif bounds is not None:
+            actual = (bodies[0]["bbox"]["min"][2], bodies[0]["bbox"]["max"][2])
+            if any(not math.isclose(a, b, abs_tol=1e-6) for a, b in zip(actual, bounds)):
+                failures.append(f"{label}: expected z bounds {bounds}, got {actual}")
+            print(f"{label}: z bounds {actual}")
+        else:
+            print(f"{label}: no errors or warnings")
+    result = evaluate(cli, folder / "isolated-fillet.sc", folder / "isolated-fillet.json")
+    if errors(result):
+        failures.append(f"isolated-fillet: errors {errors(result)}")
+    unexpected = [item for item in warnings(result) if not (
+        item.get("id") == 3 and "tangent_chain: false rounds only the picked edges" in (item.get("warning") or "")
+    )]
+    if unexpected:
+        failures.append(f"isolated-fillet: unexpected warnings {unexpected}")
+    bodies = result.get("bodies", [])
+    if len(bodies) != 1 or not math.isclose(bodies[0].get("volume_mm3", 0), 7957.505, abs_tol=0.01):
+        failures.append(f"isolated-fillet: expected volume 7957.505 mm3, got {bodies}")
+    else:
+        print(f"isolated-fillet: volume {bodies[0]['volume_mm3']:.6f} mm3")
+    return failures
+
+
 def verify_revolve(cli: Path, folder: Path) -> list[str]:
     failures = []
     for label, factor, edit in (("cold", 0.5, None), ("edited", 1.0, "a=360 deg")):
@@ -527,6 +558,7 @@ def main() -> int:
                 + verify_shell_and_hole(cli, folder)
                 + verify_chamfer(cli, folder)
                 + verify_revolve(cli, folder)
+                + verify_conventions(cli, folder)
                 + verify_pattern_and_mirror(cli, folder)
                 + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
                 + verify_step_blob_import(cli, args.cadmpeg, folder)

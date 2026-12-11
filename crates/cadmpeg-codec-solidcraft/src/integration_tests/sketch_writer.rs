@@ -823,6 +823,7 @@ fn fillet_on_pocket_rim_keeps_lineage_and_parameter() {
         json!(["F2:top|F4:side:c1", "F2:side:c2|F2:top"])
     );
     assert_eq!(fillet["radius"], "fillet_r");
+    assert_eq!(fillet["tangent_chain"], false);
     assert_eq!(fillet["body"], "Body1");
 }
 
@@ -903,6 +904,7 @@ fn chamfer_size_forms_are_written() {
             cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
         let result = &document["features"][4];
         assert_eq!(result["distance"], "1 mm");
+        assert_eq!(result["tangent_chain"], false);
         match size {
             ChamferSize::Distances { .. } => assert_eq!(result["distance2"], "2 mm"),
             ChamferSize::DistanceAngle { .. } => assert_eq!(result["angle"], "0.5 rad"),
@@ -1191,7 +1193,7 @@ fn generated_revolve_preserves_spans() {
                 start: Box::new(Limit::AtOrigin),
                 end: Box::new(Limit::ThroughAll),
             },
-            "360 deg",
+            "-360 deg",
             None,
             false,
         ),
@@ -1200,7 +1202,7 @@ fn generated_revolve_preserves_spans() {
                 start: Box::new(Limit::AtOrigin),
                 end: Box::new(Limit::Amount(amount.clone())),
             },
-            "a",
+            "-(a)",
             None,
             false,
         ),
@@ -1209,7 +1211,7 @@ fn generated_revolve_preserves_spans() {
                 amount: Some(amount.clone()),
                 measure: Some(SymmetricMeasure::Total),
             },
-            "a",
+            "-(a)",
             None,
             true,
         ),
@@ -1521,4 +1523,274 @@ fn assembly_survives_generated_json_round_trip() {
         1
     );
     assert_eq!(ir.design.features.iter().filter(|feature| matches!(&feature.definition.operation, FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Motion { motion: JointMotion::Rigid, .. }))).count(), 1);
+}
+
+pub(super) fn reversed_plane_ir() -> CadIr {
+    use cadmpeg_ir::design::construction::{Construction, PlaneValue};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    let mut ir = scenario_a_ir();
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    extrude.direction = Some(ExtrudeDirection::ProfileNormal {
+        reversed: Some(Dimension::Literal(true)),
+    });
+    extrude.origin = Some(ExtrudeOrigin::Plane(Construction {
+        inputs: vec![],
+        after: vec![],
+        solution: None,
+        mode: None,
+        resolved: Some(PlaneValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 5.0)).unwrap(),
+            normal: UnitVector3::Z_AXIS,
+            x_axis: UnitVector3::X_AXIS,
+        }),
+        resolved_in: std::collections::BTreeMap::new(),
+    }));
+    extrude.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(10.0).unwrap(),
+        ))),
+    });
+    ir
+}
+
+pub(super) fn partial_revolve_ir() -> CadIr {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::scalar::Angle;
+    let mut ir = revolve_ir();
+    let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    revolve.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ))),
+    });
+    ir
+}
+
+pub(super) fn chord_fillet_ir() -> CadIr {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
+    use cadmpeg_ir::design::selection::{Members, Picks};
+    let mut ir = scenario_c_ir();
+    let FeatureOperation::Fillet(fillet) = &mut ir.design.features[4].definition.operation else {
+        panic!()
+    };
+    let FilletSet::Edges { edges, section, .. } = &mut fillet.sets[0] else {
+        panic!()
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!()
+    };
+    edges.picks = Picks::Named(Members::new(vec![picks.as_slice()[0].clone()]).unwrap());
+    let Some(FilletSize::Radius(size)) = &section.size else {
+        panic!()
+    };
+    section.size = Some(FilletSize::Chord(size.clone()));
+    ir
+}
+
+#[test]
+fn generated_dressup_and_reversed_origin_conventions() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    for (ir, index) in [
+        (chord_fillet_ir(), 4),
+        (reversed_plane_ir(), 1),
+        (partial_revolve_ir(), 1),
+    ] {
+        let plan = crate::test_support::encoder()
+            .plan(
+                EncodeInput::new(&ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let document: serde_json::Value =
+            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let feature = &document["features"][index];
+        match feature["type"].as_str().unwrap() {
+            "fillet" => {
+                assert_eq!(feature["style"], json!({"type":"chord"}));
+                assert_eq!(feature["tangent_chain"], false);
+                let decoded = SolidcraftCodec
+                    .decode(
+                        &mut Cursor::new(&bytes),
+                        &DecodeOptions {
+                            demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                            ..DecodeOptions::default()
+                        },
+                    )
+                    .unwrap();
+                let cadmpeg_ir::design::feature::FeatureOperation::Fillet(fillet) =
+                    &decoded.ir().design.features[index].definition.operation
+                else {
+                    panic!()
+                };
+                let cadmpeg_ir::design::ops::dressup::FilletSet::Edges { section, .. } =
+                    &fillet.sets[0]
+                else {
+                    panic!()
+                };
+                assert!(matches!(
+                    section.size,
+                    Some(cadmpeg_ir::design::ops::dressup::FilletSize::Chord(_))
+                ));
+            }
+            "extrude" => {
+                assert_eq!(feature["extent"]["start_offset"], "5 mm");
+                assert_eq!(feature["extent"]["direction"], "negative");
+            }
+            "revolve" => assert_eq!(
+                feature["angle"],
+                format!("-({} rad)", std::f64::consts::FRAC_PI_2)
+            ),
+            _ => panic!(),
+        }
+    }
+}
+
+pub(super) fn isolated_fillet_ir() -> CadIr {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::selection::{
+        Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
+    };
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+    let source = json!({"format":"solidcraft/87", "name":"Fillets", "units":"mm", "params":[], "features":[
+        {"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"20 mm","width":"20 mm","height":"20 mm","operation":"new_body"},
+        {"id":2,"name":"Vertical","type":"fillet","edges":[[0,0,10]],"radius":"3 mm"},
+        {"id":3,"name":"Top","type":"fillet","edges":[[10,0,20]],"radius":"1 mm"}
+    ]});
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let target = ir.design.features[0].id.clone();
+    for (index, point) in [(1, [0.0, 0.0, 10.0]), (2, [10.0, 0.0, 20.0])] {
+        let FeatureOperation::Fillet(fillet) = &mut ir.design.features[index].definition.operation
+        else {
+            panic!()
+        };
+        let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
+            panic!()
+        };
+        *edges = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target: PickTarget::FeatureResult(target.clone()),
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: Some(Witness {
+                        point: Some(FinitePoint3::new(Point3::from(point)).unwrap()),
+                        ..Witness::default()
+                    }),
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        };
+    }
+    ir
+}
+
+#[test]
+fn revolve_two_sided_and_flipped_axes_keep_right_hand_sides() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::construction::{AxisValue, PostStep};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::Angle;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    let mut ir = partial_revolve_ir();
+    let angle = |v| Dimension::Literal(Angle::new(v).unwrap());
+    let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    revolve.span = Some(Span::Between {
+        start: Box::new(Limit::Amount(angle(0.5))),
+        end: Box::new(Limit::Amount(angle(1.0))),
+    });
+    for case in 0..3 {
+        let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation
+        else {
+            panic!()
+        };
+        let axis = revolve.axis.as_mut().unwrap();
+        if case == 1 {
+            axis.inputs[0].reversed = Some(true);
+        }
+        if case == 2 {
+            axis.inputs.clear();
+            axis.after = vec![PostStep::Flip(Dimension::Literal(true))];
+            axis.resolved = Some(AxisValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                direction: UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, -1.0, 0.0))
+                    .unwrap(),
+            });
+        }
+        let plan = crate::test_support::encoder()
+            .plan(
+                EncodeInput::new(&ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let feature = &doc["features"][1];
+        let expected = if case == 0 {
+            ("0.5 rad", "1 rad")
+        } else {
+            ("1 rad", "0.5 rad")
+        };
+        assert_eq!(feature["angle"], expected.0);
+        assert_eq!(feature["angle2"], expected.1);
+    }
+}
+
+type NativeScenario = (&'static str, fn() -> CadIr);
+
+pub(super) fn native_scenarios() -> [NativeScenario; 14] {
+    [
+        ("assembly.sc", assembly_ir),
+        ("shell.sc", shell_ir),
+        ("pattern.sc", rectangular_pattern_ir),
+        ("dependency-cut.sc", dependency_cut_ir),
+        ("scenario-a.sc", scenario_a_ir),
+        ("scenario-b.sc", scenario_b_ir),
+        ("revolve.sc", revolve_ir),
+        ("partial-revolve.sc", partial_revolve_ir),
+        ("reversed-plane.sc", reversed_plane_ir),
+        ("chord-fillet.sc", chord_fillet_ir),
+        ("isolated-fillet.sc", isolated_fillet_ir),
+        ("scenario-c1.sc", scenario_c1_ir),
+        ("scenario-c.sc", scenario_c_ir),
+        ("scenario-chamfer.sc", scenario_chamfer_ir),
+    ]
 }
