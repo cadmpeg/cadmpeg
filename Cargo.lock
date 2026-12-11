@@ -501,6 +501,8 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-parasolid",
  "cadmpeg-test-support",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -406,7 +406,522 @@ bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
 profile. At most one feature names a profile.
 
-## 6. Kernel stream map
+## 6. Feature extents
+
+### 6.1 Parameter slots
+
+A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
+`JMCutoutFunction` or `JMRevolvedProtrusionFunction` stores its parameters
+as `u32` object identifiers after the end of its function name (§4.2):
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 72 | the profile (§5.3) |
+| 100 | the extent kind |
+| 128 | the side |
+| 156 | the profile side |
+| 184 | the depth of an extruded feature, or the axis of a revolved feature |
+| 212 | the sweep angle of a revolved feature |
+
+An identifier `0` names no object. A `Double Value Object` stores its value
+as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
+states. Lengths are metres and angles are radians.
+
+### 6.2 Extent kind and side
+
+The extent kind is a `Double Value Object`. Value `13` is a finite extent,
+value `14` ends at the next face, value `15` runs between two limiting
+planes, and value `16` is an extent through all material. A feature of kind
+`15` names no side and no depth object; the decoder does not read its
+limiting planes and charges `feature.extent-unread`.
+
+The side is a `Double Value Object`. Value `2` extends the feature along the
+profile normal `A` (§5.1), value `1` extends it against the normal, and
+value `3` extends it to both sides of the profile plane. For a revolved
+feature, value `2` sweeps towards the profile normal and value `1` away
+from it.
+
+The profile side is a `Double Value Object` of an extruded feature. Value `1`
+is the left side of the profile and value `2` is the right side. The slot
+names no object in the first feature of a document. The profile side does
+not change the extent, the side or the geometry of the feature.
+
+### 6.3 Depth
+
+The depth of a finite extruded feature is a `CLSID_JDim` or a
+`Double Value Object`. A one-sided feature extends by the depth from the
+profile plane. A feature extended to both sides extends by half the depth to
+each side. A feature of kind `14` or `16` keeps the depth object of its
+last finite state; the extent does not use it.
+
+### 6.4 Revolve axis and angle
+
+The axis of a revolved feature is a `CLSID_JMRefAxis` object. Its byte at
+object offset 12 is `3`. The three `f64` at offset 13 are a point on the
+axis in model space, and the three `f64` at offset 37 are the unit axis
+direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
+
+## 7. Holes, rounds and chamfers
+
+### 7.1 Dimension values
+
+A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of
+the object it dimensions at offset `p`, then a `u32` type code. The `u32` at
+`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in
+the 459-byte and 466-byte layouts and 144 in the 455-byte layout.
+
+### 7.2 Holes
+
+A `CLSID_JMPart` feature with function `JMHoleFunction` stores these object
+identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the profile (§5) |
+| 96 | the `CLSID_JMHolePropData` object |
+| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |
+| 152 | the countersink angle, a `CLSID_JDim`, or `0` |
+| 208 | the extent kind (§6.2) |
+| 236 | the side (§6.2) |
+| 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+
+Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
+values at object offsets 8 and 16 are the position x and y in the profile
+frame (§5.1).
+
+A `CLSID_JMHolePropData` object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` hole type: `0` simple, `1` countersink, `2` counterbore, `3` tapped |
+| 12 | `f64` hole diameter; the tap drill diameter of a tapped hole |
+| 20 | `f64` counterbore or countersink diameter |
+| 28 | `f64` counterbore depth |
+| 36 | `f64` countersink angle, in degrees |
+| 72 | `f64` hole depth |
+
+### 7.3 Rounds
+
+A `CLSID_JMPart` feature with function `JMRoundFunction` holds `n` edge sets.
+Its object identifiers after the end of its function name are:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |
+| 84 + 20·n + 20·k | the kind of set `k`, a `Double Value Object` |
+| 96 + 40·n + 20·k | the radius of set `k`, a `CLSID_JDim` |
+
+`k` runs from `0` to `n` − 1. Set kind `1` is a constant radius. The count
+`n` is the number of consecutive `CLSID_JMTopologyProxy` identifiers from
+72 bytes after the name. A round of the three edges that meet at one corner
+holds three sets of kind `1`, one for each edge, each with its own radius.
+
+Set kind `2` is a variable radius. In a round of one set of kind `2`, the
+radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
+`CLSID_JMTopologyProxy` identifiers, 20 bytes apart, start 168 bytes after the
+name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
+12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
+station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
+station is at the start of the edge when the vertex is the start point of the
+edge, and at its end when the vertex is the end point.
+
+### 7.4 Chamfers
+
+A `CLSID_JMPart` feature with function `JMChamferFunction` stores these
+object identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the chamfer type, a `Double Value Object` |
+| 96 | the `CLSID_JMTopologyProxy` of the reference face, or `0` |
+| 128 | the `CLSID_JMTopologyProxy` of the edges |
+| 156 | the first setback, a `CLSID_JDim` |
+| 184 | the second setback or the angle, a `CLSID_JDim`, or `0` |
+
+Chamfer type `41` has one setback on both faces. Type `43` has two setbacks.
+Type `42` has a setback and an angle.
+
+In a chamfer of type `43`, the reference slot selects the planar face on which
+the first setback is measured. The second setback is measured on the other face
+at the edge. The slot selects the same face when the two setbacks exchange
+values.
+
+### 7.5 Topology proxies
+
+A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
+in the part frame and in metres. The geometry class identifier is the first
+16-byte sequence in the object whose last ten bytes are `CE 11 9A 5E 08 00 36
+9B 41 02`. The geometry record starts at the byte after it. The first six
+bytes of the identifier give the geometry class:
+
+| First six bytes | Selected entity | Geometry record |
+| --- | --- | --- |
+| `74 0C 54 25 15 3A` | straight edge | `u8` `3`, `f64` start point (3), `f64` unit direction (3), `f64` `0`, `f64` length |
+| `76 E3 FE 7C 16 3A` | planar face | `u8` `14`, `f64` point (3), `f64` unit normal (3), `f64` unit vector (3) |
+| `72 C7 D4 1D 15 3A` | vertex | `f64` point (3) |
+| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
+| `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The start vector of a circle or an arc is perpendicular to the axis, and its
+length is the radius. The point of the arc at angle `t` is the center plus the
+start vector turned by `t` radians about the axis in the right-handed sense.
+The arc starts at `t` = `0` and ends at the end angle.
+
+The end point of a straight edge is the start point plus the length times the
+direction. The unit normal of a planar face points out of the material.
+
+### 7.6 Thin walls
+
+A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores the
+`CLSID_JMTopologyProxy` of the open face 124 bytes after the end of its
+function name.
+
+## 8. Patterns and mirrors
+
+### 8.1 Pattern features
+
+A pattern is a `CLSID_JMGroup` entry of the navigator (§4.1). The group
+object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 106 | `u32` identifier of the `CLSID_JMPart` object with function `JMFastPatternFunction` |
+| 337 | `u32` identifier of the seed feature |
+
+The profile of the `JMFastPatternFunction` object (§5.3) has one
+`CLSID_JPattern2d` member.
+
+A `CLSID_JPattern2d` object holds the pattern parameters after the last
+occurrence of the GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in it. With
+`E` the offset after that GUID:
+
+| Offset | Field |
+| ---: | --- |
+| `E` + 14 | `u32` pattern kind: `1` rectangular, `2` circular |
+| `E` + 26 | `u32` first count |
+| `E` + 30 | `u32` second count |
+| `E` + 34 | `f64` first spacing, or the angle between instances |
+| `E` + 42 | `f64` second spacing |
+
+The `CLSID_JPattern2d` object references its sketch geometry by
+`u32` triples of `0x10`, `0x80000000` and an object identifier. A
+rectangular pattern references four `CLSID_JLine2d` objects that run round
+the rectangle from the first instance to the last. The first line runs from
+the seed position along the first direction. The second line runs along the
+second direction. The first count and spacing apply along the first
+direction, and the second count and spacing along the second direction.
+
+A circular pattern references one `CLSID_JArc2d` object. Its centre is on
+the pattern axis, which is normal to the profile plane. The first count is
+the number of instances, and the angle between instances is the
+`f64` at `E` + 34.
+
+All values are in profile coordinates, metres and radians.
+
+### 8.2 Mirror features
+
+A mirror is a `CLSID_JMGroup` entry of the navigator whose group object
+stores:
+
+| Offset | Field |
+| ---: | --- |
+| 92 | `u32` seed count `c` |
+| 96 | `c` `u32` seed feature identifiers |
+| 329 | for `c` = 1, `u32` identifier of the mirror plane |
+
+The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
+is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
+and three `f64` at offset 37, the unit plane normal. The point is in metres.
+
+## 9. Assembly occurrences
+
+### 9.1 Occurrence list
+
+The cluster-0 object of class `References Collection Object` lists the
+occurrences of an assembly document. The `u32` at object offset 16 is the
+occurrence count `n`. `ceil(n / 8)` bytes follow it, then `n` `u32`
+identifiers of `CLSID_JAsmReference` or `JAsmReference` objects, one per occurrence.
+If the count exceeds the available identifiers or any identifier does not
+resolve to a reference-class object, the occurrence list consists of every
+reference-class object in object-table order. The decoder charges
+`assembly.occurrence-order-assumed` for this reading. Per-identifier losses
+apply when the collection supplies the occurrence list.
+
+### 9.2 Occurrence object
+
+A `CLSID_JAsmReference` or `JAsmReference` object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |
+| 113 | `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document |
+| 125 | nine `f64`: the rotation `R`, row-major |
+| 197 | three `f64`: the translation `t`, in metres |
+| 221 | `f64` `1` |
+
+The earlier tail starts at offset 101. Its site identifier, rotation,
+translation, and unit value are at offsets 101, 113, 185, and 209.
+The state word stays at offset 16. Read the tail at offset 113 first.
+If its identifier does not name a site-class object, read the earlier tail.
+Accept the earlier tail only if its identifier names a site-class object,
+its values are finite, its rotation is orthonormal with determinant +1,
+and its unit value is 1. This selection charges
+`assembly.reference-tail-shifted`.
+
+Row `i` of `R` is the direction of the referenced document's axis `i` in the
+assembly. A point `p` of the referenced document, as a row vector, is at
+`p` `R` + `t` in the assembly. Occurrences of one document name one
+`CLSID_JSite` object.
+
+### 9.3 Referenced document
+
+A `CLSID_JSite` object with identifier `N` has its link data in the stream
+`JSite<N>/\x01Ole`, where `<N>` is `N` in decimal. The stream has a 12-byte
+header, then a file moniker at offset 12:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | the file moniker CLSID `{00000303-0000-0000-C000-000000000046}` |
+| 16 | `u16` up-level count, `0` |
+| 18 | `u32` byte count `n` |
+| 22 | `n` bytes of ASCII drive-absolute path, ending with one zero byte |
+| 22 + `n` | `u16` `0xFFFF` |
+| 24 + `n` | `u16` `0xDEAD` |
+
+The ANSI path is the short (8.3) form of the path where a component of the
+long path exceeds eight characters. A Unicode extension follows the word
+`0xDEAD`:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | 20 reserved bytes |
+| 20 | `u32` size `s` of the remaining extension, `0` when the moniker stores no Unicode path |
+| 24 | `u32` byte count `m` of the Unicode path; `s` is `m` + 6 |
+| 28 | `u16` key value |
+| 30 | `m` bytes of UTF-16LE path |
+
+The offsets count from the first byte after `0xDEAD`. The Unicode path is the
+long form of the ANSI path. Its last character may be a zero code unit. A
+reader states the Unicode path when the extension is present and the ANSI path
+otherwise.
+
+A second file moniker of the same layout follows in the stream. Its up-level
+count is `1` and its path is relative to the folder of the assembly
+document. It carries the Unicode extension by the same rule.
+
+### 9.4 Occurrence structure list
+
+The stream `Preview/Structure/IOT` lists the occurrences that take part in
+the assembly. A 20-byte header holds a `u32` entry count `n` at offset 16.
+`n` entries of 20 bytes follow, so the stream is 20 + 20·`n` bytes long. An
+entry stores:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence |
+| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
+
+An occurrence that the references collection (§9.1) lists and the stream
+does not list is suppressed. Its `CLSID_JAsmReference` object and the
+references collection are the same as for an active occurrence. A hidden
+occurrence keeps its entry.
+
+### 9.5 Relation list
+
+The cluster-0 object of class `Constraints Collection Object` lists the
+relations of an assembly document. The `u32` at object offset 16 is the
+relation count `n`. `ceil(n / 8)` bytes follow it, then `n` entries of five
+bytes. An entry is a `u32` identifier of a relation object and one zero byte.
+Every relation object of the document has an entry. The class of a relation
+object selects its layout:
+
+| Class | Relation | Section |
+| --- | --- | --- |
+| `CLSID_JAsmGroundConstraint` | ground | 9.6 |
+| `CLSID_JAsmPlanarConstraint` | planar | 9.7 |
+| `CLSID_JAsmAxialConstraint` | axial | 9.7 |
+| `CLSID_JAsmTangentConstraint` | tangent | 9.7 |
+| `CLSID_JAsmAngularConstraint` | angular | 9.8 |
+| `CLSID_JAsmPointConstraint` | point connect | 9.9 |
+| `CLSID_JAsmGearConstraint` | gear | 9.10 |
+
+### 9.6 Ground relation
+
+A `CLSID_JAsmGroundConstraint` object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the grounded `CLSID_JAsmReference` object (§9.2) |
+| 12 | nine `f64`: the rotation of the occurrence, row-major |
+| 84 | three `f64`: the translation of the occurrence, in metres |
+| 108 | `f64` `1` |
+
+The values at offsets 12, 84 and 108 equal the placement words of the
+grounded occurrence (§9.2). An occurrence has a ground relation if and only
+if its state word is `2`. An assembly can ground several occurrences.
+
+### 9.7 Placement relations
+
+A planar, axial or tangent relation object starts with four `u32` values:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | identifier of the first operand `CLSID_JAsmReference` object (§9.2) |
+| 12 | identifier of the second operand `CLSID_JAsmReference` object |
+| 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |
+| 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |
+
+A pick object selects the entity of the referenced document that the
+relation constrains on its operand.
+
+A plane pick uses the `CLSID_JMembassy` form with `u32` marker
+`0x4B02280C` at offset 8 and byte `14` at offset 22. Its plane prefix
+is 71 bytes long. All multi-byte fields are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` plane pick marker `0x4B02280C` |
+| 22 | byte `14` |
+| 23 | three `f64` coordinates of a point on the plane, in metres |
+| 47 | three `f64` components of the outward unit normal |
+
+The point and normal use the local coordinates of the referenced document.
+The occurrence placement transforms them into assembly coordinates. Each
+operand has its own plane pick. A change of the selected face changes that
+operand's point and normal. A change of occurrence placement preserves
+these local fields.
+
+A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
+
+| Offset | Field |
+| ---: | --- |
+| 32 | `f64` offset between the two planes, in metres |
+| 40 | `u32` relation state |
+| 44 | `u32` flags: bit `0x2` is set when the plane normals oppose and clear when they point the same way |
+| 48 | `u32` identifier of the `CLSID_JDim` object of the offset |
+
+A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
+
+| Offset | Field |
+| ---: | --- |
+| 32 | `u32` relation state |
+| 36 | `u32` flags |
+| 40 | `f64` parallel-axis offset, in metres |
+| 52 | `u32` `1` |
+
+A `CLSID_JAsmTangentConstraint` object is 60 bytes long and continues:
+
+| Offset | Field |
+| ---: | --- |
+| 32 | `u32` relation state |
+| 36 | `u32` flags |
+| 40 | `u32` identifier of the `CLSID_JDim` object of the relation |
+| 52 | `u32` `4` |
+
+The relation state is `1` for an active relation and `0x80000200` for a
+suppressed relation. A suppressed relation remains in the relation list.
+The planar flag bit `0x4` states a free offset when set and a fixed offset
+when clear. The axial flag bit `0x8` locks rotation when set. The tangent
+flag bit `0x40` selects the positive half-space when set and the negative
+half-space when clear.
+
+The bytes of these objects that no table states are zero.
+
+### 9.8 Angular relation
+
+A `CLSID_JAsmAngularConstraint` object is 54 bytes long. It starts with two
+operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32`
+identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of
+its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier
+again. The direction byte is `2` for the original direction and `3` for
+the reversed direction. The groups are followed by:
+
+| Offset | Field |
+| ---: | --- |
+| 34 | `f64` angle between the two picked entities, in radians |
+| 42 | `u32` relation state |
+| 46 | `u32` flags |
+| 50 | `u32` identifier of the `CLSID_JDim` object of the angle |
+
+The relation state has the same values as in §9.7. Angular flag bits
+`0x100` and `0x200` select the positive measure-to and measure-from sides,
+respectively, when set. Each bit selects the negative side when clear.
+Bit `0x400` selects counterclockwise measurement when set and clockwise
+measurement when clear.
+
+### 9.9 Point connect relation
+
+A `CLSID_JAsmPointConstraint` object is 62 bytes long. Two operand groups
+start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
+a `u32` pick identifier and one key-point selector byte. The selector belongs
+to the operand; a change of target geometry can retain its value. Point,
+plane and axis targets use this class. The `u32` at offset 30 holds flags.
+A change of only the key point of the first operand, from the start point
+to the end point of an edge, changes only the selector byte at offset 16.
+
+A range limit on a point relation changes byte 33, the high byte of the
+flags. The limit values are in a `CLSID_JDim` object of the same cluster, not
+in the relation object. Two saves of the same relation with a range limit can
+differ in byte 57.
+
+| Change | Changed bytes |
+| --- | --- |
+| Range on | byte 33 of the relation object; one `CLSID_JDim` object grows from 466 to 486 bytes, and in its first 466 bytes, bytes 105, 412, 414 and 426 through 434 change; bytes 49 through 64 of one `CLSID_JMembassy` object |
+| One range limit only | bytes 426 through 432 of the 486-byte `CLSID_JDim` object; no byte of the relation object |
+
+The bit of byte 33 and the encoding of the limit are not stated.
+
+### 9.10 Gear relation
+
+A `CLSID_JAsmGearConstraint` object is 41 bytes long. Its occurrence and pick
+identifiers use the four-word layout of §9.7. The `u32` values at offsets 24
+and 28 identify the first and second ratio value objects. Each value object
+has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at
+offset 8. The `u32` at offset 32 is `1`; the `u32` at offset 36 holds flags.
+The byte at offset 40 holds the gear mode. The rotary/rotary, rotary/linear
+and linear/linear modes store three different values in it.
+
+| Change | Changed bytes |
+| --- | --- |
+| Sense only | the byte at offset 36, the low byte of the flags |
+| One ratio only | bytes of the `f64` of one ratio value object; no byte of the gear relation object |
+| Mode only | the byte at offset 40 of the gear relation object |
+
+Each row holds for each of the three modes. The values of the mode byte and
+the flag bit of the sense are not stated.
+
+### 9.11 Rigid set, coordinate-system and centre-plane operands
+
+A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long.
+The `u32` at offset 8 holds the relation state.
+Its two `u32` occurrence references are at offsets 20 and 24.
+
+A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long.
+It holds three groups of two occurrence references and two pick identifiers.
+The groups start at offsets 8, 60 and 124. In each group, the two
+`u32` occurrence references precede the two `u32` pick identifiers.
+Two reference slots can name the same occurrence. The `u32` at offset 24
+holds the relation state.
+
+A change of only the suppression state changes bytes 0, 1 and 3 of the
+relation state word of a rigid set or a coordinate-system relation, and no
+other byte of the relation object. These are the bytes in which the
+§9.7 values `1` and `0x80000200` differ.
+
+A replacement of one coordinate-system pick with a coincident coordinate
+system changes no byte of the coordinate-system relation object. It
+changes three `CLSID_JMembassy` objects of 73, 80 and 232 bytes, at the
+same offsets for each of two replaced picks, and `CLSID_JAuspice` bytes.
+
+A `CLSID_SECenterPlaneConstraint` object is 52 bytes long.
+Four `u32` occurrence references start at offset 8. Four `u32` pick
+identifiers start at offset 24. Repeated references occupy separate slots.
+Occurrence references name `CLSID_JAsmReference` objects. Pick identifiers
+name `CLSID_JMembassy` objects.
+The `u32` at offset 40 holds the relation state. A change of only the
+suppression state changes bytes 0, 1 and 3 of this word.
+
+## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
 has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
@@ -420,7 +935,7 @@ not. Each stream has its own transmit header and node-index space.
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
 including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
 
-## 7. Transmit envelope
+## 11. Transmit envelope
 
 A kernel stream starts with the Parasolid text header. Header lines end with
 LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
@@ -451,7 +966,7 @@ lists of a direct schema without established lists" in
 [`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
 charges `kernel.schema-fields-assumed`.
 
-## 8. Geometry
+## 12. Geometry
 
 Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
@@ -518,7 +1033,7 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
-### 8.1 Body role
+### 12.1 Body role
 
 A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
 The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
@@ -535,14 +1050,14 @@ a closed construction body to a design body changes the role number from 96 to
 
 The `fields` list of the attribute holds one REAL_VALUES node of two values.
 The first value is a whole number, the body identifier. The second value is
-the entry ordinal of §8.2.
+the entry ordinal of §12.2.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
-### 8.2 Body entries of PartsLiteData
+### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
 bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
@@ -560,7 +1075,7 @@ are little-endian.
 | 28 | `u32` name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The entry kind agrees with the role number of §8.1: kind 1 for role number
+The entry kind agrees with the role number of §12.1: kind 1 for role number
 86 and kind 2 for role number 96. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
 the second value of that node. An entry of another kind, and an entry whose
@@ -570,7 +1085,7 @@ Bit `0x0800` of the flag word is set while the body is displayed and clear
 while it is hidden. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
-### 8.3 Body records of CLSID_JMPartOwner
+### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
 body records of 41 bytes each. A record whose byte 3 is `0x84` has this
@@ -592,15 +1107,210 @@ layout. All integers are little-endian.
 | 33 | `u32` identifier of the feature object, as at offset 25 |
 | 37 | `u32` entry ordinal |
 
-The body identifier and the entry ordinal equal those of the entry of §8.2
+The body identifier and the entry ordinal equal those of the entry of §12.2
 with the same kind. The feature object is the object that created the body:
 of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
 kind 1. A document with `k` construction bodies holds `k` such objects. The
 display byte and bit `0x0800` of the flag word of the entry with the same body
 identifier hold the same state.
 
-## 9. Document version declarations
+## 13. Document version declarations
 
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
+
+## 14. Drawings
+
+### 14.1 Drawing document
+
+A `.dft` drawing uses the compound container of §1 and the PSM storage of §3.
+The directory entries `JSitesList`, `PSMroots`, and
+`JDraftViewerInfo/JDraftDocumentInfo` identify a drawing by content.
+Its drawing classes include `JSheets Object`, `JSheet Object`, `SheetView`,
+`CLSID_JSheetGroup`, `CLSID_JBackgroundSheetWrapper`, `CLSID_JDrawingView3d`,
+`CLSID_ViewTable`, and `View Set Object`.
+
+### 14.2 Sheets
+
+A `JSheet Object` stores sheet data. Its object references include drawing
+content: background wrappers, drawing views, lines, text boxes, and balloons.
+Sheet objects also represent backgrounds, the 2D model, and view sections.
+
+The sheet dimension pair stores height followed by width as little-endian
+`f64` values in metres. The pair occupies 16 bytes. Relative to the start of
+the dimension pair, the fields are:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `f64` height in metres |
+| 8 | `f64` width in metres |
+
+The dimension pair has a variable position in the sheet object. In a working
+sheet, the initial sequence of four-byte object references starts at object
+offset 8. It includes the background wrapper and drawing content. If `E` is
+the offset immediately after this sequence, the dimension pair starts at
+`E + 110`.
+
+A sheet name has a four-byte little-endian `u32` count immediately before
+its UTF-16LE text. The count gives the number of UTF-16 code units. Relative
+to the start of the name frame, the count is at offset 0 and the text starts
+at offset 4. The name frame has a variable position relative to the dimension
+pair. Name frames occur in working, background, 2D model, and view-section
+sheet objects. The count delimits the text; a trailing NUL is optional.
+
+The reference sequence ends with a zero `u32` at `E`. A value of
+`0xffffffff` inside the sequence is an empty reference slot. The word at
+`E + 4` selects the prefix form: zero has dimensions at `E + 20`; one has
+dimensions at `E + 110`. The zero form holds the 2D model sheet. The one
+form holds working, background, and view-section sheets. The bytes between
+this selector and the dimensions contain an opaque property block.
+
+Let `D` be the dimension-pair offset. A byte at `D + 48` selects the
+name prefix. Zero puts the name count at `D + 57`. One inserts an
+18-byte extension and puts the name count at `D + 75`. This selector
+is independent of sheet kind. The same working-sheet group can contain
+both forms. A rename changes the counted text. The fields after the text
+move by twice the change in code-unit count.
+
+The fixed layouts are in [the layout table](../layouts/solidedge.md#sheet_dimension_pair)
+and [the name header table](../layouts/solidedge.md#sheet_name_header).
+
+### 14.3 Sheet list and order
+
+`JSheets Object` stores a background-sheet list followed by a view-section
+sheet list. Each list has a little-endian `u32` count followed by that many
+four-byte sheet references. The background count is at object offset 12;
+its four references start at offset 16. The view-section count is at offset 32;
+its references start at offset 36. The view-section list has one entry per
+view-section sheet. A sheet collection also stores sheet references at a
+five-byte stride, in collection order. Each entry has a little-endian
+`u32` sheet reference at offset 0 and a zero byte at offset 4. The zero
+byte is shared by working, background, 2D model, and view-section sheets.
+The counted background and view-section lists identify those sheet kinds.
+The later model singleton identifies the 2D model sheet. Removing a drawing
+view removes its view-section sheet and its entries in both collection lists;
+the view-section count can be zero.
+
+`CLSID_JSheetGroup` stores working sheets in tab order. Its little-endian
+`u32` count is at object offset 8. The four-byte sheet references start at
+offset 12. Each reference position gives the one-based sheet number.
+Collection order and tab order are separate orders.
+
+`View Set Object` has its own object identity at offset 4 in the PSM frame,
+a sheet reference at offset 8, a zero word at offset 12, a word with value
+1 at offset 16, and a `SheetView` reference at offset 20. Each word is a
+little-endian `u32`.
+
+The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collection_prefix).
+
+### 14.4 Drawing views
+
+The drawing view class is `CLSID_JDrawingView3d`.
+A working sheet owns each view that its initial object-reference list names.
+Exactly one working sheet list names each owned view. Repeated references
+in one list name one owner. The view position uses that sheet's coordinate
+frame. The decoder charges `drawing.view-owner-unread` when no working
+sheet list or more than one working sheet list names the view; the note
+states which condition applies.
+
+The unshifted view prefix stores identity diagonal values at body offsets
+50, 82 and 114. These values select the most likely unshifted reading;
+the shifted prefixes use counted UTF-16LE strings.
+The unshifted view body stores little-endian `f64` sheet x and y positions
+in metres at body offsets 122 and 130. The scale factor at body offset 146
+is drawing size divided by model size. The later numeric fields at body
+offsets 267, 275 and 283 have unresolved meanings and can differ from the
+position and scale fields.
+These offsets exclude the eight-byte PSM frame. Sheet positions use the
+sheet coordinate frame. The scale factor is dimensionless.
+
+The view header stores a kind byte at body offset 1 and a related kind
+word at offset 9. Ordinary and auxiliary views use kind 1 or 2 and word 0.
+Detail views use kind 5 and word 7; section views use kind 4 and word 6.
+The byte at offset 29 varies with the view and does not select the shift.
+A little-endian u32 at offset 30 counts label bytes, including the UTF-16LE
+terminator. The label starts at offset 34. Its byte count is 0 for the
+unshifted prefix. The label is a counted UTF-16LE string. A second u32 follows
+the label and counts the scale-text bytes, including the terminator.
+Both byte counts are even. The scale text is a counted UTF-16LE string.
+The numeric base follows the scale text and four unresolved bytes.
+It is at 42 plus the label byte count plus the scale-text byte count.
+Relative to this base, the identity diagonal is at 0, 32 and 64, sheet x
+and y are at 72 and 80, and scale is at 96. The identity diagonal confirms
+the assumed numeric reading. The unshifted form has a scale-text byte count
+of 8. The kind fields describe the view kind independently of string lengths.
+
+The shifted numeric fields have the same units as the unshifted fields.
+The prefix body length does not select the label or the numeric offsets.
+
+### 14.5 Drawing dimensions
+
+`CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
+Selectors 257, 258, 259 and 261 select linear, radius, angular and diameter
+values. Aligned distances use the linear selector. The radius body has a
+four-byte shorter prefix.
+
+The dimension numeric base is 156 plus 38 times the u32 reference count
+at body offset 136. Subtract four from both fixed offsets for radius.
+The measured f64 is at the numeric base. Lengths use metres; angles use
+radians. The secondary f64 is at base plus 89 for linear and angular
+records, and base plus 65 for radius and diameter records. Linear secondary
+values store the display length; radius secondary values store the radius;
+diameter secondary values store the radius. Angular secondary semantics
+remain unresolved. The decoder retains the secondary value in source units.
+The measured value supplies the PMI nominal with
+`drawing.dimension-assumed`. This assumption also marks unread targets and
+presentation fields. A unique sheet reference-list owner supplies a drawing
+placement with absent position and rotation. This sheet attachment does not
+select an owning view. Missing or multiple owners
+charge `drawing.dimension-owner-unread`. Unread fields charge
+`drawing.dimension-unread`.
+
+### 14.6. View curve tables
+
+The view curve table stores a counted sequence of variable-size records in
+`CLSID_ViewTable`. The layout tables define the count and record fields.
+The prefix stores three model-box half-extents in model axes, then two
+three-component vectors in model axes: direction from the model toward the
+viewer and view X direction. Each vector has unit length and the vectors
+are orthogonal. The decoder accepts length error and absolute dot product
+up to 1e-9. It transfers both vectors to the drawing view. An absent,
+truncated or invalid block charges `drawing.view-direction-unread` and
+`drawing.view-x-direction-unread`.
+A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
+scalar, length, one flag byte and a model identifier. Its end is start plus
+direction times length. The line has a fixed length. A secondary counted
+sequence follows the primary sequence. Each secondary entry has a curve
+record and two selector bytes. These bytes can resemble extra line scalars
+when the count and entry boundaries are ignored. Secondary line flag 2
+selects hidden geometry. The model identifier can name a face for a silhouette.
+
+Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
+selects a complete curve. Form 6 stores a segment count, one display byte per
+segment, the internal parameter boundaries, and a model identifier. Parameters
+start at zero and end at one turn. Display byte zero selects a drawn segment.
+Kind `0x74` stores the same conic fields, a flag, start and end parameters,
+a flag and a model identifier. Increasing parameters select counterclockwise
+travel. The intermediate parameter selects the circular arc sweep.
+
+Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
+a knot count and expanded double knots. The tail stores an auxiliary double,
+flags, order, polynomial selector, closed selector and model identifier.
+Degree is order minus one. Polynomial selector 1 selects unweighted poles.
+Other weight forms remain unread. The closed selector selects the periodic
+NURBS admission route with an assumption loss.
+Coordinates and lengths use view-local metres before placement and scale.
+IR drawing curves use millimetres.
+
+A class-qualified direct reference from a drawing view can select a curve
+table. If that reference is absent and document counts match, the decoder
+pairs tables and drawing views in object-index order. This route charges
+`drawing.curve-owner-assumed`. A decoded view direction or X direction must
+equal the corresponding table vector before curves attach. Unequal counts
+or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
+The decoder charges an ownership assumption for the direct route. An unknown
+kind ends the readable sequence because its record length is unresolved.
+The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
+identity field and produce a separate loss.
