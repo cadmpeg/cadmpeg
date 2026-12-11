@@ -1436,3 +1436,89 @@ fn dressup_and_move_records() {
     assert_eq!(doc["features"][1]["angle"], "1 rad");
     assert_eq!(doc["features"][1]["copy"], true);
 }
+
+pub(super) fn assembly_ir() -> CadIr {
+    let mut document = crate::test_support::box_document("solidcraft/87");
+    document["params"][0]["expr"] = json!("10 mm");
+    document["features"][0]["component"] = json!(1);
+    document["components"] = json!([{"id":1,"name":"Block","parent":0}]);
+    document["occurrences"] = json!([
+        {"id":1,"component":1,"parent":0,"name":"Block:1","transform":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],"grounded":true},
+        {"id":2,"component":1,"parent":0,"name":"Block:2","transform":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[30,0,0,1]],"grounded":false}
+    ]);
+    document["body_components"] = json!({"Body1":1});
+    document["assembly"] = json!({"joints":[{"id":1,"name":"Rigid","kind":"rigid",
+        "a":{"occurrence":1,"snap":{"type":"frame","origin":[30,0,0],"x":[1,0,0],"z":[0,0,1]}},
+        "b":{"occurrence":2,"snap":{"type":"frame","origin":[0,0,0],"x":[1,0,0],"z":[0,0,1]}},"flip":true}]});
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let width = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "w")
+        })
+        .unwrap()
+        .id
+        .clone();
+    let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+        &mut ir.design.features[0].definition.operation
+    else {
+        panic!("expected box")
+    };
+    let cadmpeg_ir::design::ops::swept::PrimitiveShape::Box { size } = &mut primitive.shape else {
+        panic!("expected box")
+    };
+    size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(width));
+    ir
+}
+
+#[test]
+fn assembly_survives_generated_json_round_trip() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
+    let ir = assembly_ir();
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.model.product_definitions.len(), 2);
+    assert_eq!(ir.model.occurrences.len(), 2);
+    assert_eq!(
+        ir.design
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.occurrences.values())
+            .filter(|state| state.grounded == Some(true))
+            .count(),
+        1
+    );
+    assert_eq!(ir.design.features.iter().filter(|feature| matches!(&feature.definition.operation, FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Motion { motion: JointMotion::Rigid, .. }))).count(), 1);
+}

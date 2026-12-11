@@ -1479,6 +1479,7 @@ mod replay {
     #[test]
     #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
     fn write_files_for_the_native_check() {
+        type Scenario = (&'static str, fn() -> cadmpeg_ir::document::CadIr);
         let Some(dir) = std::env::var_os("SOLIDCRAFT_WRITE_DIR") else {
             return;
         };
@@ -1501,23 +1502,23 @@ mod replay {
             with_expression(&json, "w", "35 mm"),
         )
         .unwrap();
-        for (name, scenario) in [
-            ("shell.sc", super::sketch_writer::shell_ir()),
-            ("pattern.sc", super::sketch_writer::rectangular_pattern_ir()),
-            (
-                "dependency-cut.sc",
-                super::sketch_writer::dependency_cut_ir(),
-            ),
-            ("scenario-a.sc", super::sketch_writer::scenario_a_ir()),
-            ("scenario-b.sc", super::sketch_writer::scenario_b_ir()),
-            ("revolve.sc", super::sketch_writer::revolve_ir()),
-            ("scenario-c1.sc", super::sketch_writer::scenario_c1_ir()),
-            ("scenario-c.sc", super::sketch_writer::scenario_c_ir()),
+        let scenarios: [Scenario; 10] = [
+            ("assembly.sc", super::sketch_writer::assembly_ir),
+            ("shell.sc", super::sketch_writer::shell_ir),
+            ("pattern.sc", super::sketch_writer::rectangular_pattern_ir),
+            ("dependency-cut.sc", super::sketch_writer::dependency_cut_ir),
+            ("scenario-a.sc", super::sketch_writer::scenario_a_ir),
+            ("scenario-b.sc", super::sketch_writer::scenario_b_ir),
+            ("revolve.sc", super::sketch_writer::revolve_ir),
+            ("scenario-c1.sc", super::sketch_writer::scenario_c1_ir),
+            ("scenario-c.sc", super::sketch_writer::scenario_c_ir),
             (
                 "scenario-chamfer.sc",
-                super::sketch_writer::scenario_chamfer_ir(),
+                super::sketch_writer::scenario_chamfer_ir,
             ),
-        ] {
+        ];
+        for (name, scenario) in scenarios {
+            let scenario = scenario();
             let plan = SolidcraftCodec
                 .plan(
                     EncodeInput::new(&scenario, None)

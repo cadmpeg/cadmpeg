@@ -303,13 +303,24 @@ fn serialize_features(
     lowered: &mut super::lower::LoweredDesign,
     start: usize,
     failed_at: &std::cell::Cell<usize>,
+    assembly: &super::assembly::AssemblyPlan,
+    joints: &mut Vec<Value>,
+    body_components: &mut std::collections::BTreeMap<String, u64>,
 ) -> Result<Vec<Value>, CodecError> {
     lowered
         .features
         .iter()
         .enumerate()
         .skip(start)
-        .map(|(index, item)| -> Result<Value, CodecError> {
+        .filter_map(|(index, item)| {
+            if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
+                return match super::assembly::joint_record(joint, item.id, item.feature.name.as_deref().unwrap_or("Joint"), assembly) {
+                    Ok(mut record) => { record["suppressed"] = json!(item.suppressed); joints.push(record); None },
+                    Err(error) => { failed_at.set(index); Some(Err(error)) },
+                };
+            }
+            let before = lowered.lineage.body_counter;
+            let result = (|| -> Result<Value, CodecError> {
             failed_at.set(index);
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Sketch");
@@ -574,12 +585,25 @@ fn serialize_features(
                 }
             }
             Ok(record)
+            })();
+            Some(result.map(|mut record| {
+                if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
+                    record["component"] = json!(component);
+                    for id in before + 1..=lowered.lineage.body_counter {
+                        body_components.insert(format!("Body{id}"), component);
+                    }
+                }
+                record
+            }))
         })
         .collect::<Result<Vec<_>, _>>()
 }
 
 /// The document of `ir`.
 fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecError> {
+    let assembly = super::assembly::AssemblyPlan::build(ir)?;
+    let mut joints = Vec::new();
+    let mut body_components = std::collections::BTreeMap::new();
     let mut lowered = super::lower::lower(ir)?;
     let params: Vec<_> = lowered
         .parameters
@@ -618,9 +642,20 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
         ));
     }
     let failed_at = std::cell::Cell::new(0);
-    let (records, blob, imported, cut) = match serialize_features(ir, &mut lowered, 0, &failed_at) {
+    let (records, blob, imported, cut) = match serialize_features(
+        ir,
+        &mut lowered,
+        0,
+        &failed_at,
+        &assembly,
+        &mut joints,
+        &mut body_components,
+    ) {
         Ok(records) => (records, Vec::new(), false, 0),
         Err(native_err) => {
+            if !assembly.component_records.is_empty() || !assembly.occurrence_records.is_empty() {
+                return Err(native_err);
+            }
             let mut result = None;
             'cuts: for cut in failed_at.get()..lowered.features.len() {
                 if lowered.features[cut].rolled_back {
@@ -711,8 +746,17 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
                             .features
                             .insert(item.feature.id.clone(), item.id);
                     }
-                    if let Ok(downstream) = serialize_features(ir, &mut trial, cut + 1, &failed_at)
-                    {
+                    joints.clear();
+                    body_components.clear();
+                    if let Ok(downstream) = serialize_features(
+                        ir,
+                        &mut trial,
+                        cut + 1,
+                        &failed_at,
+                        &assembly,
+                        &mut joints,
+                        &mut body_components,
+                    ) {
                         let mut records = vec![import];
                         records.extend(downstream);
                         lowered = trial;
@@ -743,16 +787,29 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
         .as_ref()
         .and_then(|source| source.attributes.get("document_name"))
         .map_or(DEFAULT_NAME, String::as_str);
+    let mut document = json!({
+        "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+        "name": name,
+        "units": "mm",
+        "params": params,
+        "features": records,
+        "marker": marker,
+        "appearances": super::assembly::body_appearances(ir, &lowered.lineage.body_ids),
+    });
+    if !assembly.component_records.is_empty() {
+        document["components"] = json!(assembly.component_records);
+    }
+    if !assembly.occurrence_records.is_empty() {
+        document["occurrences"] = json!(assembly.occurrence_records);
+    }
+    if !body_components.is_empty() {
+        document["body_components"] = json!(body_components);
+    }
+    if !joints.is_empty() {
+        document["assembly"] = json!({"joints": joints});
+    }
     Ok((
-        json!({
-            "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
-            "name": name,
-            "units": "mm",
-            "params": params,
-            "features": records,
-            "marker": marker,
-            "appearances": super::assembly::body_appearances(ir, &lowered.lineage.body_ids),
-        }),
+        document,
         blob,
         imported,
         lowered.lineage.sketches.keys().cloned().collect(),
@@ -778,6 +835,7 @@ fn coverage(
     ir: &CadIr,
     imported: bool,
     sketches: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    assembly_written: bool,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Written};
     let geometry = if imported {
@@ -802,12 +860,12 @@ fn coverage(
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Omitted,
-        product_definitions: if ir.model.product_definitions.len() <= 1 {
+        product_definitions: if assembly_written || ir.model.product_definitions.len() <= 1 {
             Written
         } else {
             Omitted
         },
-        occurrences: if ir.model.occurrences.len() <= 1 {
+        occurrences: if assembly_written || ir.model.occurrences.len() <= 1 {
             Written
         } else {
             Omitted
@@ -937,7 +995,12 @@ pub(super) fn write(
             counts: input.ir.census(),
         },
         WritePath::Synthesized { consumption },
-        ArenaCoverage::Declared(coverage(input.ir, imported, &sketches)),
+        ArenaCoverage::Declared(coverage(
+            input.ir,
+            imported,
+            &sketches,
+            document.get("components").is_some() || document.get("occurrences").is_some(),
+        )),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );
     body.notes = vec![format!(

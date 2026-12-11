@@ -97,6 +97,29 @@ def cold_reopen(cli: Path, saved: Path, folder: Path, label: str, original: dict
     return failures
 
 
+def verify_assembly(cli: Path, folder: Path) -> list[str]:
+    failures = []
+    for width in (10, 20):
+        label = f"assembly-w{width}"
+        saved = folder / f"{label}.sc"
+        result = evaluate(cli, folder / "assembly.sc", folder / f"{label}.json", save=saved,
+                          edit=None if width == 10 else "w=20 mm")
+        failures += check_report(result, label)
+        bodies = result.get("bodies", [])
+        if len(bodies) != 2:
+            failures.append(f"{label}: expected two bodies, got {len(bodies)}")
+        else:
+            total = sum(body.get("volume_mm3", 0) for body in bodies)
+            bounds = [min(body["bbox"]["min"][0] for body in bodies),
+                      max(body["bbox"]["max"][0] for body in bodies)]
+            if not math.isclose(total, width * 100, rel_tol=1e-9, abs_tol=1e-6):
+                failures.append(f"{label}: volume {total}")
+            if any(not math.isclose(a, b, abs_tol=1e-6) for a, b in zip(bounds, [0, 30 + width])):
+                failures.append(f"{label}: x bounds {bounds}")
+        failures += cold_reopen(cli, saved, folder, label, result, exact=True)
+    return failures
+
+
 def verify_dependency_cut_live_downstream(cli: Path, folder: Path) -> list[str]:
     failures = []
     source = folder / "dependency-cut.sc"
@@ -508,6 +531,7 @@ def main() -> int:
                 + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
                 + verify_step_blob_import(cli, args.cadmpeg, folder)
                 + verify_dependency_cut_live_downstream(cli, folder)
+                + verify_assembly(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"

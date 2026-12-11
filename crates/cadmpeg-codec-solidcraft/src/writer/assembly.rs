@@ -9,6 +9,171 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use serde_json::{Map, Value};
 
+pub(super) struct AssemblyPlan {
+    pub components: BTreeMap<cadmpeg_ir::ids::ProductDefinitionId, u64>,
+    pub occurrences: BTreeMap<cadmpeg_ir::ids::OccurrenceId, u64>,
+    pub component_records: Vec<Value>,
+    pub occurrence_records: Vec<Value>,
+}
+
+impl AssemblyPlan {
+    pub(super) fn build(ir: &CadIr) -> Result<Self, cadmpeg_core::CodecError> {
+        let root = ir
+            .design
+            .scopes
+            .first()
+            .map(|scope| &scope.definition)
+            .or_else(|| ir.model.product_definitions.first().map(|p| &p.id));
+        let mut components = BTreeMap::new();
+        if let Some(root) = root {
+            components.insert(root.clone(), 0);
+        }
+        for product in &ir.model.product_definitions {
+            if Some(&product.id) != root {
+                components.insert(
+                    product.id.clone(),
+                    cadmpeg_core::decode::u64_from_index(components.len()),
+                );
+            }
+        }
+        let mut owners = BTreeMap::new();
+        for product in &ir.model.product_definitions {
+            let Some(&owner) = components.get(&product.id) else {
+                continue;
+            };
+            for occurrence in &product.occurrences {
+                owners.insert(occurrence.clone(), owner);
+            }
+        }
+        let mut occurrences = BTreeMap::new();
+        let mut occurrence_records = Vec::new();
+        for occurrence in &ir.model.occurrences {
+            let Some(&parent) = owners.get(&occurrence.id) else {
+                if Some(&occurrence.prototype) == root {
+                    continue;
+                }
+                return Err(cadmpeg_core::CodecError::NotImplemented(
+                    "occurrence has no owner".into(),
+                ));
+            };
+            let component = *components.get(&occurrence.prototype).ok_or_else(|| {
+                cadmpeg_core::CodecError::NotImplemented("occurrence prototype missing".into())
+            })?;
+            let id = cadmpeg_core::decode::u64_from_index(occurrences.len() + 1);
+            occurrences.insert(occurrence.id.clone(), id);
+            let rows = occurrence.transform.unwrap_or_default().affine_rows();
+            let matrix = [0, 1, 2, 3].map(|column| {
+                [
+                    rows[0][column],
+                    rows[1][column],
+                    rows[2][column],
+                    if column == 3 { 1.0 } else { 0.0 },
+                ]
+            });
+            let grounded = ir
+                .design
+                .scopes
+                .iter()
+                .filter_map(|scope| scope.occurrences.get(&occurrence.id))
+                .any(|state| state.grounded == Some(true));
+            occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
+        }
+        let component_records = ir.model.product_definitions.iter().filter_map(|product| {
+            let id = *components.get(&product.id)?;
+            if id == 0 { return None; }
+            let parent = ir.model.occurrences.iter().find(|occurrence| occurrence.prototype == product.id).and_then(|occurrence| owners.get(&occurrence.id)).copied().unwrap_or(0);
+            Some(json!({"id": id, "name": product.label.as_deref().or(product.source_name.as_deref()).unwrap_or("Component"), "parent": parent}))
+        }).collect();
+        Ok(Self {
+            components,
+            occurrences,
+            component_records,
+            occurrence_records,
+        })
+    }
+}
+
+pub(super) fn joint_record(
+    joint: &cadmpeg_ir::design::ops::shared::Joint,
+    id: u64,
+    name: &str,
+    plan: &AssemblyPlan,
+) -> Result<Value, cadmpeg_core::CodecError> {
+    use cadmpeg_ir::design::construction::{FrameAxis, InputReference};
+    use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind, JointMotion};
+    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+    let fail = || cadmpeg_core::CodecError::NotImplemented("unsupported joint".into());
+    let JointKind::Motion {
+        motion,
+        axes,
+        limits,
+        drives,
+        offset,
+    } = &joint.kind
+    else {
+        return Err(fail());
+    };
+    if axes.is_some() || !limits.is_empty() || !drives.is_empty() {
+        return Err(fail());
+    }
+    let kind = match motion {
+        JointMotion::Rigid => "rigid",
+        JointMotion::Ball => "ball",
+        JointMotion::Revolute { axis: FrameAxis::Z } => "revolute",
+        JointMotion::Slider { axis: FrameAxis::Z } => "slider",
+        JointMotion::Cylindrical { axis: FrameAxis::Z } => "cylindrical",
+        _ => return Err(fail()),
+    };
+    let length = |v: &Option<
+        cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length>,
+    >| match v {
+        None => Ok(0.0),
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => Ok(v.get()),
+        _ => Err(fail()),
+    };
+    let angle = match &offset.angle {
+        None => 0.0,
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => v.get(),
+        _ => return Err(fail()),
+    };
+    let connector = |connector: &JointConnector| -> Result<Value, cadmpeg_core::CodecError> {
+        let JointConnector::Frame(frame) = connector else {
+            return Err(fail());
+        };
+        let resolved = frame.resolved.as_ref().ok_or_else(fail)?;
+        let occurrence = frame
+            .inputs
+            .iter()
+            .find_map(|input| {
+                let Some(InputReference::Picks(selection)) = &input.reference else {
+                    return None;
+                };
+                let Picks::Named(picks) = &selection.picks else {
+                    return None;
+                };
+                picks.as_slice().iter().find_map(|pick| {
+                    let Some(PickContext::Occurrence(path)) = &pick.context else {
+                        return None;
+                    };
+                    let StepRef::Occurrence(id) = &path.0.last()?.occurrence else {
+                        return None;
+                    };
+                    plan.occurrences.get(id).copied()
+                })
+            })
+            .ok_or_else(fail)?;
+        let o = resolved.origin.get();
+        let x = cadmpeg_ir::math::Vector3::from(resolved.x_axis);
+        let z = cadmpeg_ir::math::Vector3::from(resolved.z_axis);
+        Ok(
+            json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": [o.x,o.y,o.z], "x": [x.x,x.y,x.z], "z": [z.x,z.y,z.z]}}),
+        )
+    };
+    Ok(
+        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": length(&offset.z)?, "angle": angle, "flip": matches!(joint.alignment, Some(cadmpeg_ir::design::ops::shared::Alignment::Aligned))}),
+    )
+}
+
 pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) -> Value {
     let mut looks = Map::new();
     for binding in &ir.model.appearance_bindings {
