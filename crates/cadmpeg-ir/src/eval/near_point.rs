@@ -367,6 +367,25 @@ impl<'a> KeptLocal<'a> {
     }
 }
 
+/// [`decode::surface_point`] for a solved NURBS carrier, retaining its local
+/// evaluation for an immediately following first-partial evaluation.
+pub(super) fn solved_point_keeping<'a>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &'a NurbsSurface,
+    at: FinitePoint2,
+) -> Result<(FinitePoint3, KeptLocal<'a>), EvaluationFailure<Point3>> {
+    let scratch = decode::Scratch::new(admission);
+    let result = (|| {
+        scratch
+            .admission
+            .independent_cost(nurbs_surface_evaluation_cost(surface))?;
+        let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+        let local = KeptLocal::evaluate(&scratch, surface, at)?;
+        Ok((local.paid.point, local))
+    })();
+    scratch.settle(result)
+}
+
 /// [`decode::nurbs_surface_point`] at `at`, with the local evaluation it
 /// makes. `known` pays for that evaluation when it is the same one, and then
 /// no local evaluation is returned.

@@ -684,6 +684,76 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
 }
 
 #[test]
+fn kept_solved_point_and_partials_match_recomputation_at_work_boundaries() {
+    use crate::eval::admission::EvaluationAdmission;
+    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::units::FinitePoint2;
+
+    for surface in [quarter_cylinder(), cubic_patch(), rational_quartic_patch()] {
+        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.clone()));
+        for at in [[0.0, 0.0], [0.37, 0.61], [1.0, 1.0]] {
+            for write in [false, true] {
+                let run = |keep: bool,
+                           ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                           budget: &WorkBudget| {
+                    let policy = if write {
+                        EvaluationAdmission::Write(ctx)
+                    } else {
+                        EvaluationAdmission::Decode(ctx)
+                    };
+                    let result = policy.within_work_slice(budget, |admission| {
+                        if keep {
+                            let at = FinitePoint2::new(Point2::new(at[0], at[1])).unwrap();
+                            let (point, local) = crate::eval::near_point::solved_point_keeping(
+                                admission, &surface, at,
+                            )?;
+                            let partials = crate::eval::near_point::nurbs_surface_partials_keeping(
+                                admission,
+                                &surface,
+                                at,
+                                Some(local),
+                            )
+                            .0
+                            .map(|partials| [partials.du, partials.dv])
+                            .map_err(|failure| failure.map(|_| ()));
+                            Ok((point, partials))
+                        } else {
+                            let point = crate::eval::decode::surface_point(
+                                admission, &geometry, at[0], at[1],
+                            )?;
+                            let partials = crate::eval::surface_first_order(
+                                admission, &geometry, at[0], at[1],
+                            )
+                            .map_err(|failure| failure.map(|_| ()))
+                            .and_then(|order| order.first);
+                            Ok((point, partials))
+                        }
+                    });
+                    format!("{result:?}")
+                };
+                let reference = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                                 budget: &WorkBudget| {
+                    run(false, ctx, budget)
+                };
+                let kept = |ctx: &cadmpeg_core::decode::DecodeContext<'_>, budget: &WorkBudget| {
+                    run(true, ctx, budget)
+                };
+                let unlimited = 1 << 40;
+                let (_, remaining) = sliced_inversion(unlimited, false, &reference);
+                let charged = unlimited - remaining.expect("unlimited work");
+                for budget in (0..=charged + 1).chain([unlimited]) {
+                    assert_eq!(
+                        sliced_inversion(budget, false, &kept),
+                        sliced_inversion(budget, false, &reference),
+                        "budget {budget} of {charged}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
     let search = |surface: &NurbsSurface, point: Point3| {
         nurbs_surface_parameter_near_point(

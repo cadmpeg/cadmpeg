@@ -178,7 +178,23 @@ pub(super) fn model_surface_point_by_id_inner(
         u: f64,
         v: f64,
     ) -> Option<SurfaceEvaluation> {
-        let point = match crate::eval::decode::surface_point(admission, geometry, u, v) {
+        let nurbs = match (
+            geometry.solved(),
+            crate::units::FinitePoint2::new(crate::math::Point2::new(u, v)),
+        ) {
+            (Some(SolvedSurfaceGeometry::Nurbs(nurbs)), Some(at)) => Some((nurbs, at)),
+            _ => None,
+        };
+        let mut local = None;
+        let point_result = match nurbs {
+            Some((surface, at)) => super::near_point::solved_point_keeping(admission, surface, at)
+                .map(|(point, kept)| {
+                    local = Some(kept);
+                    point
+                }),
+            None => crate::eval::decode::surface_point(admission, geometry, u, v),
+        };
+        let point = match point_result {
             Ok(point) => Ok(point),
             Err(EvaluationFailure::NonFinite(point)) => Err(point),
             Err(EvaluationFailure::NoValue) => return None,
@@ -187,15 +203,28 @@ pub(super) fn model_surface_point_by_id_inner(
                 return Some(refused(EvaluationRefusal::WorkExhausted))
             }
         };
-        let oriented_normal = surface_first_order(admission, geometry, u, v)
-            .map_err(|failure| failure.map(|_| ()))
-            .and_then(|order| {
-                let [du, dv] = order.first?;
-                du.get()
-                    .cross(dv.get())
-                    .unit()
-                    .ok_or(EvaluationFailure::NoValue)
-            });
+        let partials = match (nurbs, local) {
+            (Some((surface, at)), Some(local)) => {
+                super::near_point::nurbs_surface_partials_keeping(
+                    admission,
+                    surface,
+                    at,
+                    Some(local),
+                )
+                .0
+                .map(|partials| [partials.du, partials.dv])
+                .map_err(|failure| failure.map(|_| ()))
+            }
+            _ => surface_first_order(admission, geometry, u, v)
+                .map_err(|failure| failure.map(|_| ()))
+                .and_then(|order| order.first),
+        };
+        let oriented_normal = partials.and_then(|[du, dv]| {
+            du.get()
+                .cross(dv.get())
+                .unit()
+                .ok_or(EvaluationFailure::NoValue)
+        });
         if let Some(refusal) = refusal_of(&oriented_normal) {
             return Some(refused(refusal));
         }
