@@ -67,13 +67,34 @@ def check_report(result: dict, label: str) -> list[str]:
     return failures
 
 
-def cold_reopen(cli: Path, saved: Path, folder: Path, label: str) -> list[str]:
+def cold_reopen(cli: Path, saved: Path, folder: Path, label: str, original: dict) -> list[str]:
     cold = folder / f"{label}-cold.sc"
     with zipfile.ZipFile(saved) as source, zipfile.ZipFile(cold, "w") as target:
         for entry in source.infolist():
             if not entry.filename.startswith("cache/"):
                 target.writestr(entry, source.read(entry))
-    return check_report(evaluate(cli, cold, folder / f"{label}-cold.json"), f"{label} cold reopen")
+    reopened = evaluate(cli, cold, folder / f"{label}-cold.json")
+    failures = check_report(reopened, f"{label} cold reopen")
+    before = original.get("bodies", [])
+    after = reopened.get("bodies", [])
+    if len(before) != len(after):
+        failures.append(f"{label} cold reopen: body count changed")
+        return failures
+    for index, (left, right) in enumerate(zip(before, after)):
+        for key in ("min", "max"):
+            a = left.get("bbox", {}).get(key, [])
+            b = right.get("bbox", {}).get(key, [])
+            if len(a) != 3 or len(b) != 3 or any(
+                not math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-6) for x, y in zip(a, b)
+            ):
+                failures.append(f"{label} cold reopen: body {index} bbox {key} changed")
+        a = left.get("volume_mm3")
+        b = right.get("volume_mm3")
+        if not isinstance(a, (int, float)) or not isinstance(b, (int, float)) or not math.isclose(
+            a, b, rel_tol=1e-9, abs_tol=1e-6
+        ):
+            failures.append(f"{label} cold reopen: body {index} volume changed")
+    return failures
 
 
 def convert_check(cli: Path, cadmpeg: Path, source: Path, edits: list[str], folder: Path) -> list[str]:
@@ -94,7 +115,7 @@ def convert_check(cli: Path, cadmpeg: Path, source: Path, edits: list[str], fold
             failures.append(f"geometry diff: {diff.stdout}\n{diff.stderr}")
     except (ValueError, KeyError, TypeError):
         failures.append(f"geometry diff returned {diff.returncode}: {diff.stdout}\n{diff.stderr}")
-    failures += cold_reopen(cli, saved, folder, "saved")
+    failures += cold_reopen(cli, saved, folder, "saved", baseline)
     for index, edit in enumerate(edits):
         label = f"edit-{index}"
         edited_file = folder / f"{label}.sc"
@@ -104,7 +125,7 @@ def convert_check(cli: Path, cadmpeg: Path, source: Path, edits: list[str], fold
         after = [(body.get("bbox"), body.get("volume_mm3")) for body in edited.get("bodies", [])]
         if not before or before == after:
             failures.append(f"edit {edit}: body bounding boxes and volumes did not change")
-        failures += cold_reopen(cli, edited_file, folder, label)
+        failures += cold_reopen(cli, edited_file, folder, label, edited)
     return failures
 
 
@@ -291,7 +312,7 @@ def main() -> int:
                 saved = folder / f"{stem}-saved.sc"
                 result = evaluate(cli, folder / f"{stem}.sc", folder / f"{stem}-run.json", save=saved)
                 failures += check_report(result, f"{stem} run")
-                failures += cold_reopen(cli, saved, folder, stem)
+                failures += cold_reopen(cli, saved, folder, stem, result)
     for failure in failures:
         print(f"FAIL {failure}", file=sys.stderr)
     print("solidcraft native check:", "failed" if failures else "ok")
