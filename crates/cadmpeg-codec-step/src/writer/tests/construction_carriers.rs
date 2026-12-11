@@ -47,7 +47,7 @@ fn cube_with_coedge_local_curve() -> CadIr {
     ir
 }
 
-fn charged<'a>(losses: &'a [LossNote], code: StepLossCode) -> Vec<&'a LossNote> {
+fn charged(losses: &[LossNote], code: StepLossCode) -> Vec<&LossNote> {
     losses
         .iter()
         .filter(|loss| loss.code == code.kind() && loss.message.contains(LOCAL))
