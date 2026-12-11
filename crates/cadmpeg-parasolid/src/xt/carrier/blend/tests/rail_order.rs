@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Unit tests of the rail order in which an uncached blend states its
+//! supports.
+
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralSurfaceId, ShellId, SurfaceId,
+    VertexId,
+};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{
+    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
+    Sense, Vertex,
+};
+use cadmpeg_ir::units::FinitePoint3;
+
+/// The blend radius.
+const RADIUS: f64 = 2.0;
+
+macro_rules! id {
+    ($kind:ty, $name:expr) => {
+        <$kind>::mint(format!("test:model:entity#synthetic:{}", $name)).expect("identity grammar")
+    };
+}
+
+/// A blend of radius 2 between the planes x = 0 (first support) and y = 0
+/// (second support) on the centre line x = y = 2 running along
+/// `spine_direction`, with one face whose edge joins the two contacts at
+/// z = 1. The first support's offset side is reversed.
+fn blend_between_planes(spine_direction: Vector3) -> CadIr {
+    let mut ir = CadIr::empty();
+    let plane = |name: &str, normal: Vector3| Surface {
+        id: id!(SurfaceId, name),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    };
+    ir.geometry.surfaces.extend([
+        plane("first-plane", Vector3::new(1.0, 0.0, 0.0)),
+        plane("second-plane", Vector3::new(0.0, 1.0, 0.0)),
+    ]);
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: id!(CurveId, "spine"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(RADIUS, RADIUS, 0.0), spine_direction).unwrap(),
+        )),
+        source_object: None,
+    });
+    let construction = id!(ProceduralSurfaceId, "blend-construction");
+    ir.geometry.surfaces.push(Surface {
+        id: id!(SurfaceId, "blend"),
+        geometry: SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+        source_object: None,
+    });
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Blend(
+            BlendSurfacePayload::try_new(
+                [
+                    Some(BlendSupport {
+                        surface: id!(SurfaceId, "first-plane"),
+                        reversed: true,
+                    }),
+                    Some(BlendSupport {
+                        surface: id!(SurfaceId, "second-plane"),
+                        reversed: false,
+                    }),
+                ],
+                Some(id!(CurveId, "spine")),
+                BlendRadiusLaw::constant(-RADIUS).unwrap(),
+                BlendCrossSection::Circular,
+                CacheContract::from_form(None),
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    for (name, position) in [
+        ("first-contact", Point3::new(0.0, RADIUS, 1.0)),
+        ("second-contact", Point3::new(RADIUS, 0.0, 1.0)),
+    ] {
+        ir.geometry.points.push(Point::new(
+            id!(PointId, name),
+            FinitePoint3::new(position).unwrap(),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex {
+            id: id!(VertexId, name),
+            point: id!(PointId, name),
+            tolerance: None,
+        });
+    }
+    ir.geometry.edges.push(Edge {
+        id: id!(EdgeId, "section"),
+        carrier: EdgeCarrier::unbounded(None),
+        ends: Some(EdgeEnds::new(
+            id!(VertexId, "first-contact"),
+            id!(VertexId, "second-contact"),
+        )),
+        tolerance: None,
+    });
+    ir.geometry.coedges.push(Coedge {
+        id: id!(CoedgeId, "section-use"),
+        owner_loop: id!(LoopId, "loop"),
+        edge: id!(EdgeId, "section"),
+        radial_next: id!(CoedgeId, "section-use"),
+        sense: Sense::Forward,
+        pcurves: Vec::new(),
+        use_curve: None,
+    });
+    ir.geometry.loops.push(Loop {
+        id: id!(LoopId, "loop"),
+        face: id!(FaceId, "face"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(vec![id!(CoedgeId, "section-use")], Vec::new()).unwrap(),
+        ),
+    });
+    ir.geometry.faces.push(Face {
+        id: id!(FaceId, "face"),
+        shell: id!(ShellId, "shell"),
+        surface: id!(SurfaceId, "blend"),
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(vec![id!(LoopId, "loop")]),
+        name: None,
+        color: None,
+        tolerance: None,
+    });
+    ir
+}
+
+fn blend(ir: &CadIr) -> &BlendSurfacePayload {
+    match ir.geometry.procedural_surfaces[0].definition() {
+        ProceduralSurfaceDefinition::Blend(payload) => payload,
+        _ => panic!("the fixture's construction is a blend"),
+    }
+}
+
+#[test]
+fn a_blend_whose_first_rail_is_on_its_second_support_states_that_support_first() {
+    crate::test_support::with_decode_context(|ctx| {
+        // From the ball centre, the contact on x = 0 lies along -x and the
+        // contact on y = 0 along -y; (-x) × (-y) = +z, so on a spine along
+        // +z the s = 0 rail is on the second support.
+        let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
+        let reordered = super::super::state_blend_supports_in_rail_order(ctx, &mut ir).unwrap();
+        assert_eq!(reordered, 1);
+        let payload = blend(&ir);
+        let [Some(first), Some(second)] = payload.supports() else {
+            panic!("both supports stay bound");
+        };
+        assert_eq!(first.surface, id!(SurfaceId, "second-plane"));
+        assert!(!first.reversed);
+        assert_eq!(second.surface, id!(SurfaceId, "first-plane"));
+        assert!(second.reversed);
+        assert_eq!(payload.radius(), &BlendRadiusLaw::constant(RADIUS).unwrap());
+        let again = super::super::state_blend_supports_in_rail_order(ctx, &mut ir).unwrap();
+        assert_eq!(again, 0);
+    });
+}
+
+#[test]
+fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, -1.0));
+        let before = blend(&ir).clone();
+        let reordered = super::super::state_blend_supports_in_rail_order(ctx, &mut ir).unwrap();
+        assert_eq!(reordered, 0);
+        assert_eq!(blend(&ir), &before);
+    });
+}

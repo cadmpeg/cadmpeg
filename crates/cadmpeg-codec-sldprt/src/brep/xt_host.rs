@@ -561,6 +561,10 @@ impl XtHostHooks for SldprtXtHost {
         cadmpeg_parasolid::xt::carrier::intersection::AbsentLimit::ChartEnd
     }
 
+    fn completes_boundaries(&self) -> bool {
+        true
+    }
+
     fn chart_edge_tolerance(&self) -> bool {
         true
     }

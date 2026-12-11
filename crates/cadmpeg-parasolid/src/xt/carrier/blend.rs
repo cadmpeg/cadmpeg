@@ -5004,3 +5004,186 @@ pub fn surface_offset_lineage(
 
 #[cfg(test)]
 mod tests;
+
+/// Face vertices of one blend at whose nearest spine parameters its rail
+/// order is read.
+const RAIL_ORDER_STATIONS: usize = 8;
+
+/// The serialized ordinal of the support whose contact is the `s = 0` rail of
+/// the blend `surface` at each spine parameter in `stations` whose section
+/// evaluates. `None` when no section evaluates or two sections disagree.
+fn blend_rail_start_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    stations: &[f64],
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
+    let mut rail_start = None;
+    for station in stations {
+        let mut contact_seeds = BlendContactSeedCache::default();
+        let mut found = None;
+        for allow_offset_contact in [false, true] {
+            if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
+                index,
+                surface,
+                *station,
+                0,
+                allow_offset_contact,
+                &mut contact_seeds,
+                geometry_budget,
+            )? {
+                found = Some(start);
+                break;
+            }
+        }
+        let Some(found) = found else {
+            continue;
+        };
+        if rail_start.is_some_and(|start| start != found) {
+            return Ok(None);
+        }
+        rail_start = Some(found);
+    }
+    Ok(rail_start)
+}
+
+/// State each constant-radius circular blend that no solved cache carries
+/// with its supports in rail order: the support whose contact is the `s = 0`
+/// rail of the stored `(t, s)` parameterization (`parasolid.md` §6.5) comes
+/// first, so that the construction's `v` runs from its first support and the
+/// FIN and intersection pcurves on the blend keep their stored parameters.
+/// The rail order is read at the spine parameters nearest the vertices of the
+/// blend's faces; a blend whose sections there do not evaluate, or disagree,
+/// keeps its serialized order. Returns the number of blends reordered.
+///
+/// # Errors
+///
+/// Returns the budget refusal of a section evaluation.
+pub fn state_blend_supports_in_rail_order(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+    let reordered = {
+        let vertices = super::pcurves::vertex_point_positions(ir);
+        let mut loop_faces = std::collections::BTreeMap::new();
+        for loop_ in &ir.geometry.loops {
+            loop_faces.insert(&loop_.id, &loop_.face);
+        }
+        let mut edge_ends = std::collections::BTreeMap::new();
+        for edge in &ir.geometry.edges {
+            edge_ends.insert(&edge.id, [edge.start(), edge.end()]);
+        }
+        let mut face_points = std::collections::BTreeMap::<_, Vec<Point3>>::new();
+        for coedge in &ir.geometry.coedges {
+            let (Some(face), Some(ends)) = (
+                loop_faces.get(&coedge.owner_loop),
+                edge_ends.get(&coedge.edge),
+            ) else {
+                continue;
+            };
+            face_points.entry(*face).or_default().extend(
+                ends.iter()
+                    .flatten()
+                    .filter_map(|vertex| vertices.get(*vertex).copied()),
+            );
+        }
+        let mut surface_points = std::collections::BTreeMap::<_, Vec<Point3>>::new();
+        for face in &ir.geometry.faces {
+            if let Some(points) = face_points.get(&face.id) {
+                let known = surface_points.entry(&face.surface).or_default();
+                for point in points {
+                    if !known.contains(point) {
+                        known.push(*point);
+                    }
+                }
+            }
+        }
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let geometry_budget =
+            GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+        let mut reordered = BTreeSet::new();
+        for surface in &ir.geometry.surfaces {
+            let SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } = &surface.geometry
+            else {
+                continue;
+            };
+            let Some(procedural) = index.procedural_surface_for_surface(
+                surface.id.as_str(),
+                cadmpeg_ir::index::StandardIndex,
+            ) else {
+                continue;
+            };
+            if procedural.id.as_str() != construction.as_str() {
+                continue;
+            }
+            let ProceduralSurfaceDefinition::Blend(payload) = procedural.definition() else {
+                continue;
+            };
+            if payload.native().is_some() {
+                continue;
+            }
+            let Some(CircularBlendDefinition { spine, .. }) =
+                blend_surface_definition_from_procedural(procedural)
+            else {
+                continue;
+            };
+            let Some(points) = surface_points.get(&surface.id) else {
+                continue;
+            };
+            let stride = points.len().div_ceil(RAIL_ORDER_STATIONS).max(1);
+            let mut stations = Vec::with_capacity(RAIL_ORDER_STATIONS);
+            for point in points.iter().step_by(stride) {
+                if let Some(station) = closest_spine_parameter_with_index_and_budget(
+                    &index,
+                    spine,
+                    *point,
+                    None,
+                    &geometry_budget,
+                ) {
+                    stations.push(station);
+                }
+            }
+            if blend_rail_start_with_index_and_budget(
+                &index,
+                &surface.id,
+                &stations,
+                &geometry_budget,
+            )? == Some(1)
+            {
+                reordered.insert(procedural.id.clone());
+            }
+        }
+        reordered
+    };
+    for procedural in &mut ir.geometry.procedural_surfaces {
+        if !reordered.contains(&procedural.id) {
+            continue;
+        }
+        procedural.edit_definition(|definition| {
+            let ProceduralSurfaceDefinition::Blend(payload) = definition else {
+                return;
+            };
+            let [first, second] = payload.supports().clone();
+            let radius = match payload.radius() {
+                BlendRadiusLaw::Constant { signed_radius } => {
+                    let magnitude = signed_radius.get().abs();
+                    let signed = if second.as_ref().is_some_and(|support| support.reversed) {
+                        -magnitude
+                    } else {
+                        magnitude
+                    };
+                    BlendRadiusLaw::constant(signed).ok()
+                }
+                _ => None,
+            };
+            if let Some(radius) = radius {
+                payload.set_supports([second, first]);
+                payload.set_radius(radius);
+            }
+        });
+    }
+    Ok(reordered.len())
+}

@@ -239,6 +239,14 @@ pub trait XtHostHooks {
         false
     }
 
+    /// Whether the host completes the decoded boundary
+    /// ([`crate::xt::emitted::project::site::complete_boundaries`]), which
+    /// states the uncached blend supports in rail order after it solves the
+    /// blend caches. Otherwise the decode states them in rail order.
+    fn completes_boundaries(&self) -> bool {
+        false
+    }
+
     /// Whether a vertexless ring edge requires a partner FIN that names its
     /// FIN back and has the opposite sense.
     fn ring_partners(&self) -> RingPartners {
@@ -2956,6 +2964,10 @@ fn finish_decode(
         && ir.geometry.edges.is_empty()
     {
         return Ok(Err(XtRefused { given_up }));
+    }
+    if !host.hooks.completes_boundaries() {
+        crate::xt::carrier::blend::state_blend_supports_in_rail_order(ctx, &mut ir)
+            .map_err(CodecError::from)?;
     }
     let transfer_facts = transfer_stream_extras(
         &mut ir,

@@ -2818,8 +2818,11 @@ pub fn complete_boundaries(
     model.procedural_curves = brep.procedural_curves;
     model.procedural_surfaces = brep.procedural_surfaces;
     decode.annotations = annotations.build();
+    let rail_order =
+        crate::xt::carrier::blend::state_blend_supports_in_rail_order(ctx, &mut decode.ir);
     seams?;
     aligned?;
+    rail_order.map_err(CodecError::from)?;
     let fitted = fitted?;
     let refined = refined?;
     let blends = blends?;

@@ -347,6 +347,10 @@ struct TransmitHost {
 }
 
 impl XtHostHooks for TransmitHost {
+    fn completes_boundaries(&self) -> bool {
+        true
+    }
+
     fn ring_partners(&self) -> cadmpeg_parasolid::xt::project::RingPartners {
         cadmpeg_parasolid::xt::project::RingPartners::Required
     }

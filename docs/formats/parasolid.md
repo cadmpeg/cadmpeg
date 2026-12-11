@@ -1464,11 +1464,17 @@ of a ring face alone do not show that a cache spans the complete ring.
 A BLEND_SURF used by a FACE transfers as a procedural surface carrier. The
 carrier references the complete typed source record. The carrier and blend
 construction reference each other; oriented supports, spine, radius law, and
-cross-section remain in the construction. The source record retains both
+cross-section remain in the construction. A construction that no solved cache
+carries lists its supports in rail order: the support whose contact is the
+`s = 0` rail of the canal law comes first, so that the construction's `v`
+runs from its first support as the FIN and intersection SP_CURVEs on the
+blend state `s`. The rail order is read at the spine parameters nearest the
+vertices of the blend's FACEs; a construction whose sections there do not
+evaluate, or disagree, keeps the serialized order. The source record retains both
 signed support offsets and both dimensionless thumb weights in serialized
 support order.
 
-`values[0:2]` are the signed support offsets `range[2]` in meters. Both are zero, or both are nonzero with magnitudes equal within `1e-9` meter; the magnitude gives the rolling-ball radius `r = |range|`. Two zero ranges define the zero-radius canal of the edge between the two supports: the canal is the spine curve, which is the support intersection. A blend that rolls on that edge names the zero-radius canal as a support. Its spine lies on the offset of the zero-radius canal by `r`, which is the pipe of radius `r` about the edge. The neutral constant-radius law retains the sign of `range[0]`; each oriented support independently retains its own range sign. `values[2:4]` are dimensionless `thumb_weight[2]`. Support reference 2 identifies the ball-centre spine. Spine families include:
+`values[0:2]` are the signed support offsets `range[2]` in meters. Both are zero, or both are nonzero with magnitudes equal within `1e-9` meter; the magnitude gives the rolling-ball radius `r = |range|`. Two zero ranges define the zero-radius canal of the edge between the two supports: the canal is the spine curve, which is the support intersection. A blend that rolls on that edge names the zero-radius canal as a support. Its spine lies on the offset of the zero-radius canal by `r`, which is the pipe of radius `r` about the edge. The neutral constant-radius law retains the `range` sign of the construction's first support; each oriented support independently retains its own range sign. `values[2:4]` are dimensionless `thumb_weight[2]`. Support reference 2 identifies the ball-centre spine. Spine families include:
 
 - **Offset-intersection spine:** a type-38 whose two supports are both OFFSET_SURF, with base refs and offsets mirroring the blend's supports and `range` (`O_i = base_i + range_i · oriented_normal_i`). Freeform (NURBS-offset) bases.
 - **Direct-supports spine:** a type-38 on the original analytic supports directly.
