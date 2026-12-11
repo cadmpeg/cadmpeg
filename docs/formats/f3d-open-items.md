@@ -268,7 +268,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** None.
 
-**Note.** The selection stays a native record. A candidate from this identity binds only when the transition states no support face.
+**Note.** The identity proofs of the direct selection for the state before the Hole name the start face when they all give one face of that state. When they bind no face, the decoder takes the placement face that the drilling transition updates and charges `feature.hole-start-face-assumed`. The question remains open for a carrier whose identity matches only a loop in a state after the Hole.
 
 ### DR-09A. Sheet-metal settings compatibility and override encoding
 
