@@ -9,6 +9,8 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::u64_from_index;
 
+mod stored_flags;
+
 fn loft_prefix(operation_offset: usize, standard: bool, three_flags: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"449", 20);
@@ -65,6 +67,8 @@ fn assert_loft_operation(bytes: &[u8], offset: u64) {
                 reference_target: None,
                 section_records: Vec::new(),
                 rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
             }
         )
     );
@@ -111,6 +115,8 @@ fn standard_loft_reads_marked_group_reference() {
             reference_target: Some(16015),
             section_records: Vec::new(),
             rail_groups: Vec::new(),
+            closed_flag: None,
+            solid_flag: None,
         }
     );
     let loss = loft_reference_loss(&loft_scope(), &construction).expect("reference loss");
@@ -172,6 +178,8 @@ fn three_flag_standard_loft_with_zero_byte_33_reads_operation_at_28() {
                     reference_target: None,
                     section_records: Vec::new(),
                     rail_groups: Vec::new(),
+                    closed_flag: None,
+                    solid_flag: None,
                 }
             )
         );
@@ -459,6 +467,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                         offset: 1_148_853,
                     }
                 ),
+                solid_flag: None,
             }
         )
     );
@@ -538,6 +547,7 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
                 record_indexes: vec![91, 92],
                 value_offsets: value_offsets.clone(),
                 orientation: None,
+                solid_flag: None,
             }
         )
     );

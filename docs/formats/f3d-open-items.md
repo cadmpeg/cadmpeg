@@ -2695,11 +2695,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-331. Fields of the Loft scope body
 
-**Question.** Which Loft settings do the head words, the three references, the selector, and the six bytes between the rail list and the third reference of the `Loft` scope body select, what does the section record `N` of a section-list entry store, and which stored field makes a `Loft` a surface Loft?
+**Question.** Which Loft settings do the head words, the three references, the selector, the last four of the six bytes between the rail list and the third reference of the `Loft` scope body, and the first two of those bytes in the three-flag forms select, and what does the section record `N` of a section-list entry store?
 
-**Known.** `f3d.md` §3.1 "The `Loft` scope body starts after the result-operation u32" gives the field order. The first head word is `-1` or `1`. A nonzero selector precedes a non-null second reference, which names a parameter owned by the scope. The decoder reads the rail list and the section list, takes construction-operand group `N+1` as the section group of section-list entry `N`, keeps the other fields in the scope bytes, and projects the Loft with closed false, ruled false, and linearize false. The four standard-prefix flag bytes at offsets 25 through 28 can all be `01` in a new-body Loft whose output body is a sheet body. The design states the body form when all result bodies have the same solid or sheet kind, or when a non-new-body operation requires solid bodies. It reports `feature.sweep-result-mode-inferred` for that reading.
+**Known.** `f3d.md` §3.1 "The `Loft` scope body starts after the result-operation u32" gives the field order. The first head word is `-1` or `1`. A nonzero selector precedes a non-null second reference, which names a parameter owned by the scope. The decoder reads the rail list and the section list, takes construction-operand group `N+1` as the section group of section-list entry `N`, keeps the other fields in the scope bytes, and projects the Loft with ruled false and linearize false. In the standard and compact forms it states closed from the closed flag and the body form from the solid flag of `f3d.md` §3.1. The four standard-prefix flag bytes at offsets 25 through 28 can all be `01` in a new-body Loft whose output body is a sheet body. In the three-flag forms, and when the solid flag stores another value or an output body or the result operation contradicts it, the design states the body form when all result bodies have the same solid or sheet kind, or when a non-new-body operation requires solid bodies. It reports `feature.sweep-result-mode-inferred` for that reading and names the flag that it passes over.
 
-**Need.** Saves of one `Loft` that change one end condition, one guide setting, and closed, solid, ruled, and linearize one at a time, each recording the scope body.
+**Need.** Saves of one `Loft` that change one end condition, one guide setting, ruled, and linearize one at a time, and of a three-flag `Loft` that change closed and solid, each recording the scope body.
 
 **Conflict.** None.
 
@@ -3770,7 +3770,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
-**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. Result-family inference carries `feature.sweep-result-mode-inferred` and preserves a known Boolean operation.
+**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. A two-lane Sweep, and a six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
 
 ### DR-621. Zero marker in the compact Sweep prefix
 

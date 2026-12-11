@@ -54,7 +54,7 @@ pub(super) fn loft(
             spine_point: None,
         })
         .collect();
-    let body = source.form(stored.operation);
+    let body = source.stored_form(stored.operation, stored.solid_flag);
     let targets = match stored.operation {
         DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
         _ => Targets::Selected(source.role_members(
@@ -105,7 +105,10 @@ pub(super) fn loft(
             max_degree: None,
             rebuild: None,
             ruled: None,
-            closed: None,
+            closed: stored
+                .closed_flag
+                .and_then(crate::records::feature::path_features::DesignStoredFlag::set)
+                .map(cadmpeg_ir::design::dimension::Dimension::Literal),
             relimit: None,
             merge_tangent_faces: None,
             smoothing: None,

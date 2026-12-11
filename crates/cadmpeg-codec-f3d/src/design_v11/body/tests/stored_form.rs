@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{group, scope, Document, Stated};
+use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::{DesignStoredFlag, DesignSweepConstruction};
+use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, DesignSweepScope};
+use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::options::BodyForm;
+
+/// The output body kind of a case.
+#[derive(Clone, Copy, Debug)]
+enum Made {
+    Nothing,
+    Solid,
+    Sheet,
+}
+
+/// A six-lane Sweep with `operation`, the solid flag `flag`, and an output
+/// body of kind `made`.
+fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Stated {
+    let mut scope = scope(DesignFeatureKind::Sweep);
+    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+        panic!("sweep scope")
+    };
+    *slot = Some(DesignSweepScope {
+        construction: Some(DesignSweepConstruction {
+            operation,
+            operation_offset: 25,
+            values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
+            record_indexes: (30..36).collect(),
+            value_offsets: Vec::new(),
+            orientation: None,
+            solid_flag: flag.map(|value| DesignStoredFlag { value, offset: 36 }),
+        }),
+        sweep_profile: None,
+    });
+    let mut document = Document::new([scope]).groups([
+        group(0, 100, &[101], DesignOperandRole::PROFILE),
+        group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+    ]);
+    let kind = match made {
+        Made::Nothing => None,
+        Made::Solid => Some("solid"),
+        Made::Sheet => Some("sheet"),
+    };
+    if let Some(kind) = kind {
+        let body: cadmpeg_ir::topology::Body =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "f3d:model:body#one", "kind": kind
+            }))
+            .unwrap();
+        document.records.design_parameter_scopes[0].output_bodies = vec![body.id.clone()];
+        document.ir.geometry.bodies.push(body);
+    }
+    document.stated()
+}
+
+fn body(stated: &Stated) -> Option<BodyForm> {
+    let FeatureOperation::Sweep(sweep) = &stated.operation else {
+        panic!("expected a sweep")
+    };
+    sweep.output.body.clone()
+}
+
+/// The note of the inferred body form, if the feature charges one.
+fn inferred(stated: &Stated) -> Option<&str> {
+    stated
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::FeatureSweepResultModeInferred.kind())
+        .map(|loss| loss.message.as_str())
+}
+
+#[test]
+fn a_solid_flag_of_zero_or_one_states_the_body_form_that_the_bodies_and_operation_allow() {
+    use DesignExtrudeOperation::{Join, NewBody};
+    for (operation, flag, made, expected) in [
+        (NewBody, 1, Made::Nothing, BodyForm::Solid),
+        (NewBody, 0, Made::Nothing, BodyForm::Sheet),
+        (NewBody, 1, Made::Solid, BodyForm::Solid),
+        (NewBody, 0, Made::Sheet, BodyForm::Sheet),
+        (Join, 1, Made::Nothing, BodyForm::Solid),
+        (Join, 1, Made::Solid, BodyForm::Solid),
+    ] {
+        let stated = swept(operation, Some(flag), made);
+        assert_eq!(
+            body(&stated),
+            Some(expected.clone()),
+            "{operation:?} {flag} {made:?}"
+        );
+        assert_eq!(inferred(&stated), None, "{operation:?} {flag} {made:?}");
+    }
+}
+
+#[test]
+fn a_contradicted_or_unknown_solid_flag_keeps_the_inferred_form_and_names_the_flag() {
+    use DesignExtrudeOperation::{Join, NewBody};
+    for (operation, flag, made, expected, named) in [
+        (
+            NewBody,
+            1,
+            Made::Sheet,
+            BodyForm::Sheet,
+            "its solid flag at offset 36 names a solid body, which the bodies that the feature makes contradict",
+        ),
+        (
+            NewBody,
+            0,
+            Made::Solid,
+            BodyForm::Solid,
+            "its solid flag at offset 36 names a surface body, which the bodies that the feature makes contradict",
+        ),
+        (
+            Join,
+            0,
+            Made::Nothing,
+            BodyForm::Solid,
+            "its solid flag at offset 36 names a surface body, which the result operation contradicts",
+        ),
+        (
+            NewBody,
+            2,
+            Made::Sheet,
+            BodyForm::Sheet,
+            "its solid flag at offset 36 stores 2",
+        ),
+    ] {
+        let stated = swept(operation, Some(flag), made);
+        assert_eq!(body(&stated), Some(expected), "{operation:?} {flag} {made:?}");
+        let note = inferred(&stated).expect("the inferred body form");
+        assert!(note.ends_with(&format!("; {named}.")), "{note}");
+    }
+}
+
+#[test]
+fn a_sweep_without_a_solid_flag_infers_its_body_form() {
+    let stated = swept(DesignExtrudeOperation::NewBody, None, Made::Sheet);
+    assert_eq!(body(&stated), Some(BodyForm::Sheet));
+    assert!(inferred(&stated).is_some_and(
+        |note| note.ends_with("the body form follows the bodies that the feature makes.")
+    ));
+    let unstated = swept(DesignExtrudeOperation::NewBody, None, Made::Nothing);
+    assert_eq!(body(&unstated), None);
+    assert_eq!(inferred(&unstated), None);
+}

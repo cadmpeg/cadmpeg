@@ -170,6 +170,57 @@ impl<'a> Source<'a> {
 
     /// The form of the bodies that the feature makes or changes.
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
+        self.inferred_form(operation, None)
+    }
+
+    /// The form that the solid flag of the scope states, when it stores `0` or
+    /// `1`, a new body makes or a `1` names it, and every body that the
+    /// feature makes has that form; otherwise the inferred form, with the
+    /// disagreement named.
+    pub(super) fn stored_form(
+        &mut self,
+        operation: DesignExtrudeOperation,
+        flag: Option<crate::records::feature::path_features::DesignStoredFlag>,
+    ) -> Option<BodyForm> {
+        let Some(flag) = flag else {
+            return self.form(operation);
+        };
+        let offset = flag.offset;
+        let disagreement = match flag.set() {
+            None => format!("its solid flag at offset {offset} stores {}", flag.value),
+            Some(solid) => {
+                let stated = if solid {
+                    BodyForm::Solid
+                } else {
+                    BodyForm::Sheet
+                };
+                let bodies = self.read.form(self.scope);
+                if (solid || operation == DesignExtrudeOperation::NewBody)
+                    && bodies.as_ref().is_none_or(|form| *form == stated)
+                {
+                    return Some(stated);
+                }
+                let named = if solid { "a solid" } else { "a surface" };
+                match bodies {
+                    Some(_) => format!(
+                        "its solid flag at offset {offset} names {named} body, which the bodies that the feature makes contradict"
+                    ),
+                    None => format!(
+                        "its solid flag at offset {offset} names {named} body, which the result operation contradicts"
+                    ),
+                }
+            }
+        };
+        self.inferred_form(operation, Some(disagreement))
+    }
+
+    /// The form that the bodies the feature makes, or else its result
+    /// operation, imply, charged as an inference with `disagreement` named.
+    fn inferred_form(
+        &mut self,
+        operation: DesignExtrudeOperation,
+        disagreement: Option<String>,
+    ) -> Option<BodyForm> {
         let (form, source) = match self.read.form(self.scope) {
             Some(form) => (form, "the bodies that the feature makes"),
             None if operation != DesignExtrudeOperation::NewBody => {
@@ -180,10 +231,16 @@ impl<'a> Source<'a> {
                 return None;
             }
         };
-        self.assume(
-            F3dLossCode::FeatureSweepResultModeInferred,
-            format_args!("the body form follows {source}"),
-        );
+        match disagreement {
+            Some(disagreement) => self.assume(
+                F3dLossCode::FeatureSweepResultModeInferred,
+                format_args!("the body form follows {source}; {disagreement}"),
+            ),
+            None => self.assume(
+                F3dLossCode::FeatureSweepResultModeInferred,
+                format_args!("the body form follows {source}"),
+            ),
+        }
         Some(form)
     }
 

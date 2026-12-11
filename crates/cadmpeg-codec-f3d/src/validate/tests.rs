@@ -943,6 +943,7 @@ fn validation_checks_generic_sweep_group_carriers() {
                 record_indexes: vec![11, 12, 13, 14, 15, 16],
                 value_offsets: vec![0; 6],
                 orientation: None,
+                solid_flag: None,
             },
         ));
         scope

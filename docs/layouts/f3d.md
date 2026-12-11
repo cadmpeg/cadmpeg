@@ -3636,6 +3636,21 @@ Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
+## `loft_rail_list_trailer`
+
+Spec §3.1 · layout: byte offsets · size: 6 B
+
+Offsets are relative to the first byte after the rail list of the Loft scope body, in the standard and compact forms.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `closed_flag` | `u8` | little | spec | the first of the six bytes is the closed flag |
+| 1 | 1 | `solid_flag` | `u8` | little | spec | the second is the solid flag |
+
+Unstated regions:
+
+- `2..6` (4 B): Bytes that DR-331 keeps open.
+
 ## `loft_scope_body_head`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -3687,12 +3702,14 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | after the result-operation u32 of a six-lane Sweep scope |
+| 11 | 1 | `solid_flag` | `u8` | little | spec | the byte 11 bytes after the result-operation u32 is the solid flag |
 | 128 | 4 | `orientation` | `u32` | little | spec | stores the section orientation as a u32 at 128 bytes after |
 | 132 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `4..128` (124 B): Marked references of the scope body.
+- `4..11` (7 B): Scope body fields before the solid flag.
+- `12..128` (116 B): Marked references of the scope body.
 
 ## `two_lane_sweep_controls`
 
