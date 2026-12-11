@@ -114,13 +114,13 @@ fn one_sided(extrude: &Extrude) -> &Limit<cadmpeg_ir::scalar::Length> {
     }
 }
 
-fn is_op(extrude: &Extrude, op: BooleanOp) -> bool {
+fn is_cut(extrude: &Extrude) -> bool {
     matches!(
         &extrude.output.boolean,
         Some(Boolean::Apply {
-            op: found,
+            op: BooleanOp::Cut,
             targets: Some(Targets::Selected(selection)),
-        }) if *found == op && selection.picks == Picks::Unread
+        }) if selection.picks == Picks::Unread
     )
 }
 
@@ -193,7 +193,7 @@ fn through_all_cutout_cuts_through_all() {
     let result = extrusion(CUTOUT, 16.0, 2.0, Slot::Empty);
     let extrude = extrude_of(&result);
     assert_eq!(*one_sided(extrude), Limit::ThroughAll);
-    assert!(is_op(extrude, BooleanOp::Cut));
+    assert!(is_cut(extrude));
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn finite_cutout_against_the_normal() {
     let extrude = extrude_of(&result);
     assert!(reversed(extrude));
     assert!((mm(one_sided(extrude)) - 4.0).abs() <= EPS_VALUE);
-    assert!(is_op(extrude, BooleanOp::Cut));
+    assert!(is_cut(extrude));
 }
 
 fn revolution(side: f64, angle: Slot, axis_point: [f64; 3]) -> DecodeResult {
@@ -423,5 +423,5 @@ fn only_the_first_listed_feature_creates_a_body() {
 #[test]
 fn a_first_cutout_keeps_its_cut() {
     let result = extrusion(CUTOUT, 13.0, 2.0, Slot::Dim(0.01));
-    assert!(is_op(extrude_of(&result), BooleanOp::Cut));
+    assert!(is_cut(extrude_of(&result)));
 }
