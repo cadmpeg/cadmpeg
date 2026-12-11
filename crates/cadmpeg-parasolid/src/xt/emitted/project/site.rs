@@ -1815,7 +1815,9 @@ fn coedge_pcurves_on_caches(
                         .unwrap_or(0.0);
                     let allowed = chart_tolerance
                         + fit_tolerance
-                        + edge.tolerance.map_or(linear, |tolerance| tolerance.get());
+                        + edge
+                            .tolerance
+                            .map_or(linear, cadmpeg_ir::scalar::PositiveLength::get);
                     match (curve, pcurves.get(&used.pcurve), ends) {
                         (Some(curve), Some(pcurve), Some(ends)) => pcurve_on_cache(
                             ctx,
