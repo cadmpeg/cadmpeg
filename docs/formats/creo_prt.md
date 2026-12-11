@@ -7285,3 +7285,16 @@ stated count that the input breaks and that the decoder reads past:
 
 `assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
 field in a `NeuAsmSld` section. It carries no strict floor.
+
+### Flat sheet wall form
+
+A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
+flat sheet wall. All current rows for the feature must agree on this class
+and form. The owner-bound section supplies the wall profile through the same
+unique definition and section-transform join used by section sweeps.
+The unique owner-bound `dim_array` dimension of type `9` stores the signed
+wall thickness. Its absolute value is the thickness in model length units.
+Repeated thickness dimensions must agree in signed value. An unread, zero,
+or conflicting value leaves thickness unread. Other owners and dimension
+types do not supply wall thickness. The signed value is retained separately
+from the positive IR thickness. The material side remains unread (DE-46).

@@ -361,6 +361,10 @@ pub(super) enum Operation {
         faces: Faces,
     },
     Fill(FillBoundary),
+    Wall {
+        profile: Profile,
+        thickness: Option<NonZeroLength>,
+    },
     BoundaryBlend,
     /// The curves where two sets of surfaces meet.
     Intersect,
@@ -402,6 +406,11 @@ impl Operation {
                 }
                 None => {}
             },
+            Self::Wall { thickness, .. } => {
+                if let Some(thickness) = thickness {
+                    scale_nonzero_length(thickness, scale)?;
+                }
+            }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
                     scale_finite_point3(&mut axis.origin, scale)?;
