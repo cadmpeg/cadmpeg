@@ -1501,6 +1501,54 @@ mod replay {
             with_expression(&json, "w", "35 mm"),
         )
         .unwrap();
+        let mut formula = box_document("solidcraft/87");
+        formula["params"] = cadmpeg_core::json!([
+            {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},
+            {"name": "len", "expr": "2 * w + 5 mm", "unit": "mm", "model": false}
+        ]);
+        formula["features"][0]["length"] = cadmpeg_core::json!("len");
+        let bytes = serde_json::to_vec(&formula).unwrap();
+        let mut formula_ir = EditableDecodeResult::from(
+            SolidcraftCodec
+                .decode(&mut Cursor::new(bytes), &full())
+                .unwrap(),
+        );
+        let length = formula_ir
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "len")
+            })
+            .unwrap()
+            .id
+            .clone();
+        let mut ir = formula_ir.ir_mut();
+        ir.source = None;
+        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("expected primitive")
+        };
+        let cadmpeg_ir::design::ops::swept::PrimitiveShape::Box { size } = &mut primitive.shape
+        else {
+            panic!("expected box")
+        };
+        size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(length));
+        drop(ir);
+        let plan = SolidcraftCodec
+            .plan(
+                EncodeInput::new(formula_ir.ir(), None)
+                    .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
+            )
+            .unwrap();
+        let mut output = Vec::new();
+        plan.write_to(&mut output).unwrap();
+        std::fs::write(dir.join("formula.sc"), output).unwrap();
         // Generated from the model alone, without its source.
         let mut decoded = EditableDecodeResult::from(
             SolidcraftCodec

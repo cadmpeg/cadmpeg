@@ -29,7 +29,11 @@ fn reference(reference: &ParameterRef, names: &Names) -> Result<String, CodecErr
         .ok_or_else(|| refuse("refers to an unavailable parameter"))
 }
 
-pub(super) fn translate(expression: &Expression, names: &Names) -> Result<String, CodecError> {
+pub(super) fn translate(
+    expression: &Expression,
+    names: &Names,
+    original_names: &Names,
+) -> Result<String, CodecError> {
     match expression {
         Expression::Neutral(neutral) => node(&neutral.0, names),
         Expression::Source {
@@ -51,8 +55,10 @@ pub(super) fn translate(expression: &Expression, names: &Names) -> Result<String
             tokens,
             unplaced,
         } if dialect.as_str() == "solidcraft" => match (tokens.as_slice(), unplaced.as_slice()) {
-            ([ExpressionToken::Text(text)], [target]) if *text == reference(target, names)? => {
-                Ok(text.clone())
+            ([ExpressionToken::Text(text)], [target])
+                if *text == reference(target, original_names)? =>
+            {
+                reference(target, names)
             }
             _ => Err(refuse("has unplaced references")),
         },
@@ -143,8 +149,32 @@ mod tests {
     #[test]
     fn translates_arithmetic_and_calls() {
         let tree = parse::<ParameterRef>("max(2[mm] * 3, -4[mm])", &[], &[]).unwrap();
-        let text = translate(&Expression::Neutral(Neutral(tree)), &Names::new()).unwrap();
+        let text = translate(
+            &Expression::Neutral(Neutral(tree)),
+            &Names::new(),
+            &Names::new(),
+        )
+        .unwrap();
         assert_eq!(text, "max((2 mm) * (3), -(4 mm))");
+    }
+
+    #[test]
+    fn renames_a_bare_source_reference() {
+        let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
+        let reference = ParameterRef {
+            target: RefTarget::Parameter(id.clone()),
+            through: None,
+        };
+        let expression = Expression::Source {
+            dialect: ExpressionDialect::Native(
+                cadmpeg_core::text::NonBlankString::new("solidcraft").unwrap(),
+            ),
+            tokens: vec![ExpressionToken::Text("D1".into())],
+            unplaced: vec![reference],
+        };
+        let names = Names::from([(id.clone(), "D1_2".into())]);
+        let original = Names::from([(id, "D1".into())]);
+        assert_eq!(translate(&expression, &names, &original).unwrap(), "D1_2");
     }
 
     #[test]
@@ -155,7 +185,7 @@ mod tests {
             unplaced: Vec::new(),
         };
         assert!(matches!(
-            translate(&expression, &Names::new()),
+            translate(&expression, &Names::new(), &Names::new()),
             Err(CodecError::NotImplemented(_))
         ));
     }

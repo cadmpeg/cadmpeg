@@ -156,6 +156,28 @@ def check_generated(cli: Path, folder: Path, stem: str) -> list[str]:
     return failures
 
 
+def check_formula(cli: Path, folder: Path) -> list[str]:
+    source = folder / "formula.sc"
+    edited = folder / "formula-edited.sc"
+    cold = folder / "formula-cold.sc"
+    original = evaluate(cli, source, folder / "formula.json")
+    changed = evaluate(cli, source, folder / "formula-edited.json", save=edited, edit="w=30 mm")
+    with zipfile.ZipFile(edited) as archive, zipfile.ZipFile(cold, "w") as target:
+        for entry in archive.infolist():
+            if not entry.filename.startswith("cache/"):
+                target.writestr(entry, archive.read(entry))
+    reopened = evaluate(cli, cold, folder / "formula-cold.json")
+    failures = []
+    for label, report, expected in (("formula", original, 45), ("formula edited", changed, 65),
+                                    ("formula cold", reopened, 65)):
+        failures += check_report(report, label)
+        actual = extent_x(report)
+        if abs(actual - expected) > 1e-6:
+            failures.append(f"{label}: x extent {actual}, expected {expected}")
+    print(f"formula: x {extent_x(original):g} -> {extent_x(changed):g} -> {extent_x(reopened):g} mm")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -195,6 +217,7 @@ def main() -> int:
                 + check(cli, folder, ".json")
                 + check_generated(cli, folder, "")
                 + check_generated(cli, folder, ".json")
+                + check_formula(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"

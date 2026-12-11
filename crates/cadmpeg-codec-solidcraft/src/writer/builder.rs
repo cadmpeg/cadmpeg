@@ -12,20 +12,17 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
 
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
     EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
 };
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
@@ -111,6 +108,7 @@ fn feature(
     neutral: &Feature,
     id: u64,
     index: usize,
+    suppressed: bool,
 ) -> Result<Value, CodecError> {
     let name = neutral.name.as_deref();
     let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
@@ -142,7 +140,6 @@ fn feature(
     };
     let upright = near(z[0], 0.0) && near(z[1], 0.0) && near(z[2], 1.0);
     let square = upright && near(x[0], 1.0) && near(y[1], 1.0);
-    let suppressed = matches!(neutral.suppressed, Some(Dimension::Literal(true)));
     let kind = match &primitive.shape {
         PrimitiveShape::Box { .. } => "box",
         PrimitiveShape::Cylinder { .. } => "cylinder",
@@ -291,72 +288,65 @@ fn feature(
     Ok(Value::Object(fields))
 }
 
-/// The features in the order of the timelines, then any other feature.
-fn ordered(ir: &CadIr) -> Vec<&Feature> {
-    let members: Vec<_> = ir
-        .design
-        .containers
-        .iter()
-        .filter_map(|container| match container {
-            Container::Ordered {
-                kind: OrderedKind::Timeline,
-                members,
-                ..
-            } => Some(members),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|member| match member {
-            Member::Feature(id) => ir.design.features.iter().find(|feature| feature.id == *id),
-            Member::Container(_) => None,
-        })
-        .collect();
-    let rest = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| members.iter().all(|member| member.id != feature.id));
-    members.iter().copied().chain(rest).collect()
-}
-
 /// The document of `ir`.
 fn document(ir: &CadIr) -> Result<Value, CodecError> {
-    let mut params = Vec::new();
-    for parameter in &ir.design.parameters {
-        let (name, expression) = super::parameter_text(ir, parameter)?;
-        let mut record = json!({
-            "name": name,
-            "expr": expression,
-            "model": false,
-        });
-        if let Some(unit) = super::unit_text(parameter) {
-            record["unit"] = Value::String(unit.to_owned());
-        }
-        params.push(record);
+    let lowered = super::lower::lower(ir)?;
+    if !lowered.lineage.sketch_entities.is_empty() || !lowered.lineage.sketch_constraints.is_empty()
+    {
+        return Err(refuse("sketch serialization is not available"));
     }
-    let features = ordered(ir);
-    if features.is_empty() && ir.census().values().any(|count| *count > 0) {
-        return Err(refuse(
-            "the model holds geometry or records but no feature history, and this writer \
-             cannot generate a SolidCraft feature from a B-rep alone",
-        ));
-    }
-    let names = ir
-        .design
+    let params: Vec<_> = lowered
         .parameters
         .iter()
-        .filter_map(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(|name| (parameter.id.clone(), name.as_str().to_owned()))
+        .map(|parameter| {
+            let mut record =
+                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+            if let Some(unit) = parameter.unit {
+                record["unit"] = Value::String(unit.to_owned());
+            }
+            record
         })
         .collect();
-    let records = features
+    if lowered.features.is_empty() && ir.census().values().any(|count| *count > 0) {
+        let has_snapshot = ir.design.scopes.iter().any(|scope| {
+            scope.current.iter().any(|current| {
+                super::lower::admit_state(
+                    ir,
+                    &scope.definition,
+                    scope.active_configuration.as_ref(),
+                    &current.at,
+                    &cadmpeg_core::decode::ResourceLimits::default(),
+                )
+                .is_some()
+            })
+        });
+        let subject = if has_snapshot {
+            "an evaluated state"
+        } else {
+            "a B-rep"
+        };
+        return Err(refuse(format!("the model has no feature history, and this writer cannot generate a SolidCraft feature from {subject} alone")));
+    }
+    let records = lowered
+        .features
         .iter()
         .enumerate()
-        .map(|(index, neutral)| feature(&names, neutral, u64_from_index(index) + 1, index))
+        .map(|(index, item)| {
+            feature(
+                &lowered.lineage.parameters,
+                &item.feature,
+                item.id,
+                index,
+                item.suppressed,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
+    let marker = lowered.features.iter().position(|item| item.rolled_back);
+    if marker.is_some_and(|at| lowered.features[at..].iter().any(|item| !item.rolled_back)) {
+        return Err(refuse(
+            "nested rollback cannot be represented by one SolidCraft marker",
+        ));
+    }
     let name = ir
         .source
         .as_ref()
@@ -368,6 +358,7 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
         "units": "mm",
         "params": params,
         "features": records,
+        "marker": marker,
         "appearances": {"bodies": {}},
     }))
 }

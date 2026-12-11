@@ -26,6 +26,7 @@ use crate::dialect::FORMAT;
 
 mod builder;
 mod expr;
+mod lower;
 mod semantic;
 
 /// The identity of the retained source image record.
@@ -124,7 +125,7 @@ fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, St
                 .map(|name| (other.id.clone(), name.as_str().to_owned()))
         })
         .collect();
-    let text = expr::translate(expression, &names)?;
+    let text = expr::translate(expression, &names, &names)?;
     Ok((name, text))
 }
 
