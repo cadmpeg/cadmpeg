@@ -444,14 +444,17 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
                 let position = cadmpeg_ir::design::refs::Position::After(
                     cadmpeg_ir::design::refs::Member::Feature(item.feature.id.clone()),
                 );
-                for scope in &ir.design.scopes {
+                if let Some(scope) = &lowered.scope {
                     if let Some(state) = super::lower::admit_state(
                         ir,
-                        &scope.definition,
-                        scope.active_configuration.as_ref(),
+                        scope,
+                        lowered.configuration.as_ref(),
                         &position,
                         &cadmpeg_core::decode::ResourceLimits::default(),
                     ) {
+                        for record in &state.records().bodies {
+                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
+                        }
                         for (entity, entry) in state.names() {
                             if let (
                                 cadmpeg_ir::design::refs::EntityRef::Body(id),
@@ -463,9 +466,18 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
                             ) = (entity, &entry.name)
                             {
                                 if feature == &item.feature.id {
-                                    lowered.lineage.body_ids.insert(id.clone(), body.clone());
+                                    lowered.lineage.body_ids.entry(id.clone()).or_insert_with(|| body.clone());
                                 }
                             }
+                        }
+                    } else if let Some(content) = ir.design.evaluations.iter().find(|evaluation| {
+                        &evaluation.scope == scope
+                            && evaluation.configuration == lowered.configuration
+                            && evaluation.of == cadmpeg_ir::design::refs::Evaluated::State(position.clone())
+                            && evaluation.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                    }).and_then(|evaluation| evaluation.content.as_ref()) {
+                        for record in &content.delta.records.bodies {
+                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
                         }
                     }
                 }
@@ -699,4 +711,105 @@ pub(super) fn write(
         input.ir.design.features.len()
     )];
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ops::body::Combine;
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
+    use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::design;
+
+    #[test]
+    fn backward_deltas_preserve_body_lineage_for_combine() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch", Boolean::NewBody, 10.0);
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch", Boolean::NewBody, 10.0);
+        let first = ir.design.features[1].id.clone();
+        let second = ir.design.features[2].id.clone();
+        let body1 = ir.geometry.bodies[0].clone();
+        let mut body2 = body1.clone();
+        body2.id = "synthetic:test:body#second".try_into().unwrap();
+        let pick = |id| Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: Some(vec![EntityRef::Body(id)]),
+        };
+        let target = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
+            native: None,
+        };
+        let tools = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
+            native: None,
+        };
+        design::push_feature(
+            &mut ir,
+            "Combine",
+            FeatureOperation::Combine(Box::new(Combine {
+                target: Some(target),
+                tools,
+                op: Some(BooleanOp::Cut),
+                tools_after: Some(ToolDisposition::Kept),
+                new_component: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+        );
+        let scope = ir.design.scopes[0].definition.clone();
+        let later: cadmpeg_ir::design::ids::EvaluationId =
+            "synthetic:test:evaluation#later".try_into().unwrap();
+        let mut full = StateDelta::default();
+        full.records.bodies = vec![body1, body2.clone()];
+        let mut earlier = StateDelta::default();
+        earlier.removed.push(RecordRef::Body(body2.id));
+        ir.design.evaluations = vec![
+            Evaluation {
+                id: "synthetic:test:evaluation#earlier".try_into().unwrap(),
+                scope: scope.clone(),
+                configuration: None,
+                of: Evaluated::State(Position::After(Member::Feature(first))),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Evaluation(later.clone()),
+                    delta: earlier,
+                }),
+                native_ref: None,
+            },
+            Evaluation {
+                id: later,
+                scope,
+                configuration: None,
+                of: Evaluated::State(Position::After(Member::Feature(second))),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Empty,
+                    delta: full,
+                }),
+                native_ref: None,
+            },
+        ];
+        let output = document(&ir).unwrap();
+        let combine = output["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(combine["target"], "Body1");
+        assert_eq!(combine["tools"], json!(["Body2"]));
+    }
 }

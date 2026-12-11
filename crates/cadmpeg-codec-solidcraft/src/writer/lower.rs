@@ -70,6 +70,8 @@ pub(super) struct LoweredFeature {
 }
 
 pub(super) struct LoweredDesign {
+    pub scope: Option<ProductDefinitionId>,
+    pub configuration: Option<ConfigurationId>,
     pub lineage: Lineage,
     pub parameters: Vec<LoweredParameter>,
     pub features: Vec<LoweredFeature>,
@@ -277,6 +279,8 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         });
     }
     Ok(LoweredDesign {
+        scope: scope.map(|s| s.definition.clone()),
+        configuration: scope.and_then(|s| s.active_configuration.clone()),
         lineage,
         parameters: lowered_parameters,
         features,
