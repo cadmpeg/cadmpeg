@@ -628,7 +628,7 @@ mod tests {
             .descriptors()
             .find(|descriptor| descriptor.format_id().as_str() == "solidedge")
             .expect("Solid Edge descriptor exists");
-        assert_eq!(descriptor.extensions(), ["par", "psm", "asm"]);
+        assert_eq!(descriptor.extensions(), ["par", "psm", "asm", "dft"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("solidedge")
             .expect("registry loads")

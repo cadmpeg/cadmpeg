@@ -10,6 +10,13 @@ cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
+    DrawingSheetFramingAssumed,
+    DrawingSheetReferenceUnresolved,
+    DrawingSheetPrefixUnread,
+    DrawingSheetNameUnread,
+    DrawingSheetDimensionsUnread,
+    DrawingContentUnread,
+
     BodiesPending,
     UnitsUnread,
     SettingsNotTransferred,
@@ -26,6 +33,21 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    FeaturePatternSenseUnread,
+    AssemblyOccurrenceUnread,
+    AssemblyReferenceTailShifted,
+    AssemblyOccurrenceOrderAssumed,
+    AssemblyReferenceUnread,
+    AssemblyVisibilityUnread,
+    AssemblyRelationUnread,
+    AssemblyRatioUnread,
+    AssemblyRelationNotTyped,
+    AssemblyGroundDisagrees,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -61,6 +83,29 @@ pub(crate) enum SolidEdgeLossCode {
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = match self {
+            Self::DrawingSheetFramingAssumed => (
+                "drawing.sheet-framing-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetReferenceUnresolved => (
+                "drawing.sheet-reference-unresolved",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetPrefixUnread => (
+                "drawing.sheet-prefix-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetNameUnread => {
+                ("drawing.sheet-name-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingSheetDimensionsUnread => (
+                "drawing.sheet-dimensions-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingContentUnread => {
+                ("drawing.content-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+
             Self::ContainerNoncanonical => (
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
@@ -98,6 +143,47 @@ impl SolidEdgeLossCode {
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeaturePatternSenseUnread => {
+                ("feature.pattern-sense-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::AssemblyOccurrenceOrderAssumed => (
+                "assembly.occurrence-order-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyReferenceTailShifted => (
+                "assembly.reference-tail-shifted",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyOccurrenceUnread => {
+                ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyReferenceUnread => {
+                ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyVisibilityUnread => (
+                "assembly.visibility-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyRelationUnread => {
+                ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyRatioUnread => (
+                "assembly.ratio-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyRelationNotTyped => {
+                ("assembly.relation-not-typed", LossTaxonomy::RecordNotTyped)
+            }
+            Self::AssemblyGroundDisagrees => {
+                ("assembly.ground-disagrees", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,

@@ -575,3 +575,45 @@ fn a_folder_crossing_an_earlier_folder_is_not_stated() {
         .iter()
         .any(|loss| loss.code.local_code() == "feature.folder-unread"));
 }
+
+#[test]
+fn history_scope_keeps_partition_bodies_unproduced() {
+    use std::io::Cursor;
+
+    use cadmpeg_container::compound::CompoundSnapshot;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let partition = crate::test_support::sphere_partition();
+    let decoded = crate::SolidEdgeCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::with_partitions(&[partition])),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut ir = decoded.ir().clone();
+    let definition = ir.model.product_definitions[0].id.clone();
+    let bodies = ir.model.product_definitions[0].bodies.clone();
+    assert!(!bodies.is_empty());
+    let file = feature_document(&[Feature::Part("JMProtrusionFunction")]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy).unwrap();
+    let snapshot = CompoundSnapshot::new(&ctx, root).unwrap();
+    let cluster = snapshot
+        .open(&ctx, snapshot.stream("PSMcluster0").unwrap())
+        .unwrap();
+    super::project(
+        &ctx,
+        &snapshot,
+        cluster,
+        &definition,
+        &mut ir,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(ir.design.scopes[0].unproduced, bodies.into_iter().collect());
+    assert!(ir.design.scopes[0].current.is_empty());
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+    ctx.finish_session().unwrap();
+}
