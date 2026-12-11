@@ -2,6 +2,8 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use std::cell::Cell;
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -50,6 +52,7 @@ struct Isoline<'a> {
     offset_distance: Option<f64>,
     periodic: bool,
     placement: Placement,
+    last_span: Cell<Option<usize>>,
 }
 
 impl<'a, 'ir> Column<'a, 'ir> {
@@ -268,6 +271,7 @@ impl<'a> Isoline<'a> {
             offset_distance,
             periodic: surface.v_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
@@ -369,6 +373,7 @@ impl<'a> Isoline<'a> {
             offset_distance: None,
             periodic: surface.u_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
@@ -384,8 +389,20 @@ impl<'a> Isoline<'a> {
         let Some(s) = in_domain(s, [v0, v1]) else {
             return Ok(None);
         };
-        let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
-            return Ok(None);
+        let cached = self.last_span.get().filter(|&i| {
+            self.knots
+                .get(i)
+                .zip(self.knots.get(i + 1))
+                .is_some_and(|(&low, &high)| low <= s && s < high)
+        });
+        let span = if let Some(span) = cached {
+            span
+        } else {
+            let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
+                return Ok(None);
+            };
+            self.last_span.set(Some(span));
+            span
         };
         if self.twice_across.is_none() && self.degree <= 3 {
             let mut values = [0.0; 4];
@@ -1067,8 +1084,27 @@ mod tests {
             for u in [0.0, 0.17, 0.4, 0.83, 1.0] {
                 let column = Column::new(&eval, &chart, u).unwrap();
                 assert!(column.isoline.is_some());
-                for s in [0.0, 0.31, 0.6, 0.94, 1.0] {
+                for s in [0.0, 0.31, 0.6, 0.94, 0.9, 0.6, 0.59, 0.31, 1.0] {
+                    let before = slice.remaining();
                     let fast = column.partials(&eval, s).unwrap();
+                    let used = before - slice.remaining();
+                    column.isoline.as_ref().unwrap().last_span.set(None);
+                    let before = slice.remaining();
+                    let fresh = column.partials(&eval, s).unwrap();
+                    assert_eq!(used, before - slice.remaining());
+                    for (a, b) in [
+                        (fast.point.x, fresh.point.x),
+                        (fast.point.y, fresh.point.y),
+                        (fast.point.z, fresh.point.z),
+                        (fast.du.x, fresh.du.x),
+                        (fast.du.y, fresh.du.y),
+                        (fast.du.z, fresh.du.z),
+                        (fast.dv.x, fresh.dv.x),
+                        (fast.dv.y, fresh.dv.y),
+                        (fast.dv.z, fresh.dv.z),
+                    ] {
+                        assert_eq!(a.to_bits(), b.to_bits(), "{u} {s}");
+                    }
                     let exact = match distance {
                         None => chart.partials(&eval, u, s).unwrap(),
                         Some(distance) => {
