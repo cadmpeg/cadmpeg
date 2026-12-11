@@ -223,6 +223,40 @@ fn undecoded_scene_streams_are_named() {
 }
 
 #[test]
+fn the_preview_bitmaps_are_document_preview_assets() {
+    for name in [BOX, CYLINDER] {
+        let result = decode(name);
+        let [preview] = result.ir().model.assets.as_slice() else {
+            panic!("{name} states one asset");
+        };
+        assert_eq!(
+            preview
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("document preview")
+        );
+        assert_eq!(
+            preview
+                .media_type
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("image/bmp")
+        );
+        let cadmpeg_ir::assets::AssetContent::Embedded { data } = &preview.content else {
+            panic!("the preview asset embeds its bytes");
+        };
+        assert!(data.as_bytes().starts_with(b"BM"));
+        let pending = IronCadLossCode::SceneStreamsPending.note("").code;
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == pending && loss.message.contains("`Preview`")));
+    }
+}
+
+#[test]
 fn container_depth_reads_no_records() {
     let options = DecodeOptions {
         demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
