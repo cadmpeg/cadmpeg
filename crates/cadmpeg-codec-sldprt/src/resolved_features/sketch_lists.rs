@@ -2,7 +2,7 @@
 //! (`docs/formats/sldprt.md`, "Sketch objects").
 //!
 //! An `sgSketch` object writes a 14-byte header (a little-endian u32 point
-//! count *N*, u16 `0`, a u16, u16 `0` and a little-endian u32), *N* point
+//! count *N*, u16 `0` or `1`, a u16, u16 `0` and a little-endian u32), *N* point
 //! records, a little-endian u32 and its curve lists. In a curve record whose
 //! selector has bit 0 clear, on either locus, the endpoint and
 //! centre fields are zero-based indices into the point records of its own
@@ -278,7 +278,7 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     let count = usize::try_from(View::u32_le_at(payload, header)?).ok()?;
     if count == 0
         || count > MAX_SKETCH_POINTS
-        || View::u16_le_at(payload, header.checked_add(4)?)? != 0
+        || !matches!(View::u16_le_at(payload, header.checked_add(4)?)?, 0 | 1)
         || View::u16_le_at(payload, header.checked_add(8)?)? != 0
     {
         return None;
@@ -473,6 +473,46 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
         });
     }
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
+}
+
+pub(super) fn unresolved_handle_reason(
+    payload: &[u8],
+    lists: &SketchRecordLists,
+    offset: usize,
+) -> &'static str {
+    let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
+        return "sketch-curve-record-not-listed";
+    };
+    if offset
+        .checked_add(SELECTOR)
+        .and_then(|at| View::u16_le_at(payload, at))
+        .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
+    {
+        return "curve-index-selector-bit-0-unresolved";
+    }
+    let indices = match curve_form(payload, offset) {
+        Some(CurveForm::Line { start, end }) => [start, end, end],
+        Some(CurveForm::Arc {
+            start, end, center, ..
+        }) => [start, end, center],
+        None => return "curve-form-unread",
+    };
+    for index in indices {
+        let Some(point) = sketch.point(index) else {
+            return "point-record-index-out-of-range";
+        };
+        if point_coordinates(payload, point).is_none() {
+            return "point-record-coordinates-unread";
+        }
+    }
+    match listed_entity(payload, lists, offset, &|_| true, &|[u, v]| {
+        Some(Point2::new(u, v))
+    }) {
+        Some(Err(ChordConflict::NoArc)) => "arc-points-do-not-define-circle",
+        Some(Err(_)) => "curve-record-conflict",
+        Some(Ok(_)) => "sketch-coordinate-projection-unread",
+        None => "curve-geometry-degenerate",
+    }
 }
 
 /// Whether the record at `offset` has locus `05 00 01 00` at +23.

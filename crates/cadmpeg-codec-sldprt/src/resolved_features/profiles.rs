@@ -1225,6 +1225,7 @@ pub(crate) struct HeldMarkerGeometry {
     /// The conflict of each marker's `sgSketch` curve record with a line
     /// that a later reading gives the marker, by marker reference.
     unchecked: HashMap<String, ChordConflict>,
+    unresolved_reasons: HashMap<String, &'static str>,
     /// The lines an earlier finalize pass examined.
     finalized: HashSet<SketchEntityId>,
     /// Each marker that the marker layouts skip and only its `sgSketch`
@@ -1293,6 +1294,7 @@ pub(crate) fn finalize_unread_marker_entities(
         mut listed,
         chord_conflicts,
         unchecked,
+        unresolved_reasons,
         finalized,
         unread_admitted,
         unbound_readings,
@@ -1347,9 +1349,10 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id()
             ),
             _ => format!(
-                "sketch {} entity {}: no line, circle, or arc geometry was admitted for {role} handle {marker}; the entity keeps its marker role",
+                "sketch {} entity {}: no line, circle, or arc geometry was admitted for {role} handle {marker}; record reason {}; the entity keeps its marker role",
                 entity.sketch,
-                entity.id()
+                entity.id(),
+                unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
         }));
         entity.geometry =
@@ -2772,6 +2775,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Err(MarkerGeometryFailure::Codec(error)) => return Err(error),
                 };
                 if let Some((geometry, ((construction, assumed), read))) = entity {
+                    if matches!(
+                        geometry.definition(),
+                        SketchGeometryDefinition::Native { .. }
+                    ) {
+                        if let Some(offset) = index_from_u64(marker.offset()) {
+                            held_geometry.unresolved_reasons.insert(
+                                marker.id().to_owned(),
+                                super::sketch_lists::unresolved_handle_reason(
+                                    &lane.native_payload,
+                                    record_lists,
+                                    offset,
+                                ),
+                            );
+                        }
+                    }
                     let mut endpoint_refs = Vec::new();
                     if let Some(listed) = &listed {
                         for at in listed.endpoints.into_iter().flatten() {
