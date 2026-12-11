@@ -1515,9 +1515,9 @@ fn solve_blend_faces(
             // A blend the section solve leaves without a cache that holds
             // takes the rolling-ball fit, which also rolls against a support
             // blend; the section cache that misses a vertex is the fallback.
-            // A refined spine chart can end where no ball centre solves; the
-            // stored chart it replaced, in the same parameters, is the second
-            // spine the ball rolls along.
+            // A refined spine chart can end where no ball centre solves, or
+            // miss the face's vertices; the stored chart it replaced, in the
+            // same parameters, is then the second spine the ball rolls along.
             let stored = blend
                 .spine()
                 .as_ref()
@@ -1575,6 +1575,15 @@ fn solve_blend_faces(
                             sections: Box::new(sections),
                             rolling: failure.to_string(),
                         };
+                        // Only a failure of the spine itself takes the
+                        // stored chart.
+                        if !matches!(
+                            failure,
+                            super::super::blend_fit::FitFailure::SpineInterval
+                                | super::super::blend_fit::FitFailure::Center { .. }
+                        ) {
+                            break;
+                        }
                     }
                     Err(_) => {}
                 }
