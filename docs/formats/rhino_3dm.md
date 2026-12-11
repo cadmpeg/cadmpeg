@@ -4096,6 +4096,39 @@ its two loops, and the face is not written. Each seam that the writer writes
 is charged `writer.seam-edge-added`, which names the face, the edge and the
 two vertices.
 
+A cone face whose coedges carry no pcurve can reach the apex of its cone,
+where two lines along generators meet at one vertex. The two lines end at
+two values of `u` at the apex height, so the loop does not close in the
+surface parameters. The semantic writer closes it with an apex trim: a
+singular edge, with no curve and with the apex vertex at both ends, and its
+one coedge. The coedge follows the line that ends at the apex. Its trim is
+the parameter line at the apex height that runs through the opposite of the
+net angle in `u` of the other trims of the loop.
+
+The writer adds the apex trim only where all of these conditions hold:
+
+- The face states one loop, with no stated vertex use. Each trim of the
+  loop is the parameter line of its edge.
+- At exactly one place in the loop, one coedge ends and the next starts
+  at the same vertex, and that vertex lies within the joint tolerance of
+  the apex. The singular edge takes the vertex's distance from the apex,
+  where it is not zero, as its tolerance.
+- The size of the net angle of the other trims, in `u` times the larger of
+  `1` and the radius at the support's origin, is more than the joint
+  tolerance and less than one turn by more than the joint tolerance. The
+  two lines then lie on two generators.
+- No trim of the loop passes the apex height in `v` by more than
+  `1e-10`, so the apex trim lies on a side of the written patch.
+- The identities of the singular edge and of its coedge are free, and so
+  are the identities of the pcurves of the coedges of the loop.
+- The loop with the apex trim closes in the surface parameters.
+
+The writer adds no vertex and no curve. A face whose lines meet off the
+apex, a face of more than one loop, a cone tip whose two lines are one seam
+edge, and a face on a cone of elliptic section keep their loss. Each apex
+trim that the writer writes is charged `writer.apex-trim-added`, which
+names the face, the singular edge and the apex vertex.
+
 The face array uses packed version 1.1 below archive 70 and 1.2 at archive 70
 and later. Version 1.1 appends one UUID per face. Version 1.2 then appends a
 color-presence byte and, when nonzero, one `ON_Color` per face.
