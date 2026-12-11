@@ -127,7 +127,9 @@ fn walk(
                 .ok_or_else(|| refuse("a feature is missing"))?;
             if !matches!(
                 feature.definition.operation,
-                FeatureOperation::Sketch(_) | FeatureOperation::Datum(_)
+                FeatureOperation::Sketch(_)
+                    | FeatureOperation::Datum(_)
+                    | FeatureOperation::Joint(_)
             ) {
                 return Err(refuse(
                     "an unordered container has no SolidCraft timeline order",
@@ -450,6 +452,40 @@ mod tests {
             FeatureOperation::Sketch("test:lower:sketch#1".try_into().unwrap());
         let lowered = lower(&ir).unwrap();
         assert_eq!(lowered.features[0].feature.id, feature);
+    }
+
+    #[test]
+    fn unordered_group_accepts_joint_features() {
+        let document = cadmpeg_core::json!({
+            "format": "solidcraft/87", "name": "Assembly", "units": "mm",
+            "params": [], "features": [],
+            "components": [{"id": 1, "name": "Part", "parent": 0}],
+            "occurrences": [
+                {"id": 1, "component": 1, "parent": 0},
+                {"id": 2, "component": 1, "parent": 0}
+            ],
+            "assembly": {"joints": [{
+                "id": 1, "name": "Joint", "kind": "rigid",
+                "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
+                "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
+            }]}
+        });
+        let options = DecodeOptions {
+            demand: DecodeDepth::Design.into(),
+            ..DecodeOptions::default()
+        };
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+                &options,
+            )
+            .unwrap();
+        let ir = EditableDecodeResult::from(decoded).ir().clone();
+        let lowered = lower(&ir).unwrap();
+        assert!(lowered.features.iter().any(|feature| matches!(
+            feature.feature.definition.operation,
+            FeatureOperation::Joint(_)
+        )));
     }
 
     #[test]
