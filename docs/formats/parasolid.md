@@ -1439,7 +1439,11 @@ or SPUN_SURF support states its extent through the FACE that it carries. A
 support construction that no FACE carries states no ruling extent, and the
 blend then has no solved surface.
 
-A solved cache of the blend surface is fitted to these sections. Its fit
+A solved cache of the blend surface is fitted to these sections. The cache
+runs along the spine in `u` and across each section in `v`, from the contact
+on the first serialized support at `v = 0` to the contact on the second at
+`v = 1`. Where `∂u × ∂v` points toward the ball centre, the cache states a
+reversed normal, so that its oriented normal points away from the centre. Its fit
 tolerance covers its largest distance from the FACE vertices. A cache
 whose distance from a FACE vertex is more than a quarter of the radius lies on
 another branch of the ball. A blend whose support is another constant-radius

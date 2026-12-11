@@ -39,7 +39,7 @@ fn point(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> Poi
         .get()
 }
 
-/// The natural normal of the cache by central differences.
+/// The oriented normal of the cache by central differences.
 fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f64; 3] {
     let difference =
         |left: Point3, right: Point3| [right.x - left.x, right.y - left.y, right.z - left.z];
@@ -51,7 +51,12 @@ fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f
         point(ctx, surface, u, v - STEP),
         point(ctx, surface, u, v + STEP),
     );
-    super::cross(along, across)
+    let normal = super::cross(along, across);
+    if surface.normal_reversed() {
+        normal.map(|lane| -lane)
+    } else {
+        normal
+    }
 }
 
 fn u_range(surface: &NurbsSurface) -> [f64; 2] {
@@ -98,6 +103,62 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
             assert!(((at.y - 2.0).hypot(at.z - 2.0) - 2.0).abs() <= FIT_TOLERANCE);
             let outward = [0.0, at.y - 2.0, at.z - 2.0];
             assert!(super::dot(normal(&ctx, &cache.surface, u, v), outward) > 0.0);
+        }
+    }
+}
+
+#[test]
+fn a_cache_runs_from_its_first_support_and_faces_away_from_its_spine() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let boundary = [
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(10.0, 2.0, 0.0),
+        Point3::new(0.0, 0.0, 2.0),
+        Point3::new(10.0, 0.0, 2.0),
+    ];
+    // Each spine direction and support order: the arc from the first
+    // support to the second turns against the spine tangent in two of the
+    // four, and with it in the other two.
+    for direction in [1.0, -1.0] {
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(
+                Point3::new(5.0, 2.0, 2.0),
+                Vector3::new(direction, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        for (supports, first_height) in [([&floor, &wall], 0.0), ([&wall, &floor], 2.0)] {
+            let cache = solve_holding(
+                &ctx,
+                &BlendInputs {
+                    spine: &spine,
+                    supports,
+                    radius: 2.0,
+                    boundary: &boundary,
+                    vertices: &boundary,
+                    tolerance: FIT_TOLERANCE,
+                },
+            )
+            .unwrap()
+            .expect("a quarter cylinder");
+            let [low, high] = u_range(&cache.surface);
+            for u in [low.midpoint(high), low + 0.25 * (high - low)] {
+                let start = point(&ctx, &cache.surface, u, 0.0);
+                let end = point(&ctx, &cache.surface, u, 1.0);
+                assert!((start.z - first_height).abs() <= FIT_TOLERANCE, "{start:?}");
+                assert!(
+                    (end.z - (2.0 - first_height)).abs() <= FIT_TOLERANCE,
+                    "{end:?}"
+                );
+                for v in [0.1, 0.5, 0.9] {
+                    let at = point(&ctx, &cache.surface, u, v);
+                    let outward = [0.0, at.y - 2.0, at.z - 2.0];
+                    assert!(super::dot(normal(&ctx, &cache.surface, u, v), outward) > 0.0);
+                }
+            }
         }
     }
 }

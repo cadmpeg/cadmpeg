@@ -4,8 +4,9 @@
 //! A `00 38` blend states its two supports, its spine and its radius, and no
 //! surface (`parasolid.md` §6.5).
 //! The cache sweeps the ball's circular section along the spine between the
-//! two contact points: a rational surface, quadratic across the section and
-//! cubic along the spine. Its natural normal points away from the ball centre.
+//! two contact points: a rational surface, quadratic across the section from
+//! the contact on the first support to the contact on the second, and cubic
+//! along the spine. Its oriented normal points away from the ball centre.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -408,8 +409,9 @@ fn solve_over(
         .values()
         .map(|section| section.deviation)
         .fold(0.0, f64::max);
+    let normal_reversed = solver.normal_toward_center()?;
     Ok(
-        build_surface(&accepted, extent.full_period).map(|surface| BlendCache {
+        build_surface(&accepted, extent.full_period, normal_reversed).map(|surface| BlendCache {
             surface,
             fit_tolerance: fit_error + deviation,
         }),
@@ -656,9 +658,7 @@ impl<'a> Spine<'a> {
 /// One circular section: the ball centre and its two contact points.
 struct Section {
     center: Vec3,
-    /// The contacts in arc order: the arc from the first to the second turns
-    /// against the spine tangent, so the cache normal points away from the
-    /// centre. Where the contacts meet, either order is the same point.
+    /// The contacts by support.
     contacts: [Vec3; 2],
     /// Support parameters by support, which seed the next section.
     seeds: [Option<Point2>; 2],
@@ -779,19 +779,30 @@ impl Solver<'_, '_> {
             );
             center = add(center, step);
         }
-        Ok(best
-            .filter(|section| {
-                section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
-                    && norm(sub(section.center, stored)) <= radius
-            })
-            .map(|mut section| {
-                let first = sub(section.contacts[0], section.center);
-                let second = sub(section.contacts[1], section.center);
-                if dot(cross(first, second), tangent) > 0.0 {
-                    section.contacts.swap(0, 1);
-                }
-                section
-            }))
+        Ok(best.filter(|section| {
+            section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
+                && norm(sub(section.center, stored)) <= radius
+        }))
+    }
+
+    /// Whether `∂u × ∂v` of the cache points toward the ball centre: whether
+    /// the arc from the first contact to the second turns with the spine
+    /// tangent, read at the widest solved section.
+    fn normal_toward_center(&self) -> Result<bool, CodecError> {
+        let width = |section: &Section| norm(sub(section.contacts[1], section.contacts[0]));
+        let Some((key, section)) = self
+            .sections
+            .iter()
+            .max_by(|left, right| width(left.1).total_cmp(&width(right.1)))
+        else {
+            return Ok(false);
+        };
+        let Some(tangent) = self.tangent(f64::from_bits(*key))? else {
+            return Ok(false);
+        };
+        let first = sub(section.contacts[0], section.center);
+        let second = sub(section.contacts[1], section.center);
+        Ok(dot(cross(first, second), tangent) > 0.0)
     }
 
     /// The unit spine tangent by a central difference inside the extent.
@@ -1067,7 +1078,7 @@ fn arc_distance(point: Vec3, section: &Section) -> f64 {
     height.hypot(norm(planar) - radius)
 }
 
-fn build_surface(patches: &[Patch], periodic: bool) -> Option<NurbsSurface> {
+fn build_surface(patches: &[Patch], periodic: bool, normal_reversed: bool) -> Option<NurbsSurface> {
     let first = patches.first()?;
     let mut knots = vec![first.range[0]; 4];
     let mut rows = Vec::with_capacity(3 * patches.len() + 1);
@@ -1090,7 +1101,7 @@ fn build_surface(patches: &[Patch], periodic: bool) -> Option<NurbsSurface> {
         NurbsSurfaceAxis::new(3, knots, periodic),
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsPoleGrid::Rational { rows },
-        false,
+        normal_reversed,
     )
     .ok()
 }
