@@ -3274,6 +3274,8 @@ pub(crate) mod standard_sweep_prologue {
     pub(crate) const PRESENCE: usize = 20;
     /// Offset of `zero_word` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ZERO_WORD: usize = 21;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 25;
 }
 
 /// Byte offsets for the `six_lane_sweep_controls` record.

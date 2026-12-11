@@ -620,6 +620,10 @@ pub(super) fn exact_path_feature_construction(
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignPathFeatureConstruction> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
+    let frame = usize::try_from(scope.paired_byte_offset())
+        .ok()
+        .and_then(|end| bytes.get(..end))
+        .unwrap_or_default();
     let operation = |offset| {
         Some(match View::u32_le_at(bytes, offset)? {
             1 => DesignExtrudeOperation::Join,
@@ -883,13 +887,19 @@ pub(super) fn exact_path_feature_construction(
                         Some((sections, rails, trailer)) => (sections, rails, Some(trailer)),
                         None => (Vec::new(), Vec::new(), None),
                     };
-                let flag = |field: usize| {
-                    let at = trailer.filter(|_| states_flags)?.checked_add(field)?;
+                let flag = |trailer: usize, field: usize| {
+                    let at = trailer.checked_add(field)?;
                     Some(path_features::DesignStoredFlag {
-                        value: *bytes.get(at)?,
+                        value: *frame.get(at)?,
                         offset: u64::try_from(at).ok()?,
                     })
                 };
+                let flags = trailer.filter(|_| states_flags).and_then(|trailer| {
+                    Some((
+                        flag(trailer, loft_trailer::CLOSED_FLAG)?,
+                        flag(trailer, loft_trailer::SOLID_FLAG)?,
+                    ))
+                });
                 Some(DesignPathFeatureConstruction::Loft(
                     path_features::DesignLoftConstruction {
                         operation: operation(start + offset)?,
@@ -897,8 +907,8 @@ pub(super) fn exact_path_feature_construction(
                         reference_target,
                         section_records,
                         rail_groups,
-                        closed_flag: flag(loft_trailer::CLOSED_FLAG),
-                        solid_flag: flag(loft_trailer::SOLID_FLAG),
+                        closed_flag: flags.map(|(closed, _)| closed),
+                        solid_flag: flags.map(|(_, solid)| solid),
                     },
                 ))
             })
@@ -936,7 +946,7 @@ pub(super) fn exact_path_feature_construction(
                         + if compact {
                             compact_sweep::OPERATION
                         } else {
-                            25
+                            standard_sweep::OPERATION
                         };
                     Some(DesignPathFeatureConstruction::Sweep(
                         path_features::DesignSweepConstruction {
@@ -953,11 +963,11 @@ pub(super) fn exact_path_feature_construction(
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
                             solid_flag: (compact || standard)
-                                .then(|| sweep_solid_flag_offset(bytes, op_offset))
+                                .then(|| sweep_solid_flag_offset(frame, op_offset))
                                 .flatten()
                                 .and_then(|at| {
                                     Some(path_features::DesignStoredFlag {
-                                        value: *bytes.get(at)?,
+                                        value: *frame.get(at)?,
                                         offset: u64::try_from(at).ok()?,
                                     })
                                 }),
@@ -998,11 +1008,8 @@ pub(super) fn exact_path_feature_construction(
     }
 }
 
-/// The section-orientation word in the body of a Sweep scope with `lanes`
-/// scalar lanes whose result-operation u32 starts at `operation`. The word is
-/// a known orientation, follows a marked reference and precedes a u32 one.
-/// Offset of the six-lane Sweep solid flag when the scope body starts with
-/// the stated lead flag, lead word, and zero pair.
+/// Offset of the six-lane Sweep solid flag in `frame` when the lead flag,
+/// lead word, and zero pair follow the result-operation u32 at `op_offset`.
 fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
     (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
         && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?) == Some(3)
@@ -1014,6 +1021,9 @@ fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
     .flatten()
 }
 
+/// The section-orientation word in the body of a Sweep scope with `lanes`
+/// scalar lanes whose result-operation u32 starts at `operation`. The word is
+/// a known orientation, follows a marked reference and precedes a u32 one.
 fn sweep_orientation(
     bytes: &[u8],
     operation: usize,

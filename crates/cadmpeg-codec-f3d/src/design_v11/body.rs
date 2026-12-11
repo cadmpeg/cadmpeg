@@ -195,7 +195,7 @@ impl<'a> Source<'a> {
                 {
                     return Some(BodyForm::Solid);
                 }
-                format!("its solid flag at offset {offset} names a solid body, and not every body that the feature makes is a solid")
+                format!("its solid flag at offset {offset} names a solid body, and a body that the feature makes is not a resolved solid")
             }
             Some(false) if operation != DesignExtrudeOperation::NewBody => format!(
                 "its solid flag at offset {offset} names a surface body, which the result operation contradicts"
@@ -207,7 +207,7 @@ impl<'a> Source<'a> {
                 {
                     return Some(BodyForm::Sheet);
                 }
-                format!("its solid flag at offset {offset} names a surface body, and not every body that the feature makes is a sheet")
+                format!("its solid flag at offset {offset} names a surface body, and a body that the feature makes is not a resolved sheet")
             }
         };
         self.inferred_form(operation, Some(disagreement))
@@ -226,7 +226,11 @@ impl<'a> Source<'a> {
                 (BodyForm::Solid, "the result operation")
             }
             None => {
-                self.unstated("the body form");
+                self.unstated(if disagreement.is_some() {
+                    "the body form, which its solid flag does not settle"
+                } else {
+                    "the body form"
+                });
                 return None;
             }
         };

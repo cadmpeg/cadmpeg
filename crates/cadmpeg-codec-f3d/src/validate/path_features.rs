@@ -192,7 +192,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 && body_count == 1
                         }
                     }
-                    && sweep_flag_holds(*operation_offset, values, *solid_flag)
+                    && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
             }
             _ => false,
         };
@@ -207,15 +207,20 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
     }
 }
 
+/// The fewest bytes from a Loft result operation to its rail-list trailer:
+/// the operation u32 and one prefix byte, the body head, two one-byte null
+/// references, and the rail count.
+const LOFT_TRAILER_MIN_DISTANCE: usize = 5 + crate::layout::loft_scope_body_head::LEN + 2 + 4;
+
 /// Whether the closed and solid flags of a Loft construction are both absent,
-/// or both present after the operation as adjacent bytes of a four-flag form.
+/// or both present as adjacent bytes of the scope frame after the body head
+/// of a listed standard or compact Loft.
 fn loft_flags_hold(
     scope: &records::feature::scope::DesignParameterScope,
     construction: &records::feature::path_features::DesignLoftConstruction,
 ) -> bool {
     use crate::layout::{
-        three_flag_compact_loft_operation_prefix as three_flag_compact,
-        three_flag_standard_loft_operation_prefix as three_flag_standard,
+        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
     };
     match (construction.closed_flag, construction.solid_flag) {
         (None, None) => true,
@@ -224,26 +229,38 @@ fn loft_flags_hold(
                 .operation_offset
                 .checked_sub(scope.byte_offset())
                 .and_then(|offset| usize::try_from(offset).ok());
-            closed.offset.checked_add(1) == Some(solid.offset)
-                && closed.offset > construction.operation_offset
+            let first = u64::try_from(LOFT_TRAILER_MIN_DISTANCE)
+                .ok()
+                .and_then(|distance| construction.operation_offset.checked_add(distance));
+            construction.section_records.len() >= 2
+                && closed.offset.checked_add(1) == Some(solid.offset)
+                && first.is_some_and(|first| closed.offset >= first)
+                && solid.offset < scope.paired_byte_offset()
                 && form.is_some_and(|offset| {
-                    offset != three_flag_compact::OPERATION
-                        && offset != three_flag_standard::OPERATION
+                    offset == compact::OPERATION || offset == standard::OPERATION
                 })
         }
         _ => false,
     }
 }
 
-/// Whether the solid flag of a Sweep construction is absent, or a byte of a
-/// six-lane scope 11 bytes after its operation.
+/// Whether the solid flag of a Sweep construction is absent, or a byte of the
+/// frame of a six-lane compact or standard scope 11 bytes after its operation.
 fn sweep_flag_holds(
+    scope: &records::feature::scope::DesignParameterScope,
     operation_offset: u64,
     values: &[cadmpeg_ir::scalar::FiniteReal],
     solid_flag: Option<records::feature::path_features::DesignStoredFlag>,
 ) -> bool {
+    use crate::layout::{compact_sweep_prologue as compact, standard_sweep_prologue as standard};
     solid_flag.is_none_or(|flag| {
+        let form = operation_offset
+            .checked_sub(scope.byte_offset())
+            .and_then(|offset| usize::try_from(offset).ok());
         values.len() == 6
+            && form
+                .is_some_and(|offset| offset == compact::OPERATION || offset == standard::OPERATION)
+            && flag.offset < scope.paired_byte_offset()
             && u64::try_from(crate::layout::six_lane_sweep_controls::SOLID_FLAG)
                 .ok()
                 .and_then(|delta| operation_offset.checked_add(delta))

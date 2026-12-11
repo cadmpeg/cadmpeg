@@ -114,14 +114,14 @@ fn a_contradicted_or_unknown_solid_flag_keeps_the_inferred_form_and_names_the_fl
             1,
             Made::Sheet,
             BodyForm::Sheet,
-            "its solid flag at offset 36 names a solid body, and not every body that the feature makes is a solid",
+            "its solid flag at offset 36 names a solid body, and a body that the feature makes is not a resolved solid",
         ),
         (
             NewBody,
             0,
             Made::Solid,
             BodyForm::Solid,
-            "its solid flag at offset 36 names a surface body, and not every body that the feature makes is a sheet",
+            "its solid flag at offset 36 names a surface body, and a body that the feature makes is not a resolved sheet",
         ),
         (
             Join,
@@ -159,6 +159,10 @@ fn a_solid_flag_over_mixed_or_unusable_bodies_leaves_the_body_form_unstated() {
         assert_eq!(body(&stated), None, "{flag} {made:?}");
         assert_eq!(inferred(&stated), None, "{flag} {made:?}");
         assert!(stated.marked, "{flag} {made:?}");
+        assert!(
+            stated.lost("the body form, which its solid flag does not settle"),
+            "{flag} {made:?}"
+        );
     }
 }
 

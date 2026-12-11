@@ -3778,7 +3778,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source control encodes linearization?
 
-**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family when the source operation is known. A two-lane Sweep, a six-lane Sweep of another prologue or scope-body start, and a six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
+**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family when the source operation is known. A two-lane Sweep, a six-lane Sweep of another prologue or of other bytes after its result operation, and a six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
 
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
