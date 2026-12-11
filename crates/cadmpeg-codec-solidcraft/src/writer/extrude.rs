@@ -4,7 +4,9 @@
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::swept::{
+    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeOrigin, HoleDraft,
+};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
@@ -28,7 +30,6 @@ pub(super) fn record(
         || extrude.fit.is_some()
         || extrude.outside.is_some()
         || extrude.sheet_cut.is_some()
-        || extrude.draft.is_some()
     {
         return Err(refuse("has unsupported options"));
     }
@@ -90,6 +91,16 @@ pub(super) fn record(
         )
     };
     match &extrude.span {
+        Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::Amount(_)) => {
+            let Limit::Amount(second) = start.as_ref() else {
+                return Err(refuse("has an unsupported start limit"));
+            };
+            let Limit::Amount(first) = end.as_ref() else {
+                return Err(refuse("has an unsupported end limit"));
+            };
+            extent["distance"] = json!(dim(first)?);
+            extent["distance2"] = json!(dim(second)?);
+        }
         Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::AtOrigin) => {
             match end.as_ref() {
                 Limit::Amount(value) => extent["distance"] = json!(dim(value)?),
@@ -115,10 +126,39 @@ pub(super) fn record(
     }
     match &extrude.origin {
         None | Some(ExtrudeOrigin::ProfilePlane) => {}
-        Some(ExtrudeOrigin::Offset(value)) if !reversed => {
-            extent["start_offset"] = json!(dim(value)?);
+        Some(ExtrudeOrigin::Offset(value)) => {
+            let value = dim(value)?;
+            extent["start_offset"] = json!(if reversed {
+                format!("-({value})")
+            } else {
+                value
+            });
         }
         _ => return Err(refuse("has an unsupported origin")),
+    }
+    if let Some(draft) = &extrude.draft {
+        if !matches!(draft.neutral, None | Some(DraftNeutral::Origin))
+            || !matches!(draft.holes, None | Some(HoleDraft::WithRegion))
+            || (draft.start.is_some() && extent.get("distance2").is_none())
+            || (draft.end.is_some() && draft.start.is_none() && extent.get("distance2").is_some())
+        {
+            return Err(refuse("has unsupported draft options"));
+        }
+        let angle = |value| {
+            super::expr::dimension(
+                Some(value),
+                &lineage.parameters,
+                cadmpeg_ir::scalar::Angle::get,
+                " rad",
+            )
+            .map(|value| format!("-({value})"))
+        };
+        if let Some(value) = &draft.end {
+            extent["taper"] = json!(angle(value)?);
+        }
+        if let Some(value) = &draft.start {
+            extent["taper2"] = json!(angle(value)?);
+        }
     }
     Ok(
         json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": {"type": "all"}, "extent": extent, "operation": operation}),
