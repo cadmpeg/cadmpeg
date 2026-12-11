@@ -1934,7 +1934,10 @@ fn complete_saved_section_frame_keeps_its_axes_with_reference_flips() {
             section.offset,
         )
         .expect("right-handed frame");
-        assert_eq!(resolve(&[definition.clone()], &sources, &[]), vec![expected]);
+        assert_eq!(
+            resolve(&[definition.clone()], &sources, &[]),
+            vec![expected]
+        );
         let frame = definition.parameter_frames.first().expect("frame").clone();
         definition.parameter_frames.push(frame);
         assert!(resolve(&[definition], &sources, &[]).is_empty());
@@ -1959,7 +1962,10 @@ fn left_handed_saved_section_frame_falls_back_to_reconstruction() {
     definition.identity = blank_definition().identity;
     let frame = definition.parameter_frames.first().expect("frame");
     assert_eq!(
-        frame.decoded_values.expect("decoded left-handed frame").get(),
+        frame
+            .decoded_values
+            .expect("decoded left-handed frame")
+            .get(),
         [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0]
     );
     let section = definition.section_3d.as_ref().expect("section");
