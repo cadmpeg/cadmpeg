@@ -23,8 +23,8 @@ fn token(text: &str) -> cadmpeg_parasolid::OwnedSchemaToken {
 
 #[test]
 fn chart_layout_requires_a_recognized_counted_transmit_description() {
-    use super::ParasolidSubtype;
-    use crate::intersection::ChartPointLayout;
+    use cadmpeg_parasolid::xt::carrier::intersection::ChartPointLayout;
+    use cadmpeg_parasolid::xt::XtKind;
 
     for (description, expected) in [
         (
@@ -50,13 +50,17 @@ fn chart_layout_requires_a_recognized_counted_transmit_description() {
         let super::StreamBody::Parasolid { subtype, .. } = super::classify(&bytes) else {
             panic!("retained Parasolid payload");
         };
-        assert_eq!(subtype.chart_point_layout(), expected, "{description}");
+        assert_eq!(
+            cadmpeg_parasolid::xt::graph::chart_point_layout(subtype),
+            expected,
+            "{description}"
+        );
         let truncated_count = u32::try_from(bytes.len() + 1).unwrap().to_be_bytes();
         bytes[2..6].copy_from_slice(&truncated_count);
         assert!(matches!(
             super::classify(&bytes),
             super::StreamBody::Parasolid {
-                subtype: ParasolidSubtype::Unresolved,
+                subtype: XtKind::Unresolved,
                 ..
             }
         ));
@@ -229,7 +233,7 @@ fn parasolid_entity_51_records_retain_layout_selected_references() {
         }
         bytes.extend_from_slice(&[0xaa, 0xbb]);
 
-        let records = crate::parasolid::entity_51_records(&bytes);
+        let records = cadmpeg_parasolid::xt::attribute::entity_51_records(&bytes);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].offset, 0);
         assert_eq!(records[0].byte_len, 26);
@@ -243,8 +247,10 @@ fn parasolid_entity_51_records_retain_layout_selected_references() {
 }
 
 /// The single type-81 record the scan frames at the start of `bytes`, if any.
-fn entity_51_record_at_start(bytes: &[u8]) -> Option<crate::parasolid::Entity51Record> {
-    let mut records = crate::parasolid::entity_51_records(bytes);
+fn entity_51_record_at_start(
+    bytes: &[u8],
+) -> Option<cadmpeg_parasolid::xt::attribute::Entity51Record> {
+    let mut records = cadmpeg_parasolid::xt::attribute::entity_51_records(bytes);
     assert!(
         records.len() <= 1,
         "fixtures frame at most one entity-51 record"
@@ -347,7 +353,7 @@ fn parasolid_field_names_require_a_complete_nonempty_reference_lane() {
         0xaa, 0x00, 0x63, 0x00, 0x00, 0x00, 0x03, 0x00, 0x19, 0x00, 0x1c, 0x00, 0x1d, 0x00, 0x1e,
         0xbb,
     ];
-    let records = crate::parasolid::field_names_records(&bytes);
+    let records = cadmpeg_parasolid::xt::attribute::field_names_records(&bytes);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].offset, 1);
     assert_eq!(records[0].byte_len, 14);
@@ -362,10 +368,10 @@ fn parasolid_field_names_require_a_complete_nonempty_reference_lane() {
             .collect::<Vec<_>>(),
         [28, 29, 30]
     );
-    assert!(crate::parasolid::field_names_record_at(&bytes[..14], 1).is_none());
+    assert!(cadmpeg_parasolid::xt::attribute::field_names_record_at(&bytes[..14], 1).is_none());
 
     let empty = [0x00, 0x63, 0, 0, 0, 0, 0, 25];
-    assert!(crate::parasolid::field_names_records(&empty).is_empty());
+    assert!(cadmpeg_parasolid::xt::attribute::field_names_records(&empty).is_empty());
 }
 
 #[test]
@@ -377,7 +383,7 @@ fn parasolid_field_name_scan_does_not_admit_nested_counted_candidates() {
         0x00, 0x63, 0xff, 0x00, 0x00, 0x01, 0x01, 0x00, 0x20, 0x00, 0x30, 0x00, 0x00, 0x40,
     ]);
 
-    let records = crate::parasolid::field_names_records(&bytes);
+    let records = cadmpeg_parasolid::xt::attribute::field_names_records(&bytes);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].offset, 0);
     assert_eq!(
@@ -396,8 +402,8 @@ fn parasolid_field_name_scan_does_not_admit_nested_counted_candidates() {
 fn partition_values_require_a_unique_entity_reference() {
     {
         let mut bytes = parasolid_entity_records_stream();
-        let owned = crate::parasolid::referenced_value_record_offsets(&bytes);
-        let candidates = super::value_records::value_record_candidates(
+        let owned = cadmpeg_parasolid::xt::attribute::referenced_value_record_offsets(&bytes);
+        let candidates = cadmpeg_parasolid::xt::attribute::value_record_candidates(
             &bytes,
             &[100, 101, 102].into_iter().collect(),
         );
@@ -413,7 +419,7 @@ fn partition_values_require_a_unique_entity_reference() {
         bytes.extend_from_slice(&[0, b'N', 0, b'X']);
 
         assert_eq!(
-            crate::parasolid::referenced_value_record_offsets(&bytes),
+            cadmpeg_parasolid::xt::attribute::referenced_value_record_offsets(&bytes),
             owned
         );
     };
@@ -423,7 +429,8 @@ fn partition_values_require_a_unique_entity_reference() {
 fn partition_character_values_can_be_owned_by_a_field_name_list() {
     {
         let mut bytes = parasolid_entity_records_stream();
-        let definition_offset = crate::parasolid::attribute_definitions(&bytes)[0].offset;
+        let definition_offset =
+            cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes)[0].offset;
         bytes[definition_offset + 24..definition_offset + 26].copy_from_slice(&34u16.to_be_bytes());
         bytes.extend_from_slice(&[0, 0x63]);
         bytes.extend_from_slice(&1u32.to_be_bytes());
@@ -435,7 +442,10 @@ fn partition_character_values_can_be_owned_by_a_field_name_list() {
         bytes.extend_from_slice(&37u16.to_be_bytes());
         bytes.extend_from_slice(&[0, b'N', 0, b'X']);
 
-        assert!(crate::parasolid::referenced_value_record_offsets(&bytes).contains(&unicode_offset));
+        assert!(
+            cadmpeg_parasolid::xt::attribute::referenced_value_record_offsets(&bytes)
+                .contains(&unicode_offset)
+        );
     };
 }
 
@@ -1024,7 +1034,7 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
 
 #[test]
 fn legal_owner_flags_carry_binary_values_and_exact_layout_length() {
-    use crate::parasolid::LegalOwnerFlags;
+    use cadmpeg_parasolid::xt::attribute::LegalOwnerFlags;
 
     let flags = LegalOwnerFlags::try_from(&[1; 14][..]).unwrap();
     assert_eq!(flags.as_slice(), &[true; 14]);
@@ -1076,13 +1086,16 @@ fn structural_entity_references_do_not_own_value_records() {
     bytes.extend_from_slice(&2_u32.to_be_bytes());
     bytes.extend_from_slice(&3_u16.to_be_bytes());
     bytes.extend_from_slice(&[0, b'N', 0, b'X']);
-    let owned = super::referenced_value_record_offsets(&bytes);
+    let owned = cadmpeg_parasolid::xt::attribute::referenced_value_record_offsets(&bytes);
     assert!(!owned.contains(&value_offset));
-    let references = super::referenced_value_xmts(&bytes, super::terminated_nodes(&bytes).as_ref());
+    let references = cadmpeg_parasolid::xt::attribute::referenced_value_xmts(
+        &bytes,
+        cadmpeg_parasolid::xt::attribute::terminated_nodes(&bytes).as_ref(),
+    );
     assert!(!references.contains(&3));
     assert!(references.contains(&8));
     bytes[24..26].copy_from_slice(&3_u16.to_be_bytes());
-    let owned = super::referenced_value_record_offsets(&bytes);
+    let owned = cadmpeg_parasolid::xt::attribute::referenced_value_record_offsets(&bytes);
     assert!(owned.contains(&value_offset));
 }
 
@@ -1126,7 +1139,10 @@ fn attribute_owner_grouping_retains_trailing_references() {
         }
         bytes.extend_from_slice(&[0xaa, 0xbb]);
     }
-    let references = super::referenced_value_xmts(&bytes, super::terminated_nodes(&bytes).as_ref());
+    let references = cadmpeg_parasolid::xt::attribute::referenced_value_xmts(
+        &bytes,
+        cadmpeg_parasolid::xt::attribute::terminated_nodes(&bytes).as_ref(),
+    );
     assert!(references.contains(&8));
 }
 
@@ -1161,7 +1177,7 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
     stream.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
     stream.extend_from_slice(&[2, 3]);
     stream.extend_from_slice(&[0, 0x4f]);
-    let definitions = parasolid::attribute_definitions(&stream);
+    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&stream);
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].name.as_str(), "CLASS");
 
@@ -1285,4 +1301,47 @@ fn text_wrapped_search_resumes_after_each_member() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].file_offset, member);
     assert_eq!(streams[0].inflated, inner);
+}
+
+#[test]
+fn an_unestablished_schema_base_maps_to_its_named_loss() {
+    let note = crate::loss::xt_loss(
+        &cadmpeg_parasolid::xt::issue::XtLoss::SchemaBaseUnestablished {
+            stream: 2,
+            base: 14000,
+            offset: 37,
+        },
+    );
+    assert_eq!(
+        note.code.local_code(),
+        crate::loss::NxLossCode::KernelSchemaBaseUnestablished.code(),
+        "{note:?}"
+    );
+    assert!(note.message.contains("14000"), "{}", note.message);
+}
+
+#[test]
+fn an_unverified_cache_tolerance_maps_to_its_named_loss() {
+    let note = crate::loss::xt_loss(
+        &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionCacheToleranceUnverified { count: 3 },
+    );
+    assert_eq!(
+        note.code.local_code(),
+        crate::loss::NxLossCode::IntersectionCacheToleranceUnverified.code(),
+        "{note:?}"
+    );
+    assert!(note.message.starts_with("3 "), "{}", note.message);
+}
+
+#[test]
+fn an_off_edge_blend_boundary_maps_to_its_named_loss() {
+    let note = crate::loss::xt_loss(
+        &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionOffEdgeBoundaryAssumed { count: 3 },
+    );
+    assert_eq!(
+        note.code.local_code(),
+        crate::loss::NxLossCode::IntersectionOffEdgeBoundaryAssumed.code(),
+        "{note:?}"
+    );
+    assert!(note.message.starts_with("3 "), "{}", note.message);
 }

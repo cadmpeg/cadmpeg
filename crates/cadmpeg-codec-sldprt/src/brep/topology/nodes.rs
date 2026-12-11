@@ -19,6 +19,18 @@ pub(in crate::brep) fn sequence(payload: &[u8]) -> Option<PrimaryRecords<'_>> {
     records.is_terminated().then_some(records)
 }
 
+/// The loss of a node sequence that framed with the field lists `assumed`
+/// names.
+pub(in crate::brep) fn assumed_schema_loss(
+    assumed: cadmpeg_parasolid::records::AssumedSchema,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::SldprtLossCode::KernelSchemaFieldsAssumed.note(format!(
+        "the Parasolid stream declares direct schema {}; its nodes frame with the field lists \
+         of {}",
+        assumed.schema, assumed.lists
+    ))
+}
+
 /// The topology tables of a node sequence over `payload` whose body starts at
 /// `body_offset`, when every topology node carries its base fields and no two
 /// topology nodes share an index. Record offsets are body-relative, like the

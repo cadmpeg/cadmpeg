@@ -24,11 +24,11 @@ use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use crate::binding::{self, Place, ResultSpan};
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS};
 use crate::loss::IronCadLossCode;
+use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
 use crate::shape_contents::{self, SceneObject};
 use crate::tree::{Kernel, KernelRecord};
 use crate::{acis, container, dialect, frame, kernel, parasolid, placement, tree, units};
-use cadmpeg_codec_sldprt::transmit::TransmitGeometry;
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
 use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
@@ -199,6 +199,7 @@ fn transfer(
             withheld: Vec::new(),
         },
     };
+    let acis_unknowns = unknowns.len();
     for decoded in parasolid {
         let geometry = decoded.geometry;
         ir.geometry.bodies.extend(geometry.bodies);
@@ -241,10 +242,9 @@ fn transfer(
             stats.helix_axes_assumed
         )));
     }
-    if !unknowns.is_empty() {
+    if acis_unknowns > 0 {
         losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
-            "{} ACIS record(s) have no typed projection; source records retained",
-            unknowns.len()
+            "{acis_unknowns} ACIS record(s) have no typed projection; source records retained"
         )));
     }
     let geometry_transferred = !(ir.geometry.surfaces.is_empty()
@@ -603,13 +603,13 @@ fn settle(
             }
             Ok(PendingBody::Parasolid(mut decoded)) => {
                 let prefix = parasolid::identity_prefix(namespace);
-                for loss in std::mem::take(&mut decoded.losses) {
+                for message in std::mem::take(&mut decoded.losses) {
                     losses.push(IronCadLossCode::ParasolidBodyPartial.note(format!(
-                        "{carrier}: {}: {}",
-                        loss.code,
-                        parasolid::rewrite_message(&loss.message, &prefix)
+                        "{carrier}: {}",
+                        parasolid::rewrite_message(&message, &prefix)
                     )));
                 }
+                bodies.given_up.append(&mut decoded.given_up);
                 bodies.results.push((
                     ordinal,
                     decoded

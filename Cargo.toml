@@ -34,6 +34,7 @@ members = [
   "crates/cadmpeg-codec-usd",
   "crates/cadmpeg-codec-onshape",
   "crates/cadmpeg-codec-solidcraft",
+  "crates/cadmpeg-codec-xt",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
 # require a nightly toolchain, so keeping the crate out of the default workspace
@@ -77,6 +78,7 @@ cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.4" }
 cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.4" }
 cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.4" }
 cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.4" }
+cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.4" }
 cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.4" }
 cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.4" }
 cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.4" }

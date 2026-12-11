@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Codec-wide decode and inspection of code-built transmit files.
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+
+use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
+
+use crate::dialect::registry_ids::{XT_TRANSMIT_BINARY, XT_TRANSMIT_TEXT};
+use crate::loss::XtLossCode;
+use crate::test_support::{
+    assembly_file, cube_file, cube_stream, text_file, transmit_file, wire_file,
+};
+use crate::XtCodec;
+use cadmpeg_parasolid::test_support::transmit::TRANSFERABLE_WIRE_TEXT;
+
+fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
+    XtCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+}
+
+#[test]
+fn a_binary_cube_file_decodes_to_one_closed_body() {
+    let decoded = decode(&cube_file()).unwrap();
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.bodies.len(), 1);
+    assert_eq!(model.faces.len(), 6);
+    assert_eq!(model.edges.len(), 12);
+    assert_eq!(model.vertices.len(), 8);
+    let source = decoded.ir().source.as_ref().unwrap();
+    assert_eq!(source.format(), "xt");
+    assert_eq!(source.dialect().unwrap().dialect(), &XT_TRANSMIT_BINARY);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
+}
+
+#[test]
+fn a_cr_lf_preamble_decodes_the_same_model() {
+    let lf = decode(&cube_file()).unwrap();
+    let crlf = decode(&transmit_file("binary", "\r\n", &cube_stream())).unwrap();
+    assert_eq!(crlf.ir().geometry.faces.len(), lf.ir().geometry.faces.len());
+    assert_eq!(crlf.ir().geometry.edges.len(), lf.ir().geometry.edges.len());
+}
+
+#[test]
+fn a_noncanonical_preamble_line_is_charged_and_the_model_decodes() {
+    let file = cube_file();
+    let entry = b"GUISE=transmit;";
+    let at = file
+        .windows(entry.len())
+        .position(|window| window == entry)
+        .expect("the fixture preamble states GUISE");
+    let mut edited = file[..at].to_vec();
+    edited.extend_from_slice(b"GUISE transmit");
+    edited.extend_from_slice(&file[at + entry.len()..]);
+    let decoded = decode(&edited).expect("the edited file decodes");
+    assert_eq!(decoded.ir().geometry.faces.len(), 6);
+    let charged: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == XtLossCode::HeaderMetadataNoncanonical.kind())
+        .collect();
+    assert_eq!(charged.len(), 1);
+    assert!(charged[0]
+        .message
+        .starts_with(&format!("preamble line at byte {at} ")));
+}
+
+#[test]
+fn an_undeclared_form_with_a_binary_stream_decodes_and_charges_the_assumption() {
+    let decoded = decode(&transmit_file("other", "\n", &cube_stream())).unwrap();
+    assert_eq!(decoded.ir().geometry.faces.len(), 6);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == XtLossCode::HeaderFormatUndeclared.kind()));
+}
+
+#[test]
+fn a_stream_without_a_transmit_header_charges_its_unframed_nodes() {
+    let mut stream = cube_stream();
+    stream[..2].copy_from_slice(b"QS");
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == XtLossCode::TopologyNotTransferred.kind()
+            && loss.message.contains("no transmit header")
+    }));
+}
+
+#[test]
+fn a_text_file_decodes_to_the_model_of_its_binary_encoding() {
+    let text = decode(&text_file()).unwrap();
+    let binary = decode(&wire_file()).unwrap();
+    let source = text.ir().source.as_ref().unwrap();
+    assert_eq!(source.dialect().unwrap().dialect(), &XT_TRANSMIT_TEXT);
+    assert_eq!(text.ir().geometry.edges.len(), 1);
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&text.ir().geometry).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&binary.ir().geometry).unwrap()
+    );
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&text.ir().model).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&binary.ir().model).unwrap()
+    );
+    assert!(text.report().losses.iter().all(|loss| {
+        loss.code != XtLossCode::SourceTextStreamStopped.kind()
+            && loss.code != XtLossCode::KernelTextReadingAssumed.kind()
+    }));
+}
+
+#[test]
+fn a_text_file_that_stops_before_its_terminator_charges_the_stop() {
+    let mut text = TRANSFERABLE_WIRE_TEXT.to_owned();
+    text.truncate(text.find("29 12").unwrap());
+    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind()));
+}
+
+#[test]
+fn a_text_file_on_an_unestablished_base_charges_the_base() {
+    let text = TRANSFERABLE_WIRE_TEXT.replacen("SCH_999_999_13006", "SCH_999_999_19008", 1);
+    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == XtLossCode::KernelSchemaBaseUnestablished.kind()));
+}
+
+#[test]
+fn a_text_file_on_an_unestablished_base_charges_the_stopped_stream() {
+    let text = TRANSFERABLE_WIRE_TEXT.replacen("SCH_999_999_13006", "SCH_999_999_19008", 1);
+    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
+    let stopped: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind())
+        .collect();
+    assert_eq!(stopped.len(), 1);
+    assert!(stopped[0].message.contains("no established field lists"));
+}
+
+#[test]
+fn a_binary_file_with_an_unframed_bare_stream_charges_the_conversion_at_its_node() {
+    let token = b"SCH_1_13006";
+    let mut stream = b"B".to_vec();
+    stream.extend_from_slice(&0_u32.to_le_bytes());
+    stream.extend_from_slice(&u32::try_from(token.len()).unwrap().to_le_bytes());
+    stream.extend_from_slice(token);
+    stream.extend_from_slice(&0_u32.to_le_bytes());
+    let node = stream.len();
+    stream.extend_from_slice(&29_u16.to_le_bytes());
+    stream.extend_from_slice(&3_i16.to_le_bytes());
+    let file = transmit_file("binary", "\n", &stream);
+    let stream_start = file.len() - stream.len();
+    let decoded = decode(&file).unwrap();
+    assert!(decoded.ir().geometry.faces.is_empty());
+    let losses = &decoded.report().losses;
+    let unframed: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == XtLossCode::SourceBareStreamUnframed.kind())
+        .collect();
+    assert_eq!(unframed.len(), 1);
+    assert!(unframed[0]
+        .message
+        .contains(&format!("at file byte {}:", stream_start + node)));
+    assert!(losses.iter().all(|loss| {
+        loss.code != XtLossCode::TopologyNotTransferred.kind()
+            && loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()
+    }));
+}
+
+#[test]
+fn a_text_file_inspects_as_the_text_dialect_with_its_schema() {
+    let summary = XtCodec
+        .inspect(&mut Cursor::new(text_file()), &InspectOptions::default())
+        .unwrap();
+    assert_eq!(summary.format(), "xt");
+    assert_eq!(
+        summary.dialects().unwrap().primary().dialect(),
+        &XT_TRANSMIT_TEXT
+    );
+    let stream = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "stream")
+        .unwrap();
+    assert_eq!(
+        stream
+            .attributes
+            .get("parasolid_schema")
+            .map(String::as_str),
+        Some("SCH_999_999_13006")
+    );
+}
+
+#[test]
+fn a_file_without_the_banner_is_another_format() {
+    assert!(matches!(
+        decode(b"PS\0\0"),
+        Err(DecodeFailure::Codec(CodecError::WrongFormat(_)))
+    ));
+}
+
+#[test]
+fn an_assembly_places_its_body_once_per_instance() {
+    let decoded = decode(&assembly_file()).unwrap();
+    let model = &decoded.ir().model;
+    let definitions: BTreeMap<&str, Vec<&str>> = model
+        .product_definitions
+        .iter()
+        .map(|row| {
+            (
+                row.id.as_str(),
+                row.bodies
+                    .iter()
+                    .map(cadmpeg_ir::ids::BodyId::as_str)
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        definitions,
+        BTreeMap::from([
+            ("xt:s0:part#20", vec![]),
+            ("xt:s0:part#2", vec!["xt:s0:body#2"]),
+            ("xt:s0:part#root", vec![])
+        ])
+    );
+    let occurrences: BTreeMap<&str, [[f64; 4]; 3]> = model
+        .occurrences
+        .iter()
+        .map(|row| (row.id.as_str(), row.transform.unwrap().affine_rows()))
+        .collect();
+    assert_eq!(
+        occurrences,
+        BTreeMap::from([
+            (
+                "xt:s0:root#20",
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0]
+                ]
+            ),
+            (
+                "xt:s0:instance#21",
+                [
+                    [0.0, -1.0, 0.0, 500.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, -250.0]
+                ]
+            ),
+            (
+                "xt:s0:instance#23",
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0]
+                ]
+            ),
+        ])
+    );
+    let losses = &decoded.report().losses;
+    assert!(losses.iter().all(|loss| {
+        loss.code != XtLossCode::AssemblyInstanceUnplaced.kind()
+            && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
+                && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
+    }));
+}
+
+/// The millimetre tolerance of a position that passes through metres.
+const POSITION_TOLERANCE: f64 = 1.0e-9;
+
+#[test]
+fn a_polyline_edge_curve_decodes_to_its_written_samples() {
+    let (stream, written) = cadmpeg_parasolid::test_support::polyline::polyline_cube_stream(1.5)
+        .expect("the polyline fixture");
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.edges.len(), 12);
+    let polylines = model
+        .curves
+        .iter()
+        .filter_map(|curve| match &curve.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
+            ) => Some(polyline),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [polyline] = polylines.as_slice() else {
+        panic!("one polyline curve");
+    };
+    assert_eq!(polyline.point_count(), written.len());
+    for (index, sample) in written.iter().enumerate() {
+        let point = polyline.point_at(index).unwrap().get();
+        assert_eq!(
+            polyline.parameter_at(index).unwrap().get().to_bits(),
+            sample.parameter.to_bits()
+        );
+        assert!((point.x - sample.point.x).abs() <= POSITION_TOLERANCE);
+        assert!((point.y - sample.point.y).abs() <= POSITION_TOLERANCE);
+        assert!((point.z - sample.point.z).abs() <= POSITION_TOLERANCE);
+    }
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == XtLossCode::GeometryCarrierAssumed.kind()));
+}
+
+/// The transmit file that the shared writer states for `ir`.
+fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
+    let writable =
+        cadmpeg_parasolid::xt::encode::writable_model(ir).expect("the model is writable");
+    let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
+        &writable.ir,
+        &cadmpeg_parasolid::test_support::mesh::profile(),
+    )
+    .unwrap();
+    transmit_file("binary", "\n", &stream)
+}
+
+/// The start and end positions and the parameter range of every edge.
+fn edge_ranges(
+    model: &cadmpeg_ir::document::Topology,
+) -> Vec<(
+    cadmpeg_ir::math::Point3,
+    cadmpeg_ir::math::Point3,
+    Option<[f64; 2]>,
+)> {
+    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
+        let vertex = model.vertices.iter().find(|v| &v.id == vertex).unwrap();
+        model
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    model
+        .edges
+        .iter()
+        .map(|edge| {
+            (
+                position(edge.start().unwrap()),
+                position(edge.end().unwrap()),
+                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            )
+        })
+        .collect()
+}
+
+/// Whether `read` holds an edge with the endpoints of `written` and its range.
+fn holds_edge(
+    read: &[(
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Point3,
+        Option<[f64; 2]>,
+    )],
+    written: &(
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Point3,
+        Option<[f64; 2]>,
+    ),
+) -> bool {
+    read.iter().any(|(start, end, range)| {
+        cadmpeg_ir::math::Point3::distance(*start, written.0) <= POSITION_TOLERANCE
+            && cadmpeg_ir::math::Point3::distance(*end, written.1) <= POSITION_TOLERANCE
+            && match (range, written.2) {
+                (Some(range), Some(expected)) => range
+                    .iter()
+                    .zip(expected)
+                    .all(|(value, expected)| (value - expected).abs() <= POSITION_TOLERANCE),
+                (None, None) => true,
+                _ => false,
+            }
+    })
+}
+
+#[test]
+fn a_written_face_tolerance_decodes_unchanged() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    for face in &mut ir.geometry.faces {
+        face.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.025);
+    }
+    let decoded = decode(&written_file(&ir)).unwrap();
+    let faces = &decoded.ir().geometry.faces;
+    assert_eq!(faces.len(), 6);
+    assert!(faces.iter().all(|face| face
+        .tolerance
+        .is_some_and(|tolerance| (tolerance.get() - 0.025).abs() <= POSITION_TOLERANCE)));
+}
+
+#[test]
+fn written_line_edge_ranges_decode_unchanged() {
+    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let written = edge_ranges(&ir.geometry);
+    assert!(written.iter().all(|(_, _, range)| range.is_some()));
+    let decoded = decode(&written_file(&ir)).unwrap();
+    let read = edge_ranges(&decoded.ir().geometry);
+    assert_eq!(read.len(), written.len());
+    assert!(written.iter().all(|edge| holds_edge(&read, edge)));
+}
+
+#[test]
+fn an_intersection_edge_range_within_the_cache_fit_decodes_unchanged() {
+    let mut ir = cadmpeg_parasolid::test_support::intersection::intersection_cube(1.0, 0.5)
+        .expect("the intersection fixture");
+    let range = [0.000_1, 0.01];
+    ir.geometry.edges[0].set_param_range(Some(
+        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+    ));
+    let written = edge_ranges(&ir.geometry);
+    let decoded = decode(&written_file(&ir)).unwrap();
+    let model = &decoded.ir().geometry;
+    let read = edge_ranges(model);
+    assert!(holds_edge(&read, &written[0]));
+    assert!(model.procedural_curves.iter().any(|procedural| procedural
+        .cache_fit_tolerance()
+        .is_some_and(|tolerance| (tolerance.get() - 0.5).abs() <= POSITION_TOLERANCE)));
+}
+
+#[test]
+fn a_blend_supported_edge_range_past_the_cache_decodes_clamped_to_the_cache() {
+    let mut ir = cadmpeg_parasolid::test_support::intersection::intersection_on_blend(
+        0.25,
+        Some(1),
+        cadmpeg_ir::geometry::blends::BlendCrossSection::Circular,
+    )
+    .expect("the blend fixture");
+    let range = [0.0, 0.0101];
+    ir.geometry.edges[0].set_param_range(Some(
+        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+    ));
+    let written = edge_ranges(&ir.geometry);
+    let decoded = decode(&written_file(&ir)).unwrap();
+    let model = &decoded.ir().geometry;
+    let [domain] = model
+        .curves
+        .iter()
+        .filter_map(|curve| match curve.geometry.solved() {
+            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(cache)) => {
+                cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
+                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one solved B-curve cache")
+    };
+    let clamped = (
+        written[0].0,
+        written[0].1,
+        Some(range.map(|value| value.clamp(domain[0], domain[1]))),
+    );
+    assert!(domain[1] < range[1]);
+    assert!(holds_edge(&edge_ranges(model), &clamped));
+}
+
+#[test]
+fn written_support_lanes_decode_as_the_intersection_pcurves() {
+    let mut ir = cadmpeg_parasolid::test_support::intersection::intersection_cube(1.0, 0.5)
+        .expect("the intersection fixture");
+    let lanes =
+        cadmpeg_parasolid::test_support::intersection::with_plane_lanes(&mut ir, [true, true])
+            .expect("the plane lanes");
+    let decoded = decode(&written_file(&ir)).unwrap();
+    let [procedural] = &decoded.ir().geometry.procedural_curves[..] else {
+        panic!("one intersection construction")
+    };
+    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+        context,
+        ..
+    } = procedural.definition()
+    else {
+        panic!("an intersection")
+    };
+    for (side, lane) in context.sides().iter().zip(&lanes) {
+        let Some(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs }) =
+            side.pcurve.as_ref().map(|pcurve| &pcurve.geometry)
+        else {
+            panic!("a support lane")
+        };
+        let read = nurbs.control_points();
+        assert_eq!(read.len(), lane.len());
+        for (read, written) in read.iter().zip(lane) {
+            assert!((read.u - written.u).abs() <= POSITION_TOLERANCE);
+            assert!((read.v - written.v).abs() <= POSITION_TOLERANCE);
+        }
+    }
+}
+
+mod mesh_body;
+mod writer;

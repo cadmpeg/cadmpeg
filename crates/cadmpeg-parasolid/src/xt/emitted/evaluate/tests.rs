@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Unit tests of the shared carrier evaluation admission.
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::math::Point3;
+
+#[test]
+fn a_surface_foot_converges_far_from_the_origin() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+    // A cylinder of radius 2 about the z axis through (5000, 5000, 5000);
+    // the point 3 mm from the axis along x has its foot 2 mm from it.
+    let origin = Point3::new(5000.0, 5000.0, 5000.0);
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            origin,
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap(),
+    ));
+    let point = Point3::new(5003.0, 5000.0, 5001.0);
+    let (foot, normal) =
+        super::analytic_surface_foot(&cylinder, point).expect("the foot converges");
+    assert!(foot.distance(Point3::new(5002.0, 5000.0, 5001.0)) < 1e-9);
+    assert!((normal.x - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn analytic_first_partials_agree_with_the_ir_evaluator() {
+    use cadmpeg_ir::geometry::analytic::{
+        ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+    };
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry as S, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+    let origin = Point3::new(1.5, -2.25, 0.75);
+    let axis = Vector3::new(0.0, 0.6, 0.8);
+    let reference = Vector3::new(1.0, 0.0, 0.0);
+    let surfaces = [
+        S::Plane(PlaneSurface::try_new(origin, axis, reference).unwrap()),
+        S::Cylinder(CylinderSurface::try_new(origin, axis, reference, 2.5).unwrap()),
+        S::Cone(ConeSurface::try_new(origin, axis, reference, 2.5, 0.75, 0.4).unwrap()),
+        S::Sphere(SphereSurface::try_new(origin, axis, reference, 2.5).unwrap()),
+        S::Torus(TorusSurface::try_new(origin, axis, reference, 7.0, 1.25).unwrap()),
+    ];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for surface in surfaces {
+        for (u, v) in [(0.0, 0.0), (0.7, -0.3), (2.9, 1.1), (-4.0, 0.45)] {
+            let fast = super::analytic_first_partials(&surface, u, v)
+                .unwrap()
+                .into_raw();
+            let exact = cadmpeg_ir::eval::surface_partials(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(&ctx),
+                &SurfaceGeometry::Solved(surface.clone()),
+                u,
+                v,
+            )
+            .unwrap()
+            .into_raw();
+            let gap = |left: Vector3, right: Vector3| (left - right).norm();
+            assert!(fast.point.distance(exact.point) < 1e-12);
+            assert!(gap(fast.du, exact.du) < 1e-12);
+            assert!(gap(fast.dv, exact.dv) < 1e-12);
+        }
+    }
+}
