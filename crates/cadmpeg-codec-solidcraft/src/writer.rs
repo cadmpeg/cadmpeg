@@ -24,6 +24,7 @@ use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 
 use crate::dialect::FORMAT;
 
+mod assembly;
 mod body_ops;
 mod builder;
 mod dressup;

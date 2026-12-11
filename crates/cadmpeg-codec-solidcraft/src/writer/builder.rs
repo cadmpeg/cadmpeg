@@ -751,7 +751,7 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
             "params": params,
             "features": records,
             "marker": marker,
-            "appearances": {"bodies": {}},
+            "appearances": super::assembly::body_appearances(ir, &lowered.lineage.body_ids),
         }),
         blob,
         imported,
