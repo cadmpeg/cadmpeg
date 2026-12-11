@@ -1510,64 +1510,82 @@ fn solve_blend_faces(
             None => (None, None),
         };
         let accepted = if let Some(cache) = held {
-            Some((cache.fit_tolerance, cache))
+            Some((cache.fit_tolerance, cache, spine))
         } else {
             // A blend the section solve leaves without a cache that holds
             // takes the rolling-ball fit, which also rolls against a support
             // blend; the section cache that misses a vertex is the fallback.
-            let memo: RollingMemo<'_, '_> = RefCell::new(HashMap::new());
-            let mut sides = [None, None];
-            for (slot, support) in blend.supports().iter().enumerate() {
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
-                }
-                // A support pair that is not two solved surfaces rolls the
-                // ball on the member the blend face meets.
-                sides[slot] = match support {
-                    Some(support) => {
-                        match rolling.side(&support.surface, spine, &vertices, 0, &memo)? {
-                            Some(side) => Some(side),
-                            None => match members[slot] {
-                                Some(member) => rolling.side(member, spine, &vertices, 0, &memo)?,
-                                None => None,
-                            },
-                        }
-                    }
-                    None => None,
-                };
-            }
+            // A refined spine chart can end where no ball centre solves; the
+            // stored chart it replaced, in the same parameters, is the second
+            // spine the ball rolls along.
+            let stored = blend
+                .spine()
+                .as_ref()
+                .and_then(|id| stored_spines.get(id))
+                .filter(|stored| *stored != spine);
             let mut rolled = None;
-            if let [Some(first), Some(second)] = sides {
+            for (attempt, fit_spine) in std::iter::once(spine).chain(stored).enumerate() {
+                let memo: RollingMemo<'_, '_> = RefCell::new(HashMap::new());
+                let mut sides = [None, None];
+                for (slot, support) in blend.supports().iter().enumerate() {
+                    for blend in memo.borrow().values().flatten() {
+                        blend.reset_seed();
+                    }
+                    // A support pair that is not two solved surfaces rolls the
+                    // ball on the member the blend face meets.
+                    sides[slot] = match support {
+                        Some(support) => {
+                            match rolling.side(&support.surface, fit_spine, &vertices, 0, &memo)? {
+                                Some(side) => Some(side),
+                                None => match members[slot] {
+                                    Some(member) => {
+                                        rolling.side(member, fit_spine, &vertices, 0, &memo)?
+                                    }
+                                    None => None,
+                                },
+                            }
+                        }
+                        None => None,
+                    };
+                }
+                let [Some(first), Some(second)] = sides else {
+                    continue;
+                };
                 match ReplaySolves::fit_rolling(
                     solves,
                     ctx,
-                    spine,
+                    fit_spine,
                     [first, second],
                     signed_radius.magnitude().get(),
                     &vertices,
                     rolling.solved_spines,
                 )? {
                     Ok(fit) => {
-                        rolled = Some(super::super::blend_surface::BlendCache {
-                            surface: fit.surface,
-                            fit_tolerance: fit.fit_tolerance,
-                        });
+                        rolled = Some((
+                            super::super::blend_surface::BlendCache {
+                                surface: fit.surface,
+                                fit_tolerance: fit.fit_tolerance,
+                            },
+                            fit_spine,
+                        ));
+                        break;
                     }
-                    Err(failure) => {
+                    Err(failure) if attempt == 0 => {
                         sections = BlendUnsolved::RollingFit {
                             sections: Box::new(sections),
                             rolling: failure.to_string(),
                         };
                     }
+                    Err(_) => {}
                 }
             }
-            match rolled.or(off_vertex) {
-                Some(mut cache) => {
-                    match ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &vertices)? {
+            match rolled.or(off_vertex.map(|cache| (cache, spine))) {
+                Some((mut cache, cache_spine)) => {
+                    match ReplaySolves::vertex_miss(solves, ctx, &cache, cache_spine, &vertices)? {
                         Some(miss) if miss <= branch => {
                             let fitted = cache.fit_tolerance;
                             cache.fit_tolerance = fitted.max(miss);
-                            Some((fitted, cache))
+                            Some((fitted, cache, cache_spine))
                         }
                         Some(miss) => {
                             issues.push((
@@ -1591,7 +1609,7 @@ fn solve_blend_faces(
                 }
             }
         };
-        let Some((fitted, cache)) = accepted else {
+        let Some((fitted, cache, spine)) = accepted else {
             continue;
         };
         let allowed = branch.min(edge_allowance + fitted);

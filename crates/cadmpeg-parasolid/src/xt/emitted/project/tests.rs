@@ -17,6 +17,8 @@ mod blend_levels;
 
 mod pair_supports;
 
+mod stored_spine_fit;
+
 mod periodic_loop;
 
 mod curve_orientation;
