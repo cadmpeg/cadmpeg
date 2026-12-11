@@ -6814,6 +6814,22 @@ Relative to the primary Thread indexed header. The designation starts at offset 
 | 33 | 5 | `form_marker` | `bytes[5]` | little | spec | The [word-prefixed compact Thread] |
 | 38 | 4 | `form_token` | `bytes[4]` | little | spec | The [word-prefixed compact Thread] |
 
+## `marked_thread_hole_companion_flags`
+
+Spec §3.1 · layout: byte offsets · size: 3 B
+
+Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `1` |
+| 1 | 1 | `suppression_flag` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. |
+| 2 | 1 | `zero` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `0` |
+
 ## `thread_hole_companion_tail`
 
 Spec §3.1 · layout: byte offsets · size: 88 B
