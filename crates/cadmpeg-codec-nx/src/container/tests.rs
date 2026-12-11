@@ -429,6 +429,41 @@ fn external_reference_string_table_is_end_anchored() {
 }
 
 #[test]
+fn external_reference_string_table_keeps_empty_strings_at_their_ordinals() {
+    let table = b"prefix\x01\x04\x00\x00\x00\x00\x00\x09\x00child.prt\x00\x00\x01\x00R";
+    let (marker, strings) =
+        crate::container::parse_extref_string_table(table).expect("string table");
+    assert_eq!(marker, 6);
+    assert_eq!(
+        strings,
+        [
+            (13, String::new()),
+            (15, "child.prt".to_owned()),
+            (26, String::new()),
+            (28, "R".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn external_reference_record_index_ends_at_a_table_with_empty_strings() {
+    let payload = crate::test_support::test_streams::external_reference_stream_with_strings(&[
+        "asm.prt", "", "dir", "",
+    ]);
+    let indexed = crate::container::parse_extref_record_index(&payload).expect("record index");
+    assert_eq!(
+        indexed
+            .iter()
+            .map(|record| (record.record_id, record.offset, record.byte_len))
+            .collect::<Vec<_>>(),
+        [(7, 45, 6), (6, 51, 45)]
+    );
+    let records = crate::container::parse_extref_records(&payload);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
+}
+
+#[test]
 fn external_reference_record_parser_accepts_sorted_repeated_handles() {
     let mut payload = b"EXTREFSTREAM".to_vec();
     payload.extend_from_slice(&3u32.to_le_bytes());
@@ -544,7 +579,7 @@ fn per_marker_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize
             continue;
         };
         let start = marker + 5;
-        let Some(count) = bounded_len(u64::from(count), 3, payload.len() - start) else {
+        let Some(count) = bounded_len(u64::from(count), 2, payload.len() - start) else {
             continue;
         };
         let mut pos = start;
@@ -553,7 +588,7 @@ fn per_marker_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize
                 let length = usize::from(View::u16_le_at(payload, pos)?);
                 let end = (pos + 2).checked_add(length)?;
                 let value = std::str::from_utf8(payload.get(pos + 2..end)?).ok()?;
-                (!value.is_empty() && !value.chars().any(char::is_control)).then_some(end)
+                (!value.chars().any(char::is_control)).then_some(end)
             })();
             end.map(|end| pos = end).is_some()
         });
@@ -566,7 +601,8 @@ fn per_marker_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize
 
 #[test]
 fn extref_string_table_search_matches_the_per_marker_walk() {
-    let valid: [&[u8]; 5] = [
+    let valid: [&[u8]; 6] = [
+        b"",
         b"A",
         b"child.prt",
         b"\xc2\xb5",

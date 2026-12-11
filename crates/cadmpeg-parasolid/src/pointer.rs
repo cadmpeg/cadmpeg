@@ -15,7 +15,7 @@ pub const MAX_VALUE: u32 = 32_768 * 32_767;
 ///
 /// A failed read leaves the view unchanged.
 #[must_use]
-pub fn read(view: &mut View<'_>) -> Option<u32> {
+pub(crate) fn read(view: &mut View<'_>) -> Option<u32> {
     let mut next = *view;
     let first = next.i16_be()?;
     let value = if first >= 0 {

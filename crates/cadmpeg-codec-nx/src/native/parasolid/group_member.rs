@@ -2,9 +2,9 @@
 //! GROUP member families with their required node identities.
 
 use super::ParasolidGroupMember;
-use crate::framing::node_kind::NodeKind;
-use crate::topology::Graph;
 use cadmpeg_parasolid::records::group::{GroupSelector, MembershipKind};
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::topology::Graph;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,7 +195,7 @@ impl GroupMemberTarget {
             graph
                 .get(kind, member_xmt)
                 .filter(|node| node.node_id() == Some(self.node_id))
-                .map(crate::topology::Node::xmt)
+                .map(cadmpeg_parasolid::xt::topology::Node::xmt)
                 .or_else(|| graph.unique_xmt_by_node_id(kind, self.node_id))
         });
         Self {
