@@ -5340,12 +5340,18 @@ impl CompletedRailOrders {
 
     /// Record the rail orders of one completion: `read` holds the orders
     /// each blend read from its sections, and `assumed` the blends whose
-    /// order it assumed. The lanes from `procedural_start` that are not in
-    /// `stated_before` are the lanes it derived.
+    /// order it assumed. The lanes it derived are the lanes from
+    /// `procedural_start` that are not in `stated_before` and do not copy one
+    /// of the first `stored_pcurves` pcurve carriers, which the source
+    /// stores.
     pub(crate) fn record(
         &mut self,
         ir: &cadmpeg_ir::document::CadIr,
-        (procedural_start, stated_before): (usize, &BTreeSet<(usize, usize)>),
+        (procedural_start, stated_before, stored_pcurves): (
+            usize,
+            &BTreeSet<(usize, usize)>,
+            usize,
+        ),
         assumed: &BTreeSet<String>,
         read: &BTreeMap<String, BTreeSet<usize>>,
     ) {
@@ -5373,6 +5379,12 @@ impl CompletedRailOrders {
                     || !matches!(pcurve.geometry, PcurveGeometry::Nurbs { .. })
                     || !assumed.contains(surface.as_str())
                     || read.contains_key(surface.as_str())
+                    || ir
+                        .geometry
+                        .pcurves
+                        .iter()
+                        .take(stored_pcurves)
+                        .any(|stored| stored.geometry == pcurve.geometry)
                 {
                     continue;
                 }

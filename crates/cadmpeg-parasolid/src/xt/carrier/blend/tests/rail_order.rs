@@ -500,7 +500,7 @@ fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_
         let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
         completed.record(
             &ir,
-            (0, &std::collections::BTreeSet::new()),
+            (0, &std::collections::BTreeSet::new(), 0),
             &assumed,
             &std::collections::BTreeMap::new(),
         );
@@ -528,7 +528,7 @@ fn a_blend_whose_completion_read_its_serialized_order_keeps_it_and_its_lanes() {
         )]);
         completed.record(
             &ir,
-            (0, &std::collections::BTreeSet::new()),
+            (0, &std::collections::BTreeSet::new(), 0),
             &std::collections::BTreeSet::new(),
             &read,
         );
@@ -551,7 +551,7 @@ fn a_reordered_blend_keeps_the_lanes_that_completion_did_not_derive() {
         let stated = super::super::CompletedRailOrders::stated_lanes(&ir, 0);
         completed.record(
             &ir,
-            (0, &stated),
+            (0, &stated, 0),
             &assumed,
             &std::collections::BTreeMap::new(),
         );
