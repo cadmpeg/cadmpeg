@@ -12,6 +12,59 @@ pub(crate) mod token {
     pub(crate) const KERNEL_PARASOLID: u32 = 0x8000_0002;
 }
 
+/// Byte offsets for the `preview_bitmap_header` record.
+///
+/// Spec §1.3. Record length 54 B.
+pub(crate) mod preview_bitmap_header {
+    /// Record length in bytes. Spec §1.3.
+    pub(crate) const LEN: usize = 54;
+    /// Stated value of `signature` (`bytes[2]`). Spec §1.3.
+    pub(crate) const SIGNATURE_VALUE: [u8; 2] = *b"BM";
+    /// Offset of `file_size` (`u32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const FILE_SIZE: usize = 2;
+    /// Offset of `reserved` (`bytes[4]`). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const RESERVED: usize = 6;
+    /// Stated value of `reserved` (`bytes[4]`). Spec §1.3.
+    pub(crate) const RESERVED_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `pixel_offset` (`u32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const PIXEL_OFFSET: usize = 10;
+    /// Offset of `header_size` (`u32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const HEADER_SIZE: usize = 14;
+    /// Stated value of `header_size` (`u32`). Spec §1.3.
+    pub(crate) const HEADER_SIZE_VALUE: u32 = 0x0000_0028;
+    /// Offset of `width` (`i32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const WIDTH: usize = 18;
+    /// Offset of `height` (`i32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const HEIGHT: usize = 22;
+    /// Offset of `planes` (`u16`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const PLANES: usize = 26;
+    /// Stated value of `planes` (`u16`). Spec §1.3.
+    pub(crate) const PLANES_VALUE: u16 = 0x0001;
+    /// Offset of `bit_count` (`u16`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const BIT_COUNT: usize = 28;
+    /// Offset of `compression` (`u32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const COMPRESSION: usize = 30;
+    /// Stated value of `compression` (`u32`). Spec §1.3.
+    pub(crate) const COMPRESSION_VALUE: u32 = 0x0000_0000;
+    /// Offset of `image_size` (`u32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const IMAGE_SIZE: usize = 34;
+    /// Offset of `colours_used` (`u32`, little-endian). Spec §1.3.
+    #[cfg(test)]
+    pub(crate) const COLOURS_USED: usize = 46;
+    /// Stated value of `colours_used` (`u32`). Spec §1.3.
+    pub(crate) const COLOURS_USED_VALUE: u32 = 0x0000_0000;
+}
+
 /// Byte offsets for the `frame_header` record.
 ///
 /// Spec §2. Record length 20 B.
