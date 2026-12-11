@@ -344,7 +344,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** A face identity for the stored termination surface requires its selector and the input-body revision of the selected face. A parametric termination surface requires the record that identifies its face; its class parameters do not. Other surface controls require their selection, frame, and polarity roles.
 
-### DE-40. Coil direction and end-condition spans
+### DE-48. Coil direction and end-condition spans
 
 **Question.** What are the axis-direction Boolean polarity and the individual roles of each end-condition angular span? How can the neutral operation state flat ends?
 
