@@ -5,16 +5,18 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
-use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralSurfaceId, ShellId, SurfaceId,
-    VertexId,
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
@@ -318,5 +320,65 @@ fn a_ball_on_a_support_pair_touches_its_common_edge() {
         .unwrap();
         assert_eq!(boundary, 1.0);
         assert!(budget.take_blend_section_orders_assumed().is_empty());
+    });
+}
+
+#[test]
+fn a_ball_off_its_support_pair_edge_by_its_spine_fit_has_no_section() {
+    crate::test_support::with_decode_context(|ctx| {
+        // The spine chart x = 2, y = 2.1 states a fit tolerance of 0.25. The
+        // centre is at 2.1 from the common edge, which is exact, so the edge
+        // contact has no radius certificate within the linear tolerance.
+        let mut ir = blend_on_a_support_pair();
+        let spine = id!(CurveId, "spine");
+        let carrier = ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|curve| curve.id == spine)
+            .unwrap();
+        carrier.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(
+                Point3::new(RADIUS, RADIUS + 0.1, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ));
+        let side = |name: &str| IntcurveSupportSide {
+            surface: Some(id!(SurfaceId, name)),
+            pcurve: None,
+        };
+        ir.geometry
+            .add_procedural_curve(
+                &spine,
+                ProceduralCurve::new(
+                    id!(ProceduralCurveId, "spine-construction"),
+                    ProceduralCurveDefinition::Intersection {
+                        context: IntcurveSupportContext::try_new(
+                            [side("first-plane"), side("pair")],
+                            [0.0, 10.0],
+                            [Vec::new(), Vec::new(), Vec::new()],
+                        )
+                        .unwrap(),
+                        asm: None,
+                        cache: Some(LegacyCache::try_new(0.25).unwrap()),
+                    },
+                ),
+            )
+            .unwrap();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        let frame = super::super::blend_surface_frame_with_index_and_budget(
+            &index,
+            &id!(SurfaceId, "blend"),
+            1.0,
+            0,
+            &budget,
+        )
+        .unwrap();
+        assert!(frame.is_none());
     });
 }
