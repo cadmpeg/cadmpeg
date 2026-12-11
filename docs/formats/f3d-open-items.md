@@ -1163,6 +1163,18 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** The decoder reads the one-operand form of a `Linear Dimension*` parameter as the single-source form under the checks of that form: a source curve with a null secondary identity, and a unique same-Sketch result with a non-null secondary identity whose nonzero offset agrees with the converted parameter magnitude within `max(T, 1e-9 * (1 + max(|s|, |m|)))`. The parameter factor is `1` for a positive stored value or `-1` for a negative stored value. It also requires an operand role of `1`, `2`, or `6`, a parameter that equals no length, chord, or radius of the source and whose locus groups do not project as an offset, and a projection for each candidate result. A frame with the linear-diameter kind mask is not read in this form. Each offset read in this form charges `sketch.offset-one-operand-assumed`. A frame that fails a check keeps its native dimension.
 
+### DR-1259. `refType` `13` WorkPlane on another path
+
+**Question.** Where does a `refType` `13` `WorkPlane` lie when its path is not one line edge, and from which point of a closed edge does `PathDistance` measure?
+
+**Known.** `f3d.md` §3.1 "A `WorkPlane` whose placement has `refType` `13`" gives the stored form and the plane on one line edge. The plane passes through the point at the `PathDistance` fraction of the length from the start of the edge, and its normal points along the edge direction. `PathDistance` is a dimensionless parameter in that form. On one closed circle edge with `PathDistance` `0.25`, the edge runs counterclockwise about the circle axis and its one vertex is at angle π from the circle reference direction. The stored plane passes through the circle point at angle π/2, and its normal is the edge tangent there, along the edge direction. That point is at fraction `0.25` of the circle from its reference direction and at fraction `0.75` along the edge from its vertex.
+
+**Need.** Controlled saves of a `refType` `13` plane on circle edges whose vertex and reference direction differ by other angles, on a circular arc edge, on a B-spline edge, on a chain of two or more edges, on a sketch curve, and with a physical distance in place of a fraction. Each save needs the API origin and normal of the plane, to compare with the stored frame.
+
+**Conflict.** None.
+
+**Note.** The decoder states a `refType` `13` plane under the checks of the stored form, with an evaluated `PathDistance` value from 0 to 1, as `Whole` `AtParameter` on its path at the `PathDistance` `Ratio` and `Whole` `Perpendicular` to the path. That reading measures from the start of the path, which the closed circle edge of Known contradicts. The decoder does not resolve the path and charges `work-plane.input-roles-unchecked` for every path.
+
 ### DR-918. Varying bytes of the serializer-trigger, Scene and settings records of a Base Feature design
 
 **Question.** Which bytes of roster records 185 (`49B2AA69`, configuration-table serializer trigger) and 186 (`3185B924`, configuration-rule serializer trigger), and of the roster's Scene and settings records, differ between one-body `Base Feature` designs, and what selects each value?
