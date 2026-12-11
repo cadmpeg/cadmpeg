@@ -1244,10 +1244,10 @@ fn renamed(band: &CadIr, kind: &str, ring: &str, key: &str) -> CadIr {
     ir
 }
 
-/// The test band with another face of its body whose one loop is the
-/// coedge keyed `coedge`, along the low ring's edge, with the pcurve keyed
+/// The test face with another face of its body whose one loop is the
+/// coedge keyed `coedge`, along the edge keyed `edge`, with the pcurve keyed
 /// `pcurve` where one is given.
-fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
+fn with_other_face(band: &CadIr, edge: &str, coedge: &str, pcurve: Option<&str>) -> CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
     use cadmpeg_ir::topology::PcurveUse;
 
@@ -1282,7 +1282,7 @@ fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
     ir.geometry.coedges.push(Coedge {
         id: id("coedge", coedge),
         owner_loop: id("loop", "other"),
-        edge: id::<EdgeId>("edge", "low"),
+        edge: id::<EdgeId>("edge", edge),
         radial_next: id::<CoedgeId>("coedge", coedge),
         sense: Sense::Reversed,
         pcurves,
@@ -1450,13 +1450,16 @@ fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
         ),
     ];
     for key in ["band.seam-forward", "band.seam-reversed"] {
-        cases.push((format!("coedge {key}"), with_other_face(&band, key, None)));
+        cases.push((
+            format!("coedge {key}"),
+            with_other_face(&band, "low", key, None),
+        ));
     }
     for key in ["band.seam-forward", "band.seam-reversed", "low", "high"] {
         let pcurve = format!("{key}.analytic");
         cases.push((
             format!("pcurve {pcurve}"),
-            with_other_face(&band, "other", Some(&pcurve)),
+            with_other_face(&band, "low", "other", Some(&pcurve)),
         ));
     }
     for (label, ir) in cases {
@@ -1539,4 +1542,275 @@ fn a_band_whose_ring_is_a_nurbs_curve_keeps_its_loss() {
         .expect("the high ring curve");
     curve.geometry = CurveGeometry::Solved(tilted_cut(1.0, HEIGHT, 0.0, 3, [0.0, TAU]));
     assert_unseamed("NURBS ring", &ir, UNCOVERED);
+}
+
+/// The apex of the test cone.
+fn apex() -> Point3 {
+    Point3::new(0.0, 0.0, -RADIUS / Support::cone().slope)
+}
+
+/// A sector of `support` with `sense` between `angles`, from its arc at
+/// height zero to the apex of the test cone: the line up from the apex to
+/// the arc's end, the arc back, and the line down from the arc's start to
+/// the apex, counterclockwise about the outward normal, or clockwise on a
+/// reversed face. Its loop starts at the coedge `first` of the three.
+fn cone_sector(support: Support, sense: Sense, angles: [f64; 2], first: usize) -> CadIr {
+    let cone = Support::cone();
+    let [start, end] = angles;
+    let mut ir = sheet(support, sense);
+    vertex(&mut ir, "apex", apex());
+    vertex(&mut ir, "start", cone.at(start, 0.0));
+    vertex(&mut ir, "end", cone.at(end, 0.0));
+    let (rise, rise_range) = line(apex(), cone.at(end, 0.0));
+    edge(&mut ir, "rise", rise, rise_range, ("apex", "end"));
+    edge(
+        &mut ir,
+        "arc",
+        arc(cone, 0.0),
+        [start, end],
+        ("start", "end"),
+    );
+    let (fall, fall_range) = line(cone.at(start, 0.0), apex());
+    edge(&mut ir, "fall", fall, fall_range, ("start", "apex"));
+    let mut uses = vec![
+        ("rise", Sense::Forward),
+        ("arc", Sense::Reversed),
+        ("fall", Sense::Forward),
+    ];
+    uses.rotate_left(first);
+    if sense == Sense::Reversed {
+        uses.reverse();
+        for (_, use_sense) in &mut uses {
+            *use_sense = match use_sense {
+                Sense::Forward => Sense::Reversed,
+                Sense::Reversed => Sense::Forward,
+            };
+        }
+    }
+    for (key, use_sense) in &uses {
+        ir.geometry.coedges.push(Coedge {
+            id: id("coedge", key),
+            owner_loop: id("loop", "sector"),
+            edge: id::<EdgeId>("edge", key),
+            radial_next: id::<CoedgeId>("coedge", key),
+            sense: *use_sense,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+    }
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "sector"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(
+                uses.iter()
+                    .map(|(key, _)| id::<CoedgeId>("coedge", key))
+                    .collect(),
+                Vec::new(),
+            )
+            .expect("a ring"),
+        ),
+    });
+    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "sector")]);
+    ir.finalize();
+    ir
+}
+
+/// The quarter sector of the test cone from angle zero, listed from its
+/// line up from the apex.
+fn quarter_sector() -> CadIr {
+    cone_sector(Support::cone(), Sense::Forward, [0.0, FRAC_PI_2], 0)
+}
+
+/// Asserts that the test face is written, reads back with the measured
+/// geometry of the source, and is charged its apex trim at the vertex
+/// `test:band:vertex#apex`.
+fn assert_apex_trimmed(label: &str, ir: &CadIr) {
+    assert_round_trip(label, ir);
+    let (_, losses) = written(ir);
+    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
+    let added = "face test:band:face#band of ";
+    let trim = "is written with the singular trim test:band:edge#band.apex at its apex vertex \
+                test:band:vertex#apex";
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.starts_with(&code) && loss.contains(added) && loss.contains(trim)),
+        "{label}: {losses:#?}"
+    );
+}
+
+fn assert_apex_kept_out(label: &str, ir: &CadIr) {
+    assert_kept_out(
+        label,
+        ir,
+        &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
+    );
+    let (_, losses) = written(ir);
+    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
+    assert!(
+        !losses.iter().any(|loss| loss.starts_with(&code)),
+        "{label}: {losses:#?}"
+    );
+}
+
+#[test]
+fn a_cone_sector_is_written_with_an_apex_trim() {
+    assert_apex_trimmed("quarter sector", &quarter_sector());
+}
+
+/// A sector whose loop meets at the apex between its second and third
+/// coedges, or between its first and second, is written as one listed from
+/// its line up.
+#[test]
+fn a_cone_sector_listed_from_any_coedge_is_written_with_an_apex_trim() {
+    for first in [1, 2] {
+        assert_apex_trimmed(
+            &format!("sector from coedge {first}"),
+            &cone_sector(Support::cone(), Sense::Forward, [0.0, FRAC_PI_2], first),
+        );
+    }
+}
+
+#[test]
+fn a_cone_sector_across_the_seam_is_written_with_an_apex_trim() {
+    assert_apex_trimmed(
+        "sector across the seam",
+        &cone_sector(
+            Support::cone(),
+            Sense::Forward,
+            [3.0 * FRAC_PI_2, 5.0 * FRAC_PI_2],
+            0,
+        ),
+    );
+}
+
+/// A sector whose normal points to the axis, as a drill point states it.
+#[test]
+fn a_reversed_cone_sector_is_written_with_an_apex_trim() {
+    assert_apex_trimmed(
+        "reversed sector",
+        &cone_sector(Support::cone(), Sense::Reversed, [0.0, PI], 0),
+    );
+}
+
+/// A sector whose lines meet at a vertex off the apex beyond the joint
+/// tolerance keeps its loss, though each line lies within its own edge
+/// tolerance of the cone.
+#[test]
+fn a_cone_sector_whose_lines_meet_off_the_apex_keeps_its_loss() {
+    let mut ir = quarter_sector();
+    let off = Point3::new(1.0e-3, 0.0, apex().z);
+    for point in &mut ir.geometry.points {
+        if point.id == id::<PointId>("point", "apex") {
+            point.set_position(FinitePoint3::new(off).expect("a point"));
+        }
+    }
+    let cone = Support::cone();
+    let (rise, rise_range) = line(off, cone.at(FRAC_PI_2, 0.0));
+    let (fall, fall_range) = line(cone.at(0.0, 0.0), off);
+    for (key, curve, range) in [("rise", rise, rise_range), ("fall", fall, fall_range)] {
+        for record in &mut ir.geometry.curves {
+            if record.id == id::<CurveId>("curve", key) {
+                record.geometry = CurveGeometry::Solved(curve.clone());
+            }
+        }
+        for record in &mut ir.geometry.edges {
+            if record.id == id::<EdgeId>("edge", key) {
+                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
+                    .expect("a bounded edge");
+                record.tolerance =
+                    Some(cadmpeg_ir::scalar::PositiveLength::new(1.0e-2).expect("a tolerance"));
+            }
+        }
+    }
+    assert_apex_kept_out("lines off the apex", &ir);
+}
+
+/// A sector with a hole keeps its loss: the apex trim closes only a face of
+/// one loop.
+#[test]
+fn a_cone_sector_with_a_hole_keeps_its_loss() {
+    let mut ir = quarter_sector();
+    add_rectangle(
+        &mut ir,
+        Support::cone(),
+        &Rectangle {
+            key: "hole",
+            angles: [PI / 8.0, 3.0 * PI / 8.0],
+            heights: [-10.0, -5.0],
+            clockwise: true,
+            chord: false,
+        },
+    );
+    ir.finalize();
+    assert_apex_kept_out("sector with a hole", &ir);
+}
+
+/// On an elliptic cone the sector's arc is no parameter line, so the face
+/// keeps its loss.
+#[test]
+fn a_cone_sector_on_an_elliptic_cone_keeps_its_loss() {
+    let elliptic = Support {
+        ratio: 2.0,
+        ..Support::cone()
+    };
+    assert_apex_kept_out(
+        "elliptic sector",
+        &cone_sector(elliptic, Sense::Forward, [0.0, FRAC_PI_2], 0),
+    );
+}
+
+/// A taken identity of the apex edge, of its coedge, or of a pcurve of the
+/// loop with the apex coedge keeps the sector's loss.
+#[test]
+fn a_cone_sector_whose_apex_identity_is_taken_keeps_its_loss() {
+    let sector = quarter_sector();
+    let mut cases = vec![
+        (
+            "edge".to_owned(),
+            renamed(&sector, "edge", "arc", "band.apex"),
+        ),
+        (
+            "coedge".to_owned(),
+            with_other_face(&sector, "arc", "band.apex", None),
+        ),
+    ];
+    for key in ["band.apex", "rise", "arc", "fall"] {
+        let pcurve = format!("{key}.analytic");
+        cases.push((
+            format!("pcurve {pcurve}"),
+            with_other_face(&sector, "arc", "other", Some(&pcurve)),
+        ));
+    }
+    for (label, ir) in cases {
+        assert_apex_kept_out(&format!("taken {label}"), &ir);
+    }
+}
+
+/// A sector whose loop states a use of its apex vertex keeps its loss: the
+/// loop with the apex trim would not state it.
+#[test]
+fn a_cone_sector_whose_loop_states_a_vertex_use_keeps_its_loss() {
+    let mut ir = quarter_sector();
+    let sector = ir
+        .geometry
+        .loops
+        .iter_mut()
+        .find(|loop_| loop_.id == id::<LoopId>("loop", "sector"))
+        .expect("the sector loop");
+    sector.boundary = LoopBoundary::Ring(
+        LoopRing::new(
+            ["rise", "arc", "fall"]
+                .map(|key| id::<CoedgeId>("coedge", key))
+                .to_vec(),
+            vec![cadmpeg_ir::topology::AnchoredVertexUse {
+                vertex: id("vertex", "apex"),
+                after: id("coedge", "fall"),
+                pcurves: Vec::new(),
+            }],
+        )
+        .expect("a ring"),
+    );
+    assert_apex_kept_out("sector with a vertex use", &ir);
 }

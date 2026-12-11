@@ -1656,7 +1656,10 @@ fn prepare_write(
                 )));
             }
         }
-        let written_edges = if scope_findings.split.is_empty() && scope_findings.seams.is_empty() {
+        let written_edges = if scope_findings.split.is_empty()
+            && scope_findings.seams.is_empty()
+            && scope_findings.apexes.is_empty()
+        {
             BTreeSet::new()
         } else {
             scope_pieces
@@ -1692,6 +1695,16 @@ fn prepare_write(
                      its ring vertices {} and {}, used twice in the one loop that its two \
                      loops become",
                     seam.face, scope.identity, seam.edge, seam.vertices[0], seam.vertices[1]
+                )));
+            }
+        }
+        for apex in &scope_findings.apexes {
+            if written_edges.contains(apex.edge.as_str()) {
+                losses.push(RhinoLossCode::WriterApexTrimAdded.note(format!(
+                    "face {} of {} is written with the singular trim {} at its apex vertex {}, \
+                     which joins the two generator lines that meet there in the parameters of \
+                     its cone",
+                    apex.face, scope.identity, apex.edge, apex.vertex
                 )));
             }
         }
