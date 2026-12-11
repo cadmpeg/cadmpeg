@@ -47,6 +47,8 @@ pub(super) enum ProducerMeta {
     PrimitiveBox {
         target_id: u64,
         body: String,
+        corner: [f64; 3],
+        size: Option<[f64; 3]>,
     },
     PrimitiveCylinder {
         target_id: u64,
@@ -160,8 +162,58 @@ fn walk(
     Ok(())
 }
 
+fn scope_has_features(ir: &CadIr, scope: &cadmpeg_ir::design::scope::DesignScope) -> bool {
+    let mut pending = scope.roots.clone();
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(container) = ir.design.containers.iter().find(|c| c.id() == &id) else {
+            continue;
+        };
+        match container {
+            Container::Ordered { members, .. } => {
+                for member in members {
+                    match member {
+                        Member::Feature(_) => return true,
+                        Member::Container(id) => pending.push(id.clone()),
+                    }
+                }
+            }
+            Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                for member in members {
+                    match member {
+                        Member::Feature(_) => return true,
+                        Member::Container(id) => pending.push(id.clone()),
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
     let root = ir.model.product_definitions.iter().find(|d| d.is_root());
+    if ir.design.scopes.len() > 1 {
+        for scope in &ir.design.scopes {
+            if root.is_some_and(|root| scope.definition == root.id) {
+                continue;
+            }
+            if scope_has_features(ir, scope)
+                || ir
+                    .design
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.scope == scope.definition)
+            {
+                return Err(refuse(
+                    "features or parameters in a non-root product scope are unsupported",
+                ));
+            }
+        }
+    }
     let scope = root
         .and_then(|root| ir.design.scopes.iter().find(|s| s.definition == root.id))
         .or_else(|| (ir.design.scopes.len() == 1).then(|| &ir.design.scopes[0]));
@@ -429,6 +481,34 @@ mod tests {
         assert_eq!(lowered.features.len(), 1);
         assert!(!lowered.features[0].suppressed);
         assert_eq!(lowered.features[0].id, 1);
+    }
+
+    #[test]
+    fn refuses_features_in_a_non_root_scope() {
+        let mut ir = ir();
+        let definition: ProductDefinitionId = "test:lower:product-definition#2".try_into().unwrap();
+        let mut scope = ir.design.scopes[0].clone();
+        scope.definition = definition;
+        ir.design.scopes.push(scope);
+
+        assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
+    }
+
+    #[test]
+    fn refuses_parameters_in_a_non_root_scope() {
+        let mut ir = ir();
+        let definition: ProductDefinitionId = "test:lower:product-definition#2".try_into().unwrap();
+        let mut scope = ir.design.scopes[0].clone();
+        scope.definition = definition.clone();
+        scope.roots.clear();
+        ir.design.scopes.push(scope);
+
+        let mut parameter = ir.design.parameters[0].clone();
+        parameter.id = "test:lower:parameter#2".try_into().unwrap();
+        parameter.scope = definition;
+        ir.design.parameters.push(parameter);
+
+        assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
     }
 
     #[test]

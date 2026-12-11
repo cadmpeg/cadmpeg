@@ -597,7 +597,9 @@ mod tests {
             "compare.signature-unplaced",
             "compare.signature-pair",
             "compare.incomplete-decode",
+            "compare.surface-unverified",
         ];
+        assert_eq!(CompareCause::ALL.len(), expected.len());
         for (cause, text) in CompareCause::ALL.into_iter().zip(expected) {
             assert_eq!(cause.code(), text);
         }

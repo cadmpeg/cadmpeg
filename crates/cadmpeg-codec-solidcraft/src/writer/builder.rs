@@ -330,6 +330,7 @@ fn serialize_features(
                     item.id,
                     name,
                     item.suppressed,
+                    item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).is_some_and(|&id| id != 0),
                     &lowered.lineage,
                 )?;
                 let sketch_data = ir
@@ -378,7 +379,7 @@ fn serialize_features(
                 let operation = match combine.op { Some(BooleanOp::Join) => "join", Some(BooleanOp::Cut) => "cut", Some(BooleanOp::Intersect) => "intersect", _ => return Err(refuse("combine operation unsupported")) };
                 let keep_tools = match combine.tools_after { Some(ToolDisposition::Kept) => true, Some(ToolDisposition::Consumed) => false, _ => return Err(refuse("combine tool disposition unsupported")) };
                 if !keep_tools && !item.suppressed { lowered.lineage.active_bodies.retain(|body| !tools.contains(body)); }
-                lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone());
+                if !item.suppressed { lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone()); }
                 return Ok(json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools}));
             }
             if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
@@ -452,7 +453,9 @@ fn serialize_features(
                     item.suppressed,
                 )?
             };
-            let body = if record["operation"] == "new_body" {
+            let body = if item.suppressed {
+                None
+            } else if record["operation"] == "new_body" {
                 lowered.lineage.body_counter += 1;
                 let body = format!("Body{}", lowered.lineage.body_counter);
                 lowered.lineage.active_bodies.push(body.clone());
@@ -543,10 +546,45 @@ fn serialize_features(
                         })
                     }
                     FeatureOperation::Primitive(primitive) => match &primitive.shape {
-                        PrimitiveShape::Box { .. } => {
+                        PrimitiveShape::Box { size } => {
+                            let corner = record["corner"]
+                                .as_array()
+                                .ok_or_else(|| refuse("primitive frame missing"))?;
+                            let corner = [
+                                corner.first().and_then(Value::as_f64),
+                                corner.get(1).and_then(Value::as_f64),
+                                corner.get(2).and_then(Value::as_f64),
+                            ];
+                            let corner = [
+                                corner[0].ok_or_else(|| refuse("primitive frame missing"))?,
+                                corner[1].ok_or_else(|| refuse("primitive frame missing"))?,
+                                corner[2].ok_or_else(|| refuse("primitive frame missing"))?,
+                            ];
+                            let size = size
+                                .iter()
+                                .map(|dimension| match dimension.as_ref()? {
+                                    Dimension::Literal(value) => Some(value.get()),
+                                    Dimension::Parameter(id) => ir
+                                        .design
+                                        .parameters
+                                        .iter()
+                                        .find(|parameter| &parameter.id == id)
+                                        .and_then(|parameter| parameter.value.as_ref())
+                                        .and_then(|value| match value {
+                                            cadmpeg_ir::design::parameter::ParameterValue::Number(
+                                                value,
+                                            ) => Some(value.get()),
+                                            _ => None,
+                                        }),
+                                    Dimension::Negated(_) => None,
+                                })
+                                .collect::<Option<Vec<_>>>()
+                                .and_then(|values| <[f64; 3]>::try_from(values).ok());
                             Some(super::lower::ProducerMeta::PrimitiveBox {
                                 target_id: item.id,
                                 body,
+                                corner,
+                                size,
                             })
                         }
                         PrimitiveShape::Cylinder { .. } => {
@@ -609,6 +647,16 @@ fn document(
     let mut joints = Vec::new();
     let mut body_components = std::collections::BTreeMap::new();
     let mut lowered = super::lower::lower(ir)?;
+    if lowered
+        .features
+        .iter()
+        .skip_while(|f| !f.rolled_back)
+        .any(|f| !f.rolled_back)
+    {
+        return Err(refuse(
+            "nested rollback cannot be represented by one SolidCraft marker",
+        ));
+    }
     let params: Vec<_> = lowered
         .parameters
         .iter()
@@ -793,17 +841,15 @@ fn document(
     let marker = lowered
         .features
         .iter()
+        .skip(cut)
+        .filter(|item| {
+            !matches!(
+                item.feature.definition.operation,
+                FeatureOperation::Joint(_)
+            )
+        })
         .position(|item| item.rolled_back)
-        .map(|index| if imported { index - cut + 1 } else { index });
-    if marker.is_some_and(|at| {
-        lowered.features[(if imported { at + cut - 1 } else { at })..]
-            .iter()
-            .any(|item| !item.rolled_back)
-    }) {
-        return Err(refuse(
-            "nested rollback cannot be represented by one SolidCraft marker",
-        ));
-    }
+        .map(|index| index + usize::from(imported));
     let name = ir
         .source
         .as_ref()
@@ -966,9 +1012,12 @@ pub(super) fn write(
                 .as_array()
                 .and_then(|features| features.len().checked_sub(1))
                 .ok_or_else(|| refuse("import timeline is missing"))?;
+            let joints = document["assembly"]["joints"]
+                .as_array()
+                .map_or(0, Vec::len);
             let cut = features
                 .len()
-                .checked_sub(live)
+                .checked_sub(live + joints)
                 .ok_or_else(|| refuse("invalid feature outcome count"))?;
             let live = features[cut..]
                 .iter()
@@ -1052,6 +1101,104 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn nested_rollback_refuses_before_dependency_cut() {
+        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+        let mut ir = design::cube_with_extrusion();
+        let first = ir.design.features[0].id.clone();
+        let second = ir.design.features[1].id.clone();
+        ir.design.features[0].definition.operation =
+            crate::integration_tests::sketch_writer::dependency_cut_ir()
+                .design
+                .features[0]
+                .definition
+                .operation
+                .clone();
+        let nested: cadmpeg_ir::design::ids::ContainerId =
+            "synthetic:test:container#nested".try_into().unwrap();
+        ir.design.containers.push(Container::Ordered {
+            id: nested.clone(),
+            name: None,
+            kind: OrderedKind::Body,
+            members: vec![Member::Feature(first.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::Before(Member::Feature(first))),
+            placement: None,
+        });
+        let root = &ir.design.scopes[0].roots[0];
+        let Container::Ordered { members, .. } = ir
+            .design
+            .containers
+            .iter_mut()
+            .find(|c| c.id() == root)
+            .unwrap()
+        else {
+            panic!()
+        };
+        *members = vec![Member::Container(nested), Member::Feature(second)];
+        assert!(
+            matches!(document(&ir, Encoding::Json, Some(super::super::import::test_step_exporter)), Err(CodecError::NotImplemented(reason)) if reason.contains("nested rollback"))
+        );
+    }
+
+    #[test]
+    fn rollback_marker_excludes_preceding_joint() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use cadmpeg_ir::design::container::{Container, Rollback};
+        let mut source = crate::test_support::box_document("solidcraft/87");
+        source["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
+        source["occurrences"] =
+            json!([{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}]);
+        source["assembly"] = json!({"joints": [{"id": 10, "name": "Joint", "kind": "rigid", "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}, "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}}]});
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let mut ir = cadmpeg_test_support::EditableDecodeResult::from(decoded)
+            .ir()
+            .clone();
+        let joint = ir
+            .design
+            .features
+            .iter()
+            .find(|f| matches!(f.definition.operation, FeatureOperation::Joint(_)))
+            .unwrap()
+            .id
+            .clone();
+        let box_id = ir
+            .design
+            .features
+            .iter()
+            .find(|f| matches!(f.definition.operation, FeatureOperation::Primitive(_)))
+            .unwrap()
+            .id
+            .clone();
+        let root = &ir.design.scopes[0].roots[0];
+        let Container::Ordered {
+            members, rollback, ..
+        } = ir
+            .design
+            .containers
+            .iter_mut()
+            .find(|c| c.id() == root)
+            .unwrap()
+        else {
+            panic!()
+        };
+        *members = vec![Member::Feature(joint), Member::Feature(box_id.clone())];
+        *rollback = Some(Rollback::Before(Member::Feature(box_id)));
+        ir.design.scopes[0].roots.truncate(1);
+        let (output, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["marker"], 0);
+        assert_eq!(output["features"].as_array().unwrap().len(), 1);
+        assert_eq!(output["assembly"]["joints"].as_array().unwrap().len(), 1);
+    }
 
     #[test]
     fn parameter_unit_uses_quantity_or_expression_inference() {

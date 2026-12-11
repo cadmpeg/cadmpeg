@@ -806,6 +806,30 @@ fn face_attached_sketch_uses_live_lineage() {
 }
 
 #[test]
+fn face_attached_sketch_in_non_root_component_is_refused() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::products::Storage;
+
+    let mut ir = scenario_c1_ir();
+    let mut component = ir.model.product_definitions[0].clone();
+    component.id = ProductDefinitionId::mint("synthetic:test:product#component").unwrap();
+    component.storage = Storage::Embedded;
+    component.bodies.clear();
+    ir.design.features[2].component = Some(component.id.clone());
+    ir.model.product_definitions.push(component);
+
+    let result = crate::test_support::encoder().plan(
+        EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+    );
+    let error = result.unwrap_err();
+    assert!(matches!(&error, EncodeError::Failed(_)));
+    assert!(error
+        .to_string()
+        .contains("cannot attach a sketch to a face in a non-root component"));
+}
+
+#[test]
 fn fillet_on_pocket_rim_keeps_lineage_and_parameter() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_c_ir();

@@ -1159,6 +1159,8 @@ fn body_and_face_looks_colour_the_cached_body() {
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
 
+mod suppressed_body;
+
 mod replay {
     use std::io::Cursor;
 
@@ -1515,6 +1517,11 @@ mod replay {
             plan.write_to(&mut bytes).unwrap();
             std::fs::write(dir.join(name), bytes).unwrap();
         }
+        std::fs::write(
+            dir.join("suppressed-body.sc"),
+            super::suppressed_body::suppressed_body_remove(),
+        )
+        .unwrap();
         let mut formula = box_document("solidcraft/87");
         formula["params"] = cadmpeg_core::json!([
             {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},

@@ -120,6 +120,42 @@ def verify_assembly(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_suppressed_body(cli: Path, folder: Path) -> list[str]:
+    source = folder / "suppressed-body.sc"
+    failures = []
+    try:
+        with zipfile.ZipFile(source) as archive:
+            document = json.loads(archive.read("document.json"))
+        features = document["features"]
+        if len(features) != 3:
+            failures.append(f"suppressed body: expected three features, got {len(features)}")
+        else:
+            if features[0].get("type") != "box" or features[0].get("suppressed") is not True:
+                failures.append(f"suppressed body: unexpected first feature {features[0]}")
+            if features[1].get("type") != "box" or features[1].get("suppressed") is not False:
+                failures.append(f"suppressed body: unexpected second feature {features[1]}")
+            if features[2].get("type") != "remove" or features[2].get("bodies") != ["Body1"]:
+                failures.append(f"suppressed body: expected remove bodies [Body1], got {features[2]}")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        return [f"suppressed body: could not read emitted design: {error}"]
+
+    result = evaluate(cli, source, folder / "suppressed-body.json")
+    found_errors = errors(result)
+    found_warnings = warnings(result)
+    bodies = result.get("bodies", [])
+    if bodies:
+        failures.append(f"suppressed body: expected zero bodies, got {bodies}")
+    if found_errors:
+        failures.append(f"suppressed body: errors {found_errors}")
+    if found_warnings:
+        failures.append(f"suppressed body: warnings {found_warnings}")
+    print(
+        f"suppressed body: {len(bodies)} bodies, "
+        f"{len(found_errors)} errors, {len(found_warnings)} warnings"
+    )
+    return failures
+
+
 def verify_dependency_cut_live_downstream(cli: Path, folder: Path) -> list[str]:
     failures = []
     source = folder / "dependency-cut.sc"
@@ -564,6 +600,7 @@ def main() -> int:
                 + verify_step_blob_import(cli, args.cadmpeg, folder)
                 + verify_dependency_cut_live_downstream(cli, folder)
                 + verify_assembly(cli, folder)
+                + verify_suppressed_body(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"

@@ -19,11 +19,18 @@ pub(super) struct AssemblyPlan {
 impl AssemblyPlan {
     pub(super) fn build(ir: &CadIr) -> Result<Self, cadmpeg_core::CodecError> {
         let root = ir
-            .design
-            .scopes
-            .first()
-            .map(|scope| &scope.definition)
-            .or_else(|| ir.model.product_definitions.first().map(|p| &p.id));
+            .model
+            .product_definitions
+            .iter()
+            .find(|product| product.is_root())
+            .map(|product| &product.id)
+            .or_else(|| ir.design.scopes.first().map(|scope| &scope.definition))
+            .or_else(|| {
+                ir.model
+                    .product_definitions
+                    .first()
+                    .map(|product| &product.id)
+            });
         let mut components = BTreeMap::new();
         if let Some(root) = root {
             components.insert(root.clone(), 0);
@@ -48,6 +55,14 @@ impl AssemblyPlan {
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
         for occurrence in &ir.model.occurrences {
+            if occurrence.suppressed == Some(true)
+                || occurrence.visible == Some(false)
+                || !occurrence.overrides.is_empty()
+            {
+                return Err(cadmpeg_core::CodecError::NotImplemented(
+                    "unsupported occurrence state".into(),
+                ));
+            }
             let Some(&parent) = owners.get(&occurrence.id) else {
                 if Some(&occurrence.prototype) == root {
                     continue;
@@ -208,8 +223,100 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
     use cadmpeg_ir::topology::Color;
+    use cadmpeg_ir::{codec::Codec, codec::DecodeOptions};
+    use cadmpeg_test_support::EditableDecodeResult;
+    use std::io::Cursor;
+
+    fn assembly_ir() -> CadIr {
+        let document = json!({
+            "format": "solidcraft/87", "name": "Assembly", "units": "mm",
+            "params": [], "features": [],
+            "components": [{"id": 1, "name": "Part", "parent": 0}],
+            "occurrences": [
+                {"id": 1, "component": 1, "parent": 0},
+                {"id": 2, "component": 1, "parent": 0}
+            ],
+            "assembly": {"joints": [{
+                "id": 1, "name": "Joint", "kind": "rigid",
+                "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
+                "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
+            }]}
+        });
+        let options = DecodeOptions {
+            demand: DecodeDepth::Design.into(),
+            ..DecodeOptions::default()
+        };
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+                &options,
+            )
+            .unwrap();
+        EditableDecodeResult::from(decoded).ir().clone()
+    }
+
+    #[test]
+    fn root_product_definition_precedes_scope_order() {
+        let mut ir = assembly_ir();
+        let root = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|product| product.is_root())
+            .unwrap()
+            .id
+            .clone();
+        let component = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|product| !product.is_root())
+            .unwrap()
+            .id
+            .clone();
+        let mut component_scope = ir.design.scopes[0].clone();
+        component_scope.definition = component.clone();
+        ir.design.scopes.insert(0, component_scope);
+
+        let plan = AssemblyPlan::build(&ir).unwrap();
+        assert_eq!(plan.components[&root], 0);
+        assert_ne!(plan.components[&component], 0);
+    }
+
+    #[test]
+    fn refuses_suppressed_hidden_and_overridden_occurrences() {
+        let mut ir = assembly_ir();
+        ir.model.occurrences[0].suppressed = Some(true);
+        assert!(matches!(
+            AssemblyPlan::build(&ir),
+            Err(cadmpeg_core::CodecError::NotImplemented(_))
+        ));
+
+        let mut ir = assembly_ir();
+        ir.model.occurrences[0].visible = Some(false);
+        assert!(matches!(
+            AssemblyPlan::build(&ir),
+            Err(cadmpeg_core::CodecError::NotImplemented(_))
+        ));
+
+        let mut ir = assembly_ir();
+        ir.model.occurrences[0]
+            .overrides
+            .push(cadmpeg_ir::products::NestedOverride {
+                path: cadmpeg_ir::design::selection::OccurrencePath(Vec::new()),
+                transform: None,
+                suppressed: None,
+                visible: None,
+                representation: None,
+            });
+        assert!(matches!(
+            AssemblyPlan::build(&ir),
+            Err(cadmpeg_core::CodecError::NotImplemented(_))
+        ));
+    }
 
     #[test]
     fn writes_body_color_and_opacity() {

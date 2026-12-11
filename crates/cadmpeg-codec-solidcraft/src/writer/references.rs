@@ -178,6 +178,36 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
+fn box_face_normal(corner: [f64; 3], size: [f64; 3], p: [f64; 3]) -> Option<[f64; 3]> {
+    if corner
+        .into_iter()
+        .chain(size)
+        .chain(p)
+        .any(|value| !value.is_finite())
+        || size.into_iter().any(|value| value <= 0.0)
+    {
+        return None;
+    }
+    let max: [f64; 3] = std::array::from_fn(|axis| corner[axis] + size[axis]);
+    let tolerance = size.into_iter().fold(1.0_f64, f64::max) * FACE_ALIGNMENT_TOLERANCE;
+    if (0..3).any(|axis| p[axis] < corner[axis] - tolerance || p[axis] > max[axis] + tolerance) {
+        return None;
+    }
+    let faces = [
+        (0, corner[0], [-1.0, 0.0, 0.0]),
+        (0, max[0], [1.0, 0.0, 0.0]),
+        (1, corner[1], [0.0, -1.0, 0.0]),
+        (1, max[1], [0.0, 1.0, 0.0]),
+        (2, corner[2], [0.0, 0.0, -1.0]),
+        (2, max[2], [0.0, 0.0, 1.0]),
+    ];
+    let mut matches = faces
+        .into_iter()
+        .filter(|(axis, coordinate, _)| (p[*axis] - *coordinate).abs() <= tolerance)
+        .map(|(_, _, normal)| normal);
+    let normal = matches.next()?;
+    matches.next().is_none().then_some(normal)
+}
 fn unit(a: [f64; 3]) -> Result<[f64; 3], CodecError> {
     let len = dot(a, a).sqrt();
     if !len.is_finite() || len < FRAME_DEGENERACY_TOLERANCE {
@@ -229,20 +259,8 @@ fn resolve_face_inner(
     else {
         return Err(fail());
     };
-    let witness_frame = pick.witness.as_ref().and_then(|w| w.frame.as_ref());
-    let normal_hint = fallback_plane
-        .map(|f| vec3(f.z_axis))
-        .or_else(|| witness_frame.map(|f| vec3(f.z_axis)))
-        .or_else(|| pick.witness.as_ref().and_then(|w| w.direction.map(vec3)))
-        .or_else(|| {
-            pick.witness.as_ref().and_then(|w| match &w.surface {
-                Some(cadmpeg_ir::geometry::InlineSurface::Plane(p)) => {
-                    Some(vec3(*p.frame().axis()))
-                }
-                _ => None,
-            })
-        });
-    let witness_point = pick.witness.as_ref().and_then(|w| {
+    let witness = pick.witness.as_ref();
+    let witness_point = witness.and_then(|w| {
         w.point
             .map(point)
             .or_else(|| w.frame.as_ref().map(|f| point(f.origin)))
@@ -251,6 +269,18 @@ fn resolve_face_inner(
                 _ => None,
             })
     });
+    let witness_normal = witness
+        .and_then(|w| w.frame.as_ref().map(|frame| vec3(frame.z_axis)))
+        .or_else(|| witness.and_then(|w| w.direction.map(vec3)))
+        .or_else(|| {
+            witness.and_then(|w| match &w.surface {
+                Some(cadmpeg_ir::geometry::InlineSurface::Plane(p)) => {
+                    Some(vec3(*p.frame().axis()))
+                }
+                _ => None,
+            })
+        });
+    let normal_hint = witness_normal.or_else(|| fallback_plane.map(|f| vec3(f.z_axis)));
     let (id, body, name, normal, default_point) =
         match lineage.producers.get(feature).ok_or_else(fail)? {
             ProducerMeta::Extrude {
@@ -336,8 +366,21 @@ fn resolve_face_inner(
                 };
                 (*target_id, body, name, normal, *plane_origin)
             }
-            ProducerMeta::PrimitiveBox { target_id, body } => {
-                let n = normal_hint.ok_or_else(fail)?;
+            ProducerMeta::PrimitiveBox {
+                target_id,
+                body,
+                corner,
+                size,
+            } => {
+                let point_hint = witness_point.or_else(|| fallback_plane.map(|f| point(f.origin)));
+                let n = witness_normal
+                    .or_else(|| {
+                        size.and_then(|size| {
+                            point_hint.and_then(|p| box_face_normal(*corner, size, p))
+                        })
+                    })
+                    .or_else(|| fallback_plane.map(|f| vec3(f.z_axis)))
+                    .ok_or_else(fail)?;
                 let axes = [
                     ([1., 0., 0.], "+x"),
                     ([-1., 0., 0.], "-x"),
@@ -505,5 +548,67 @@ mod tests {
         let flipped = face_plane_ref(&face, &frame(-1.0)).unwrap();
         assert_eq!(flipped["type"], "flipped");
         assert_eq!(flipped["base"]["plane"]["y_dir"], json!([0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn box_face_uses_witness_normal_before_flipped_sketch_plane() {
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::names::{NameKind, TopoName};
+        use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
+
+        let feature = FeatureId::mint("synthetic:test:feature#box").unwrap();
+        let mut lineage = Lineage::default();
+        lineage.producers.insert(
+            feature.clone(),
+            ProducerMeta::PrimitiveBox {
+                target_id: 1,
+                body: "Body1".to_owned(),
+                corner: [0.0; 3],
+                size: Some([4.0, 6.0, 8.0]),
+            },
+        );
+        let pick = Picked {
+            target: PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Face,
+                feature,
+                role: None,
+                generator: None,
+                index: None,
+            }),
+            context: None,
+            native: None,
+            domain: None,
+            witness: Some(Witness {
+                point: Some(
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        2.0, 3.0, 4.0,
+                    ))
+                    .unwrap(),
+                ),
+                direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+                ..Witness::default()
+            }),
+            resolved: None,
+        };
+
+        let face = resolve_face_inner(&lineage, &pick, Some(&frame(-1.0)), false).unwrap();
+        assert_eq!(face.name, "F1:+z");
+        let plane = face_plane_ref(&face, &frame(-1.0)).unwrap();
+        assert_eq!(plane["type"], "flipped");
+        assert_eq!(plane["base"]["name"], "F1:+z");
+
+        let mut point_only_pick = pick;
+        let witness = point_only_pick.witness.as_mut().unwrap();
+        witness.point = Some(
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 3.0, 8.0))
+                .unwrap(),
+        );
+        witness.direction = None;
+        let face =
+            resolve_face_inner(&lineage, &point_only_pick, Some(&frame(-1.0)), false).unwrap();
+        assert_eq!(face.name, "F1:+z");
+        let plane = face_plane_ref(&face, &frame(-1.0)).unwrap();
+        assert_eq!(plane["type"], "flipped");
+        assert_eq!(plane["base"]["name"], "F1:+z");
     }
 }

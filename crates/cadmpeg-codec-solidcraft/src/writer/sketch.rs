@@ -326,6 +326,7 @@ pub(super) fn record(
     feature_id: u64,
     name: &str,
     suppressed: bool,
+    non_root_component: bool,
     lineage: &super::lower::Lineage,
 ) -> Result<(Value, SketchEntityMap), CodecError> {
     let names = &lineage.parameters;
@@ -383,6 +384,11 @@ pub(super) fn record(
                         pick.target,
                         cadmpeg_ir::design::selection::PickTarget::Entity(_)
                     ) {
+                        if non_root_component {
+                            return Err(refuse(
+                                "cannot attach a sketch to a face in a non-root component",
+                            ));
+                        }
                         let face = super::references::resolve_face(ir, lineage, pick, Some(frame))?;
                         plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
                     }
