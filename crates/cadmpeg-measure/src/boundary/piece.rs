@@ -16,6 +16,7 @@ use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::{Chart, Partials};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
+use crate::geom::combine;
 use crate::reason::UnavailableReason;
 use crate::report::UvSource;
 
@@ -92,6 +93,10 @@ pub(crate) struct Sample {
     /// parameters there; infinite for a parameter the chart does not
     /// determine at the sample's point.
     pub(crate) uncertainty: [f64; 2],
+    /// The surface area per unit of the piece parameter that the remaining
+    /// Gauss–Newton step sweeps: the step's surface image, the tangential
+    /// part of the distance to the boundary point, times the curve speed.
+    pub(crate) swept: f64,
 }
 
 /// One piece of a loop, in traversal order from `t0` to `t1`.
@@ -479,6 +484,7 @@ impl<'ir> Piece<'ir> {
                 uv: self.segment_uv(*from, *to, t),
                 duv: [to[0] - from[0], to[1] - from[1]],
                 uncertainty: [0.0; 2],
+                swept: 0.0,
             }),
             Source::Pcurve { span, .. } => {
                 let (uv, duv) = span.uv_duv(eval, t)?;
@@ -487,6 +493,7 @@ impl<'ir> Piece<'ir> {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
                     duv,
                     uncertainty: [0.0; 2],
+                    swept: 0.0,
                 })
             }
             Source::Curve(curve) => {
@@ -495,6 +502,7 @@ impl<'ir> Piece<'ir> {
                         uv: [cached.uv[0] + self.shift[0], cached.uv[1] + self.shift[1]],
                         duv: cached.duv,
                         uncertainty: cached.uncertainty,
+                        swept: cached.swept,
                     });
                 }
                 let (point, tangent) = curve.point_and_tangent(eval, t)?;
@@ -527,6 +535,12 @@ impl<'ir> Piece<'ir> {
                     remaining[0].abs() + chart_uncertainty[0],
                     remaining[1].abs() + chart_uncertainty[1],
                 ];
+                let swept = if remaining.iter().all(|step| step.is_finite()) {
+                    combine(&[(remaining[0], partials.du), (remaining[1], partials.dv)]).norm()
+                        * tangent.norm()
+                } else {
+                    f64::INFINITY
+                };
                 {
                     let mut cache = self.sample_cache.borrow_mut();
                     if cache.len() < 512 {
@@ -536,6 +550,7 @@ impl<'ir> Piece<'ir> {
                                 uv: lifted,
                                 duv,
                                 uncertainty,
+                                swept,
                             },
                         );
                     }
@@ -544,6 +559,7 @@ impl<'ir> Piece<'ir> {
                     uv: [lifted[0] + self.shift[0], lifted[1] + self.shift[1]],
                     duv,
                     uncertainty,
+                    swept,
                 })
             }
         }

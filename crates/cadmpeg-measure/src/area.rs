@@ -95,15 +95,19 @@ fn cut_loop_integral(
     scale: f64,
 ) -> Measure<LoopIntegral> {
     let g0 = antiderivative(chart, base)?;
-    let target = Target::outer([scale * scale]);
+    let target = Target::outer([scale * scale; 2]).with_active([true, false]);
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
+    let mut swept = 0.0_f64;
     for (position, piece) in resolved.pieces.iter().enumerate() {
         let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| -> Measure<[f64; 1]> {
+        let mut integrand = |t: f64| -> Measure<[f64; 2]> {
             let sample = piece.sample(eval, chart, t)?;
             let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-            Ok([(antiderivative(chart, v)? - g0) * sample.duv[0]])
+            Ok([
+                (antiderivative(chart, v)? - g0) * sample.duv[0],
+                sample.swept,
+            ])
         };
         let integral = integrate(
             &mut charge,
@@ -115,9 +119,28 @@ fn cut_loop_integral(
         )?;
         value += integral.value[0];
         error += integral.error[0];
+        swept += integral.value[1].abs();
     }
     accept(error, scale)?;
-    Ok(LoopIntegral { value, error, base })
+    Ok(LoopIntegral {
+        value,
+        error: error + settled(swept)?,
+        base,
+    })
+}
+
+/// The area the boundary's remaining inversion steps sweep, where every
+/// boundary point's step is determined.
+fn settled(swept: f64) -> Measure<f64> {
+    if swept.is_finite() {
+        Ok(swept)
+    } else {
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationNoValue,
+            None,
+            "a boundary point's remaining inversion step is not determined",
+        ))
+    }
 }
 
 fn accept(error: f64, scale: f64) -> Measure<()> {
@@ -211,31 +234,40 @@ fn generic_loop_integral(
     base: f64,
     scale: f64,
 ) -> Measure<LoopIntegral> {
-    let target = Target::outer([scale * scale, scale * scale]);
+    let target = Target::outer([scale * scale; 3]).with_active([true, true, false]);
     let along_u = match chart {
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
+    let mut swept = 0.0_f64;
     for piece in &resolved.pieces {
         let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| -> Measure<[f64; 2]> {
+        let mut integrand = |t: f64| -> Measure<[f64; 3]> {
             let sample = piece.sample(eval, chart, t)?;
             if let Some(u0) = along_u {
                 if sample.duv[1] == 0.0 {
-                    return Ok([0.0; 2]);
+                    return Ok([0.0, 0.0, sample.swept]);
                 }
                 let (row, row_error) =
                     inner_across(eval, chart, sample.uv[1], [u0, sample.uv[0]], scale)?;
-                return Ok([row * sample.duv[1], row_error * sample.duv[1].abs()]);
+                return Ok([
+                    row * sample.duv[1],
+                    row_error * sample.duv[1].abs(),
+                    sample.swept,
+                ]);
             }
             if sample.duv[0] == 0.0 {
-                return Ok([0.0; 2]);
+                return Ok([0.0, 0.0, sample.swept]);
             }
             let (column, column_error) =
                 inner(eval, chart, sample.uv[0], [base, sample.uv[1]], scale)?;
-            Ok([-column * sample.duv[0], column_error * sample.duv[0].abs()])
+            Ok([
+                -column * sample.duv[0],
+                column_error * sample.duv[0].abs(),
+                sample.swept,
+            ])
         };
         let integral = integrate(
             &mut charge,
@@ -254,9 +286,14 @@ fn generic_loop_integral(
         }
         value += integral.value[0];
         error += integral.error[0] + integral.value[1].abs();
+        swept += integral.value[2].abs();
     }
     accept(error, scale)?;
-    Ok(LoopIntegral { value, error, base })
+    Ok(LoopIntegral {
+        value,
+        error: error + settled(swept)?,
+        base,
+    })
 }
 
 /// The area of a chart's whole domain, `∫∫ |N| du dv`: closed forms on a
