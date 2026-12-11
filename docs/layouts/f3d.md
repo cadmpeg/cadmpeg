@@ -8209,6 +8209,20 @@ Parsed by:
 | 29 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 29 |
 | 33 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 33 |
 
+## `surface_extend_short_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surfaces.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The short `SurfaceExtend` scope prologue |
+| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | fourteen zero bytes at offsets 11 through 24 |
+| 25 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 25 |
+| 29 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 29 |
+
 ## `surface_untrim_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 25 B
@@ -17441,39 +17455,27 @@ Unstated regions:
 - `84..163` (79 B): Fields outside the connector reference run.
 - `167..334` (167 B): Reference members, family name and scope tail.
 
-## `joint_origin_direct_carrier_399`
+## `joint_origin_direct_carrier_v16`
 
-Spec §3.1 · layout: byte offsets · size: 399 B
+Spec §3.1 · layout: byte offsets · size: 388 B
 
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 388 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-
-Unstated regions:
-
-- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
-- `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
-
-## `joint_origin_direct_carrier_421`
-
-Spec §3.1 · layout: byte offsets · size: 421 B
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 410 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 377 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 377 + 11 minus 11. |
 
 Unstated regions:
 
-- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
-- `197..410` (213 B): Carrier fields outside the solved-frame prefix and backlink.
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 

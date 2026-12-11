@@ -1560,10 +1560,29 @@ impl<'a> Read<'a> {
             return Self::input(scope, state, DesignGroupEntity::Face, *slot)
                 .map(|face| face.witness.clone());
         }
+        if let Some((slot, _)) = self.hole_start_face(scope, record) {
+            let state = scope.previous_history_state_id()?;
+            return Self::input(scope, state, DesignGroupEntity::Face, slot)
+                .map(|face| face.witness.clone());
+        }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         let (recipe, slot) = (*self.index.edges.get(&key)?)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+    }
+
+    /// The face slot that the face selection of the Hole `scope` at `record`
+    /// names in the state before the Hole, with whether its placement supplies it.
+    pub(super) fn hole_start_face(
+        &self,
+        scope: &DesignParameterScope,
+        record: u32,
+    ) -> Option<(i64, bool)> {
+        let selection = scope.hole_construction()?.face_selection.as_ref()?;
+        if selection.record_index != record {
+            return None;
+        }
+        crate::history::input_states::hole_start_face(scope, &self.index.scope_histories)
     }
 
     /// The outward normal of the one plane face that `group` selects.

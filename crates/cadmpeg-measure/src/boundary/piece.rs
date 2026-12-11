@@ -492,14 +492,17 @@ impl<'ir> Piece<'ir> {
                 let (point, tangent) = curve.point_and_tangent(eval, t)?;
                 let (lifted, singular, maybe_partials) =
                     self.lifted_with_partials(eval, chart, t, point)?;
-                let partials = match maybe_partials {
-                    Some(partials) => partials,
-                    None => chart.partials(eval, lifted[0], lifted[1])?,
+                let (partials, foot_velocity) = match (chart, maybe_partials) {
+                    (_, Some(partials)) => (partials, None),
+                    (Chart::Canal(canal), None) if !singular => {
+                        canal.foot_partials(eval, lifted, point, tangent)?
+                    }
+                    (_, None) => (chart.partials(eval, lifted[0], lifted[1])?, None),
                 };
-                let duv = if singular {
-                    singular_velocity(partials.dv, tangent)?
-                } else {
-                    parameter_velocity(partials.du, partials.dv, tangent)?
+                let duv = match foot_velocity {
+                    Some(duv) => duv,
+                    None if singular => singular_velocity(partials.dv, tangent)?,
+                    None => parameter_velocity(partials.du, partials.dv, tangent)?,
                 };
                 {
                     let mut cache = self.sample_cache.borrow_mut();

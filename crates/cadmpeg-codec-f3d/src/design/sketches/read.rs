@@ -137,6 +137,10 @@ pub(crate) fn read(
         &mut out.planar,
         &mut out.spatial,
     ));
+    losses.extend(crate::design::constraints::fixed_point_losses(
+        sources.points,
+        &out.entities,
+    ));
     constraints(ctx, sources, &mut out)?;
     let stated = out
         .constraints
