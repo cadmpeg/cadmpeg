@@ -27,10 +27,9 @@ pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
 
 /// The operation of `feature`, a node of `history` that is a feature.
 ///
-/// A family whose operands this unit does not read is `Unresolved`. A base
-/// body is `Stored` with origin `Base` once the state after it names its
-/// bodies; until then its bodies are typed with the carrier unread, so it is
-/// `Native`. A node of no established class is `Native`.
+/// A family whose operands this unit does not read is `Unresolved`. Base
+/// bodies enter the stored-geometry projection as `Native`. A node of no
+/// established class is `Native`.
 pub(super) fn operation(
     feature: &Feature,
     history: &[Feature],
