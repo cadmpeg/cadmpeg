@@ -1720,7 +1720,7 @@ impl CoedgePcurveMoves {
                 pcurve.metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     pcurve.wrapper_reversed(),
                     pcurve.parameter_range(),
-                    None,
+                    pcurve.fit_tolerance(),
                 );
             }
         }

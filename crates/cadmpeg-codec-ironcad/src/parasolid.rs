@@ -310,7 +310,7 @@ fn completion_messages(
     }
     if completion.blends.dropped.coedges > 0 {
         messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a FIN pcurve that does not move to the cache parameters by inversion of the edge curve",
+            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
             completion.blends.dropped.coedges
         ));
     }

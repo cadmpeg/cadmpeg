@@ -848,7 +848,7 @@ fn derive_boundaries(
     }
     if blends.dropped.coedges > 0 {
         extras.losses.push(crate::loss::SldprtLossCode::GeometryPcurveNotTransferred.note(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a FIN pcurve that does not move to the cache parameters by inversion of the edge curve.",
+            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve.",
             blends.dropped.coedges
         )));
     }
