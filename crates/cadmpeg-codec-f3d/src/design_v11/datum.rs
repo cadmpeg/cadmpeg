@@ -91,6 +91,9 @@ pub(super) fn joint_origin(
     ))
 }
 
+/// Placement `refType` of a plane offset from its parent plane.
+const OFFSET_REF_TYPE: u32 = 2;
+
 /// The offset of a work plane whose placement has `refType` 2 from its parent
 /// plane: the evaluated `AlongDistance` parameter that the placement's one
 /// value names, where the placement is in its checked solved form, every
@@ -104,9 +107,7 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
         source.scope,
         source.read.index.placements,
     )?;
-    if placement.fields.ref_type.value
-        != crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE
-    {
+    if placement.fields.ref_type.value != OFFSET_REF_TYPE {
         return None;
     }
     let owned = |reference: &crate::records::placement_construction::PlacementReference,
@@ -151,7 +152,14 @@ fn offset_parent_witness(
 
 fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
     use cadmpeg_ir::design::selection::PickTarget;
-    let value = offset_value(source, distance)?;
+    let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
+        return None;
+    };
+    let value = source
+        .held("AlongDistance")
+        .into_iter()
+        .find(|parameter| parameter.id == *id)
+        .and_then(evaluated)?;
     let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
     let mut pick = selections::picked(PickTarget::Native { within: None });
     pick.witness = Some(witness);
@@ -177,10 +185,11 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
 /// The origin plane that the placement path of an offset work plane names,
 /// with the record of that path: the plane's ordered reference table is its
 /// `AlongDistance` owner, the placement path, the placement, and an
-/// `ExtraOffset` owner, its one bound input selection is that path, a
-/// persistent entity selection whose primary identity is an origin plane, and
-/// the solved frame of the work plane is that origin plane moved by
-/// `distance` along its normal, within the document tolerances. `None`
+/// `ExtraOffset` owner that a non-null placement `extraOffset` names, its one
+/// bound input selection is that path, a persistent entity selection whose
+/// primary identity is an origin plane, and the solved frame of the work plane
+/// has that plane's normal, in direction within the angular tolerance, and its
+/// origin at `distance` along that normal within the linear tolerance. `None`
 /// otherwise.
 fn offset_origin_parent(
     source: &Source<'_>,
@@ -227,6 +236,12 @@ fn offset_origin_parent(
             .held("ExtraOffset")
             .iter()
             .any(|parameter| source.is_owned_by(parameter, *extra))
+        || placement
+            .fields
+            .extra_offset
+            .as_ref()
+            .filter(|named| !named.is_null())
+            .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
         || !sole_type(source, &stream, record)
             .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
     {
