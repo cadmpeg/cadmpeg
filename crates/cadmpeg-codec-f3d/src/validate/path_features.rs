@@ -27,6 +27,9 @@ pub(super) fn is_path_seed_group(
 
 /// Validate the operand-group roles of path-feature scopes. The groups are
 /// design-intent records, so a document without them has nothing to check.
+/// A reference member that the decoder records as an unclosed group can be
+/// any one group the construction expects, so a scope with such members
+/// conflicts only when its closed groups exceed what its construction allows.
 pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
@@ -48,6 +51,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             })
             .collect::<Vec<_>>();
         let role_count = |role| groups.iter().filter(|group| group.role() == role).count();
+        let unclosed = scope.unclosed_construction_operand_groups.as_slice();
         let valid = match &scope.payload() {
             records::feature::scope::DesignScopePayload::Revolve(Some(
                 crate::records::feature::path_features::DesignRevolveConstruction {
@@ -73,13 +77,33 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             .collect()
                     }
                 };
-                target_groups.iter().all(|record_index| {
+                let target_group = |record_index: &u32| {
                     groups.iter().any(|group| {
                         group.record_index == *record_index
                             && group.role() == DesignOperandRole::ROLE_0X5
                             && group.members().len() == 1
                     })
-                }) && scope
+                };
+                let expected_group_count = 2 + expected_body_count + target_groups.len();
+                let closed_groups_hold = target_groups.iter().all(target_group)
+                    && groups.len() == expected_group_count
+                    && role_count(DesignOperandRole::ROLE_0X21) == 1
+                    && role_count(DesignOperandRole::PROFILE) == 1
+                    && body_count == expected_body_count;
+                let unclosed_groups_complete = target_groups.iter().all(|record_index| {
+                    target_group(record_index) || unclosed.contains(record_index)
+                }) && roles_fit_with_unclosed(
+                    &[
+                        (role_count(DesignOperandRole::ROLE_0X21), 1),
+                        (role_count(DesignOperandRole::PROFILE), 1),
+                        (body_count, expected_body_count),
+                        (role_count(DesignOperandRole::ROLE_0X5), target_groups.len()),
+                    ],
+                    groups.len(),
+                    expected_group_count,
+                    unclosed.len(),
+                );
+                scope
                     .reference_members()
                     .values()
                     .any(|value| value == angle_record_index)
@@ -96,10 +120,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 .values()
                                 .any(|value| value == &side.angle_record_index)
                     })
-                    && groups.len() == 2 + expected_body_count + target_groups.len()
-                    && role_count(DesignOperandRole::ROLE_0X21) == 1
-                    && role_count(DesignOperandRole::PROFILE) == 1
-                    && body_count == expected_body_count
+                    && (closed_groups_hold || unclosed_groups_complete)
             }
             records::feature::scope::DesignScopePayload::Loft(Some(construction)) => {
                 (construction.section_records.is_empty()
@@ -107,7 +128,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         construction,
                         &groups,
                     )
-                    .is_ok())
+                    .is_ok()
+                    || loft_lists_fit_with_unclosed(construction, &groups, unclosed))
                     && loft_flags_hold(scope, construction)
             }
             records::feature::scope::DesignScopePayload::Sweep(Some(
@@ -178,7 +200,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             && guide_surface_count == 1
                             && path_count == 1
                             && guide_profile_frame);
-                common_roles
+                let closed_groups_hold = common_roles
                     && match operation {
                         records::feature::extrude::DesignExtrudeOperation::NewBody => {
                             groups.len() == path_count + profile_count + guide_surface_count
@@ -191,7 +213,34 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 && groups.len() == path_count + 2
                                 && body_count == 1
                         }
-                    }
+                    };
+                let expected_body_count = usize::from(
+                    *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
+                );
+                let unclosed_groups_complete = SWEEP_ROLE_SETS.iter().any(
+                    |&SweepRoleSet {
+                         profiles,
+                         guide_surfaces,
+                         paths,
+                     }| {
+                        (expected_body_count == 0 || guide_surfaces == 0)
+                            && (guide_surfaces == 0
+                                || profile_count < profiles
+                                || guide_profile_frame)
+                            && roles_fit_with_unclosed(
+                                &[
+                                    (path_count, paths),
+                                    (profile_count, profiles),
+                                    (guide_surface_count, guide_surfaces),
+                                    (body_count, expected_body_count),
+                                ],
+                                groups.len(),
+                                paths + profiles + guide_surfaces + expected_body_count,
+                                unclosed.len(),
+                            )
+                    },
+                );
+                (closed_groups_hold || unclosed_groups_complete)
                     && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
             }
             _ => false,
@@ -205,6 +254,114 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             );
         }
     }
+}
+
+/// The role counts of one Sweep construction form, before its body group.
+struct SweepRoleSet {
+    profiles: usize,
+    guide_surfaces: usize,
+    paths: usize,
+}
+
+const SWEEP_ROLE_SETS: [SweepRoleSet; 3] = [
+    SweepRoleSet {
+        profiles: 1,
+        guide_surfaces: 0,
+        paths: 1,
+    },
+    SweepRoleSet {
+        profiles: 1,
+        guide_surfaces: 0,
+        paths: 2,
+    },
+    SweepRoleSet {
+        profiles: 2,
+        guide_surfaces: 1,
+        paths: 1,
+    },
+];
+
+/// Whether closed groups, given as `(closed, expected)` counts per role, can
+/// complete to `expected_total` groups with `unclosed` members that each stand
+/// for at most one group: no role exceeds its expected count, every closed
+/// group has a counted role, and the unclosed members cover the shortfall.
+fn roles_fit_with_unclosed(
+    counts: &[(usize, usize)],
+    closed_total: usize,
+    expected_total: usize,
+    unclosed: usize,
+) -> bool {
+    unclosed > 0
+        && counts.iter().all(|(closed, expected)| closed <= expected)
+        && counts.iter().map(|(closed, _)| closed).sum::<usize>() == closed_total
+        && closed_total <= expected_total
+        && closed_total + unclosed >= expected_total
+}
+
+/// Whether a Loft's section and rail lists can name their groups when some
+/// of its groups are unclosed: each entry names an unclosed member or one
+/// closed group of a role its list admits, no two entries name one record,
+/// and the closed groups that no entry names fit the existing-body group of
+/// the operation.
+fn loft_lists_fit_with_unclosed(
+    construction: &records::feature::path_features::DesignLoftConstruction,
+    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
+    unclosed: &[u32],
+) -> bool {
+    use crate::design::feature_project::sweep_loft::{LOFT_RAIL_ROLES, LOFT_SECTION_ROLES};
+    let Ok(reference_rail) = construction.reference_target.map(u32::try_from).transpose() else {
+        return false;
+    };
+    let names = |record_index: u32, roles: &[DesignOperandRole]| {
+        let mut matches = groups
+            .iter()
+            .filter(|group| group.record_index == record_index);
+        unclosed.contains(&record_index)
+            || (matches
+                .next()
+                .is_some_and(|group| roles.contains(&group.role()))
+                && matches.next().is_none())
+    };
+    let sections = construction
+        .section_records
+        .iter()
+        .map(|record| record.checked_add(1))
+        .collect::<Option<Vec<_>>>();
+    let Some(sections) = sections else {
+        return false;
+    };
+    let rails = construction
+        .rail_groups
+        .iter()
+        .copied()
+        .chain(reference_rail)
+        .collect::<Vec<_>>();
+    let named = sections
+        .iter()
+        .chain(&rails)
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
+    let expected_body_count = usize::from(
+        construction.operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
+    );
+    let bodies = groups
+        .iter()
+        .filter(|group| !named.contains(&group.record_index))
+        .collect::<Vec<_>>();
+    !unclosed.is_empty()
+        && sections.len() >= 2
+        && named.len() == sections.len() + rails.len()
+        && sections
+            .iter()
+            .all(|record| names(*record, &LOFT_SECTION_ROLES))
+        && rails.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
+        && bodies.len() <= expected_body_count
+        && bodies.iter().all(|group| {
+            matches!(
+                group.role(),
+                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+            )
+        })
 }
 
 /// The fewest bytes from a Loft result operation to its rail-list trailer:

@@ -36,6 +36,7 @@ mod construction_group;
 mod construction_identity;
 mod copy_paste_bodies;
 mod edge_identity;
+mod edge_treatment_group;
 mod edge_treatment_vertex;
 mod entity_bindings;
 mod extrude_extent;

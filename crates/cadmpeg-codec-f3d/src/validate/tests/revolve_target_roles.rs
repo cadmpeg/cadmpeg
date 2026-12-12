@@ -170,3 +170,73 @@ fn a_to_object_revolve_has_one_target_group_for_each_target() {
         .unwrap();
     assert_eq!(path_findings(&two_members), 1, "two-member target group");
 }
+
+fn with_unclosed(
+    mut native: crate::native::F3dNative,
+    unclosed: &[u32],
+) -> crate::native::F3dNative {
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| draft.unclosed_construction_operand_groups = unclosed.to_vec())
+        .unwrap();
+    native
+}
+
+#[test]
+fn an_unclosed_revolve_member_stands_for_one_missing_group() {
+    let profile = (100, DesignOperandRole::PROFILE);
+    let axis = (102, DesignOperandRole::ROLE_0X21);
+    let target = (104, DesignOperandRole::ROLE_0X5);
+    for (name, travel, groups, unclosed, finding_count) in [
+        ("no closed group", angle(), vec![], vec![100, 102], 0),
+        (
+            "no closed group, extra member",
+            angle(),
+            vec![],
+            vec![100, 102, 104],
+            0,
+        ),
+        ("profile closed", angle(), vec![profile], vec![102], 0),
+        ("too few unclosed members", angle(), vec![], vec![100], 1),
+        (
+            "two closed profiles",
+            angle(),
+            vec![profile, (102, DesignOperandRole::PROFILE)],
+            vec![104],
+            1,
+        ),
+        (
+            "closed group outside the construction",
+            angle(),
+            vec![profile, (104, DesignOperandRole::FACES)],
+            vec![102],
+            1,
+        ),
+        (
+            "unclosed target",
+            to_targets(104, None),
+            vec![profile, axis],
+            vec![104],
+            0,
+        ),
+        (
+            "target neither closed nor unclosed",
+            to_targets(104, None),
+            vec![profile, axis],
+            vec![106],
+            1,
+        ),
+        (
+            "closed target",
+            to_targets(104, None),
+            vec![profile, target],
+            vec![102],
+            0,
+        ),
+    ] {
+        assert_eq!(
+            path_findings(&with_unclosed(native(travel, &groups), &unclosed)),
+            finding_count,
+            "{name}"
+        );
+    }
+}

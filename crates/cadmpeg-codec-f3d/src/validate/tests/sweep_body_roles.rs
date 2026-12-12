@@ -96,3 +96,104 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
         }
     });
 }
+
+fn sweep_findings_with_unclosed(
+    operation: DesignExtrudeOperation,
+    roles: &[DesignOperandRole],
+    unclosed: Vec<u32>,
+) -> usize {
+    crate::test_support::with_decode_context(|decode| {
+        let mut native = super::construction_group::native(true, false);
+        native.design_parameter_scopes[0]
+            .try_edit(|draft| {
+                draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
+                    construction: Some(DesignSweepConstruction {
+                        operation,
+                        operation_offset: 31,
+                        values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
+                        record_indexes: vec![211, 223, 227, 229, 233, 239],
+                        value_offsets: vec![311, 323, 327, 329, 333, 339],
+                        orientation: None,
+                        solid_flag: None,
+                    }),
+                    sweep_profile: None,
+                }));
+                draft.unclosed_construction_operand_groups = unclosed;
+            })
+            .unwrap();
+        let template = native.design_construction_operand_groups.remove(0);
+        for (index, role) in roles.iter().enumerate() {
+            let record_index = 317 + u32::try_from(index).unwrap();
+            let mut group = template.clone();
+            group.id = format!(
+                "f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"
+            );
+            group.record_index = record_index;
+            group.operand_role = DesignConstructionOperandRole::Other(*role);
+            native.design_construction_operand_groups.push(group);
+        }
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let mut findings = Vec::new();
+        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
+        findings.len()
+    })
+}
+
+#[test]
+fn an_unclosed_sweep_member_stands_for_one_missing_group() {
+    use DesignOperandRole as Role;
+    let new_body = DesignExtrudeOperation::NewBody;
+    let join = DesignExtrudeOperation::Join;
+    for (name, operation, roles, unclosed, finding_count) in [
+        (
+            "profile closed",
+            new_body,
+            vec![Role::PROFILE],
+            vec![400],
+            0,
+        ),
+        (
+            "profile closed, no unclosed member",
+            new_body,
+            vec![Role::PROFILE],
+            vec![],
+            1,
+        ),
+        ("no closed group", new_body, vec![], vec![400, 401], 0),
+        (
+            "two closed profiles without the guide frame",
+            new_body,
+            vec![Role::PROFILE, Role::PROFILE],
+            vec![400],
+            1,
+        ),
+        (
+            "two closed guide surfaces",
+            new_body,
+            vec![Role::FACES, Role::FACES],
+            vec![400],
+            1,
+        ),
+        (
+            "join with its body group unclosed",
+            join,
+            vec![Role::PROFILE, Role::ROLE_0X5],
+            vec![400],
+            0,
+        ),
+        (
+            "join with a guide surface",
+            join,
+            vec![Role::PROFILE, Role::ROLE_0X5, Role::FACES],
+            vec![400],
+            1,
+        ),
+    ] {
+        assert_eq!(
+            sweep_findings_with_unclosed(operation, &roles, unclosed),
+            finding_count,
+            "{name}"
+        );
+    }
+}

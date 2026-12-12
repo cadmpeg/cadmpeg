@@ -83,3 +83,32 @@ fn new_body_extrude_has_no_body_operands_in_either_state() {
         assert!(!conflicts(&extrude(DesignExtrudeOperation::NewBody, state)));
     }
 }
+
+#[test]
+fn an_unclosed_group_can_be_the_body_group_of_a_boolean_extrude() {
+    for operation in [
+        DesignExtrudeOperation::Join,
+        DesignExtrudeOperation::Cut,
+        DesignExtrudeOperation::Intersect,
+    ] {
+        let mut native = extrude(operation, Some(7));
+        native.design_parameter_scopes[0]
+            .try_edit(|draft| draft.unclosed_construction_operand_groups = vec![20])
+            .unwrap();
+        assert!(!conflicts(&native), "{operation:?}");
+    }
+}
+
+#[test]
+fn a_new_body_extrude_with_a_closed_body_group_conflicts_beside_an_unclosed_group() {
+    let mut native = extrude(DesignExtrudeOperation::NewBody, Some(7));
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| draft.unclosed_construction_operand_groups = vec![20])
+        .unwrap();
+    let mut groups = super::construction_group::native(true, false);
+    let mut body = groups.design_construction_operand_groups.remove(0);
+    body.operand_role =
+        crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeBodiesA;
+    native.design_construction_operand_groups.push(body);
+    assert!(conflicts(&native));
+}

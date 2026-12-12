@@ -51,3 +51,64 @@ fn loft_lists_that_do_not_partition_the_groups_give_one_finding() {
 fn a_loft_without_lists_validates() {
     assert_eq!(loft_findings(Vec::new()), 0);
 }
+
+fn loft_findings_with_unclosed(
+    section_records: Vec<u32>,
+    second_role: DesignOperandRole,
+    unclosed: Vec<u32>,
+) -> usize {
+    crate::test_support::with_decode_context(|decode| {
+        let mut native = super::construction_group::native(true, false);
+        native.design_parameter_scopes[0]
+            .try_edit(|draft| {
+                draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
+                    operation: DesignExtrudeOperation::NewBody,
+                    operation_offset: 25,
+                    reference_target: None,
+                    section_records,
+                    rail_groups: Vec::new(),
+                    closed_flag: None,
+                    solid_flag: None,
+                }));
+                draft.unclosed_construction_operand_groups = unclosed;
+            })
+            .unwrap();
+        let mut second = native.design_construction_operand_groups[0].clone();
+        second.id = "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
+        second.record_index = 102;
+        second.operand_role = DesignConstructionOperandRole::Other(second_role);
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+        native.design_construction_operand_groups.push(second);
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let mut findings = Vec::new();
+        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
+        findings.len()
+    })
+}
+
+#[test]
+fn a_loft_section_that_names_an_unclosed_member_validates() {
+    let profile = DesignOperandRole::PROFILE;
+    assert_eq!(
+        loft_findings_with_unclosed(vec![99, 101, 103], profile, vec![104]),
+        0
+    );
+    assert_eq!(
+        loft_findings_with_unclosed(vec![99, 101, 103], profile, Vec::new()),
+        1
+    );
+    assert_eq!(
+        loft_findings_with_unclosed(vec![99, 103], profile, vec![104]),
+        1
+    );
+    assert_eq!(
+        loft_findings_with_unclosed(vec![99, 99, 103], profile, vec![104]),
+        1
+    );
+    assert_eq!(
+        loft_findings_with_unclosed(vec![99, 101, 103], DesignOperandRole::FACES, vec![104]),
+        1
+    );
+}
