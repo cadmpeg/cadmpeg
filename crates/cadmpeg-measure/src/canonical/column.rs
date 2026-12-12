@@ -157,10 +157,19 @@ impl<'a, 'ir> Column<'a, 'ir> {
 
     /// The isoline as affine spans, when it is a degree-one NURBS isoline
     /// whose weight lane does not vary along it.
-    pub(crate) fn affine(&self) -> Option<AffineColumn<'_, '_>> {
-        let isoline = self.isoline.as_ref()?;
-        (isoline.degree == 1 && isoline.twice_across.is_none() && isoline.offset_distance.is_none())
-            .then_some(AffineColumn { isoline })
+    pub(crate) fn affine(&self, eval: &Eval<'_, '_>) -> Measure<Option<AffineColumn<'_, '_>>> {
+        let Some(isoline) = &self.isoline else {
+            return Ok(None);
+        };
+        if isoline.degree != 1
+            || isoline.twice_across.is_some()
+            || isoline.offset_distance.is_some()
+        {
+            return Ok(None);
+        }
+        // Account for the span scan even when a later span requires quadrature.
+        eval.charge(isoline.controls.len())?;
+        Ok(Some(AffineColumn { isoline }))
     }
 }
 
@@ -676,10 +685,6 @@ impl<'a> Isoline<'a> {
     }
 }
 
-/// `1 / sqrt(3)`, the positive node of the 2-point Gauss-Legendre rule,
-/// which is exact up to degree 3.
-const GAUSS2_NODE: f64 = 0.577_350_269_189_625_7;
-
 /// A degree-one NURBS isoline whose weight lane is constant in each of its
 /// knot spans, on those spans: the placed point and the placed partial
 /// across the isoline are affine in the span's parameter fraction, and the
@@ -690,9 +695,6 @@ pub(crate) struct AffineColumn<'a, 'b> {
 
 /// One knot span of an affine isoline.
 struct AffineSpan {
-    /// The span's parameter interval.
-    low: f64,
-    high: f64,
     /// The placed point at `low` and its increment over the span.
     point: Point3,
     rise: Vector3,
@@ -703,110 +705,106 @@ struct AffineSpan {
     along: Vector3,
     /// Whether the isoline runs along `u`.
     along_u: bool,
+    normal_scale: f64,
+    point_scale: f64,
 }
 
 impl AffineColumn<'_, '_> {
-    /// The spans `[low, high]` covers, each with the fraction range of the
-    /// span it covers.
-    fn covering(
-        &self,
-        low: f64,
-        high: f64,
-    ) -> impl Iterator<Item = Option<(AffineSpan, f64, f64)>> + '_ {
-        let isoline = self.isoline;
-        let [domain_low, domain_high] = isoline.domain;
-        (1..isoline.controls.len()).filter_map(move |index| {
-            let (start, end) = (*isoline.knots.get(index)?, *isoline.knots.get(index + 1)?);
-            if start >= end || end <= domain_low || start >= domain_high {
-                return None;
-            }
-            let (span_low, span_high) = (start.max(domain_low), end.min(domain_high));
-            let (from, to) = (low.max(span_low), high.min(span_high));
-            if to <= from {
-                return None;
-            }
-            let wide = span_high - span_low;
-            Some(
-                AffineSpan::of(
-                    isoline,
-                    &[isoline.controls[index - 1], isoline.controls[index]],
-                    &[isoline.across[index - 1], isoline.across[index]],
-                    [span_low, span_high],
-                )
-                .map(|span| (span, (from - span_low) / wide, (to - span_low) / wide)),
-            )
-        })
-    }
-
-    /// `∫_from^to |S_u × S_v| ds` and its rounding estimate, or `None` where
-    /// the isoline is not affine throughout.
-    pub(crate) fn area(&self, from: f64, to: f64) -> Option<(f64, f64)> {
-        let (low, high, sign) = if to < from {
-            (to, from, -1.0)
-        } else {
-            (from, to, 1.0)
-        };
-        let mut value = 0.0_f64;
-        let mut error = 0.0_f64;
-        let mut reached = low;
-        for span in self.covering(low, high) {
-            let (span, first, last) = span?;
-            reached = span.beyond(reached, high)?;
-            let (part, estimate) = span.area(first, last)?;
-            value += part;
-            error += estimate;
-        }
-        (reached == high).then_some((sign * value, error))
-    }
-
-    /// `∫_from^to f ds` of a density that is polynomial in the fraction and
-    /// its rounding estimate, or `None` where the isoline is not affine
-    /// throughout.
-    pub(crate) fn polynomial<const K: usize>(
+    /// Integrate only if contiguous knot spans cover the entire interval.
+    /// Fractions refer to the original knot span, even on a trimmed domain.
+    /// Keep the integration width in parameter units to avoid subtracting
+    /// nearly equal fractions on a short subinterval.
+    fn integrate<const K: usize>(
         &self,
         from: f64,
         to: f64,
-        density: impl Fn(&Partials) -> [f64; K],
+        mean: impl Fn(&AffineSpan, f64, f64) -> Option<([f64; K], [f64; K])>,
     ) -> Option<([f64; K], [f64; K])> {
-        let (low, high, sign) = if to < from {
+        let iso = self.isoline;
+        let [lo, hi] = iso.domain;
+        if !(lo..=hi).contains(&from) || !(lo..=hi).contains(&to) {
+            return None;
+        }
+        let (mut at, end, sign) = if to < from {
             (to, from, -1.0)
         } else {
             (from, to, 1.0)
         };
-        let mut value = [0.0; K];
-        let mut magnitude = [0.0; K];
-        let mut reached = low;
-        for span in self.covering(low, high) {
-            let (span, first, last) = span?;
-            reached = span.beyond(reached, high)?;
-            let (mid, half) = (0.5 * (first + last), 0.5 * (last - first));
-            let factor = half * (span.high - span.low);
-            for node in [-GAUSS2_NODE, GAUSS2_NODE] {
-                let sampled = density(&span.partials(mid + half * node));
-                for k in 0..K {
-                    let term = factor * sampled[k];
-                    value[k] += term;
-                    magnitude[k] += term.abs();
+        let mut value = [0.0_f64; K];
+        let mut error = [0.0; K];
+        for i in 1..iso.controls.len() {
+            if at == end {
+                break;
+            }
+            let (low, high) = (*iso.knots.get(i)?, *iso.knots.get(i + 1)?);
+            if high <= at {
+                continue;
+            }
+            if low > at {
+                return None;
+            }
+            let span = AffineSpan::of(
+                iso,
+                &[iso.controls[i - 1], iso.controls[i]],
+                &[iso.across[i - 1], iso.across[i]],
+                [low, high],
+            )?;
+            let next = high.min(end);
+            let (density, scale) = mean(
+                &span,
+                (at - low) / (high - low),
+                (next - low) / (high - low),
+            )?;
+            for k in 0..K {
+                let width = next - at;
+                value[k] += sign * width * density[k];
+                error[k] += f64::EPSILON
+                    * (ANALYTIC_INNER_ROUNDING_UNITS * width * scale[k] + value[k].abs());
+                if !value[k].is_finite() || !error[k].is_finite() {
+                    return None;
                 }
             }
+            at = next;
         }
-        if reached != high {
-            return None;
-        }
-        let error =
-            std::array::from_fn(|k| ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * magnitude[k]);
-        Some((value.map(|entry| sign * entry), error))
+        (at == end).then_some((value, error))
+    }
+
+    pub(crate) fn area(&self, from: f64, to: f64) -> Option<(f64, f64)> {
+        let ([value], [error]) = self.integrate(from, to, |span, first, last| {
+            let (start, increment) = span.normal();
+            let a = start + increment.scale(first);
+            let b = start + increment.scale(last);
+            let mean = mean_length(a, b)?;
+            Some(([mean], [span.normal_scale]))
+        })?;
+        Some((value, error))
+    }
+
+    /// The normal is affine. The point moves along the ruling, perpendicular
+    /// to every normal, so its displacement contributes zero to the volume
+    /// density. The midpoint thus integrates all four components exactly.
+    pub(crate) fn orientation(
+        &self,
+        from: f64,
+        to: f64,
+        origin: Point3,
+    ) -> Option<([f64; 4], [f64; 4])> {
+        self.integrate(from, to, |span, first, last| {
+            let partials = span.partials(first.midpoint(last));
+            let n = partials.du.cross(partials.dv);
+            let d = partials.point.vector_from(origin);
+            let scale = span.normal_scale;
+            let reach = l1(d) + span.point_scale;
+            Some((
+                [d.dot(n) / 3.0, n.x, n.y, n.z],
+                [scale * reach / 3.0, scale, scale, scale],
+            ))
+        })
     }
 }
 
-impl AffineSpan {
-    /// `reached` extended over the span, or `None` when a gap before the
-    /// span leaves part of the interval outside the affine spans.
-    fn beyond(&self, reached: f64, high: f64) -> Option<f64> {
-        let start = reached.max(self.low);
-        let gap = DOMAIN_ROUNDOFF_RELATIVE * (self.high - self.low).abs().max(1.0);
-        ((start - reached).abs() <= gap).then(|| high.min(self.high))
-    }
+fn l1(v: Vector3) -> f64 {
+    v.x.abs() + v.y.abs() + v.z.abs()
 }
 
 impl AffineSpan {
@@ -827,7 +825,7 @@ impl AffineSpan {
         let weight = control[3];
         let partial_weight = near[3];
         let wide = high - low;
-        if !(weight.is_finite() && weight != 0.0 && partial_weight.is_finite() && wide > 0.0) {
+        if !(weight.is_normal() && partial_weight.is_finite() && wide.is_finite() && wide > 0.0) {
             return None;
         }
         let point = Point3::new(
@@ -852,17 +850,27 @@ impl AffineSpan {
         );
         let along = Vector3::new(rise.x / wide, rise.y / wide, rise.z / wide);
         let placed = isoline.placement;
+        // Bound the products before cancellation in the rational derivative
+        // and the cross product. The squared Frobenius norm of the linear
+        // placement is 3 scale². The point bound includes translation.
+        let local = point.x.abs() + point.y.abs() + point.z.abs() + l1(rise);
+        let derivative = l1(across_at) + l1(turn) + local * (partial_weight / weight).abs();
+        let normal_scale = 3.0 * placed.scale * placed.scale * l1(along) * derivative;
+        let point = placed.point(point);
+        let point_scale =
+            point.x.abs() + point.y.abs() + point.z.abs() + 3.0 * placed.scale * local;
         let span = Self {
-            low,
-            high,
-            point: placed.point(point),
+            normal_scale,
+            point_scale,
+            point,
             rise: placed.vector(rise),
             across: placed.vector(across_at),
             turn: placed.vector(turn),
             along: placed.vector(along),
             along_u: isoline.along_u,
         };
-        (span.point.is_finite()
+        (span.normal_scale.is_normal()
+            && span.point.is_finite()
             && span.rise.is_finite()
             && span.across.is_finite()
             && span.turn.is_finite()
@@ -894,121 +902,34 @@ impl AffineSpan {
             (self.across.cross(self.along), self.turn.cross(self.along))
         }
     }
-
-    /// The area density integrated over the fraction range `[first, last]`
-    /// and its rounding estimate.
-    ///
-    /// With `c(λ) = c₀ + λ c₁` the cross product and `q = c·c`, the integral
-    /// is `∫ √q dλ`. Its constant term `c₀·c₀` dominates when the cross
-    /// product barely turns along the isoline, and the difference of two
-    /// antiderivative values then loses digits; there the density is
-    /// `√c · √(1 + 2βλ + αλ²)` with `β = c₀·c₁/c` and `α = c₁·c₁/c`, whose
-    /// power series in `λ` converges while `2|β| + α` stays below one.
-    /// Elsewhere write `a = c₁·c₁`, `b = 2 c₀·c₁`, `u = 2aλ + b` and
-    /// `D = 4|c₀ × c₁|²`: `u² + D = 4a·q`, so
-    ///
-    /// `∫ √q dλ = [u√(u² + D) + D·asinh(u/√D)] / (8 a³ᐟ²)`
-    ///
-    /// has derivative `√q` for `D > 0`, and tends to `u|u|/(8a³ᐟ²)` at
-    /// `D = 0`. `D` is a sum of squares of `c₀ × c₁`, so a nearly parallel
-    /// pair leaves it small without cancellation, and the estimate charges
-    /// the rounding of each antiderivative value against their sum, which
-    /// covers the digits their difference loses.
-    fn area(&self, first: f64, last: f64) -> Option<(f64, f64)> {
-        let (start, increment) = self.normal();
-        let wide = self.high - self.low;
-        let constant = start.dot(start);
-        let quadratic = increment.dot(increment);
-        if quadratic == 0.0 {
-            let value = wide * (last - first) * constant.sqrt();
-            let error = ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * value.abs();
-            return (value.is_finite() && error.is_finite()).then_some((value, error));
-        }
-        let linear = 2.0 * start.dot(increment);
-        if constant > 0.0 {
-            let beta = linear / (2.0 * constant);
-            let alpha = quadratic / constant;
-            if 2.0 * beta.abs() + alpha <= SERIES_REACH {
-                let (shape, tail, magnitude) = shape_series(beta, alpha, first, last)?;
-                let root = wide * constant.sqrt();
-                let value = root * shape;
-                let error =
-                    ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * root * (magnitude + shape.abs())
-                        + root * tail;
-                return (value.is_finite() && error.is_finite()).then_some((value, error));
-            }
-        }
-        let crossed = start.cross(increment);
-        let discriminant = 4.0 * crossed.dot(crossed);
-        let antiderivative = |fraction: f64| {
-            let u = (2.0 * quadratic).mul_add(fraction, linear);
-            if discriminant > 0.0 {
-                u * u.mul_add(u, discriminant).sqrt()
-                    + discriminant * (u / discriminant.sqrt()).portable_asinh()
-            } else {
-                u * u.abs()
-            }
-        };
-        let denominator = 8.0 * quadratic * quadratic.sqrt();
-        if !(denominator.is_finite() && denominator > 0.0) {
-            return None;
-        }
-        let (from, to) = (antiderivative(first), antiderivative(last));
-        let value = wide * (to - from) / denominator;
-        let intermediate = wide * (to.abs() + from.abs()) / denominator;
-        let error = ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * (intermediate + value.abs());
-        (value.is_finite() && error.is_finite()).then_some((value, error))
-    }
 }
 
-/// The reach `2|β| + α` of the variation of a quadratic area density,
-/// relative to its constant term, up to which the series converges fast
-/// enough to be worth more than the closed form.
-const SERIES_REACH: f64 = 1.0 / 32.0;
-
-/// The largest number of coefficients the series forms.
-const SERIES_TERMS: usize = 16;
-
-/// The coefficient magnitude at which the series stops.
-const SERIES_FLOOR: f64 = 1.0e-18;
-
-/// `∫_first^last √(1 + 2βλ + αλ²) dλ`, the bound of its tail, and the sum
-/// of the magnitudes of its terms.
-///
-/// With `√P = Σ cₘ λᵐ` and `P = 1 + 2βλ + αλ²`, `2√P (√P)′ = P′` gives
-/// `c₀ = 1`, `c₁ = β` and `(m+1) cₘ₊₁ = Pₘ − Σ_{j≥1} cⱼ (m−j+1) cₘ₋ⱼ₊₁`,
-/// where `Pₘ` is the coefficient of `λᵐ` in `P′/2`. The terms fall by at
-/// least the factor `1/32` when the caller's reach test holds.
-fn shape_series(beta: f64, alpha: f64, first: f64, last: f64) -> Option<(f64, f64, f64)> {
-    let mut coefficients = [0.0; SERIES_TERMS + 1];
-    coefficients[0] = 1.0;
-    let (mut to_power, mut from_power) = (last, first);
-    let mut magnitude = last - first;
-    let mut value = last - first;
-    for m in 0..SERIES_TERMS {
-        let mut total = 0.0;
-        for j in 1..=m {
-            total += coefficients[j] * f64_from_index(m - j + 1)? * coefficients[m - j + 1];
-        }
-        let source = if m == 0 {
-            beta
-        } else if m == 1 {
-            alpha
-        } else {
-            0.0
-        };
-        let coefficient = (source - total) / f64_from_index(m + 1)?;
-        coefficients[m + 1] = coefficient;
-        to_power *= last;
-        from_power *= first;
-        let term = coefficient * (to_power - from_power) / f64_from_index(m + 2)?;
-        value += term;
-        magnitude += term.abs();
-        if coefficient.abs() * to_power.abs() <= SERIES_FLOOR {
-            return Some((value, 2.0 * term.abs(), magnitude));
-        }
+/// Mean length of the segment from `a` to `b`. Project onto its direction:
+/// the primitive of `sqrt(x² + h²)` is `(x r + h² asinh(x/h))/2`, with
+/// `r = sqrt(x² + h²)`. Set `s = |a| + |b|`, `d = |b-a|`, `z = d/s` and
+/// `k = (|b|-|a|)/d`. The asinh difference is `2 atanh(z)`, the difference
+/// of `x r` is `d s (1+k²)/2`, and `4 h² = s² (1-z²)(1-k²)`.
+/// This avoids subtracting nearly equal primitives. For small z the error
+/// in k is attenuated by `1 - (1-z²) atanh(z)/z = O(z²)`. Near a reversal
+/// the derivative of atanh grows without bound. Leave that case to the
+/// adaptive rule, which also handles a collapsed ruling or an apex.
+fn mean_length(start: Vector3, end: Vector3) -> Option<f64> {
+    let (r0, r1) = (start.norm(), end.norm());
+    let s = r0 + r1;
+    if !s.is_normal() {
+        return None;
     }
-    None
+    let d = (end - start).norm();
+    let z = d / s;
+    if z == 0.0 {
+        return Some(0.5 * s);
+    }
+    if z >= 1.0 - 1.0 / 256.0 {
+        return None;
+    }
+    let k = ((r1 - r0) / d).clamp(-1.0, 1.0);
+    let shape = (1.0 - z) * (1.0 + z) * (z.portable_atanh() / z);
+    Some(0.25 * s * (1.0 + k * k + (1.0 - k * k) * shape))
 }
 
 /// The knot span of `t` in a clamped knot vector, or `None` outside the
@@ -1559,6 +1480,71 @@ mod tests {
         }
     }
 
+    #[test]
+    fn perpendicular_turn_and_short_intervals_keep_their_area() {
+        use super::{mean_length, Portable, Vector3};
+        let a = Vector3::new(1.0, 0.0, 0.0);
+        for turn in [0.125, 1.0e-8, 1.0e-15] {
+            let b = Vector3::new(1.0, turn, 0.0);
+            let expected = 0.5 * (b.norm() + turn.portable_asinh() / turn);
+            for (p, q) in [(a, b), (b, a)] {
+                assert!((mean_length(p, q).unwrap() - expected).abs() <= 4.0 * f64::EPSILON);
+            }
+        }
+        assert_eq!(mean_length(a, a), Some(1.0));
+        assert!(mean_length(a, a.scale(-1.0)).is_none());
+        assert!(mean_length(a, a.scale(0.0)).is_none());
+        assert!(mean_length(a.scale(0.0), a.scale(0.0)).is_none());
+    }
+
+    #[test]
+    fn affine_errors_cover_trimmed_spans_and_signed_flux_in_both_directions() {
+        use super::{AffineColumn, ControlKind, Isoline, Point3, Portable};
+        // S(t, u) = (t, u, t u/8 + 3) at u = 0, with a repeated knot.
+        let mut iso = Isoline {
+            knots: &[0.0, 0.0, 0.5, 0.5, 1.0, 1.0],
+            degree: 1,
+            domain: [0.25, 1.0],
+            controls: [0.0, 0.5, 0.5, 1.0].map(|t| [t, 0.0, 3.0, 1.0]).to_vec(),
+            across: [0.0, 0.5, 0.5, 1.0]
+                .map(|t| [0.0, 1.0, t / 8.0, 0.0])
+                .to_vec(),
+            along_u: true,
+            kind: ControlKind::PolynomialBounded,
+            twice_across: None,
+            offset_distance: None,
+            periodic: false,
+            placement: Placement::identity(),
+            last_span: std::cell::Cell::new(None),
+        };
+        let primitive =
+            |t: f64| 0.5 * (t * (1.0 + t * t / 64.0).sqrt() + 8.0 * (t / 8.0).portable_asinh());
+        for along_u in [true, false] {
+            iso.along_u = along_u;
+            let column = AffineColumn { isoline: &iso };
+            for (a, b) in [(0.25, 1.0), (1.0, 0.25), (0.5, 0.75)] {
+                let (area, error) = column.area(a, b).unwrap();
+                assert!((area - (primitive(b) - primitive(a))).abs() <= error);
+                assert!(error <= 1.0e-12 * area.abs());
+                let (flux, error) = column
+                    .orientation(a, b, Point3::new(0.0, 0.0, 0.0))
+                    .unwrap();
+                let width = if along_u { b - a } else { a - b };
+                for (k, expected) in [width, 0.0, -width * (a + b) / 16.0, width]
+                    .into_iter()
+                    .enumerate()
+                {
+                    assert!((flux[k] - expected).abs() <= error[k]);
+                }
+            }
+            assert!(column
+                .orientation(0.0, 1.0, Point3::new(0.0, 0.0, 0.0))
+                .is_none());
+        }
+        iso.across[3][3] = 1.0;
+        assert!(AffineColumn { isoline: &iso }.area(0.25, 1.0).is_none());
+    }
+
     /// The placed partials of a degree-one affine isoline follow the
     /// chart's own, and its closed forms of the area density and of a
     /// polynomial density follow a fine quadrature of them, whether the
@@ -1623,12 +1609,24 @@ mod tests {
                 };
                 for u in [0.0, 0.3, 1.0] {
                     let column = Column::new(&eval, &chart, u).unwrap();
-                    let affine = column.affine().expect("an isoline of degree one");
+                    let affine = column
+                        .affine(&eval)
+                        .unwrap()
+                        .expect("an isoline of degree one");
                     if weights_vary {
                         assert!(affine.area(0.0, 1.0).is_none());
                         continue;
                     }
-                    let (span, _, _) = affine.covering(0.0, 1.0).next().unwrap().unwrap();
+                    assert!(affine.area(-f64::EPSILON, 1.0).is_none());
+                    assert!(affine.area(1.0 + f64::EPSILON, 0.0).is_none());
+                    let iso = affine.isoline;
+                    let span = super::AffineSpan::of(
+                        iso,
+                        &[iso.controls[0], iso.controls[1]],
+                        &[iso.across[0], iso.across[1]],
+                        [0.0, 1.0],
+                    )
+                    .unwrap();
                     for fraction in [0.0, 0.25, 0.6, 1.0] {
                         let full = column.partials(&eval, fraction).unwrap();
                         let fast = span.partials(fraction);
@@ -1656,18 +1654,14 @@ mod tests {
                             reference(from, to, &|s| component(s).z),
                         ];
                         let (value, error) = affine
-                            .polynomial(from, to, |partials| {
-                                let normal = partials.du.cross(partials.dv);
-                                [normal.x, normal.y, normal.z]
-                            })
-                            .expect("a closed form");
+                            .orientation(from, to, super::Point3::new(0.0, 0.0, 0.0))
+                            .unwrap();
                         for axis in 0..3 {
                             assert!(
-                                (value[axis] - expected[axis]).abs()
-                                    <= 1.0e-10 * expected[axis].abs().max(1.0),
-                                "{value:?} against {expected:?}"
+                                (value[axis + 1] - expected[axis]).abs()
+                                    <= 1.0e-10 * expected[axis].abs().max(1.0)
                             );
-                            assert!(error[axis].is_finite() && error[axis] >= 0.0);
+                            assert!(error[axis + 1].is_finite() && error[axis + 1] >= 0.0);
                         }
                     }
                 }

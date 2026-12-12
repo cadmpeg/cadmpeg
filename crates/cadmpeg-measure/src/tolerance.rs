@@ -97,10 +97,10 @@ pub(crate) const JACOBI_RELATIVE_RESIDUAL: f64 = f64::EPSILON;
 /// each triangle term of a mesh flux.
 pub(crate) const MESH_FLUX_ROUNDING_UNITS: f64 = 16.0;
 
-/// Rounding units of `f64::EPSILON` charged against the intermediate and
-/// final magnitudes of an inner integral that an affine span integrates in
-/// closed form. The quotient of the antiderivative difference by the
-/// magnitude it was formed from is small, so the units cover that quotient.
+/// Rounding allowance for the affine span mean, relative to the sum of
+/// absolute products before cancellation. The length formula restricts
+/// `z` to keep `atanh(z)` below 3.2 and the slope of the combined shape
+/// factor below 6. Each span addition is charged separately.
 pub(crate) const ANALYTIC_INNER_ROUNDING_UNITS: f64 = 64.0;
 
 /// Largest of the inputs, ignoring absent ones.

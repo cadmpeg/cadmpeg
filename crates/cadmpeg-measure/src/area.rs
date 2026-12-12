@@ -305,7 +305,7 @@ fn inner(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let column = Column::new(eval, chart, u)?;
-    if let Some((value, error)) = affine_area(eval, &column, [from, to])? {
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok((value, error));
     }
     let (breaks, width) = match chart {
@@ -332,23 +332,6 @@ fn inner(
     Ok((integral.value[0], integral.error[0]))
 }
 
-/// `∫_from^to |N| ds` on a column whose isoline is affine in its parameter,
-/// as the closed form of the square root of a quadratic.
-fn affine_area(
-    eval: &Eval<'_, '_>,
-    column: &Column<'_, '_>,
-    [from, to]: [f64; 2],
-) -> Measure<Option<(f64, f64)>> {
-    let Some(affine) = column.affine() else {
-        return Ok(None);
-    };
-    let area = affine.area(from, to);
-    if area.is_some() {
-        eval.charge(2)?;
-    }
-    Ok(area)
-}
-
 /// `∫_from^to |N(s, v)| ds` along a `u`-isoline of a NURBS chart and its
 /// error estimate.
 fn inner_across(
@@ -359,7 +342,7 @@ fn inner_across(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let row = Column::across(eval, chart, v)?;
-    if let Some((value, error)) = affine_area(eval, &row, [from, to])? {
+    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok((value, error));
     }
     let (breaks, width) = match chart {
