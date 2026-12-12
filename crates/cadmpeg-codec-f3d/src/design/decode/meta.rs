@@ -546,6 +546,52 @@ pub(crate) fn metadata_for_bulk_stream(
     scan.parsed_metastream(&meta_entry.name).map(Some)
 }
 
+/// The type GUID of `AssetSettings`.
+pub(crate) const ASSET_SETTINGS_TYPE_GUID: &str = "23FD63FB-4EBE-4c85-A42B-5D9809AA3499";
+
+/// Where the type table of a stream registers `AssetSettings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssetSettingsRegistration {
+    /// The one type-table row of `AssetSettings` registers one record.
+    Record(u32),
+    /// The stream has no type table, or no row of `AssetSettings` that
+    /// registers one record.
+    Unregistered,
+}
+
+/// The registration of `AssetSettings` in the `MetaStream` paired with the
+/// design `BulkStream` `bulk_entry_name`.
+pub(crate) fn asset_settings_registration(
+    scan: &ContainerScan,
+    bulk_entry_name: &str,
+) -> AssetSettingsRegistration {
+    match metadata_for_bulk_stream(scan, bulk_entry_name) {
+        Ok(Some(meta)) => registered_asset_settings(&meta),
+        _ => AssetSettingsRegistration::Unregistered,
+    }
+}
+
+/// The registration of `AssetSettings` in the type table of `meta`.
+pub(crate) fn registered_asset_settings(
+    meta: &crate::metastream::MetaStream,
+) -> AssetSettingsRegistration {
+    let mut rows = meta
+        .types
+        .iter()
+        .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID));
+    match (rows.next(), rows.next()) {
+        (Some(row), None) => row
+            .entities
+            .values_array::<1>()
+            .and_then(|[record]| u32::try_from(*record).ok())
+            .map_or(
+                AssetSettingsRegistration::Unregistered,
+                AssetSettingsRegistration::Record,
+            ),
+        _ => AssetSettingsRegistration::Unregistered,
+    }
+}
+
 /// One live Design record selected by the primary index and resolved through
 /// its segment-local class tag.
 #[derive(Clone)]

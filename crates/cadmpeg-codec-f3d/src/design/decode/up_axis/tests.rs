@@ -2,9 +2,9 @@
 use cadmpeg_ir::up_axis::UpAxis;
 
 use super::{
-    apply, read_registered_stream, read_stream, registered_record, Registration, UpAxisRead,
-    TYPE_GUID, Y_UP_PAIR, Z_UP_PAIR,
+    apply, read_registered_stream, read_stream, UpAxisRead, Y_UP_PAIR, Z_UP_PAIR,
 };
+use crate::design::decode::meta::AssetSettingsRegistration;
 use crate::layout::base_feature_asset_settings as settings;
 
 /// The layout template at stream offset `prefix` with the given pairs. Its
@@ -174,31 +174,67 @@ fn later_record_stream(
 fn a_registered_later_record_is_read_at_its_index() {
     let bytes = later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR);
     assert_eq!(
-        read_registered_stream(&bytes, Registration::Record(4)),
+        read_registered_stream(&bytes, AssetSettingsRegistration::Record(4)),
         Some(UpAxisRead::Stated(UpAxis::Y))
     );
     assert_eq!(
-        read_registered_stream(&bytes, Registration::Unregistered),
+        read_registered_stream(&bytes, AssetSettingsRegistration::Unregistered),
         Some(UpAxisRead::RecordUnreadable)
     );
 }
 
-#[test]
-fn an_unreadable_registered_record_names_itself_and_ignores_record_zero() {
-    let mut bytes = stream(0, Z_UP_PAIR, Z_UP_PAIR);
+/// A stream whose record 0 holds the settings key and `zero` pairs, followed
+/// by record 4 with the settings key corrupted and Y-up pairs.
+fn corrupted_record_four_stream(zero: ([f64; 3], [f64; 3])) -> Vec<u8> {
+    let mut bytes = stream(0, zero, zero);
     let later = bytes.len();
     bytes.extend_from_slice(&stream(0, Y_UP_PAIR, Y_UP_PAIR));
     bytes[later + 7..later + 11].copy_from_slice(&4u32.to_le_bytes());
     bytes[later + settings::KEY + 4] ^= 0xFF;
+    bytes
+}
+
+#[test]
+fn an_unreadable_registered_record_keeps_the_axis_of_record_zero() {
+    let bytes = corrupted_record_four_stream(Z_UP_PAIR);
     assert_eq!(read_stream(&bytes), Some(UpAxisRead::Stated(UpAxis::Z)));
+    for record in [4, 9] {
+        assert_eq!(
+            read_registered_stream(&bytes, AssetSettingsRegistration::Record(record)),
+            Some(UpAxisRead::RecordZeroAssumed {
+                axis: UpAxis::Z,
+                record
+            })
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_registered_record_keeps_an_unrecognized_record_zero() {
+    let other = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let bytes = corrupted_record_four_stream(other);
     assert_eq!(
-        read_registered_stream(&bytes, Registration::Record(4)),
-        Some(UpAxisRead::RegisteredRecordUnreadable { record: 4 })
+        read_registered_stream(&bytes, AssetSettingsRegistration::Record(4)),
+        read_stream(&bytes)
     );
-    assert_eq!(
-        read_registered_stream(&bytes, Registration::Record(9)),
-        Some(UpAxisRead::RegisteredRecordUnreadable { record: 9 })
-    );
+    assert!(matches!(
+        read_stream(&bytes),
+        Some(UpAxisRead::Unrecognized { .. })
+    ));
+}
+
+#[test]
+fn an_unreadable_registered_record_without_a_record_zero_form_names_itself() {
+    let mut bytes = later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR);
+    let key = bytes.len() - stream(0, Y_UP_PAIR, Y_UP_PAIR).len() + settings::KEY + 4;
+    bytes[key] ^= 0xFF;
+    assert_eq!(read_stream(&bytes), Some(UpAxisRead::RecordUnreadable));
+    for record in [4, 9] {
+        assert_eq!(
+            read_registered_stream(&bytes, AssetSettingsRegistration::Record(record)),
+            Some(UpAxisRead::RegisteredRecordUnreadable { record })
+        );
+    }
 }
 
 #[test]
@@ -209,59 +245,13 @@ fn registered_record_zero_and_no_registration_keep_the_record_zero_rule() {
         vec![0u8; 600],
         later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR),
     ] {
-        for registration in [Registration::Record(0), Registration::Unregistered] {
+        for registration in [AssetSettingsRegistration::Record(0), AssetSettingsRegistration::Unregistered] {
             assert_eq!(
                 read_registered_stream(&bytes, registration),
                 read_stream(&bytes)
             );
         }
     }
-}
-
-#[test]
-fn only_one_row_with_one_record_registers_the_settings_record() {
-    let meta = |rows: Vec<Vec<u64>>| crate::metastream::MetaStream {
-        types: rows
-            .into_iter()
-            .map(|ids| {
-                crate::design::test_support::design_type(TYPE_GUID, None, 18, "CommonData", ids)
-            })
-            .collect(),
-        records: Vec::new(),
-        secondary_records: Vec::new(),
-    };
-    assert_eq!(
-        registered_record(&meta(vec![vec![4]])),
-        Registration::Record(4)
-    );
-    assert_eq!(
-        registered_record(&meta(vec![vec![]])),
-        Registration::Unregistered
-    );
-    assert_eq!(
-        registered_record(&meta(vec![vec![4, 5]])),
-        Registration::Unregistered
-    );
-    assert_eq!(
-        registered_record(&meta(vec![vec![4], vec![4]])),
-        Registration::Unregistered
-    );
-    assert_eq!(
-        registered_record(&meta(Vec::new())),
-        Registration::Unregistered
-    );
-    let lower = crate::metastream::MetaStream {
-        types: vec![crate::design::test_support::design_type(
-            &TYPE_GUID.to_ascii_lowercase(),
-            None,
-            18,
-            "CommonData",
-            vec![4],
-        )],
-        records: Vec::new(),
-        secondary_records: Vec::new(),
-    };
-    assert_eq!(registered_record(&lower), Registration::Record(4));
 }
 
 #[test]
@@ -278,6 +268,31 @@ fn an_unreadable_registered_record_charges_the_record_loss_with_its_index() {
     assert_eq!(
         losses[0].code,
         crate::loss::F3dLossCode::SettingsUpAxisRecordUnreadable.kind()
+    );
+    assert!(
+        losses[0].message.contains("record 4"),
+        "{}",
+        losses[0].message
+    );
+}
+
+#[test]
+fn record_zero_assumed_states_the_axis_and_charges_its_loss() {
+    let mut axis = None;
+    let mut losses = Vec::new();
+    apply(
+        UpAxisRead::RecordZeroAssumed {
+            axis: UpAxis::Z,
+            record: 4,
+        },
+        &mut axis,
+        &mut losses,
+    );
+    assert_eq!(axis, Some(UpAxis::Z));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::SettingsUpAxisRecordZeroAssumed.kind()
     );
     assert!(
         losses[0].message.contains("record 4"),
@@ -567,4 +582,46 @@ fn an_unstored_form_is_unreadable() {
             "scale value {value}"
         );
     }
+}
+
+/// An archive with one design stream holding `bulk` and a `MetaStream` whose
+/// type table lists `AssetSettings` with `entities`, or no such row for
+/// `None`.
+fn registered_archive(bulk: &[u8], entities: Option<&[u64]>) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let types = entities
+        .map(|ids| {
+            vec![(
+                crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
+                "",
+                18,
+                "CommonData",
+                ids,
+            )]
+        })
+        .unwrap_or_default();
+    let meta = crate::test_support::streams_fixture::design_metastream(&types);
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    zip.start_file("FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat", stored)
+        .unwrap();
+    zip.write_all(bulk).unwrap();
+    zip.start_file("FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat", stored)
+        .unwrap();
+    zip.write_all(&meta).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn the_document_reads_the_record_that_its_type_table_registers() {
+    let bulk = later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR);
+    let read = |entities: Option<&[u64]>| {
+        crate::test_support::zip_fixture::with_scan(&registered_archive(&bulk, entities), |scan| {
+            super::decode_document_up_axis(scan)
+        })
+    };
+    assert_eq!(read(Some(&[4])), UpAxisRead::Stated(UpAxis::Y));
+    assert_eq!(read(None), UpAxisRead::RecordUnreadable);
+    assert_eq!(read(Some(&[4, 5])), UpAxisRead::RecordUnreadable);
 }
