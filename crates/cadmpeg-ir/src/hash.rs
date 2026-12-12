@@ -934,7 +934,7 @@ impl Serialize for DigestNativeRecord<'_, '_> {
                 let mut buf = scratch.borrow_mut();
                 buf.clear();
                 let text = self.record.full_text();
-                buf.reserve(text.len().saturating_add(128));
+                buf.reserve(text.len() + 128);
                 pretty_format_compact_json(&text, NATIVE_RECORD_INDENT_LEVEL, &mut *buf);
                 let result = write(&buf);
                 if buf.capacity() > 64 * 1024 {

@@ -312,29 +312,36 @@ pub struct NativeRecord {
     /// written without escapes, which [`Self::full_text`] writes back; an
     /// identity that needs escapes stays in the text as stored.
     text: Box<str>,
-    /// Three 16-bit depths in one word. The typed read depth supplied
-    /// with preformatted text can differ from its actual container depth.
-    depth: u64,
+    /// The read depth and two measured depths fit in one word even on
+    /// 32-bit targets. Preformatted records supply their own read depth.
+    depth: usize,
 }
 
 impl NativeRecord {
-    fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
-        let pack = |n| u64::from(u16::try_from(n).unwrap_or(u16::MAX));
-        Self {
-            id,
-            text,
-            depth: pack(depth) | (pack(nesting.containers) << 16) | (pack(nesting.levels) << 32),
-        }
-    }
+    const DEPTH_BITS: u32 = (MAX_NATIVE_NESTING_DEPTH + 2).ilog2() + 1;
+    const DEPTH_MASK: usize = (1 << Self::DEPTH_BITS) - 1;
 
-    fn depth_at(&self, shift: u32) -> usize {
-        usize::try_from((self.depth >> shift) & 0xffff).unwrap_or(usize::MAX)
+    fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
+        // Only preformatted text outside its declared bound can exceed
+        // the cache. Keep its original read depth and walk it on demand.
+        let depth = if nesting.levels <= Self::DEPTH_MASK {
+            depth
+                | (nesting.containers << Self::DEPTH_BITS)
+                | (nesting.levels << (2 * Self::DEPTH_BITS))
+        } else {
+            depth
+        };
+        Self { id, text, depth }
     }
 
     pub(crate) fn nesting(&self) -> Nesting {
+        let levels = self.depth >> (2 * Self::DEPTH_BITS);
+        if levels == 0 {
+            return crate::hash::compact_nesting(&self.full_text());
+        }
         Nesting {
-            containers: self.depth_at(16),
-            levels: self.depth_at(32),
+            containers: (self.depth >> Self::DEPTH_BITS) & Self::DEPTH_MASK,
+            levels,
         }
     }
 
@@ -704,7 +711,7 @@ impl NativeRecord {
         ctx: &DecodeContext<'_>,
         fast: impl FnOnce(&str) -> Option<T>,
     ) -> Result<T, NativeConvertError> {
-        check_depth(ctx, self.depth_at(0))?;
+        check_depth(ctx, self.depth & Self::DEPTH_MASK)?;
         let text = self.full_text();
         let value = match fast(&text) {
             Some(value) => value,

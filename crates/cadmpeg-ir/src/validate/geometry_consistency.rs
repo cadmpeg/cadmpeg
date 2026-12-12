@@ -904,7 +904,11 @@ pub(crate) fn compared_chunks<'a, I: Sync, T: Send, E>(
 ) -> Result<(), E> {
     let mut done = 0;
     if workers > 1 && !cfg!(target_arch = "wasm32") && items.len() > chunk_size {
-        for window in items.chunks(chunk_size.saturating_mul(workers).saturating_mul(2)) {
+        let window_size = chunk_size
+            .checked_mul(workers)
+            .and_then(|n| n.checked_mul(2))
+            .unwrap_or(items.len());
+        for window in items.chunks(window_size) {
             let chunks: Vec<_> = window.chunks(chunk_size).collect();
             let prefix = ctx.fork_prefix(workers, &chunks, |local, chunk| {
                 let mut values = Vec::new();
@@ -1359,7 +1363,8 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
                 Ok(())
             })
         };
-        'windows: for window in coedges.chunks(CHUNK.saturating_mul(workers)) {
+        let window_size = CHUNK.checked_mul(workers).unwrap_or(coedges.len());
+        'windows: for window in coedges.chunks(window_size) {
             let chunks: Vec<_> = window.chunks(CHUNK).collect();
             let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
                 let work = WorkBudget::new(1 << 20);
