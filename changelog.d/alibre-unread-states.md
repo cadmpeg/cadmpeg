@@ -1,0 +1,1 @@
+Decode Alibre counterbored holes with three parameter references and a parameter-order assumption loss. Decode aligned point distances from `CONSTRAINTDISTANCEUV`. Report the reason for each unmapped sketch constraint.

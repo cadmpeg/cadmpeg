@@ -57,6 +57,7 @@ pub(crate) enum AlibreLossCode {
     HistoryOperationUnmapped,
     /// A sketch constraint record has a kind or operands that the history does not map.
     HistoryConstraintUnmapped,
+    HistoryHoleShapeAssumed,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
     HistorySpatialGeometryUnmapped,
@@ -156,6 +157,7 @@ impl AlibreLossCode {
             Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
             Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
+            Self::HistoryHoleShapeAssumed => "history.hole-shape-assumed",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
             Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
             Self::HistoryDimensionAnnotationUnmapped => "history.dimension-annotation-unmapped",
@@ -216,6 +218,7 @@ impl AlibreLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceStreamsUndecoded
             | Self::HistoryOperationUnmapped
+            | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
             | Self::HistorySpatialGeometryUnmapped
             | Self::HistorySpatialConstraintUnmapped
@@ -280,6 +283,7 @@ impl AlibreLossCode {
                 LossTaxonomy::MetadataNotTransferred
             }
             Self::HistoryOperationUnmapped
+            | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
             | Self::HistorySpatialGeometryUnmapped
             | Self::HistorySpatialConstraintUnmapped
@@ -363,6 +367,7 @@ mod tests {
                 "source.streams-undecoded",
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
+                "history.hole-shape-assumed",
                 "history.sketch-geometry-unmapped",
                 "history.spatial-sketch-geometry-unmapped",
                 "history.spatial-sketch-constraint-unmapped",
