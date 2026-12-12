@@ -54,6 +54,18 @@ pub(super) enum ProfileAxis {
 }
 
 impl MarkerTransform {
+    /// The transform that turns the pair half a turn about the frame origin.
+    fn half_turn() -> Self {
+        Self {
+            axes: Axes::Aligned {
+                swap: false,
+                u: Sign::Negative,
+                v: Sign::Negative,
+            },
+            translation: (0, 0),
+        }
+    }
+
     pub(super) fn identity() -> Self {
         Self {
             axes: Axes::Aligned {
@@ -186,6 +198,9 @@ pub(super) fn frame_marker_transform(
         || support_plane_sketch_kind(sketch) && local_pair_frame(origin, normal, u_axis)
     {
         return Some(MarkerTransform::identity());
+    }
+    if support_plane_sketch_kind(sketch) && turned_right_frame(origin, normal, u_axis) {
+        return Some(MarkerTransform::half_turn());
     }
     axis_aligned_sketch_frame_marker_transform(frame, quantum)
         .or_else(|| affine_sketch_frame_marker_transform(frame, quantum))
@@ -349,6 +364,25 @@ fn local_pair_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
         || along(normal, 1, 1.0)
             && on_y_axis
             && (along(u_axis, 0, -1.0) || along(u_axis, 0, 1.0) && origin.y.abs() > EPS)
+}
+
+/// Whether the frame has `N=+X` and `U=+Z` and its origin lies on the `X`
+/// axis. On such a frame the feature-input marker pair of a sketch on its
+/// support plane is the local sketch coordinate of the Right frame
+/// (`N=+X`, `U=-Z`), the frame turned half a turn about its normal
+/// (`sldprt.md` §2).
+fn turned_right_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
+    const EPS: f64 = EPS_TRANSFORMS_LOCAL_PAIR_FRAME_E8;
+    let (normal_length, u_length) = (normal.norm(), u_axis.norm());
+    if !(normal_length > f64::EPSILON && u_length > f64::EPSILON) {
+        return false;
+    }
+    let normal = [normal.x, normal.y, normal.z].map(|value| value / normal_length);
+    let u_axis = [u_axis.x, u_axis.y, u_axis.z].map(|value| value / u_length);
+    origin.y.abs() <= EPS
+        && origin.z.abs() <= EPS
+        && (normal[0] - 1.0).abs() <= EPS
+        && (u_axis[2] - 1.0).abs() <= EPS
 }
 
 /// The model-component reading of the feature-input marker pair on a frame the
