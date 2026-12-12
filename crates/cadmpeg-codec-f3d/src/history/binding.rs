@@ -71,6 +71,7 @@ use indexed::IndexedTopology;
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
 
 /// Maximum number of concurrent binders for one stream.
+// resource-cap: MAX_BINDING_WORKERS = N
 pub(crate) const MAX_BINDING_WORKERS: usize = 6;
 
 #[derive(Debug, Default)]
