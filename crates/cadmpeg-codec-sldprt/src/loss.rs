@@ -140,6 +140,8 @@ pub(crate) enum SldprtLossCode {
     HistoryIncompleteReferences,
     /// Construction order uses Keywords where resolved objects are absent.
     HistoryConstructionOrderAssumed,
+    /// One `KeyWords` `id` names history elements of different tags; each element is identified by its tag and `id`.
+    HistorySourceIdTagScoped,
     /// The stored marks do not fix the rollback position of the feature tree.
     HistoryRollbackUnread,
     /// A configuration stores states between features that its states
@@ -282,6 +284,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputClassMapUnreconciled,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
+    /// Multiple walked scale objects carry the same name.
+    FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
@@ -355,10 +359,6 @@ pub(crate) enum SldprtLossCode {
     GeometryFaceSupportSurfaceUntyped,
     /// Different surface carrier categories claim one node index.
     GeometrySurfaceCarrierAmbiguous,
-    /// Records of one curve or surface identity in one stream hold differing
-    /// geometry or sense; a B-spline record, else the record at the largest byte
-    /// offset, supplies the carrier.
-    GeometryCarrierDuplicateAssumed,
     /// Offset validity does not establish an exact construction.
     GeometryOffsetValidityUnresolved,
     /// Stored spun-profile bounds are ignored and the whole profile is revolved.
@@ -367,6 +367,8 @@ pub(crate) enum SldprtLossCode {
     GeometryBlendCacheUnsolved,
     /// Edge references an untyped support curve carried opaque.
     GeometryEdgeSupportCurveUntyped,
+    /// A bounded wrapper states a parameter outside the domain of its closed intersection chart; the chart parameter repeats with the domain period.
+    GeometryChartSeamCrossingAssumed,
     /// Tolerant edge has no curve because its fin geometry is not read.
     GeometryTolerantEdgeCurveUnread,
     /// Referenced POINT records have conflicting complete frames.
@@ -374,10 +376,6 @@ pub(crate) enum SldprtLossCode {
     /// Compact curve records of one attribute disagree on orientation, so an
     /// edge on that curve has no range.
     GeometryCurveMarkerConflict,
-    /// Edges on a bounded-curve wrapper whose range ends match the edge
-    /// vertices in neither order take the range and direction of the part of
-    /// the curve between their vertices that the wrapper range holds.
-    GeometryWrapperRangeContainedAssumed,
     /// A derived pcurve parameter has multiple geometric candidates.
     GeometryPcurveAmbiguous,
     /// A NURBS surface solver exhausted its local work cap; the derived pcurve is skipped.
@@ -395,6 +393,24 @@ pub(crate) enum SldprtLossCode {
     GeometryConeHalfAngleSignUnresolved,
     /// A CONE node's stored sine and cosine break the unit identity.
     GeometryConeHalfAngleIdentityRefused,
+    /// A framed Parasolid node family has no neutral transfer.
+    GeometryFamilyNotTransferred,
+    /// A carrier record states values that construct no neutral carrier.
+    GeometryCarrierNotTransferred,
+    /// A carrier transfers under an assumption about an undocumented value.
+    GeometryCarrierAssumed,
+    /// A surface curve has no serialized parameter-space carrier.
+    GeometryPcurveNotTransferred,
+    /// A bounded geometry completion phase stopped at its work limit.
+    GeometryCompletionBudgetExhausted,
+    /// The Parasolid schema declares a base whose field lists are unestablished.
+    KernelSchemaBaseUnestablished,
+    /// Edges whose trim limits miss their vertices take the range the vertices give on their curve.
+    TopologyEdgeIntervalReanchored,
+    /// Edges on an intersection chart keep trim limits at the chart points closest to vertices that lie off the chart.
+    TopologyEdgeIntervalOffChart,
+    /// Edges whose trim limits bind to no range keep their curve without one.
+    TopologyEdgeIntervalDropped,
     /// The stream's INTERSECTION declaration states no node layout that
     /// frames, so its intersection curves are not read.
     GeometryIntersectionLayoutUnknown,
@@ -403,6 +419,8 @@ pub(crate) enum SldprtLossCode {
     /// An intersection curve names a terminator record that its stream does
     /// not hold; the chart endpoint stands for the exact end.
     GeometryIntersectionTerminatorAbsent,
+    /// A Parasolid attribute row or field does not resolve.
+    MetadataAttributeUnresolved,
     /// Current face records carry conflicting or incoherent color bindings.
     AppearanceFaceColorUnresolved,
     /// Appearance assignments have no unambiguous `DisplayLists` target.
@@ -424,8 +442,6 @@ pub(crate) enum SldprtLossCode {
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
-    /// Stored FACE senses disagree; the bridge sense wins.
-    TopologyFaceSenseConflict,
     /// Invalid FACE sense uses the forward reading.
     TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
@@ -443,10 +459,12 @@ pub(crate) enum SldprtLossCode {
     TopologyFinLinkUnpairedAssumed,
     /// Referenced LOOP records have conflicting complete frames.
     TopologyLoopRecordAmbiguous,
-    /// FACE records of one identity have conflicting complete frames.
-    TopologyFaceRecordAmbiguous,
     /// Referenced VERTEX records lack a complete owner-verified frame or IR-supported tolerance.
     TopologyVertexRecordUnresolved,
+    /// Topology, wire, or coedge-local material has no neutral transfer.
+    TopologyNotTransferred,
+    /// FIN pcurves whose support surface does not evaluate at the pcurve ends attach by the FIN reference alone.
+    TopologyFinPcurveIncidenceAssumed,
     /// A NURBS edge's vertex range is off its bound surface; no pcurve is derived.
     TopologyPcurveCarrierOffSurface,
     /// Parasolid B-rep geometry was not transferred (no resolved stream).
@@ -588,7 +606,8 @@ pub(crate) enum SldprtLossCode {
     /// An assembly document carries no readable component tree, so no
     /// occurrence, placement, or component reference is transferred.
     AssemblyStructureNotTransferred,
-    /// Assembly mate records are not transferred.
+    /// Assembly mate records are not transferred; a stopped mate list
+    /// transfers its leading records.
     AssemblyMatesNotTransferred,
     /// A fact of a mate list is not read: a record, its class, a field, a
     /// value or the occurrence of a component name.
@@ -599,6 +618,21 @@ pub(crate) enum SldprtLossCode {
     /// A joint picks a face by the surface string its mate stores, and no face
     /// of a decoded body is resolved.
     AssemblyJointFacesUnresolved,
+    /// A joint feature of a mate has a connector that picks no resolved
+    /// entity of an occurrence: its mate object is not walked, its component
+    /// does not resolve, or its entity kind is not read.
+    AssemblyMateConnectorUnresolved,
+    /// A joint feature of a mate applies an assumed reading of its mate: the
+    /// roles of a width mate's entities, or the symmetry plane of a
+    /// symmetric mate.
+    AssemblyMateReadingAssumed,
+    /// A joint feature of a limit mate states no bounds: the record fields
+    /// that hold the bounds are not read.
+    AssemblyMateLimitsUnread,
+    /// A joint feature of a mate states no value for a stored mate value
+    /// that is not read: a gear ratio, or the sense of alignment word `0`
+    /// between two planes or two axes.
+    AssemblyMateValueUnread,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -858,6 +892,7 @@ impl SldprtLossCode {
             Self::PmiSwiftFaceDocumentTailAssumed => "pmi.swift-face-document-tail-assumed",
             Self::HistoryConstructionOrderAssumed => "history.construction-order-assumed",
             Self::HistoryIncompleteReferences => "history.incomplete-references",
+            Self::HistorySourceIdTagScoped => "history.source-id-tag-scoped",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryRollbackMarkClassInferred => "history.rollback-mark-class-inferred",
@@ -915,6 +950,7 @@ impl SldprtLossCode {
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
@@ -944,17 +980,14 @@ impl SldprtLossCode {
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
             Self::GeometrySurfaceCarrierAmbiguous => "geometry.surface-carrier-ambiguous",
-            Self::GeometryCarrierDuplicateAssumed => "geometry.carrier-duplicate-assumed",
             Self::GeometryOffsetValidityUnresolved => "geometry.offset-validity-unresolved",
             Self::GeometrySpunProfileIntervalIgnored => "geometry.spun-profile-interval-ignored",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
             Self::GeometryEdgeSupportCurveUntyped => "geometry.edge-support-curve-untyped",
+            Self::GeometryChartSeamCrossingAssumed => "geometry.chart-seam-crossing-assumed",
             Self::GeometryTolerantEdgeCurveUnread => "geometry.tolerant-edge-curve-unread",
             Self::GeometryPointRecordAmbiguous => "geometry.point-record-ambiguous",
             Self::GeometryCurveMarkerConflict => "geometry.curve-marker-conflict",
-            Self::GeometryWrapperRangeContainedAssumed => {
-                "geometry.wrapper-range-contained-assumed"
-            }
             Self::GeometryPcurveAmbiguous => "geometry.pcurve-ambiguous",
             Self::GeometrySurfaceSolverWorkCapped => "geometry.surface-solver-work-capped",
             Self::GeometrySplineLanesUnpaired => "geometry.spline-lanes-unpaired",
@@ -964,9 +997,19 @@ impl SldprtLossCode {
             Self::GeometryConeHalfAngleIdentityRefused => {
                 "geometry.cone-half-angle-identity-refused"
             }
+            Self::GeometryFamilyNotTransferred => "geometry.family-not-transferred",
+            Self::GeometryCarrierNotTransferred => "geometry.carrier-not-transferred",
+            Self::GeometryCarrierAssumed => "geometry.carrier-assumed",
+            Self::GeometryPcurveNotTransferred => "geometry.pcurve-not-transferred",
+            Self::GeometryCompletionBudgetExhausted => "geometry.completion-budget-exhausted",
+            Self::KernelSchemaBaseUnestablished => "kernel.schema-base-unestablished",
+            Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
+            Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
+            Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
             Self::GeometryIntersectionLayoutUnknown => "geometry.intersection-layout-unknown",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
+            Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
             Self::AppearanceFaceColorUnresolved => "appearance.face-color-unresolved",
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
@@ -976,7 +1019,6 @@ impl SldprtLossCode {
             Self::TessellationDisplayWithoutGeometry => "tessellation.display-without-geometry",
             Self::TopologyBodyHierarchyDerived => "topology.body-hierarchy-derived",
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
-            Self::TopologyFaceSenseConflict => "topology.face-sense-conflict",
             Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
@@ -984,8 +1026,9 @@ impl SldprtLossCode {
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
             Self::TopologyFinLinkUnpairedAssumed => "topology.fin-link-unpaired-assumed",
             Self::TopologyLoopRecordAmbiguous => "topology.loop-record-ambiguous",
-            Self::TopologyFaceRecordAmbiguous => "topology.face-record-ambiguous",
             Self::TopologyVertexRecordUnresolved => "topology.vertex-record-unresolved",
+            Self::TopologyNotTransferred => "topology.not-transferred",
+            Self::TopologyFinPcurveIncidenceAssumed => "topology.fin-pcurve-incidence-assumed",
             Self::TopologyPcurveCarrierOffSurface => "topology.pcurve-carrier-off-surface",
             Self::GeometryParasolidNotTransferred => "geometry.parasolid-not-transferred",
             Self::GeometryMeshBodyNotTransferred => "geometry.mesh-body-not-transferred",
@@ -1068,6 +1111,10 @@ impl SldprtLossCode {
             Self::AssemblyMateUnread => "assembly.mate-unread",
             Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
             Self::AssemblyJointFacesUnresolved => "assembly.joint-faces-unresolved",
+            Self::AssemblyMateConnectorUnresolved => "assembly.mate-connector-unresolved",
+            Self::AssemblyMateReadingAssumed => "assembly.mate-reading-assumed",
+            Self::AssemblyMateLimitsUnread => "assembly.mate-limits-unread",
+            Self::AssemblyMateValueUnread => "assembly.mate-value-unread",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
@@ -1237,6 +1284,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFaceDocumentLayoutAssumed
             | Self::PmiSwiftFaceDocumentTailAssumed
             | Self::HistoryIncompleteReferences
+            | Self::HistorySourceIdTagScoped
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
@@ -1285,6 +1333,7 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
@@ -1316,6 +1365,7 @@ impl SldprtLossCode {
             | Self::GeometryBlendCacheUnsolved
             | Self::GeometryOffsetValidityUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
+            | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
             | Self::GeometryPointRecordAmbiguous
             | Self::GeometryCurveMarkerConflict
@@ -1326,9 +1376,19 @@ impl SldprtLossCode {
             | Self::GeometrySplineFieldsInconsistent
             | Self::GeometryConeHalfAngleSignUnresolved
             | Self::GeometryConeHalfAngleIdentityRefused
+            | Self::GeometryFamilyNotTransferred
+            | Self::GeometryCarrierNotTransferred
+            | Self::GeometryCarrierAssumed
+            | Self::GeometryPcurveNotTransferred
+            | Self::GeometryCompletionBudgetExhausted
+            | Self::KernelSchemaBaseUnestablished
+            | Self::TopologyEdgeIntervalReanchored
+            | Self::TopologyEdgeIntervalOffChart
+            | Self::TopologyEdgeIntervalDropped
             | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
+            | Self::MetadataAttributeUnresolved
             | Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
@@ -1337,7 +1397,6 @@ impl SldprtLossCode {
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry
             | Self::TopologyBodyHierarchyDerived
-            | Self::TopologyFaceSenseConflict
             | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1346,8 +1405,9 @@ impl SldprtLossCode {
             | Self::TopologyFinPartnerUnresolved
             | Self::TopologyFinLinkUnpairedAssumed
             | Self::TopologyLoopRecordAmbiguous
-            | Self::TopologyFaceRecordAmbiguous
             | Self::TopologyVertexRecordUnresolved
+            | Self::TopologyNotTransferred
+            | Self::TopologyFinPcurveIncidenceAssumed
             | Self::TopologyPcurveCarrierOffSurface
             | Self::MaterialMetadataNotTransferred
             | Self::ContainerNoncanonical
@@ -1371,6 +1431,10 @@ impl SldprtLossCode {
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyJointFacesUnresolved
+            | Self::AssemblyMateConnectorUnresolved
+            | Self::AssemblyMateReadingAssumed
+            | Self::AssemblyMateLimitsUnread
+            | Self::AssemblyMateValueUnread
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyMirrorNotTyped
@@ -1420,8 +1484,6 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
-            | Self::GeometryWrapperRangeContainedAssumed
-            | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
@@ -1462,6 +1524,7 @@ impl SldprtLossCode {
             Self::CamCribNative => LossTaxonomy::ProcessRecordOmitted,
             Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::MetadataAttributeUnresolved => LossTaxonomy::AttributesNotTransferred,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
             Self::BodyResolutionUnread => LossTaxonomy::DecodeDiagnostic,
@@ -1527,6 +1590,10 @@ impl SldprtLossCode {
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyJointFacesUnresolved
+            | Self::AssemblyMateConnectorUnresolved
+            | Self::AssemblyMateReadingAssumed
+            | Self::AssemblyMateLimitsUnread
+            | Self::AssemblyMateValueUnread
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => {
@@ -1587,12 +1654,9 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
-            | Self::GeometryWrapperRangeContainedAssumed
-            | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::TopologyFaceSenseConflict
             | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived | Self::TopologyFinLinkUnpairedAssumed => {
                 LossTaxonomy::TopologyGaugeSubstituted
@@ -1603,8 +1667,9 @@ impl SldprtLossCode {
             | Self::TopologyFinRecordAmbiguous
             | Self::TopologyFinPartnerUnresolved
             | Self::TopologyLoopRecordAmbiguous
-            | Self::TopologyFaceRecordAmbiguous
-            | Self::TopologyVertexRecordUnresolved => LossTaxonomy::TopologyNotTransferred,
+            | Self::TopologyVertexRecordUnresolved
+            | Self::TopologyNotTransferred
+            | Self::TopologyFinPcurveIncidenceAssumed => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyPcurveCarrierOffSurface => LossTaxonomy::PcurveOmitted,
             Self::GeometryCarrierApproximated | Self::GeometryIntersectionTerminatorAbsent => {
                 LossTaxonomy::ProceduralReduced
@@ -1616,6 +1681,7 @@ impl SldprtLossCode {
             | Self::GeometrySpunProfileIntervalIgnored
             | Self::GeometryOffsetValidityUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
+            | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
             | Self::GeometryPointRecordAmbiguous
             | Self::GeometryCurveMarkerConflict
@@ -1624,6 +1690,15 @@ impl SldprtLossCode {
             | Self::GeometrySplineFieldsInconsistent
             | Self::GeometryConeHalfAngleSignUnresolved
             | Self::GeometryConeHalfAngleIdentityRefused
+            | Self::GeometryFamilyNotTransferred
+            | Self::GeometryCarrierNotTransferred
+            | Self::GeometryCarrierAssumed
+            | Self::GeometryPcurveNotTransferred
+            | Self::GeometryCompletionBudgetExhausted
+            | Self::KernelSchemaBaseUnestablished
+            | Self::TopologyEdgeIntervalReanchored
+            | Self::TopologyEdgeIntervalOffChart
+            | Self::TopologyEdgeIntervalDropped
             | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
@@ -1677,6 +1752,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFeatureWalkCapped
             | Self::HistoryConstructionOrderAssumed
             | Self::HistoryIncompleteReferences
+            | Self::HistorySourceIdTagScoped
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
@@ -1727,6 +1803,7 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
@@ -1849,30 +1926,6 @@ pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     SldprtLossCode::GeometrySplineLanesUnpaired.note(message)
 }
 
-/// One refused spline carrier, named by `record`, with the loss code and
-/// message of its refusal.
-pub(crate) fn spline_refusal(
-    record: impl std::fmt::Display,
-    refusal: &cadmpeg_parasolid::geometry::nurbs::Refusal,
-) -> LossNote {
-    use cadmpeg_parasolid::geometry::nurbs::Refusal;
-    let (code, cause) = match refusal {
-        Refusal::Lanes(error) => return spline_lane_refusal(format_args!("{record}: {error}")),
-        Refusal::NonpositiveWeight => (
-            SldprtLossCode::GeometrySplineWeightNonpositive,
-            "stores a control-point weight that is zero or negative",
-        ),
-        Refusal::Fields => (
-            SldprtLossCode::GeometrySplineFieldsInconsistent,
-            "stores a dimension, count, or multiplicity that contradicts its fields or arrays",
-        ),
-    };
-    code.note(format!(
-        "{record} {cause}; the carrier is not emitted and the entities that reference it fall \
-         back to an untyped support."
-    ))
-}
-
 /// Number of names that one loss message lists before it counts the rest.
 const NAMED_PER_NOTE: usize = 8;
 
@@ -1984,6 +2037,7 @@ mod tests {
                 "pmi.swift-face-document-tail-assumed",
                 "history.incomplete-references",
                 "history.construction-order-assumed",
+                "history.source-id-tag-scoped",
                 "history.rollback-unread",
                 "history.states-unread",
                 "history.rollback-mark-class-inferred",
@@ -2041,6 +2095,7 @@ mod tests {
                 "feature.input-class-map-unreconciled",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
+                "feature.scale-name-duplicate",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.surface-class-cell-assumed",
@@ -2066,15 +2121,14 @@ mod tests {
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
                 "geometry.surface-carrier-ambiguous",
-                "geometry.carrier-duplicate-assumed",
                 "geometry.offset-validity-unresolved",
                 "geometry.spun-profile-interval-ignored",
                 "geometry.blend-cache-unsolved",
                 "geometry.edge-support-curve-untyped",
+                "geometry.chart-seam-crossing-assumed",
                 "geometry.tolerant-edge-curve-unread",
                 "geometry.point-record-ambiguous",
                 "geometry.curve-marker-conflict",
-                "geometry.wrapper-range-contained-assumed",
                 "geometry.pcurve-ambiguous",
                 "geometry.surface-solver-work-capped",
                 "geometry.spline-lanes-unpaired",
@@ -2082,9 +2136,19 @@ mod tests {
                 "geometry.spline-fields-inconsistent",
                 "geometry.cone-half-angle-sign-unresolved",
                 "geometry.cone-half-angle-identity-refused",
+                "geometry.family-not-transferred",
+                "geometry.carrier-not-transferred",
+                "geometry.carrier-assumed",
+                "geometry.pcurve-not-transferred",
+                "geometry.completion-budget-exhausted",
+                "kernel.schema-base-unestablished",
+                "topology.edge-interval-reanchored",
+                "topology.edge-interval-off-chart",
+                "topology.edge-interval-dropped",
                 "geometry.intersection-layout-unknown",
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
+                "metadata.attribute-unresolved",
                 "appearance.face-color-unresolved",
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
@@ -2095,15 +2159,15 @@ mod tests {
                 "topology.body-hierarchy-derived",
                 "topology.loop-chain-cut",
                 "topology.ownership-withheld",
-                "topology.face-sense-conflict",
                 "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
                 "topology.fin-link-unpaired-assumed",
                 "topology.loop-record-ambiguous",
-                "topology.face-record-ambiguous",
                 "topology.vertex-record-unresolved",
+                "topology.not-transferred",
+                "topology.fin-pcurve-incidence-assumed",
                 "topology.pcurve-carrier-off-surface",
                 "geometry.parasolid-not-transferred",
                 "geometry.mesh-body-not-transferred",
@@ -2162,6 +2226,10 @@ mod tests {
                 "assembly.mate-unread",
                 "assembly.mate-flip-assumed",
                 "assembly.joint-faces-unresolved",
+                "assembly.mate-connector-unresolved",
+                "assembly.mate-reading-assumed",
+                "assembly.mate-limits-unread",
+                "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",

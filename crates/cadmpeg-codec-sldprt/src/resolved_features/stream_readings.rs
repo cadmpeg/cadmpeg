@@ -19,8 +19,8 @@ use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::sketch_projection::is_profile_stream_sketch;
-use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::loss::SldprtLossCode;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// The sketch entities of the sketches a comparison reads, by id.
 pub(super) struct EntityIndex<'a>(HashMap<&'a SketchEntityId, &'a SketchEntity>);

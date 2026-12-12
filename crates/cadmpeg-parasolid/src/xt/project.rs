@@ -79,6 +79,11 @@ pub(crate) struct XtProjectionHost<'a> {
     /// Whether a vertexless ring edge requires a partner FIN that names its
     /// FIN back and has the opposite sense.
     pub(crate) ring_partners: RingPartners,
+    /// How a LOOP whose FIN forward links are not all reciprocal is read.
+    pub(crate) unpaired_fin_link: super::topology::UnpairedFinLink,
+    /// How a boundary-dummy FIN with a null vertex is read
+    /// ([`dummy_fin_ring_end`]).
+    pub(crate) dummy_fin_end: super::topology::DummyFinEnd,
     /// Whether the decode derives the intersection pcurves and support-UV
     /// lanes that the stream does not store.
     pub(crate) derive_intersection_lanes: bool,
@@ -214,6 +219,9 @@ pub(crate) struct TopologyProjection {
     /// The body of the hierarchy derived where the stored ownership records
     /// do not link the faces to a body.
     pub(crate) derived_body: Option<BodyId>,
+    /// The edges whose tolerance their intersection chart's fit tolerance
+    /// raised, with the tolerance each EDGE record states.
+    pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
 /// Emit the bodies, shells, faces, loops, coedges, edges, and vertices of one
@@ -320,7 +328,7 @@ pub(crate) fn emit_topology(
     let mut face_loop_rings: BTreeMap<u32, Vec<(u32, Vec<u32>)>> = BTreeMap::new();
     let mut face_loop_failures: BTreeMap<u32, FaceLoopFailure> = BTreeMap::new();
     for face_xmt in &valid_face_xmts {
-        match graph.face_loop_rings(*face_xmt) {
+        match graph.face_loop_rings_reading(*face_xmt, host.unpaired_fin_link) {
             Ok(rings) => {
                 face_loop_rings.insert(*face_xmt, rings);
             }
@@ -333,7 +341,11 @@ pub(crate) fn emit_topology(
                     if !omitted.insert(loop_xmt) {
                         break;
                     }
-                    match graph.face_loop_rings_omitting(*face_xmt, &omitted) {
+                    match graph.face_loop_rings_omitting(
+                        *face_xmt,
+                        &omitted,
+                        host.unpaired_fin_link,
+                    ) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
                             break;
@@ -346,9 +358,16 @@ pub(crate) fn emit_topology(
         }
     }
     let mut valid_loop_rings: BTreeMap<u32, &[u32]> = BTreeMap::new();
-    for rings in face_loop_rings.values() {
+    for (face_xmt, rings) in &face_loop_rings {
         for (loop_xmt, ring) in rings {
             valid_loop_rings.insert(*loop_xmt, ring.as_slice());
+            if graph.ring_forward_link_unpaired(*loop_xmt, ring) {
+                projection_issues.push(XtProjectIssue::FinForwardLinkUnpaired {
+                    stream: stream_index,
+                    loop_xmt: *loop_xmt,
+                    face_xmt: *face_xmt,
+                });
+            }
         }
     }
     let mut valid_fin_xmts = BTreeSet::new();
@@ -825,6 +844,7 @@ pub(crate) fn emit_topology(
     let mut vertex_needs: BTreeMap<VertexId, (NodeKind, u32)> = BTreeMap::new();
     let mut reanchored_edge_intervals = 0_usize;
     let mut off_chart_edge_intervals: Option<(usize, f64)> = None;
+    let mut chart_edges = BTreeMap::new();
     let mut dropped_edge_intervals = 0_usize;
     let mut edges: BTreeMap<u32, EdgeId> = BTreeMap::new();
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
@@ -1091,7 +1111,14 @@ pub(crate) fn emit_topology(
         let start = fin_fields
             .vertex
             .and_then(|target| vertices.get(&u32::from(target)))
-            .cloned();
+            .cloned()
+            .or_else(|| {
+                (host.dummy_fin_end == super::topology::DummyFinEnd::VertexFinRing && !closed_edge)
+                    .then(|| dummy_fin_ring_end(graph, fin.xmt(), &fin_fields))
+                    .flatten()
+                    .and_then(|vertex| vertices.get(&vertex))
+                    .cloned()
+            });
         let synthesized_start = start.is_none() && closed_edge;
         let start = if start.is_some() || !closed_edge {
             start
@@ -1332,6 +1359,18 @@ pub(crate) fn emit_topology(
             dropped_edge_intervals += 1;
         }
 
+        // A vertexless ring EDGE traverses the closed domain of its B-curve
+        // once (`parasolid.md` §5.3).
+        if param_range.is_none() && synthesized_start {
+            let domain = curve
+                .as_ref()
+                .and_then(|carrier| curve_indices.get(carrier))
+                .and_then(|&index| ring_bcurve_domain(&ir.geometry.curves[index].geometry));
+            if let Some(domain) = domain {
+                param_range = Some(domain);
+                annotations.derived(&id, "carrier.param_range")?;
+            }
+        }
         if param_range.is_none() {
             let derived = vertex_range(
                 ctx,
@@ -1402,6 +1441,7 @@ pub(crate) fn emit_topology(
             if edge_tolerance.is_none_or(|stated| stated.get() < chart_tolerance) {
                 edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(chart_tolerance);
                 annotations.derived(&id, "tolerance")?;
+                chart_edges.insert(id.clone(), decoded_tolerance(fields.tolerance()));
             }
         }
         ir.geometry.edges.push(Edge {
@@ -1490,6 +1530,13 @@ pub(crate) fn emit_topology(
             write_fields(annotations, host.projection, XtProjectionSite::Face, &id)?;
         }
 
+        if !fields.sense_stated {
+            projection_issues.push(XtProjectIssue::FaceSenseUnstated {
+                stream: stream_index,
+                face_xmt: node.xmt(),
+                face: id.clone(),
+            });
+        }
         let sense = face_sense(graph, &fields);
         if sense != fields.sense {
             annotations.derived(&id, "sense")?;
@@ -1871,11 +1918,17 @@ pub(crate) fn emit_topology(
                     .and_then(|target| surfaces.get(&u32::from(target)))
             })
             .cloned();
-        let pcurve_use_range = fields
-            .curve_xmt
-            .and_then(|target| trim_ranges.get(&u32::from(target)))
-            .copied()
-            .and_then(ordered_parameter_range);
+        let pcurve_use_range = fields.curve_xmt.and_then(|target| {
+            let range = *trim_ranges.get(&u32::from(target))?;
+            if graph
+                .get(NodeKind::TrimmedCurve, u32::from(target))
+                .is_some()
+            {
+                fin_trim_use_range(range)
+            } else {
+                ordered_parameter_range(range)
+            }
+        });
         let mut pcurve = if valid_pcurve_fins.contains(&node.xmt()) {
             fields
                 .curve_xmt
@@ -2296,6 +2349,7 @@ pub(crate) fn emit_topology(
         off_chart_edge_intervals,
         dropped_edge_intervals,
         derived_body,
+        chart_edges,
     })
 }
 
@@ -2779,6 +2833,37 @@ struct ClosedEdge<'inputs> {
 // resource-cap: MAX_CLOSED_EDGE_VERTEX_WORK = 4
 const MAX_CLOSED_EDGE_VERTEX_WORK: usize = 1 << 24;
 
+/// The end of the boundary-dummy FIN `fin_xmt`, whose vertex is null and
+/// whose loop and FIN links are null, from the fin ring of the one VERTEX
+/// that names it. The dummy runs its edge opposite to its partner FIN, so
+/// its end is the partner's start, the vertex of the FIN before the partner
+/// in its loop; another VERTEX, or no unique one, leaves the end unread.
+fn dummy_fin_ring_end(
+    graph: &crate::xt::topology::Graph,
+    fin_xmt: u32,
+    fin: &crate::xt::topology::FinFields,
+) -> Option<u32> {
+    let stated =
+        |target: Option<crate::xmt::XmtTarget>| target.map(u32::from).filter(|&value| value > 1);
+    if stated(fin.vertex).is_some()
+        || stated(fin.loop_xmt).is_some()
+        || stated(fin.forward).is_some()
+        || stated(fin.backward).is_some()
+    {
+        return None;
+    }
+    let partner_xmt = stated(fin.other)?;
+    let partner = graph.get(NodeKind::Fin, partner_xmt)?.fin_fields()?;
+    if stated(partner.other) != Some(fin_xmt) || partner.edge != fin.edge {
+        return None;
+    }
+    let before = graph
+        .get(NodeKind::Fin, stated(partner.backward)?)?
+        .fin_fields()?;
+    let partner_start = stated(before.vertex)?;
+    (graph.fin_ring_vertex(fin_xmt)? == partner_start).then_some(partner_start)
+}
+
 /// Whether a vertexless ring edge requires a partner FIN that names its FIN
 /// back and has the opposite sense.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2826,6 +2911,26 @@ fn ring_edge_refusal(
         _ => [low, high] == domain,
     };
     (!once).then_some("has a range that does not traverse its closed curve once")
+}
+
+/// The range over which a vertexless ring EDGE traverses its B-curve once,
+/// from the first knot, where [`closed_edge_curve_point`] places its vertex.
+/// A periodic B-curve traverses one period from there; another B-curve
+/// traverses its knot domain when the domain starts at that knot. Circle and
+/// ellipse rings take their phased full turn from
+/// [`crate::xt::emitted::project::phase_full_turn_edge_ranges`].
+fn ring_bcurve_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
+    let solved = geometry.solved()?;
+    let SolvedCurveGeometry::Nurbs(nurbs) = solved else {
+        return None;
+    };
+    let [low, high] = solved.closed_traversal_range()?.endpoints();
+    let start = *nurbs.knots().first()?;
+    if nurbs.periodic() {
+        Some([start, start + (high - low)])
+    } else {
+        (start == low).then_some([low, high])
+    }
 }
 
 /// Why the partner FIN of a ring edge's FIN does not close the ring.
@@ -3505,6 +3610,12 @@ fn linear_pcurve_point(span: &[f64], poles: &[Point2], parameter: f64) -> Point2
 /// A periodic pcurve keeps a range no wider than one period, which may cross
 /// the seam. Returns `None` when an endpoint leaves the domain by more than
 /// the snap distance.
+/// The coedge use interval of a FIN whose curve is a `TRIMMED_CURVE`: the FIN
+/// runs from `parm_1` to `parm_2` (`parasolid.md` §6.4).
+fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
+    (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
+}
+
 fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {

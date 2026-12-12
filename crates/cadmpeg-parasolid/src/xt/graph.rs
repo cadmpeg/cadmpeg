@@ -16,7 +16,7 @@ use std::rc::Rc;
 use cadmpeg_core::CodecError;
 
 use crate::records::DeltasRecords;
-use crate::xt::carrier::intersection::{self, ChartPointLayout, CurveScan};
+use crate::xt::carrier::intersection::{self, AbsentLimit, ChartPointLayout, CurveScan};
 use crate::xt::carrier::nurbs;
 use crate::xt::issue::XtLoss;
 use crate::xt::record::FixedLayout;
@@ -136,6 +136,7 @@ impl<'a> StreamView<'a> {
         bytes: &'a [u8],
         kind: XtKind,
         layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
     ) -> Result<Self, CodecError> {
         let graph = Rc::new(Graph::parse_source(bytes, layout)?);
         Ok(StreamView {
@@ -147,9 +148,14 @@ impl<'a> StreamView<'a> {
             trimmed_curves: graph.trimmed_curves(),
             surface_curves: graph.surface_curves(),
             intersections: match chart_point_layout(kind) {
-                Some(point_layout) => {
-                    intersection::scan_with_graph(layout, bytes, &graph, kind, point_layout)?
-                }
+                Some(point_layout) => intersection::scan_with_graph(
+                    layout,
+                    bytes,
+                    &graph,
+                    kind,
+                    point_layout,
+                    absent_limit,
+                )?,
                 None => CurveScan::default(),
             },
             graph,
@@ -173,12 +179,28 @@ pub struct ParsedStreams<'a> {
 impl<'a> ParsedStreams<'a> {
     /// Parse primary geometry once and retain the Deltas owner for native consumers.
     ///
-    /// `layout` is the fixed-record profile the topology graph reads.
+    /// `layout` is the fixed-record profile the topology graph reads. An
+    /// intersection end whose LIMIT is absent is read as
+    /// [`AbsentLimit::Refused`].
     ///
     /// # Errors
     ///
     /// Returns the host resource refusal when a bounded stream read fails.
     pub fn parse(streams: &[XtStream<'a>], layout: &dyn FixedLayout) -> Result<Self, CodecError> {
+        Self::parse_reading(streams, layout, AbsentLimit::Refused)
+    }
+
+    /// Parse as [`Self::parse`] does, with `absent_limit` as the host reading
+    /// of an intersection end whose LIMIT is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host resource refusal when a bounded stream read fails.
+    pub fn parse_reading(
+        streams: &[XtStream<'a>],
+        layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
+    ) -> Result<Self, CodecError> {
         let mut topology = prepare_topology_streams(streams)?;
         let mut parsed = Vec::new();
         for (ordinal, stream) in streams.iter().enumerate() {
@@ -202,7 +224,7 @@ impl<'a> ParsedStreams<'a> {
                 }
                 XtKind::Preview => StreamView::without_geometry(source, Graph::default()),
                 XtKind::Partition | XtKind::Plain | XtKind::Unresolved => {
-                    StreamView::parse_uniform(stream.bytes, stream.kind, layout)?
+                    StreamView::parse_uniform(stream.bytes, stream.kind, layout, absent_limit)?
                 }
             };
             parsed.push(StreamParse {

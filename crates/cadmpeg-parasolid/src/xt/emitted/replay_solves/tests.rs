@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::cell::Cell;
+
 use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::math::Vector3;
 
 use super::*;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+
+mod repeated_solves;
 
 fn plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
@@ -85,7 +89,7 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let budget = Budget::default();
-    let memo = RefCell::new(Memo::default());
+    let memo = Mutex::new(Memo::default());
     let calls = Cell::new(0);
     let solve = || {
         budget.solve(
@@ -188,13 +192,13 @@ fn a_memoized_key_is_charged_for_its_words_only() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let budget = Budget::default();
-    let memo = RefCell::new(Memo::default());
+    let memo = Mutex::new(Memo::default());
     let mut key = InputKey(Vec::with_capacity(64));
     key.add([1, 2, 3].into_iter()).unwrap();
     budget
         .solve(&ctx, &[&memo], &memo, Some(key), || Ok(()), |()| Some(0))
         .unwrap();
-    assert_eq!(budget.bytes.get(), 3 * 8);
+    assert_eq!(lock(&budget.held).bytes, 3 * 8);
 }
 
 #[test]
@@ -314,8 +318,8 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
     let reused = ReplaySolves::fit_sections(Some(&replay), &ctx, &inputs(&split))
         .unwrap()
         .expect("a quarter cylinder");
-    assert_eq!(replay.sections.borrow().0.len(), 2);
-    assert_eq!(replay.stretches.borrow().0.len(), 1);
+    assert_eq!(lock(&replay.sections).entries.len(), 2);
+    assert_eq!(lock(&replay.stretches).entries.len(), 1);
     assert_eq!(reused.cache.surface, expected.cache.surface);
     assert_eq!(
         reused.cache.fit_tolerance.to_bits(),
@@ -326,4 +330,50 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
         format!("{:?}", ctx.checkpoint()),
         format!("{:?}", fresh.checkpoint())
     );
+}
+
+#[test]
+fn a_solve_another_thread_runs_is_waited_for_and_not_run_again() {
+    let budget = Budget::default();
+    let memo = Mutex::new(Memo::default());
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let (started, running) = std::sync::mpsc::channel();
+    let (finish, finishing) = std::sync::mpsc::channel::<()>();
+    let solve = |hold: Option<(&std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>| {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        budget
+            .solve(
+                &ctx,
+                &[&memo],
+                &memo,
+                Some(InputKey(vec![1])),
+                || {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if let Some((started, finishing)) = hold {
+                        started.send(()).unwrap();
+                        finishing.recv().unwrap();
+                    }
+                    Ok(7)
+                },
+                |_| Some(0),
+            )
+            .unwrap()
+    };
+    let results = std::thread::scope(|scope| {
+        let first = scope.spawn(|| solve(Some((&started, finishing))));
+        running.recv().unwrap();
+        let second = scope.spawn(|| solve(None));
+        while lock(&memo)
+            .running
+            .values()
+            .all(|flight| Arc::strong_count(flight) < 3)
+        {
+            std::thread::yield_now();
+        }
+        finish.send(()).unwrap();
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(results, [7, 7]);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

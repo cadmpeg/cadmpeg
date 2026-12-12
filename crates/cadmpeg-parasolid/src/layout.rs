@@ -337,3 +337,215 @@ pub(crate) mod bspline_vertices_header {
     /// Offset of `xmt` (`xmt_ref`). Spec §6.7.
     pub(crate) const XMT: usize = 4;
 }
+
+/// Byte offsets for the `face_bare` record.
+///
+/// Spec §5.1. Record length 37 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod face_bare {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 37;
+    /// Offset of `attributes_head` (`u16`, big-endian). Spec §5.1.
+    pub(crate) const ATTRIBUTES_HEAD: usize = 6;
+    /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
+    pub(crate) const TOLERANCE: usize = 8;
+    /// Offset of `refs` (`u16[5]`, big-endian). Spec §5.1.
+    pub(crate) const REFS: usize = 16;
+    /// Offset of `sense` (`u8`). Spec §5.1.
+    pub(crate) const SENSE: usize = 26;
+    /// Offset of `surface_front_refs` (`u16[5]`, big-endian). Spec §5.1.
+    pub(crate) const SURFACE_FRONT_REFS: usize = 27;
+}
+
+/// Byte offsets for the `face_tripled` record.
+///
+/// Spec §5.1. Record length 48 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod face_tripled {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 48;
+    /// Offset of `attributes_head` (`bytes[3]`). Spec §5.1.
+    pub(crate) const ATTRIBUTES_HEAD: usize = 6;
+    /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
+    pub(crate) const TOLERANCE: usize = 9;
+    /// Offset of `refs` (`bytes[15]`). Spec §5.1.
+    pub(crate) const REFS: usize = 17;
+    /// Offset of `sense` (`u8`). Spec §5.1.
+    pub(crate) const SENSE: usize = 32;
+    /// Offset of `surface_front_refs` (`bytes[15]`). Spec §5.1.
+    pub(crate) const SURFACE_FRONT_REFS: usize = 33;
+}
+
+/// Byte offsets for the `loop_bare` record.
+///
+/// Spec §5.1. Record length 14 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod loop_bare {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `refs` (`u16[4]`, big-endian). Spec §5.1.
+    pub(crate) const REFS: usize = 6;
+}
+
+/// Byte offsets for the `loop_tripled` record.
+///
+/// Spec §5.1. Record length 18 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod loop_tripled {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `refs` (`bytes[12]`). Spec §5.1.
+    pub(crate) const REFS: usize = 6;
+}
+
+/// Byte offsets for the `edge_bare` record.
+///
+/// Spec §5.1. Record length 30 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod edge_bare {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `attributes_head` (`u16`, big-endian). Spec §5.1.
+    pub(crate) const ATTRIBUTES_HEAD: usize = 6;
+    /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
+    pub(crate) const TOLERANCE: usize = 8;
+    /// Offset of `refs` (`u16[7]`, big-endian). Spec §5.1.
+    pub(crate) const REFS: usize = 16;
+}
+
+/// Byte offsets for the `edge_tripled` record.
+///
+/// Spec §5.1. Record length 38 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod edge_tripled {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `attributes_head` (`bytes[3]`). Spec §5.1.
+    pub(crate) const ATTRIBUTES_HEAD: usize = 6;
+    /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
+    pub(crate) const TOLERANCE: usize = 9;
+    /// Offset of `refs` (`bytes[21]`). Spec §5.1.
+    pub(crate) const REFS: usize = 17;
+}
+
+/// Byte offsets for the `fin_bare` record.
+///
+/// Spec §5.1. Record length 21 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod fin_bare {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `refs` (`u16[9]`, big-endian). Spec §5.1.
+    pub(crate) const REFS: usize = 2;
+    /// Offset of `sense` (`u8`). Spec §5.1.
+    pub(crate) const SENSE: usize = 20;
+}
+
+/// Byte offsets for the `fin_tripled` record.
+///
+/// Spec §5.1. Record length 30 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod fin_tripled {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `refs` (`bytes[27]`). Spec §5.1.
+    pub(crate) const REFS: usize = 2;
+    /// Offset of `sense` (`u8`). Spec §5.1.
+    pub(crate) const SENSE: usize = 29;
+}
+
+/// Byte offsets for the `vertex_bare` record.
+///
+/// Spec §5.1. Record length 26 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod vertex_bare {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
+    /// Offset of `refs` (`u16[5]`, big-endian). Spec §5.1.
+    pub(crate) const REFS: usize = 6;
+    /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
+    pub(crate) const TOLERANCE: usize = 16;
+    /// Offset of `owner` (`u16`, big-endian). Spec §5.1.
+    pub(crate) const OWNER: usize = 24;
+}
+
+/// Byte offsets for the `vertex_tripled` record.
+///
+/// Spec §5.1. Record length 32 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod vertex_tripled {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
+    /// Offset of `refs` (`bytes[15]`). Spec §5.1.
+    pub(crate) const REFS: usize = 6;
+    /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
+    pub(crate) const TOLERANCE: usize = 21;
+    /// Offset of `owner` (`bytes[3]`). Spec §5.1.
+    pub(crate) const OWNER: usize = 29;
+}
+
+/// Byte offsets for the `point_bare` record.
+///
+/// Spec §5.1. Record length 38 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod point_bare {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `refs` (`u16[4]`, big-endian). Spec §5.1.
+    pub(crate) const REFS: usize = 6;
+    /// Offset of `xyz` (`f64[3]`, big-endian). Spec §5.1.
+    pub(crate) const XYZ: usize = 14;
+}
+
+/// Byte offsets for the `point_tripled` record.
+///
+/// Spec §5.1. Record length 42 B.
+///
+/// ```text
+/// Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+/// ```
+pub(crate) mod point_tripled {
+    /// Record length in bytes. Spec §5.1.
+    pub(crate) const LEN: usize = 42;
+    /// Offset of `refs` (`bytes[12]`). Spec §5.1.
+    pub(crate) const REFS: usize = 6;
+    /// Offset of `xyz` (`f64[3]`, big-endian). Spec §5.1.
+    pub(crate) const XYZ: usize = 18;
+}
