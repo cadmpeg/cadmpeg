@@ -32,10 +32,12 @@ mod expr;
 mod extrude;
 pub(crate) mod import;
 mod lower;
+mod planes;
 mod references;
 mod revolve;
 mod semantic;
 mod sketch;
+mod split;
 
 /// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {

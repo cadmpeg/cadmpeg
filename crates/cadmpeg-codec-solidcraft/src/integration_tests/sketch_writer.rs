@@ -118,7 +118,7 @@ fn generated_body_operations() {
         } else {
             assert_eq!(feature["type"], expected);
             if index == 2 {
-                assert_eq!(feature["plane"]["type"], "custom");
+                assert_eq!(feature["plane"], json!({"type": "origin", "name": "YZ"}));
             } else {
                 assert_eq!(feature["factor"], "2");
                 assert_eq!(feature["origin"], json!([0.0, 0.0, 0.0]));

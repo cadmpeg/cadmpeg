@@ -58316,11 +58316,50 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "side": {
+          "description": "The semantic side of the oriented splitter, where one is stated.\nDistinct from `piece`, the source's own discriminator.",
+          "$ref": "#/$defs/SplitSide"
         }
       },
       "additionalProperties": false,
       "required": [
         "from"
+      ]
+    },
+    "SplitSide": {
+      "description": "Which side of an oriented splitter a split piece lies on.\n\nThe side is semantic. It is distinct from the source piece number\n[`TopoName::Split`] stores in `piece`.",
+      "oneOf": [
+        {
+          "description": "The positive side of an oriented splitting plane or face normal.",
+          "type": "string",
+          "const": "positive"
+        },
+        {
+          "description": "The negative side of an oriented splitting plane or face normal.",
+          "type": "string",
+          "const": "negative"
+        },
+        {
+          "description": "The inside of a closed splitting loop.",
+          "type": "string",
+          "const": "inside"
+        },
+        {
+          "description": "The outside of a closed splitting loop.",
+          "type": "string",
+          "const": "outside"
+        },
+        {
+          "description": "The left side of an open oriented splitting curve.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "The right side of an open oriented splitting curve.",
+          "type": "string",
+          "const": "right"
+        }
       ]
     },
     "SplitTool": {

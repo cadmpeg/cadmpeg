@@ -116,10 +116,13 @@ fn record(
     if bodies.len() > 1 {
         return Err(refuse("blend edges target different bodies"));
     }
-    let body = bodies
-        .first()
-        .copied()
-        .or_else(|| (lineage.active_bodies.len() == 1).then(|| &lineage.active_bodies[0]));
+    let body = if let Some(body) = bodies.first().copied() {
+        lineage.require_body(body)?;
+        Some(body)
+    } else {
+        lineage.refuse_untargeted()?;
+        lineage.sole_active_body()?
+    };
     if let Some(body) = body {
         result.insert("body".into(), json!(body));
     }
@@ -296,12 +299,17 @@ fn face_record(
     lineage: &Lineage,
 ) -> Result<Value, CodecError> {
     let mut bodies = selected.iter().map(|face| &face.body);
-    let body = bodies
-        .next()
-        .or_else(|| (lineage.active_bodies.len() == 1).then(|| &lineage.active_bodies[0]));
-    if bodies.any(|other| Some(other) != body) {
+    let first = bodies.next();
+    if bodies.any(|other| Some(other) != first) {
         return Err(refuse("faces target different bodies"));
     }
+    let body = if let Some(body) = first {
+        lineage.require_body(body)?;
+        Some(body)
+    } else {
+        lineage.refuse_untargeted()?;
+        lineage.sole_active_body()?
+    };
     let mut record = json!({"id":id,"name":name,"suppressed":suppressed,"type":kind,
         "faces":selected.iter().map(|face| face.point).collect::<Vec<_>>(),
         "face_names":selected.iter().map(|face| &face.name).collect::<Vec<_>>()});
@@ -596,10 +604,12 @@ pub(super) fn hole(
         };
         record["face_names"] = json!([face.name]);
         record["body"] = json!(face.body);
-    } else if lineage.active_bodies.len() == 1 {
-        record["body"] = json!(lineage.active_bodies[0]);
     } else {
-        return Err(refuse("hole body is ambiguous"));
+        lineage.refuse_untargeted()?;
+        match lineage.sole_active_body()? {
+            Some(body) => record["body"] = json!(body),
+            None => return Err(refuse("hole body is ambiguous")),
+        }
     }
     Ok(record)
 }
