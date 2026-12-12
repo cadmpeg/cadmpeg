@@ -722,6 +722,12 @@ fn decode_with_limits(
         &mut projection.losses,
         ctx,
     );
+    entities::annotation::notes::admit(
+        &mut ir,
+        std::mem::take(&mut projection.notes),
+        &mut projection.losses,
+        ctx,
+    );
     // The transfer ledger is verified before DecodeResult construction, so its
     // identity checks require the same canonical arena order as the result.
     ir.finalize();

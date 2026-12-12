@@ -761,6 +761,23 @@ impl Approximator<'_> {
         if !edges_inside {
             return None;
         }
+        if let Some(exact) = exact_projection_or_offset(index, procedural.definition(), range) {
+            return Some(exact);
+        }
+        if matches!(
+            procedural.definition(),
+            ProceduralCurveDefinition::Projection(_) | ProceduralCurveDefinition::Offset(_)
+        ) {
+            return certified::fit(
+                index,
+                procedural.definition(),
+                range,
+                tolerance,
+                &self.evaluation,
+                &mut self.budget,
+                owner,
+            );
+        }
         let evaluation = &self.evaluation;
         if let Some(exact) = spline_through_plane(index, procedural.definition(), range, evaluation)
             .or_else(|| isocurve_of_spline_surface(index, procedural.definition(), evaluation))
@@ -1518,6 +1535,24 @@ fn curve_domain(ir: &CadIr, index: &ModelIndex<'_>, curve: &CurveId) -> Option<[
     {
         return Some(context.parameter_range().endpoints());
     }
+    if let Some(definition) = index
+        .procedural_curves_for_curve(curve.as_str(), StandardIndex)
+        .and_then(|curves| curves.first())
+        .map(|curve| curve.definition())
+    {
+        match definition {
+            ProceduralCurveDefinition::Projection(payload) => {
+                return Some(payload.context().parameter_range().endpoints());
+            }
+            ProceduralCurveDefinition::Offset(payload) => {
+                use crate::geometry::curve_offsets::CurveOffsetRange;
+                if let Some(CurveOffsetRange::Uniform { parameter_range }) = payload.range() {
+                    return Some(parameter_range.endpoints());
+                }
+            }
+            _ => {}
+        }
+    }
     ir.geometry
         .edges
         .iter()
@@ -1525,6 +1560,147 @@ fn curve_domain(ir: &CadIr, index: &ModelIndex<'_>, curve: &CurveId) -> Option<[
         .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
 }
+
+fn exact_projection_or_offset(
+    index: &ModelIndex<'_>,
+    definition: &ProceduralCurveDefinition,
+    range: [f64; 2],
+) -> Option<SolvedCurveGeometry> {
+    use crate::eval::projected_curve::{offset, project};
+    use crate::geometry::analytic::{CircleCurve, LineCurve};
+    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
+    match definition {
+        ProceduralCurveDefinition::Projection(payload) => {
+            let mut supports = payload
+                .context()
+                .sides()
+                .iter()
+                .filter_map(|side| side.surface.as_ref());
+            let support = supports.next()?;
+            if supports.next().is_some() {
+                return None;
+            }
+            let surface = index
+                .surfaces(support.as_str(), StandardIndex)?
+                .geometry
+                .solved()?;
+            let SolvedSurfaceGeometry::Plane(_) = surface else {
+                return None;
+            };
+            let source = index
+                .curves(payload.source().as_str(), StandardIndex)?
+                .geometry
+                .solved()?;
+            match source {
+                SolvedCurveGeometry::Nurbs(nurbs) => {
+                    let mut result = nurbs.clone();
+                    result
+                        .try_map_control_points(|_, point| project(surface, point.get()).ok_or(()))
+                        .ok()?;
+                    Some(SolvedCurveGeometry::Nurbs(result))
+                }
+                SolvedCurveGeometry::Circle(circle) => certified::conic(
+                    surface,
+                    circle.center().get(),
+                    circle.frame(),
+                    circle.radius().get(),
+                    circle.radius().get(),
+                ),
+                SolvedCurveGeometry::Ellipse(ellipse) => certified::conic(
+                    surface,
+                    ellipse.center().get(),
+                    ellipse.frame(),
+                    ellipse.major_radius().get(),
+                    ellipse.minor_radius().get(),
+                ),
+                SolvedCurveGeometry::Line(line) => {
+                    let origin = project(surface, line.origin().get())?;
+                    let end = project(
+                        surface,
+                        line.origin()
+                            .get()
+                            .translated(*line.direction().as_raw(), 1.0),
+                    )?;
+                    if let Ok(line) =
+                        LineCurve::try_new(origin.get(), end.get().vector_from(origin.get()))
+                    {
+                        return Some(SolvedCurveGeometry::Line(line));
+                    }
+                    let points = range.map(|t| {
+                        project(
+                            surface,
+                            line.origin()
+                                .get()
+                                .translated(*line.direction().as_raw(), t),
+                        )
+                        .map(crate::units::FinitePoint3::get)
+                    });
+                    let [Some(first), Some(last)] = points else {
+                        return None;
+                    };
+                    Some(SolvedCurveGeometry::Nurbs(
+                        NurbsCurve::new(
+                            1,
+                            vec![range[0], range[0], range[1], range[1]],
+                            NurbsPoles3::Polynomial {
+                                points: vec![first, last],
+                            },
+                            false,
+                        )
+                        .ok()?,
+                    ))
+                }
+                _ => None,
+            }
+        }
+        ProceduralCurveDefinition::Offset(payload) => {
+            if matches!(payload.range(), Some(CurveOffsetRange::Variable { .. })) {
+                return None;
+            }
+            let OffsetSide::PlaneNormal { normal } = payload.side() else {
+                return None;
+            };
+            let source = index
+                .curves(payload.source().as_str(), StandardIndex)?
+                .geometry
+                .solved()?;
+            match source {
+                SolvedCurveGeometry::Line(line) => {
+                    let origin = offset(
+                        line.origin().get(),
+                        *line.direction().as_raw(),
+                        normal.get(),
+                        payload.distance().get(),
+                    )?;
+                    Some(SolvedCurveGeometry::Line(LineCurve::new(
+                        origin,
+                        line.direction(),
+                    )))
+                }
+                SolvedCurveGeometry::Circle(circle) => {
+                    let polarity = normal.get().dot(*circle.frame().axis().as_raw());
+                    if polarity.abs() != 1.0 {
+                        return None;
+                    }
+                    let radius = circle.radius().get() - polarity * payload.distance().get();
+                    Some(SolvedCurveGeometry::Circle(
+                        CircleCurve::try_new(
+                            circle.center().get(),
+                            *circle.frame().axis().as_raw(),
+                            *circle.frame().reference().as_raw(),
+                            radius,
+                        )
+                        .ok()?,
+                    ))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+mod certified;
 
 struct Grid {
     rows: Vec<Vec<Point3>>,

@@ -196,6 +196,36 @@ fn budgeted_sum(
     (sum, (!parent.exhausted()).then(|| parent.remaining()))
 }
 
+#[test]
+fn shared_product_range_only_forces_replay_of_nonzero_lanes() {
+    use crate::math::Point3;
+
+    let pole = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+    for (basis, weight) in [
+        ([f64::MAX, 2.0], 0.5),
+        ([f64::MIN_POSITIVE, 0.5], 2.0),
+        ([f64::from_bits(1), 0.5], 2.0),
+        ([f64::MAX, 2.0], -0.0),
+    ] {
+        let terms = [
+            Some((basis, weight, pole(-0.0, 0.0, 1.0))),
+            Some(([1.0, 1.0], 1.0, pole(-0.0, 1.0, f64::from_bits(1)))),
+            Some(([1.0, 1.0], 1.0, pole(-0.0, -1.0, 0.0))),
+        ];
+        let unlimited = usize::MAX;
+        let (expected, remaining) = budgeted_sum(&terms, 0, false, unlimited);
+        let (_, constant) = expected.unwrap().unwrap();
+        assert_eq!(constant[0], Some((-0.0_f64).to_bits()));
+        let charged = unlimited - remaining.unwrap();
+        for budget in 0..=charged + 1 {
+            assert_eq!(
+                budgeted_sum(&terms, 0, true, budget),
+                budgeted_sum(&terms, 0, false, budget)
+            );
+        }
+    }
+}
+
 fn any_real() -> impl Strategy<Value = f64> {
     prop_oneof![
         4 => (-4_i32..=4).prop_map(f64::from),
