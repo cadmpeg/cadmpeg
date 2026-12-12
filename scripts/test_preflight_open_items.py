@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -42,6 +43,12 @@ class OpenItemsCheck(harness.FixtureCase):
         super().setUp()
         self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item")})
         self.repo.branch()
+        self.pull_request("")
+
+    def pull_request(self, number: str) -> None:
+        environment = patch.dict(os.environ, {check.PR_ENV: number})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def results(self):
         return harness.run_check(check, self.repo.context())
@@ -111,6 +118,40 @@ class OpenItemsCheck(harness.FixtureCase):
         self.assertEqual(harness.statuses(results), ["FAIL"])
         self.assertIn("an item file holds one item whose ID is its name (DR-90)",
                       results[0].details[0])
+
+    def test_new_items_with_the_pull_request_number_pass(self) -> None:
+        self.pull_request("3340")
+        self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item",
+                                         "DR-3340. Current revision", "DR-3340A. Sense")})
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
+    def test_new_item_with_another_number_fails_with_the_claimed_id(self) -> None:
+        self.pull_request("3340")
+        self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item",
+                                         "DR-90. Current revision")})
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn("new item DR-90 \"Current revision\" takes the pull request number: "
+                      "DR-3340, then DR-3340A", results[0].details[0])
+
+    def test_existing_items_keep_their_ids(self) -> None:
+        self.pull_request("3340")
+        self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item, edited")})
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
+    def test_new_item_file_with_another_number_fails(self) -> None:
+        self.pull_request("3340")
+        self.repo.commit({ITEM: item("DR-90. Current revision")})
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn("takes the pull request number: DR-3340", results[0].details[0])
+
+    def test_pull_request_number_comes_from_the_environment(self) -> None:
+        self.pull_request("3340")
+        self.assertEqual(check.pr_number(self.repo.context()), 3340)
+        self.pull_request("")
+        self.assertIsNone(check.pr_number(self.repo.context()))
+
 
 class TreeCheck(unittest.TestCase):
     def setUp(self) -> None:

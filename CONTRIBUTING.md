@@ -126,6 +126,8 @@ The shell scripts (`*.sh`) need Git Bash and the commands that each script check
 
 Claim a fix before most of the work is done: open a draft pull request titled with the feature it touches, or comment on the issue. Check open pull requests and issues for the same feature or files first. If one exists, build on it or leave it. When two claims overlap, the lower pull request number wins; the other closes with a link, or folds its extra cases into the first.
 
+A new open item takes its ID from the claiming pull request: `DR-3340` for the first item of pull request 3340 in a document, then `DR-3340A`, `DR-3340B`. Items that exist keep their IDs. `scripts/preflight.py` fails a new item with another number when it finds the pull request through `CADMPEG_PR` or `gh pr view`.
+
 ## Pull request checklist
 
 Follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and the local CI gate above. Classify decoder exactness accurately and add CAD fixtures through the corpus donation pipeline or generated fuzz seeds.
