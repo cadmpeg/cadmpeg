@@ -65,6 +65,7 @@ mod near_point;
 pub mod nurbs_projection;
 mod pole_hull_bounds;
 mod polyline;
+pub(crate) mod projected_curve;
 mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
@@ -4954,6 +4955,14 @@ fn model_curve_point_by_id_inner(
         return crate::eval::decode::curve_point(admission, &curve.geometry, parameter);
     };
     match procedural.definition() {
+        ProceduralCurveDefinition::Projection(payload)
+            if curve.geometry.solved_cache().is_none() =>
+        {
+            projected_curve::projection_point(admission, index, payload, parameter)
+        }
+        ProceduralCurveDefinition::Offset(payload) if curve.geometry.solved_cache().is_none() => {
+            projected_curve::offset_point(admission, index, payload, parameter)
+        }
         ProceduralCurveDefinition::Replica { source, transform } => placed_point(
             *transform,
             model_curve_point_by_id_inner(admission, index, source, parameter),

@@ -843,3 +843,35 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     assert!(departure_from_supports(&fitted, 4000) <= linear);
     assert_eq!(approximator.free_form_curve_fits().0, 0);
 }
+
+#[test]
+fn plane_projection_retains_conic_carriers() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::math::Vector3;
+    use crate::units::OrthonormalFrame3;
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
+    let frame = OrthonormalFrame3::new(
+        Vector3::new(
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        x,
+    )
+    .unwrap();
+    let result = super::certified::conic(&plane, origin, &frame, 2.0, 2.0).unwrap();
+    let SolvedCurveGeometry::Ellipse(ellipse) = result else {
+        panic!("ellipse required")
+    };
+    assert!((ellipse.major_radius().get() - 2.0).abs() < 1e-12);
+    assert!((ellipse.minor_radius().get() - 2.0_f64.sqrt()).abs() < 1e-12);
+    let frame = OrthonormalFrame3::new(Vector3::new(0.0, 1.0, 0.0), x).unwrap();
+    assert!(matches!(
+        super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
+        Some(SolvedCurveGeometry::Line(_))
+    ));
+}
