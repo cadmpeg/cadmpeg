@@ -204,8 +204,6 @@ fn the_selected_loops_are_the_rings_of_a_region() {
     assert_eq!(bound.profile, Some(expected));
 }
 
-/// The loops of a sketch do not state which of them are holes of a selected
-/// one, so a selected loop states a region only where no curve can be a hole.
 #[test]
 fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
     let selected = |sketch: Sketch, entities: &[SketchEntity]| {
@@ -266,6 +264,60 @@ fn a_complete_split_circle_is_a_hole_but_an_incomplete_one_is_not() {
     assert_eq!(region.regions[0].holes, vec![boundary(&[1])]);
     assert_eq!(selected(TAU * 0.75, true), None);
     assert_eq!(selected(TAU, false), None);
+}
+
+#[test]
+fn disjoint_concentric_and_touching_loops() {
+    for (offset, radius, expected) in [
+        (3.0, 1.0, Some(vec![0, 0])),
+        (0.0, 0.5, Some(vec![1, 0])),
+        (2.0, 1.0, None),
+        (1.0, 1.0, None),
+    ] {
+        let mut second = circle(1);
+        second.geometry = SketchGeometry::circle(
+            Point2::new(offset, 0.0),
+            cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+        )
+        .unwrap();
+        let regions = nested_regions(&sketch(2), &[circle(0), second], &[0, 1]);
+        assert_eq!(
+            regions.map(|regions| regions.iter().map(|r| r.holes.len()).collect::<Vec<_>>()),
+            expected
+        );
+    }
+}
+
+#[test]
+fn spline_inside_circle_and_touching_spline() {
+    for (extent, accepted) in [(0.4, true), (1.0, false), (1.2, false)] {
+        let points = [
+            (extent, 0.0),
+            (extent, extent),
+            (0.0, extent),
+            (-extent, extent),
+            (-extent, 0.0),
+            (-extent, -extent),
+            (0.0, -extent),
+            (extent, -extent),
+            (extent, 0.0),
+        ];
+        let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            points.into_iter().map(|(u, v)| Point2::new(u, v)).collect(),
+            None,
+            false,
+        )
+        .unwrap();
+        let mut spline = circle(1);
+        spline.geometry = SketchGeometry::Curve(PlanarCurve::Nurbs(curve));
+        let result = nested_regions(&sketch(2), &[circle(0), spline], &[0]);
+        assert_eq!(result.is_some(), accepted);
+        if let Some(regions) = result {
+            assert_eq!(regions[0].holes.len(), 1);
+        }
+    }
 }
 
 mod circular_boundaries;

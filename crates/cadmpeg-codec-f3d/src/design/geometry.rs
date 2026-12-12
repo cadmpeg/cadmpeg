@@ -5296,6 +5296,235 @@ pub(super) fn profile_loops_are_independent(
     Ok(true)
 }
 
+/// Largest gap, in sketch millimetres, at a profile loop join.
+const PROFILE_NESTING_JOIN_TOLERANCE: f64 = 1.0e-9;
+
+pub(super) fn profile_nesting(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+) -> Option<Vec<Vec<usize>>> {
+    let work = ProfileGeometryWork::new();
+    let mut boundaries = Vec::new();
+    for profile in &sketch.profiles {
+        if profile.iter().any(|use_| {
+            work.find_entity(entities, &use_.entity)
+                .is_none_or(|entity| entity.sketch != sketch.id)
+        }) {
+            return None;
+        }
+        let circle = if let [use_] = profile.as_slice() {
+            let entity = work.find_entity(entities, &use_.entity)?;
+            if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
+                Some(ProfileBoundary::Circle {
+                    center: center.get(),
+                    radius,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let boundary = circle
+            .or_else(|| {
+                line_profile_vertices(profile, entities, PROFILE_NESTING_JOIN_TOLERANCE, &work)
+                    .map(ProfileBoundary::Polygon)
+            })
+            .or_else(|| {
+                circular_arc_profile_segments(
+                    profile,
+                    entities,
+                    PROFILE_NESTING_JOIN_TOLERANCE,
+                    &work,
+                )
+                .map(ProfileBoundary::CircularArcLoop)
+            })
+            .or_else(|| {
+                nesting_spline_loop(profile, entities, &work).map(ProfileBoundary::CertifiedLoop)
+            })?;
+        if let ProfileBoundary::Polygon(vertices) = &boundary {
+            let area = polygon_edges(vertices)
+                .map(|(a, b)| a.u * b.v - b.u * a.v)
+                .sum::<f64>();
+            if !area.is_finite() || area == 0.0 {
+                return None;
+            }
+        }
+        let segments = match &boundary {
+            ProfileBoundary::Polygon(vertices) => polygon_edges(vertices)
+                .map(|(start, end)| ProfileBoundarySegment::Line { start, end })
+                .collect(),
+            ProfileBoundary::CircularArcLoop(segments) => segments.clone(),
+            ProfileBoundary::CertifiedLoop(_) => Vec::new(),
+            ProfileBoundary::Circle { .. } => Vec::new(),
+        };
+        if segments.iter().any(|segment| {
+            let (start, end) = boundary_segment_endpoints(segment);
+            start == end
+        }) {
+            return None;
+        }
+        for i in 0..segments.len() {
+            for j in i + 1..segments.len() {
+                if j != i + 1
+                    && !(i == 0 && j + 1 == segments.len())
+                    && boundary_segments_intersect(&segments[i], &segments[j])
+                {
+                    return None;
+                }
+            }
+        }
+        if let ProfileBoundary::CertifiedLoop(loop_) = &boundary {
+            let mut events: Vec<_> = loop_
+                .pieces
+                .iter()
+                .enumerate()
+                .map(|(index, piece)| Some((index, sweep_bounds(piece)?)))
+                .collect::<Option<_>>()?;
+            events.sort_by(|a, b| a.1[0].u.total_cmp(&b.1[0].u));
+            let mut active: Vec<(usize, [Point2; 2])> = Vec::new();
+            for (index, bounds) in events {
+                active.retain(|(_, previous)| previous[1].u >= bounds[0].u);
+                for (other, previous) in &active {
+                    let adjacent = index.abs_diff(*other) == 1
+                        || index.abs_diff(*other) + 1 == loop_.pieces.len();
+                    if !adjacent
+                        && previous[0].v <= bounds[1].v
+                        && bounds[0].v <= previous[1].v
+                        && !loop_.pieces[index].separated_from(&loop_.pieces[*other])
+                    {
+                        return None;
+                    }
+                }
+                active.push((index, bounds));
+            }
+        }
+        boundaries.push(boundary);
+    }
+    let mut containment = vec![vec![false; boundaries.len()]; boundaries.len()];
+    for i in 0..boundaries.len() {
+        for j in i + 1..boundaries.len() {
+            let a = boundaries[i].strictly_contains(&boundaries[j]);
+            let b = boundaries[j].strictly_contains(&boundaries[i]);
+            if !a && !b && !boundaries[i].is_provably_disjoint(&boundaries[j]) {
+                return None;
+            }
+            containment[i][j] = a;
+            containment[j][i] = b;
+        }
+    }
+    Some(
+        (0..boundaries.len())
+            .map(|outer| immediate_containment_children(outer, &containment))
+            .collect(),
+    )
+}
+
+fn nesting_spline_loop(
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
+) -> Option<CertifiedProfileLoop> {
+    use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, positive_controls};
+    let mut pieces = Vec::new();
+    for usage in profile {
+        let entity = work.find_entity(entities, &usage.entity)?;
+        let mut added = Vec::new();
+        if let Some(segment) = profile_use_segment(entity, usage.reversed) {
+            added.push(CertifiedPiece::Exact(segment));
+        } else {
+            let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
+                return None;
+            };
+            let lifted = curve.lift(|p| Point3::new(p.u, p.v, 0.0)).ok()?;
+            let weights = lifted.weights().map(|weights| {
+                weights
+                    .into_iter()
+                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                    .collect::<Vec<_>>()
+            });
+            let controls = positive_controls(&lifted.control_points(), weights.as_deref())?;
+            let spans =
+                homogeneous_spans(index_from_u32(curve.degree()), curve.knots(), &controls)?;
+            for span in spans {
+                let mut pending = vec![(span.controls, 0usize)];
+                while let Some((controls, depth)) = pending.pop() {
+                    let points: Option<Vec<_>> = controls
+                        .iter()
+                        .map(|p| {
+                            let point = Point2::new(p[0] / p[3], p[1] / p[3]);
+                            (p[3] > 0.0 && point.is_finite()).then_some(point)
+                        })
+                        .collect();
+                    let points = points?;
+                    let start = *points.first()?;
+                    let end = *points.last()?;
+                    let error = points
+                        .iter()
+                        .map(|p| point_segment_distance(*p, (start, end)))
+                        .fold(0.0_f64, f64::max);
+                    if error <= PROFILE_NESTING_JOIN_TOLERANCE {
+                        if start == end {
+                            return None;
+                        }
+                        added.push(CertifiedPiece::Tube(CertifiedCurveTube {
+                            start,
+                            end,
+                            error,
+                        }));
+                        if f64_from_index(added.len())? > MAX_SUBDIVISIONS {
+                            return None;
+                        }
+                    } else {
+                        if depth >= 32 {
+                            return None;
+                        }
+                        let mut row = controls;
+                        let mut left = vec![*row.first()?];
+                        let mut right = vec![*row.last()?];
+                        while row.len() > 1 {
+                            row = row
+                                .windows(2)
+                                .map(|pair| {
+                                    std::array::from_fn(|axis| {
+                                        pair[0][axis] * 0.5 + pair[1][axis] * 0.5
+                                    })
+                                })
+                                .collect();
+                            left.push(*row.first()?);
+                            right.push(*row.last()?);
+                        }
+                        right.reverse();
+                        pending.push((right, depth + 1));
+                        pending.push((left, depth + 1));
+                    }
+                }
+            }
+            if usage.reversed {
+                added.reverse();
+                for piece in &mut added {
+                    if let CertifiedPiece::Tube(tube) = piece {
+                        std::mem::swap(&mut tube.start, &mut tube.end);
+                    }
+                }
+            }
+        }
+        pieces.extend(added);
+        if f64_from_index(pieces.len())? > MAX_SUBDIVISIONS {
+            return None;
+        }
+    }
+    if pieces.is_empty()
+        || pieces
+            .iter()
+            .zip(pieces.iter().cycle().skip(1))
+            .any(|(a, b)| point_distance(a.end(), b.start()) > PROFILE_NESTING_JOIN_TOLERANCE)
+    {
+        return None;
+    }
+    CertifiedProfileLoop::new(pieces)
+}
+
 fn immediate_containment_children(outer: usize, containment: &[Vec<bool>]) -> Vec<usize> {
     let mut children = Vec::new();
     for candidate in 0..containment.len() {
