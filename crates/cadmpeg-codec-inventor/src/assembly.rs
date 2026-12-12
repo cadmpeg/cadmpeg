@@ -324,6 +324,9 @@ pub(crate) fn project_occurrences(
     let mut unbuilt_placements = Vec::new();
 
     for source in ufrx_occurrences {
+        if source.is_document_entry() {
+            continue;
+        }
         let Some(reference) =
             crate::native::ufrx::resolve_occurrence_reference(source, external_references)
         else {
@@ -2064,6 +2067,7 @@ mod tests {
             header_value: 0,
             title: Some("placed part".into()),
             header_padding_words: 0,
+            header_name: None,
             prototype_document_id: Some(fixture_document(reference_id).into()),
             component_name: Some("part".into()),
             record_len: 1,

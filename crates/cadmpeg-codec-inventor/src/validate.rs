@@ -2489,7 +2489,12 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .collect::<HashSet<_>>();
     let mut actual_counts = HashMap::<u32, u64>::new();
     let assembly_document = is_assembly_document(ir);
-    for occurrence in data.ufrx.occurrences() {
+    for occurrence in data
+        .ufrx
+        .occurrences()
+        .iter()
+        .filter(|occurrence| !occurrence.is_document_entry())
+    {
         let reference = crate::native::ufrx::resolve_occurrence_reference(
             occurrence,
             data.ufrx.external_references(),

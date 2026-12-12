@@ -346,6 +346,12 @@ pub(crate) enum InventorLossCode {
     /// An occurrence record does not match the known layout, so the table read
     /// ends and the remaining bytes stay unread.
     AssemblyOccurrenceRecordUnread,
+    /// An occurrence record stores a name block whose role is not stated: the
+    /// name stays in the native occurrence record and is not used as an
+    /// occurrence name.
+    AssemblyOccurrenceNameBlockUnattributed,
+    /// Extended level-of-detail table fields have no neutral interpretation.
+    AssemblyLodTableUnattributed,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -618,7 +624,11 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
+            Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
+            Self::AssemblyOccurrenceNameBlockUnattributed => {
+                "assembly.occurrence-name-block-unattributed"
+            }
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -678,6 +688,8 @@ impl InventorLossCode {
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
+            | Self::AssemblyLodTableUnattributed
+            | Self::AssemblyOccurrenceNameBlockUnattributed
             | Self::RsePmDcRecordUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
@@ -1051,6 +1063,8 @@ mod tests {
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
                 "assembly.occurrence-record-unread",
+                "assembly.occurrence-name-block-unattributed",
+                "assembly.lod-table-unattributed",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
