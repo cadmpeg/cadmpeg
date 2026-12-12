@@ -1185,9 +1185,7 @@ impl crate::units::FiniteVector3 {
     /// none for the zero vector. Callers that impose a geometric length
     /// threshold must check it separately.
     ///
-    /// A vector whose largest magnitude is in
-    /// [`crate::math::PLAIN_UNIT_RANGE`] is divided by the square root of
-    /// the binary64 sum of its squares. Any other vector is charted by the binade of its largest component
+    /// The vector is charted by the binade of its largest component
     /// ([`Self::binade_chart`]), so the norm stays in range: the largest
     /// charted magnitude is at least one half and none reaches one, so the
     /// chart's norm lies in `[1/2, √3)`. Each unit component is a charted
@@ -1199,12 +1197,6 @@ impl crate::units::FiniteVector3 {
     #[must_use]
     pub fn unit_nonzero(self) -> Option<crate::math::Vector3> {
         use crate::math::sum::ScaledValue;
-        let vector = self.get();
-        let largest = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
-        let [low, high] = crate::math::PLAIN_UNIT_RANGE;
-        if (low..=high).contains(&largest) {
-            return Some(vector.plain_unit());
-        }
         let ([x, y, z], exponent) = self.binade_chart()?;
         let length = crate::math::Vector3::new(x.0, y.0, z.0).norm();
         let component = |value: f64, chart: FiniteReal| {
@@ -1218,6 +1210,7 @@ impl crate::units::FiniteVector3 {
             }
             chart.0 / length
         };
+        let vector = self.get();
         Some(crate::math::Vector3::new(
             component(vector.x, x),
             component(vector.y, y),

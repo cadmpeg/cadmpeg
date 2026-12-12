@@ -224,24 +224,7 @@ impl Vector3 {
         }
         crate::units::FiniteVector3::new(self)?.unit_nonzero()
     }
-
-    /// The components over the square root of the binary64 sum of their
-    /// squares: the unit of a vector whose largest magnitude is in
-    /// [`PLAIN_UNIT_RANGE`].
-    #[inline]
-    pub(crate) fn plain_unit(self) -> Vector3 {
-        let length = (self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
-        Vector3::new(self.x / length, self.y / length, self.z / length)
-    }
 }
-
-/// The largest component magnitudes of a vector whose sum of squares does
-/// not overflow, and to which a square that underflows adds less than one
-/// rounding.
-pub(crate) const PLAIN_UNIT_RANGE: [f64; 2] = [
-    f64::from_bits((1023 - 500) << 52),
-    f64::from_bits((1023 + 500) << 52),
-];
 
 /// `a * c - b * d` where [`sum::plain_dot`] of `[a, -b]` and `[c, d]`
 /// states it, with the same bits; `None` where that dot product does not.
