@@ -307,8 +307,8 @@ fn with_twin(ir: &CadIr, twin: &CadIr) -> CadIr {
             _ => {}
         }
     }
-    let mut target = serde_json::to_value(ir).expect("serialize the document");
-    let source = serde_json::to_value(twin).expect("serialize the twin");
+    let mut target = cadmpeg_core::serde_erase::json::to_value(ir).expect("serialize the document");
+    let source = cadmpeg_core::serde_erase::json::to_value(twin).expect("serialize the twin");
     let records = |arena: &str| {
         source["geometry"][arena]
             .as_array()
@@ -328,7 +328,8 @@ fn with_twin(ir: &CadIr, twin: &CadIr) -> CadIr {
         }
         merged.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
     }
-    let mut merged: CadIr = serde_json::from_value(target).expect("deserialize the document");
+    let mut merged: CadIr =
+        cadmpeg_core::serde_erase::json::from_value(target).expect("deserialize the document");
     merged.finalize();
     merged
 }
