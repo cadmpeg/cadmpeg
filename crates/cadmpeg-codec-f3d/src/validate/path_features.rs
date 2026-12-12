@@ -27,9 +27,12 @@ pub(super) fn is_path_seed_group(
 
 /// Validate the operand-group roles of path-feature scopes. The groups are
 /// design-intent records, so a document without them has nothing to check.
-/// A reference member that the decoder records as an unclosed group can be
-/// any one group the construction expects, so a scope with such members
-/// conflicts only when its closed groups exceed what its construction allows.
+/// A reference member that the decoder records as an unclosed group opens the
+/// group grammar without closing it, so it stands for at most one group of
+/// unknown role, and a list entry or target that names it is satisfied. A
+/// scope with such members passes when its closed groups fit its construction
+/// and the unclosed members that no entry or target names can cover the
+/// groups that are still missing.
 pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
@@ -90,19 +93,32 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     && role_count(DesignOperandRole::ROLE_0X21) == 1
                     && role_count(DesignOperandRole::PROFILE) == 1
                     && body_count == expected_body_count;
-                let unclosed_groups_complete = target_groups.iter().all(|record_index| {
-                    target_group(record_index) || unclosed.contains(record_index)
-                }) && roles_fit_with_unclosed(
-                    &[
-                        (role_count(DesignOperandRole::ROLE_0X21), 1),
-                        (role_count(DesignOperandRole::PROFILE), 1),
-                        (body_count, expected_body_count),
-                        (role_count(DesignOperandRole::ROLE_0X5), target_groups.len()),
-                    ],
-                    groups.len(),
-                    expected_group_count,
-                    unclosed.len(),
-                );
+                let closed_target_count = role_count(DesignOperandRole::ROLE_0X5);
+                let free_unclosed = unclosed
+                    .iter()
+                    .filter(|record_index| !target_groups.contains(record_index))
+                    .count();
+                let unclosed_groups_complete = !unclosed.is_empty()
+                    && target_groups.iter().all(|record_index| {
+                        target_group(record_index) || unclosed.contains(record_index)
+                    })
+                    && groups
+                        .iter()
+                        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
+                        .all(|group| {
+                            target_groups.contains(&group.record_index)
+                                && group.members().len() == 1
+                        })
+                    && roles_fit_with_unclosed(
+                        &[
+                            (role_count(DesignOperandRole::ROLE_0X21), 1),
+                            (role_count(DesignOperandRole::PROFILE), 1),
+                            (body_count, expected_body_count),
+                        ],
+                        groups.len() - closed_target_count,
+                        2 + expected_body_count,
+                        free_unclosed,
+                    );
                 scope
                     .reference_members()
                     .values()
@@ -148,50 +164,43 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 let path_count = role_count(DesignOperandRole::ROLE_0X5);
                 let profile_count = role_count(DesignOperandRole::PROFILE);
                 let guide_surface_count = role_count(DesignOperandRole::FACES);
-                let guide_profile_frame = scope.sweep_profile().is_some_and(|profile| {
-                    let profile_groups = || {
-                        groups
+                let profile_record = scope.sweep_profile().map(|profile| profile.record_index);
+                let profile_groups = || {
+                    groups
+                        .iter()
+                        .filter(|group| group.role() == DesignOperandRole::PROFILE)
+                };
+                let frame_group = |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
+                    profile_record.is_some_and(|record| {
+                        group
+                            .members()
                             .iter()
-                            .filter(|group| group.role() == DesignOperandRole::PROFILE)
-                    };
-                    profile_groups()
-                        .filter(|group| {
-                            group
-                                .members()
-                                .iter()
-                                .map(|member| member.value)
-                                .eq([profile.record_index])
+                            .map(|member| member.value)
+                            .eq([record])
+                    })
+                };
+                let backed_group = |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
+                    !group.members().is_empty()
+                        && group.members().iter().map(|member| &member.value).all(|member| {
+                            native.design_entity_selection_operands.iter().any(|operand| {
+                                design_stream(&operand.id) == native_stream
+                                    && operand.scope_record_index == scope.record_index
+                                    && operand.group_record_index == group.record_index
+                                    && operand.record_index() == *member
+                            })
                         })
-                        .count()
-                        == 1
-                        && profile_groups()
-                            .filter(|group| {
-                                !group
-                                    .members()
-                                    .iter()
-                                    .map(|member| member.value)
-                                    .eq([profile.record_index])
-                            })
-                            .filter(|group| {
-                                !group.members().is_empty()
-                                    && group.members().iter().map(|member| &member.value).all(
-                                        |member| {
-                                            native.design_entity_selection_operands.iter().any(
-                                                |operand| {
-                                                    design_stream(&operand.id) == native_stream
-                                                        && operand.scope_record_index
-                                                            == scope.record_index
-                                                        && operand.group_record_index
-                                                            == group.record_index
-                                                        && operand.record_index() == *member
-                                                },
-                                            )
-                                        },
-                                    )
-                            })
-                            .count()
-                            == 1
-                });
+                };
+                let frame_count = profile_groups().filter(frame_group).count();
+                let backed_count = profile_groups()
+                    .filter(|group| !frame_group(group))
+                    .filter(backed_group)
+                    .count();
+                let guide_profile_frame =
+                    profile_record.is_some() && frame_count == 1 && backed_count == 1;
+                let guide_profile_frame_open = profile_record.is_some()
+                    && frame_count <= 1
+                    && backed_count <= 1
+                    && frame_count + backed_count == profile_count;
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     + role_count(DesignOperandRole::BODIES_B);
                 let common_roles =
@@ -223,10 +232,9 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                          guide_surfaces,
                          paths,
                      }| {
-                        (expected_body_count == 0 || guide_surfaces == 0)
-                            && (guide_surfaces == 0
-                                || profile_count < profiles
-                                || guide_profile_frame)
+                        !unclosed.is_empty()
+                            && (expected_body_count == 0 || guide_surfaces == 0)
+                            && (guide_surfaces == 0 || guide_profile_frame_open)
                             && roles_fit_with_unclosed(
                                 &[
                                     (path_count, paths),
@@ -282,17 +290,16 @@ const SWEEP_ROLE_SETS: [SweepRoleSet; 3] = [
 ];
 
 /// Whether closed groups, given as `(closed, expected)` counts per role, can
-/// complete to `expected_total` groups with `unclosed` members that each stand
-/// for at most one group: no role exceeds its expected count, every closed
-/// group has a counted role, and the unclosed members cover the shortfall.
+/// complete to `expected_total` groups with `unclosed` free members that each
+/// stand for at most one group: no role exceeds its expected count, every
+/// closed group has a counted role, and the free members cover the shortfall.
 fn roles_fit_with_unclosed(
     counts: &[(usize, usize)],
     closed_total: usize,
     expected_total: usize,
     unclosed: usize,
 ) -> bool {
-    unclosed > 0
-        && counts.iter().all(|(closed, expected)| closed <= expected)
+    counts.iter().all(|(closed, expected)| closed <= expected)
         && counts.iter().map(|(closed, _)| closed).sum::<usize>() == closed_total
         && closed_total <= expected_total
         && closed_total + unclosed >= expected_total
@@ -301,8 +308,8 @@ fn roles_fit_with_unclosed(
 /// Whether a Loft's section and rail lists can name their groups when some
 /// of its groups are unclosed: each entry names an unclosed member or one
 /// closed group of a role its list admits, no two entries name one record,
-/// and the closed groups that no entry names fit the existing-body group of
-/// the operation.
+/// and the closed groups that no entry names, with the unclosed members that
+/// no entry names, can form the existing-body group of the operation.
 fn loft_lists_fit_with_unclosed(
     construction: &records::feature::path_features::DesignLoftConstruction,
     groups: &[&records::topology::construction::DesignConstructionOperandGroup],
@@ -348,6 +355,10 @@ fn loft_lists_fit_with_unclosed(
         .iter()
         .filter(|group| !named.contains(&group.record_index))
         .collect::<Vec<_>>();
+    let free_unclosed = unclosed
+        .iter()
+        .filter(|record_index| !named.contains(record_index))
+        .count();
     !unclosed.is_empty()
         && sections.len() >= 2
         && named.len() == sections.len() + rails.len()
@@ -356,6 +367,7 @@ fn loft_lists_fit_with_unclosed(
             .all(|record| names(*record, &LOFT_SECTION_ROLES))
         && rails.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
         && bodies.len() <= expected_body_count
+        && bodies.len() + free_unclosed >= expected_body_count
         && bodies.iter().all(|group| {
             matches!(
                 group.role(),

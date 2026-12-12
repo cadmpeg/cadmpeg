@@ -226,6 +226,13 @@ fn an_unclosed_revolve_member_stands_for_one_missing_group() {
             1,
         ),
         (
+            "stray closed path group beside an unclosed target",
+            to_targets(104, None),
+            vec![profile, (106, DesignOperandRole::ROLE_0X5)],
+            vec![104],
+            1,
+        ),
+        (
             "closed target",
             to_targets(104, None),
             vec![profile, target],

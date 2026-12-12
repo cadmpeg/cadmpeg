@@ -53,8 +53,9 @@ fn a_loft_without_lists_validates() {
 }
 
 fn loft_findings_with_unclosed(
+    operation: DesignExtrudeOperation,
     section_records: Vec<u32>,
-    second_role: DesignOperandRole,
+    second_role: Option<DesignOperandRole>,
     unclosed: Vec<u32>,
 ) -> usize {
     crate::test_support::with_decode_context(|decode| {
@@ -62,7 +63,7 @@ fn loft_findings_with_unclosed(
         native.design_parameter_scopes[0]
             .try_edit(|draft| {
                 draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
-                    operation: DesignExtrudeOperation::NewBody,
+                    operation,
                     operation_offset: 25,
                     reference_target: None,
                     section_records,
@@ -73,13 +74,16 @@ fn loft_findings_with_unclosed(
                 draft.unclosed_construction_operand_groups = unclosed;
             })
             .unwrap();
-        let mut second = native.design_construction_operand_groups[0].clone();
-        second.id = "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
-        second.record_index = 102;
-        second.operand_role = DesignConstructionOperandRole::Other(second_role);
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-        native.design_construction_operand_groups.push(second);
+        if let Some(role) = second_role {
+            let mut second = native.design_construction_operand_groups[0].clone();
+            second.id =
+                "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
+            second.record_index = 102;
+            second.operand_role = DesignConstructionOperandRole::Other(role);
+            native.design_construction_operand_groups.push(second);
+        }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let ctx = super::super::Ctx::new(&ir, &native, decode);
         let mut findings = Vec::new();
@@ -90,25 +94,27 @@ fn loft_findings_with_unclosed(
 
 #[test]
 fn a_loft_section_that_names_an_unclosed_member_validates() {
-    let profile = DesignOperandRole::PROFILE;
+    let new_body = DesignExtrudeOperation::NewBody;
+    let profile = Some(DesignOperandRole::PROFILE);
+    let findings = loft_findings_with_unclosed;
+    assert_eq!(findings(new_body, vec![99, 101, 103], profile, vec![104]), 0);
+    assert_eq!(findings(new_body, vec![99, 101, 103], profile, Vec::new()), 1);
+    assert_eq!(findings(new_body, vec![99, 103], profile, vec![104]), 1);
+    assert_eq!(findings(new_body, vec![99, 99, 103], profile, vec![104]), 1);
     assert_eq!(
-        loft_findings_with_unclosed(vec![99, 101, 103], profile, vec![104]),
+        findings(new_body, vec![99, 101, 103], Some(DesignOperandRole::FACES), vec![104]),
+        1
+    );
+}
+
+#[test]
+fn a_boolean_loft_needs_a_body_group_beside_its_unclosed_sections() {
+    let join = DesignExtrudeOperation::Join;
+    let findings = loft_findings_with_unclosed;
+    assert_eq!(findings(join, vec![99, 101], None, vec![102]), 1);
+    assert_eq!(findings(join, vec![99, 101], None, vec![102, 104]), 0);
+    assert_eq!(
+        findings(join, vec![99, 103], Some(DesignOperandRole::BODIES_A), vec![104]),
         0
-    );
-    assert_eq!(
-        loft_findings_with_unclosed(vec![99, 101, 103], profile, Vec::new()),
-        1
-    );
-    assert_eq!(
-        loft_findings_with_unclosed(vec![99, 103], profile, vec![104]),
-        1
-    );
-    assert_eq!(
-        loft_findings_with_unclosed(vec![99, 99, 103], profile, vec![104]),
-        1
-    );
-    assert_eq!(
-        loft_findings_with_unclosed(vec![99, 101, 103], DesignOperandRole::FACES, vec![104]),
-        1
     );
 }

@@ -183,6 +183,13 @@ fn an_unclosed_sweep_member_stands_for_one_missing_group() {
             0,
         ),
         (
+            "guide-surface form without a profile frame record",
+            new_body,
+            vec![Role::PROFILE, Role::FACES, Role::ROLE_0X5],
+            vec![400],
+            1,
+        ),
+        (
             "join with a guide surface",
             join,
             vec![Role::PROFILE, Role::ROLE_0X5, Role::FACES],
