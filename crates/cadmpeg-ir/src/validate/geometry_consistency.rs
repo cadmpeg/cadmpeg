@@ -2,6 +2,8 @@
 //! Geometric consistency checks: evaluated carrier geometry must land on the
 //! topology it supports.
 
+use std::collections::BTreeMap;
+
 use crate::document::CadIr;
 use crate::eval::admission::{EvaluationAdmission, ModelEvaluationPass};
 use crate::eval::curve_parameter_near_point;
@@ -27,7 +29,7 @@ use crate::geometry::legacy_cache::FitTolerance;
 use crate::units::{
     binding_allowance, coincidence_allowance, tolerance_in_force, COINCIDENCE_TOLERANCE,
 };
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 
 use crate::index::identities::BorrowedIdentities;
@@ -47,12 +49,40 @@ fn measured_point(
 
 /// Model evaluations of one validation pass against its model index.
 #[derive(Clone, Copy)]
-struct PassEvaluator<'pass, 'model> {
+struct PassEvaluator<'pass, 'model, P = &'pass ModelEvaluationPass> {
     index: &'pass crate::index::ModelIndex<'model>,
-    pass: &'pass ModelEvaluationPass,
+    pass: P,
 }
 
-impl PassEvaluator<'_, '_> {
+trait EvaluationWork: Copy {
+    fn evaluate<T>(
+        self,
+        admission: EvaluationAdmission<'_, '_>,
+        run: impl for<'a> FnOnce(EvaluationAdmission<'a, 'a>) -> Result<T, EvaluationFailure<Point3>>,
+    ) -> Result<T, EvaluationFailure<Point3>>;
+}
+
+impl EvaluationWork for &ModelEvaluationPass {
+    fn evaluate<T>(
+        self,
+        admission: EvaluationAdmission<'_, '_>,
+        run: impl for<'a> FnOnce(EvaluationAdmission<'a, 'a>) -> Result<T, EvaluationFailure<Point3>>,
+    ) -> Result<T, EvaluationFailure<Point3>> {
+        ModelEvaluationPass::evaluate(self, admission, run)
+    }
+}
+
+impl EvaluationWork for &WorkBudget {
+    fn evaluate<T>(
+        self,
+        admission: EvaluationAdmission<'_, '_>,
+        run: impl for<'a> FnOnce(EvaluationAdmission<'a, 'a>) -> Result<T, EvaluationFailure<Point3>>,
+    ) -> Result<T, EvaluationFailure<Point3>> {
+        admission.within_work_slice(self, run)
+    }
+}
+
+impl<P: EvaluationWork> PassEvaluator<'_, '_, P> {
     fn curve_point(
         self,
         ctx: &DecodeContext<'_>,
@@ -862,19 +892,66 @@ struct MeasuredEnds {
     bound: f64,
 }
 
+/// Run bounded batches and deliver only the prefix whose charges commit.
+/// A refused chunk and the remaining suffix run on the caller's context.
+pub(crate) fn compared_chunks<'a, I: Sync, T: Send, E>(
+    ctx: &DecodeContext<'_>,
+    workers: usize,
+    items: &'a [I],
+    chunk_size: usize,
+    run: impl Fn(&DecodeContext<'_>, &'a [I], &mut Vec<T>) -> Result<(), E> + Sync,
+    mut consume: impl FnMut(Vec<T>),
+) -> Result<(), E> {
+    let mut done = 0;
+    if workers > 1 && !cfg!(target_arch = "wasm32") && items.len() > chunk_size {
+        let window_size = chunk_size
+            .checked_mul(workers)
+            .and_then(|n| n.checked_mul(2))
+            .unwrap_or(items.len());
+        for window in items.chunks(window_size) {
+            let chunks: Vec<_> = window.chunks(chunk_size).collect();
+            let prefix = ctx.fork_prefix(workers, &chunks, |local, chunk| {
+                let mut values = Vec::new();
+                run(local, chunk, &mut values).ok()?;
+                Some(values)
+            });
+            let complete = prefix.len() == chunks.len();
+            for (chunk, values) in chunks.iter().zip(prefix) {
+                done += chunk.len();
+                consume(values);
+            }
+            if !complete {
+                break;
+            }
+        }
+    }
+    for chunk in items[done..].chunks(chunk_size) {
+        let mut values = Vec::new();
+        let result = run(ctx, chunk, &mut values);
+        consume(values);
+        result?;
+    }
+    Ok(())
+}
+
 /// The lookups the curve-end comparisons of one document read.
 pub(crate) struct CurveEndComparisons<'index, 'ir> {
     index: &'index crate::index::ModelIndex<'ir>,
+    widened: &'index BTreeMap<String, f64>,
     domains: BorrowedIdentities<'ir, [f64; 2]>,
     fits: BorrowedIdentities<'ir, Option<FitTolerance>>,
 }
 
 impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
-    pub(crate) fn new(index: &'index crate::index::ModelIndex<'ir>) -> Self {
+    pub(crate) fn new(
+        index: &'index crate::index::ModelIndex<'ir>,
+        widened: &'index BTreeMap<String, f64>,
+    ) -> Self {
         let ir = index.ir();
         let owners = curve_owners(ir);
         Self {
             index,
+            widened,
             domains: BorrowedIdentities::build(|add| {
                 for curve in &ir.geometry.curves {
                     if let Some(domain) = crate::eval::bounded_curve_domain(curve) {
@@ -932,8 +1009,8 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         };
         let tolerances = [
             edge.tolerance.map(crate::scalar::PositiveLength::get),
-            *start_tol,
-            *end_tol,
+            self.widened.get(vertices[0]).copied().or(*start_tol),
+            self.widened.get(vertices[1]).copied().or(*end_tol),
         ];
         let fit = self.fit(curve).map(FitTolerance::get);
         let bound = coincidence_allowance(
@@ -1054,9 +1131,44 @@ pub(super) fn check_edge_endpoint_consistency(
     index: &crate::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
+    check_endpoints_on(ctx, index, findings, cadmpeg_core::parallelism())
+}
+
+fn check_endpoints_on(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    findings: &mut Vec<Finding>,
+    workers: usize,
+) -> Result<(), CodecError> {
     let ir = index.ir();
-    let comparisons = CurveEndComparisons::new(index);
-    for edge in &ir.geometry.edges {
+    let widened = BTreeMap::new();
+    let comparisons = CurveEndComparisons::new(index, &widened);
+    compared_chunks(
+        ctx,
+        workers,
+        &ir.geometry.edges,
+        256,
+        |ctx, edges, found| check_edges(ctx, &comparisons, edges, found),
+        |found| findings.extend(found),
+    )?;
+    compared_chunks(
+        ctx,
+        workers,
+        &ir.geometry.coedges,
+        256,
+        |ctx, coedges, found| check_coedges(ctx, &comparisons, coedges, found),
+        |found| findings.extend(found),
+    )
+}
+
+fn check_edges<'ir>(
+    ctx: &DecodeContext<'_>,
+    comparisons: &CurveEndComparisons<'_, 'ir>,
+    edges: &'ir [crate::topology::Edge],
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    let ir = comparisons.index.ir();
+    for edge in edges {
         let Some(curve) = edge.curve().and_then(|curve| comparisons.curve(curve)) else {
             continue;
         };
@@ -1138,7 +1250,16 @@ pub(super) fn check_edge_endpoint_consistency(
             );
         }
     }
-    for coedge in &ir.geometry.coedges {
+    Ok(())
+}
+
+fn check_coedges<'ir>(
+    ctx: &DecodeContext<'_>,
+    comparisons: &CurveEndComparisons<'_, 'ir>,
+    coedges: &'ir [crate::topology::Coedge],
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    for coedge in coedges {
         let Some(comparison) = comparisons.coedge(ctx, coedge)? else {
             continue;
         };
@@ -1170,22 +1291,29 @@ pub(super) fn check_pcurve_surface_consistency(
     evaluations: &ModelEvaluationPass,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    pcurve_image_comparisons(ctx, index, evaluations, |comparison| {
-        if !comparison.agrees {
-            let mismatch = comparison.mismatch;
-            super::record_finding(
-                findings,
-                Check::GeometricConsistency,
-                Severity::Error,
-                Some(comparison.subject),
-                crate::rule!(
+    pcurve_image_comparisons(
+        ctx,
+        index,
+        evaluations,
+        &BTreeMap::new(),
+        cadmpeg_core::parallelism(),
+        |comparison| {
+            if !comparison.agrees {
+                let mismatch = comparison.mismatch;
+                super::record_finding(
+                    findings,
+                    Check::GeometricConsistency,
+                    Severity::Error,
+                    Some(comparison.subject),
+                    crate::rule!(
                     "geometry_consistency.pcurve-mapped-through-face-surface-misses",
                     "pcurve mapped through the face surface misses the edge's vertex positions \
                      by {mismatch:.6}"
                 ),
-            );
-        }
-    })
+                );
+            }
+        },
+    )
     .map_err(Into::into)
 }
 
@@ -1197,13 +1325,12 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'ir>,
     evaluations: &ModelEvaluationPass,
+    widened: &BTreeMap<String, f64>,
+    workers: usize,
     mut visit: impl FnMut(VertexComparison<'ir>),
 ) -> Result<(), ResourceLimit> {
+    const CHUNK: usize = 128;
     let ir = index.ir();
-    let model = PassEvaluator {
-        index,
-        pass: evaluations,
-    };
     let surface_owners = BorrowedIdentities::build(|add| {
         for surface in &ir.geometry.surfaces {
             if let Some(construction) = surface.geometry.procedural_construction() {
@@ -1223,9 +1350,82 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
             }
         }
     });
-    let vertices = |id: &str| index.vertex_position(id);
+    let coedges = &ir.geometry.coedges;
+    let mut done = 0;
+    if workers > 1 && !cfg!(target_arch = "wasm32") && coedges.len() > CHUNK {
+        // Both callers start a fresh shared pass here. Try each chunk's total
+        // against a second pass first. If it fits one evaluation, each of
+        // its evaluations also fits, including the last slice of the pass.
+        let shadow = ModelEvaluationPass::new();
+        let charge = |pass: &ModelEvaluationPass, consumed| {
+            pass.evaluate::<_, Point3>(EvaluationAdmission::Decode(ctx), |admission| {
+                crate::index::IndexQuery::work(&admission, consumed, "pcurve image evaluations")?;
+                Ok(())
+            })
+        };
+        let window_size = CHUNK.checked_mul(workers).unwrap_or(coedges.len());
+        'windows: for window in coedges.chunks(window_size) {
+            let chunks: Vec<_> = window.chunks(CHUNK).collect();
+            let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+                let work = WorkBudget::new(1 << 20);
+                let mut found = Vec::new();
+                compare_images(
+                    local,
+                    PassEvaluator { index, pass: &work },
+                    &procedurally_parameterized_surfaces,
+                    widened,
+                    chunk,
+                    &mut |v| found.push(v),
+                )
+                .ok()?;
+                (!work.exhausted()).then(|| (work.consumed(), found))
+            });
+            let complete = forks.len() == chunks.len();
+            for (chunk, fork) in chunks.iter().zip(forks) {
+                let consumed = fork.value.0;
+                if charge(&shadow, consumed).is_err() || !ctx.commit_fork(&fork) {
+                    break 'windows;
+                }
+                assert!(
+                    charge(evaluations, consumed).is_ok(),
+                    "the fresh pass must admit the same prefix"
+                );
+                fork.value.1.into_iter().for_each(&mut visit);
+                done += chunk.len();
+            }
+            if !complete {
+                break;
+            }
+        }
+    }
+    compare_images(
+        ctx,
+        PassEvaluator {
+            index,
+            pass: evaluations,
+        },
+        &procedurally_parameterized_surfaces,
+        widened,
+        &coedges[done..],
+        &mut visit,
+    )
+}
 
-    for coedge in &ir.geometry.coedges {
+fn compare_images<'ir>(
+    ctx: &DecodeContext<'_>,
+    model: PassEvaluator<'_, 'ir, impl EvaluationWork>,
+    procedurally_parameterized_surfaces: &BorrowedIdentities<'ir, ()>,
+    widened: &BTreeMap<String, f64>,
+    coedges: &'ir [crate::topology::Coedge],
+    visit: &mut dyn FnMut(VertexComparison<'ir>),
+) -> Result<(), ResourceLimit> {
+    let index = model.index;
+    let ir = index.ir();
+    let vertices = |id: &str| {
+        let (point, tolerance) = index.vertex_position(id)?;
+        Some((point, widened.get(id).copied().or(*tolerance)))
+    };
+    for coedge in coedges {
         let Some((first_use, last_use)) = coedge.pcurves.first().zip(coedge.pcurves.last()) else {
             continue;
         };
@@ -1279,8 +1479,8 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
             ir.tolerances.linear,
             &[
                 edge.tolerance.map(crate::scalar::PositiveLength::get),
-                *start_tol,
-                *end_tol,
+                start_tol,
+                end_tol,
                 face.tolerance.map(crate::scalar::PositiveLength::get),
             ],
         );
@@ -1293,8 +1493,8 @@ pub(crate) fn pcurve_image_comparisons<'ir>(
         ];
         let topology = [
             edge.tolerance.map(crate::scalar::PositiveLength::get),
-            *start_tol,
-            *end_tol,
+            start_tol,
+            end_tol,
             face.tolerance.map(crate::scalar::PositiveLength::get),
         ];
         let binding = binding_allowance(
@@ -1499,8 +1699,8 @@ fn pcurve_parameter_ranges(
     Ok((!ranges.is_empty()).then_some(ranges))
 }
 
-struct SurfacePcurveContext<'index, 'model> {
-    model: PassEvaluator<'index, 'model>,
+struct SurfacePcurveContext<'index, 'model, P> {
+    model: PassEvaluator<'index, 'model, P>,
     surface_id: &'index crate::ids::SurfaceId,
     geometry: &'index SurfaceGeometry,
 }
@@ -1517,7 +1717,7 @@ struct SurfacePcurveContext<'index, 'model> {
 /// Several seeds preserve the correct branch for periodic carriers.
 fn edge_pcurve_parameter_ranges(
     ctx: &DecodeContext<'_>,
-    context: &SurfacePcurveContext<'_, '_>,
+    context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
     curve_geometry: Option<&crate::geometry::CurveGeometry>,
     endpoints: [Point3; 2],
     first: &crate::geometry::pcurve::Pcurve,
@@ -1609,7 +1809,7 @@ fn parameter_pairs(starts: &[FiniteReal], ends: &[FiniteReal]) -> Vec<[f64; 2]> 
 /// branch of a periodic or rational carrier.
 fn mapped_pcurve_parameter_near_point(
     ctx: &DecodeContext<'_>,
-    context: &SurfacePcurveContext<'_, '_>,
+    context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
     pcurve_geometry: &PcurveGeometry,
     target: Point3,
     seed: FiniteReal,
@@ -1778,7 +1978,7 @@ fn pcurve_parameter_seeds(
 
 fn pcurve_parameter_seeds_on_surface(
     ctx: &DecodeContext<'_>,
-    context: &SurfacePcurveContext<'_, '_>,
+    context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
     pcurve: &crate::geometry::pcurve::Pcurve,
 ) -> Result<Vec<FiniteReal>, ResourceLimit> {
     let mut seeds = pcurve_parameter_seeds(ctx, pcurve)?;
@@ -1864,3 +2064,77 @@ fn pcurve_parameter_extremes(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+    #[test]
+    fn ordered_geometry_checks_preserve_partial_findings_and_work_caps() {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let p = ir.geometry.points[0].position().get();
+        ir.geometry.points[0]
+            .set_position(FinitePoint3::new(Point3::new(p.x, p.y, p.z + 1.0)).unwrap());
+        let edges = ir.geometry.edges.clone();
+        for _ in 0..24 {
+            ir.geometry.edges.extend_from_slice(&edges);
+        }
+        let id: crate::ids::PcurveId = "test:model:pcurve#sample".try_into().unwrap();
+        ir.geometry.pcurves.push(crate::geometry::pcurve::Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Nurbs {
+                nurbs: crate::test_support::nurbs::pcurve(),
+            },
+            metadata: crate::geometry::pcurve::PcurveMetadata::default(),
+        });
+        let mut coedge = ir.geometry.coedges[0].clone();
+        coedge.pcurves.push(crate::topology::PcurveUse {
+            pcurve: id,
+            isoparametric: None,
+            parameter_range: None,
+        });
+        ir.geometry.coedges = vec![coedge; 260];
+        let index = crate::index::ModelIndex::new_model_only(&ir);
+        let run = |workers, depth| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = depth;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            let mut findings = Vec::new();
+            let endpoints = check_endpoints_on(&ctx, &index, &mut findings, workers);
+            let pass = ModelEvaluationPass::new();
+            let mut images = Vec::new();
+            let result =
+                pcurve_image_comparisons(&ctx, &index, &pass, &BTreeMap::new(), workers, |v| {
+                    images.push((v.subject, v.mismatch.to_bits(), v.agrees));
+                });
+            pass.report(&mut findings);
+            (
+                endpoints.is_ok(),
+                result,
+                ctx.resource_refusal(),
+                findings,
+                images,
+            )
+        };
+        for depth in [0, 1, 256] {
+            let serial = run(1, depth);
+            assert_eq!(serial, run(4, depth));
+            if depth == 0 {
+                assert!(serial.2.is_some());
+            }
+            if depth == 256 {
+                assert!(!serial.3.is_empty() && !serial.4.is_empty());
+            }
+        }
+        crate::test_support::evaluation_work::with_evaluation_cap(0, || {
+            let serial = run(1, 256);
+            assert!(serial
+                .3
+                .iter()
+                .any(|finding| finding.severity == Severity::Warning));
+            assert_eq!(serial, run(4, 256));
+        });
+    }
+}

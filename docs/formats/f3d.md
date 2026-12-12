@@ -467,6 +467,8 @@ An edge's end vertex bounds the edge. On a straight carrier, the endpoint allowa
 
 Both `.smb` and `.smbh` entries carry an ASM `BinaryFile` token stream. The stream encoding — binary header, record framing, unit rules, topology records, geometry carriers, and the construction-history partition — is specified in [`asm.md`](asm.md).
 
+In CADIR v11, the retained Fusion `source_image` contains the complete ZIP archive, including each ASM history partition. The `native.f3d.asm_histories` and `asm_delta_states` arenas identify the streams, state headers, and bound transitions. The `asm_bulletin_boards`, `asm_entity_changes`, and `asm_history_records` arenas are empty on decode. Their rows have no separate provenance entries. An explicitly constructed document can supply these arenas with the state headers.
+
 The BREP header selects the identifier encoding. Save-format versions in `1100..10000` use the identifier intern table for the solved record sequence. No file establishes the identifier encoding of the construction-history partition of such a stream (see `asm-open-items.md` BE-04). A stream with no history boundary extends its solved record sequence to EOF; its last record can end at EOF without a record terminator. The Design segment directory name does not select the BREP identifier encoding.
 
 An active face identity includes its BREP member namespace. A historical face identity includes its feature-input state and belongs to that state's emitted face set. A stable ASM slot number alone does not join a face across BREP members or history states. A native selection identity remains distinct from either neutral identity.
