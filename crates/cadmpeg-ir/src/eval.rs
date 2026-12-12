@@ -282,6 +282,9 @@ struct SurfacePatchQueueEntry {
     diameter: f64,
     sequence: usize,
     patch: RationalBezierSurfacePatch,
+    /// The refined parameters from the patch center and their distance,
+    /// where they are already known.
+    upper: Option<(FinitePoint2, f64)>,
 }
 
 impl PartialEq for SurfacePatchQueueEntry {
@@ -843,6 +846,12 @@ fn complete_nurbs_surface_starts(
         None => 0.0,
     };
     let distance_tolerance = requested_tolerance.max(256.0 * f64::EPSILON * coordinate_scale);
+    let distance_from = |position: FinitePoint3| {
+        let distance = (position.x - point.x)
+            .portable_hypot(position.y - point.y)
+            .portable_hypot(position.z - point.z);
+        distance.is_finite().then_some(distance)
+    };
     let distance_at = |parameters: FinitePoint2| -> Result<Option<f64>, ResourceLimit> {
         let position = match crate::eval::admission::EvaluationAdmission::Decode(ctx)
             .within_work_slice(budget, |admission| {
@@ -861,10 +870,7 @@ fn complete_nurbs_surface_starts(
                 | EvaluationFailure::WorkExhausted,
             ) => return Ok(None),
         };
-        let distance = (position.x - point.x)
-            .portable_hypot(position.y - point.y)
-            .portable_hypot(position.z - point.z);
-        Ok(distance.is_finite().then_some(distance))
+        Ok(distance_from(position))
     };
     let center = |patch: &RationalBezierSurfacePatch| {
         let [u_start, u_end] = patch.u_domain.finite_endpoints();
@@ -885,7 +891,7 @@ fn complete_nurbs_surface_starts(
     };
     let refined_upper =
         |start, u_domain, v_domain| -> Result<Option<(FinitePoint2, f64)>, ResourceLimit> {
-            let parameters = refine_nurbs_surface_parameters(
+            let refined = refine_nurbs_surface_parameters(
                 ctx,
                 surface,
                 point,
@@ -893,12 +899,17 @@ fn complete_nurbs_surface_starts(
                 None,
                 [u_domain, v_domain],
                 budget,
-            )?
-            .map_or(start, |(parameters, _)| parameters);
-            Ok(distance_at(parameters)?.map(|distance| (parameters, distance)))
+            )?;
+            Ok(match refined {
+                Some((parameters, position)) => {
+                    distance_from(position).map(|distance| (parameters, distance))
+                }
+                None => distance_at(start)?.map(|distance| (start, distance)),
+            })
         };
     let mut best_distance = f64::INFINITY;
     let mut best_upper_parameters = Vec::new();
+    let mut initial_uppers = Vec::with_capacity(patches.len());
     {
         let mut consider_upper =
             |(parameters, distance): (FinitePoint2, f64)| -> Result<(), ResourceLimit> {
@@ -935,6 +946,7 @@ fn complete_nurbs_surface_starts(
                 return Ok(None);
             };
             consider_upper(candidate)?;
+            initial_uppers.push(candidate);
         }
     }
     if !best_distance.is_finite() {
@@ -947,7 +959,7 @@ fn complete_nurbs_surface_starts(
     }
     let mut queue = BinaryHeap::new();
     let mut sequence = 0usize;
-    for patch in patches.drain(..) {
+    for (patch, upper) in patches.drain(..).zip(initial_uppers) {
         let Some((lower_bound, diameter)) =
             rational_patch_distance_bounds_with_budget(&patch, budget)
         else {
@@ -958,6 +970,7 @@ fn complete_nurbs_surface_starts(
             diameter,
             sequence,
             patch,
+            upper: Some(upper),
         });
         sequence += 1;
     }
@@ -973,6 +986,7 @@ fn complete_nurbs_surface_starts(
             lower_bound,
             diameter,
             patch,
+            upper,
             ..
         } = entry;
         let comparison_tolerance = 128.0
@@ -987,9 +1001,11 @@ fn complete_nurbs_surface_starts(
             break;
         }
         let parameters = center(&patch);
-        let Some((upper_parameters, center_distance)) =
-            refined_upper(parameters, patch.u_domain.into(), patch.v_domain.into())?
-        else {
+        let upper = match upper {
+            Some(upper) => Some(upper),
+            None => refined_upper(parameters, patch.u_domain.into(), patch.v_domain.into())?,
+        };
+        let Some((upper_parameters, center_distance)) = upper else {
             return Ok(None);
         };
         if fit_tolerance.is_some_and(|tolerance| center_distance <= tolerance) {
@@ -1072,6 +1088,7 @@ fn complete_nurbs_surface_starts(
                 diameter,
                 sequence,
                 patch,
+                upper: None,
             });
             sequence += 1;
         }
@@ -1246,6 +1263,29 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
         nurbs_surface_parameter_near_point_keeping(admission.into(), surface, point, seed, None)?
             .map(|(parameters, _)| parameters),
     )
+}
+
+/// [`nurbs_surface_parameter_near_point`] with the surface point at the
+/// candidate. The point is the one the search evaluated at the candidate,
+/// charged as an evaluation of it would be; a candidate without a finite
+/// point has no value.
+pub fn nurbs_surface_parameter_and_point_near_point<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    surface: &NurbsSurface,
+    point: Point3,
+    seed: Option<Point2>,
+) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
+    let admission = admission.into();
+    let Some((parameters, local)) =
+        nurbs_surface_parameter_near_point_keeping(admission, surface, point, seed, None)?
+    else {
+        return Ok(None);
+    };
+    match nurbs_surface_point_keeping(admission, surface, parameters, local.as_ref()) {
+        Ok((position, _)) => Ok(Some((parameters, position))),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
+        Err(_) => Ok(None),
+    }
 }
 
 /// A parameter pair whose image is within `tolerance` of `point`, from the
