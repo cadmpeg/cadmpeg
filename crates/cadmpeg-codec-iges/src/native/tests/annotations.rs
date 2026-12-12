@@ -328,10 +328,7 @@ fn decode_general_note_keeps_primary_projection_when_trailing_groups_are_invalid
             .map(|loss| loss.code.clone())
             .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
             .collect::<Vec<_>>(),
-        [
-            IgesLossCode::NotePropertyNotStated.kind(),
-            IgesLossCode::NoteStringRelationNotStated.kind(),
-        ]
+        [IgesLossCode::NoteStringRelationNotStated.kind()]
     );
 }
 

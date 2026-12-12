@@ -104,9 +104,9 @@ cadmpeg_ir::loss_codes! {
     LineWeightScaleUnavailable => "presentation.line-weight-scale-unavailable",
     /// A General Note form relates its strings in a way no note presentation states.
     NoteStringRelationNotStated => "annotation.note-string-relation-not-stated",
-    /// A General Note string is not characters of a character set, so it states no text.
+    /// A General Note string in a symbol, drafting, or Kanji font states no text.
     NoteTextNotStated => "annotation.note-text-not-stated",
-    /// A General Note string does not state the font that its Type 310 font modifies or names.
+    /// A General Note string does not state the modification that its Type 310 font makes.
     NoteFontNotStated => "annotation.note-font-not-stated",
     /// A General Note string has a slant that no note presentation states.
     NoteSlantNotStated => "annotation.note-slant-not-stated",

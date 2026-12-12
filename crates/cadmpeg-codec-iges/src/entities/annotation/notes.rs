@@ -134,6 +134,16 @@ fn note_owners(
     owners
 }
 
+/// The text bytes of string `index` of the note `record`, or `None` for a
+/// string that states nothing: one with no characters, or the Kanji null
+/// string of one blank.
+fn string_bytes(record: &ParameterRecord, index: usize) -> Option<&[u8]> {
+    let start = 2 + index * STRING_WIDTH;
+    let bytes = record.string_or_empty(start + 11)?;
+    let code = record.integer_or(start + 3, 1).unwrap_or(1);
+    (!bytes.is_empty() && (code != 2001 || bytes != b" ")).then_some(bytes)
+}
+
 /// The plane of the text of a note whose definition space `transform` places
 /// in model space: through the definition-space point `(0, 0, depth)`, with
 /// the transformation's first two axes, orthonormalized, as its x and y axes
@@ -202,50 +212,80 @@ pub(super) fn project(
         if named_by.iter().any(is_decoded) {
             continue;
         }
-        let owner = named_by.first().copied();
-        if owner.is_none() && entry.status.is_physically_dependent() {
+        let dependent = entry.status.is_physically_dependent();
+        if named_by.is_empty() && dependent {
             continue;
         }
-        let drawing_space = owners.listed.contains(&entry.sequence)
-            || owner.is_some_and(|owner| owners.listed.contains(&owner));
         let Some(record) = records.get(&entry.sequence).copied() else {
             continue;
         };
-        let transform = match resolve_transform(
-            entry.transform,
-            entries,
-            records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            &mut BTreeSet::new(),
-            ctx,
-        ) {
+        if !(0..record.count(1).unwrap_or_default())
+            .any(|index| string_bytes(record, index).is_some())
+        {
+            continue;
+        }
+        let drawing_space = owners.listed.contains(&entry.sequence)
+            || named_by.iter().any(|owner| owners.listed.contains(owner));
+        let resolve = |sequence: i64| {
+            resolve_transform(
+                sequence,
+                entries,
+                records,
+                global.length_factor_mm(),
+                global.real_precision(),
+                &mut BTreeSet::new(),
+                ctx,
+            )
+        };
+        let own = match resolve(entry.transform) {
             Ok(transform) => transform,
             Err(error) => {
                 error.non_resource()?;
                 continue;
             }
         };
-        if let Some(owner) = owner {
-            if drawing_space {
-                owner_loss(
-                    losses,
-                    format_args!(
-                        "the note is part of D{owner}, which is not decoded, and lies in drawing \
-                         space, so its strings state no placement"
-                    ),
-                );
+        // A physically dependent note takes the matrix of the entity it is
+        // part of after its own (IGES 5.3 §3.2.3).
+        let parent = named_by
+            .first()
+            .copied()
+            .filter(|_| dependent && !drawing_space);
+        let transform = match parent.and_then(|parent| entries.get(&parent)) {
+            Some(parent) => match resolve(parent.transform) {
+                Ok(matrix) => matrix.compose(own).ok(),
+                Err(error) => {
+                    error.non_resource()?;
+                    None
+                }
+            },
+            None => Some(own),
+        };
+        if !named_by.is_empty() {
+            let names = named_by
+                .iter()
+                .map(|owner| format!("D{owner}"))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            let which = if named_by.len() == 1 {
+                "which is"
             } else {
-                owner_loss(
-                    losses,
-                    format_args!(
-                        "the note is part of D{owner}, which is not decoded, so its strings are \
-                         stated on their own"
-                    ),
-                );
-            }
+                "which are"
+            };
+            let outcome = if drawing_space {
+                "and lies in drawing space, so its strings state no placement"
+            } else if transform.is_none() {
+                "and its matrix does not compose with the note's, so its strings state no \
+                 placement"
+            } else {
+                "so its strings are stated on their own"
+            };
+            owner_loss(
+                losses,
+                format_args!("the note is part of {names}, {which} not decoded, {outcome}"),
+            );
         }
-        let reflects = transform.orientation().is_some_and(|sign| sign < 0.0);
+        let reflects = transform
+            .is_some_and(|transform| transform.orientation().is_some_and(|sign| sign < 0.0));
         if reflects && !drawing_space {
             crate::entities::push_attributed_loss(
                 losses,
@@ -263,7 +303,7 @@ pub(super) fn project(
             records,
             entries,
             fonts: sink.decoded,
-            transform: (!drawing_space && !reflects).then_some(transform),
+            transform: transform.filter(|_| !drawing_space && !reflects),
             global,
         };
         let name = note.properties(sink.trailing_pointer_analysis, losses);
@@ -313,19 +353,13 @@ impl Note<'_> {
         trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
         losses: &mut Vec<LossNote>,
     ) -> Option<String> {
-        let primary_end = self
-            .record
-            .count(1)
-            .and_then(|count| count.checked_mul(STRING_WIDTH))
-            .and_then(|span| span.checked_add(2));
         let groups = match trailing_pointer_analysis.get(&self.entry.sequence) {
             Some(TrailingPointerAnalysis::Unambiguous(groups)) => groups,
-            None | Some(TrailingPointerAnalysis::Macro) => return None,
-            Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. })
-                if primary_end.is_some_and(|end| self.record.tokens().len() <= end) =>
-            {
-                return None;
-            }
+            None
+            | Some(
+                TrailingPointerAnalysis::Macro
+                | TrailingPointerAnalysis::Ambiguous { candidates: 0, .. },
+            ) => return None,
             Some(_) => {
                 self.loss(
                     losses,
@@ -428,32 +462,42 @@ impl Note<'_> {
             .filter(|name| !name.is_empty())
             .map(|name| String::from_utf8_lossy(name).into_owned());
         let mut base = None;
+        let mut first_hop = None;
         let mut current = sequence;
         for _ in 0..=self.fonts.len() {
             match self.records.get(&current).and_then(|font| font.integer(3)) {
-                Some(code) if code >= 0 => {
+                Some(code) if code > 0 => {
                     base = Some(code);
                     break;
                 }
-                Some(pointer) => {
+                Some(pointer) if pointer < 0 => {
                     let Some(next) = pointer
                         .checked_neg()
                         .and_then(|sequence| u32::try_from(sequence).ok())
                     else {
                         break;
                     };
+                    first_hop.get_or_insert(next);
+                    if !self.fonts.contains(&next) {
+                        break;
+                    }
                     current = next;
                 }
-                None => break,
+                _ => break,
             }
         }
-        if let Some(base) = base {
+        let modified = match (base, first_hop) {
+            (Some(code), _) => Some(format!("the font of code {code}")),
+            (None, Some(font)) => Some(format!("the Type 310 font D{font}")),
+            (None, None) => None,
+        };
+        if let Some(modified) = modified {
             self.loss(
                 losses,
                 IgesLossCode::NoteFontNotStated,
                 format_args!(
-                    "string {string}: its Type 310 font modifies the font of code {base}, and \
-                     the modification is not stated"
+                    "string {string}: its Type 310 font modifies {modified}, and the \
+                     modification is not stated"
                 ),
             );
         }
@@ -526,13 +570,10 @@ impl Note<'_> {
         let mut plane_unusable = false;
         for index in 0..record.count(1).unwrap_or_default() {
             let start = 2 + index * STRING_WIDTH;
-            let Some(bytes) = record.string_or_empty(start + 11) else {
+            let Some(bytes) = string_bytes(record, index) else {
                 continue;
             };
             let code = record.integer_or(start + 3, 1).unwrap_or(1);
-            if bytes.is_empty() || (code == 2001 && bytes == b" ") {
-                continue;
-            }
             let string = index + 1;
             let font = self.font(string, code, losses);
             let text = self.text(string, bytes, font.characters, losses);
