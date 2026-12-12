@@ -137,14 +137,14 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
             let value = text(&mut view)?;
             if !matches!(
                 key.as_str(),
-                "LineageId"
-                    | "LineageUrn"
-                    | "URL"
-                    | "toDocDisplayName"
-                    | "linkedAssetGUID"
-                    | "linkClassification"
-                    | "Internal_IndirectLinkType"
-                    | "CreateCloudLink"
+                "LineageId" | "LineageUrn" | "URL" | "toDocDisplayName" | "linkClassification"
+            ) && !matches!(
+                (form, key.as_str()),
+                (FORM_DIRECT, "linkedAssetGUID")
+                    | (
+                        FORM_INDIRECT,
+                        "Internal_IndirectLinkType" | "CreateCloudLink"
+                    )
             ) {
                 identity_losses.push(F3dLossCode::XrefPropertyUninterpreted.note(format!(
                     "reference {ordinal}: property {key:?} is uninterpreted"
