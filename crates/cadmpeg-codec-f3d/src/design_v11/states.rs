@@ -24,8 +24,9 @@
 //!
 //! The walk takes a joint origin, a grounding, a rigid group, a motion link,
 //! a reference image, and a decal as stateless. The current position is the
-//! last item that commits a state; the state after it and after each later
-//! item is the current state (§5.4 Keys). Where a history stores states
+//! last item that commits a state. A stateless suffix keeps the current
+//! position at the scope position and retains the preceding stored state
+//! under its feature key (§5.4 Keys). Where a history stores states
 //! above the state of its last item and no later item can hold them, the
 //! current position is the scope's current position. An
 //! item before the current position that is not stateless and whose state
@@ -757,7 +758,8 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
 /// the walk does not place its state and every history's head is the state
 /// of its last item. Where a history's head is above the state of its last
 /// item and no item after that one leaves its state unplaced, the current
-/// position is `end`, the scope's current position.
+/// position is `end`, the scope's current position. A stateless suffix also
+/// keeps the current position at `end` to retain the preceding feature key.
 fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usize], end: usize) {
     let mut last = vec![None; heads.len()];
     for entry in entries.iter() {
@@ -801,6 +803,18 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
             .chain(others.iter().copied())
             .max()
     };
+    let at = at.map(|at| {
+        if entries.last().is_some_and(|entry| entry.position > at)
+            && entries
+                .iter()
+                .filter(|entry| entry.position > at)
+                .all(|entry| entry.stateless)
+        {
+            end
+        } else {
+            at
+        }
+    });
     for entry in entries {
         entry.current = at.is_none_or(|at| entry.position >= at);
     }

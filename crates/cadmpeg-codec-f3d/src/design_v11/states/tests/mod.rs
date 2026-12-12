@@ -53,6 +53,7 @@ mod hidden_bodies;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
+mod suppressed_groups;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(
@@ -1310,7 +1311,7 @@ fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
 }
 
 #[test]
-fn an_item_followed_only_by_stateless_items_holds_the_current_state() {
+fn a_stored_state_before_a_stateless_suffix_keeps_its_feature_key() {
     let stored = [Stored {
         name: "BREP.x",
         states: &[1, 2],
@@ -1330,9 +1331,11 @@ fn an_item_followed_only_by_stateless_items_holds_the_current_state() {
         &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [a] = outcome.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", outcome.evaluations);
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
     };
+    assert_eq!(b.of, after("b"));
+    assert_eq!(content(b).0, &StateBase::Current(design.scope.at.clone()));
     assert_eq!(a.of, after("a"));
     let design = self::design(&["a", "u", "group"], "group", Vec::new());
     let outcome = run(

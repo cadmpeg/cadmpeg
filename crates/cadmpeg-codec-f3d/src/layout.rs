@@ -9465,8 +9465,10 @@ pub(crate) mod assembly_wide_operand_path_matrix_locator {
 pub(crate) mod ordinary_rigid_group_tail_76 {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 76;
-    /// Offset of `zero_run` (`bytes[15]`). Spec §Assembly operands.
+    /// Offset of `zero_run` (`bytes[12]`). Spec §Assembly operands.
     pub(crate) const ZERO_RUN: usize = 4;
+    /// Offset of `state_bytes` (`bytes[3]`). Spec §Assembly operands.
+    pub(crate) const STATE_BYTES: usize = 16;
     /// Offset of `first_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_REFERENCE: usize = 19;
     /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §Assembly operands.
@@ -9485,12 +9487,18 @@ pub(crate) mod ordinary_rigid_group_tail_76 {
 pub(crate) mod ordinary_rigid_group_tail_88 {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 88;
+    /// Offset of `first_reference` (`bytes[11]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const FIRST_REFERENCE: usize = 19;
     /// Offset of `additional_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const ADDITIONAL_REFERENCE: usize = 30;
     /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 41;
     /// Offset of `second_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const SECOND_REFERENCE: usize = 61;
+    /// Offset of `reference_prefix_payload` (`bytes[2]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const REFERENCE_PREFIX_PAYLOAD: usize = 73;
     /// Offset of `third_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const THIRD_REFERENCE: usize = 75;
     /// Offset of `zero_tail` (`bytes[2]`). Spec §Assembly operands.
@@ -14827,4 +14835,17 @@ pub(crate) mod coil_matrix_new_body_section {
     pub(crate) const SECTION_PLACEMENT: usize = 216;
     /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SECTION_SHAPE: usize = 231;
+}
+
+/// Byte offsets for the `pathless_attributed_external_placement_prefix` record.
+///
+/// Spec §1.4. Record length 20 B.
+pub(crate) mod pathless_attributed_external_placement_prefix {
+    /// Record length in bytes. Spec §1.4.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `empty_name` (`u32`, little-endian). Spec §1.4.
+    pub(crate) const EMPTY_NAME: usize = 15;
+    /// Offset of `path_flag` (`u8`). Spec §1.4.
+    #[cfg(test)]
+    pub(crate) const PATH_FLAG: usize = 19;
 }
