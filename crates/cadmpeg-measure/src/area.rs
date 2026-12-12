@@ -305,6 +305,9 @@ fn inner(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let column = Column::new(eval, chart, u)?;
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
+    }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
         _ => (Vec::new(), 1.0),
@@ -339,6 +342,9 @@ fn inner_across(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let row = Column::across(eval, chart, v)?;
+    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
+    }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
         _ => (Vec::new(), 1.0),

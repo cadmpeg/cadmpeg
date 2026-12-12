@@ -734,7 +734,7 @@ impl<'ir> Measurer<'ir> {
             .iter()
             .filter_map(|id| faces.get(id))
             .filter(|result| filter_matches(selection, result))
-            .map(|result| result.row.clone())
+            .map(|result| result.row.as_ref().clone())
             .collect();
         let mut edge_out: Vec<EdgeMeasures> = edge_rows
             .iter()

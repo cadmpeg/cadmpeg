@@ -97,6 +97,12 @@ pub(crate) const JACOBI_RELATIVE_RESIDUAL: f64 = f64::EPSILON;
 /// each triangle term of a mesh flux.
 pub(crate) const MESH_FLUX_ROUNDING_UNITS: f64 = 16.0;
 
+/// Rounding allowance for the affine span mean, relative to the sum of
+/// absolute products before cancellation. The length formula restricts
+/// `z` to keep `atanh(z)` below 3.2 and the slope of the combined shape
+/// factor below 6. Each span addition is charged separately.
+pub(crate) const ANALYTIC_INNER_ROUNDING_UNITS: f64 = 64.0;
+
 /// Largest of the inputs, ignoring absent ones.
 fn largest(values: impl IntoIterator<Item = f64>) -> f64 {
     values.into_iter().fold(0.0, f64::max)
