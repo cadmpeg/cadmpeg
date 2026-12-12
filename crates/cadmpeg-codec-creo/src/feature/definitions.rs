@@ -6160,7 +6160,12 @@ fn saved_line_entities(
             if let (Some(first), Some(second), Some(close)) = (
                 first,
                 second,
-                find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], body_start, body_end),
+                find_bytes(
+                    payload,
+                    &[0xf1, psb::token::ENTITY_REF],
+                    body_start,
+                    body_end,
+                ),
             ) {
                 if let Ok((reference, next)) = psb::reference_id(payload, close + 2) {
                     if next < body_end && payload.get(next) == Some(&0xe3) {

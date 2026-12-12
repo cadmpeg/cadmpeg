@@ -1340,7 +1340,8 @@ fn saved_circular_radii_use_the_positive_dict_head_rule() {
 
 #[test]
 fn named_saved_line_resumes_positional_rows_after_reference_close() {
-    let payload = b"\xe0\x00entity(line)\0\xf1\xe3\xe0\x01id\0\x01\xe0\x00gen_info\0\xe2\xe0\x02end1\0\xf1\xf8\x03\x18\xe5\xe0\x02end2\0\xf8\x03\x0f\x18\xe4\xf1\xf7\x05\xe3\x02\xe2\x18\xe5\x0f\x18\xe4\xe3";
+    // `2a f0 00` is the lattice image of 1.0.
+    let payload = b"\xe0\x00entity(line)\0\xf1\xe3\xe0\x01id\0\x01\xe0\x00gen_info\0\xe2\xe0\x02end1\0\xf1\xf8\x03\x18\xe5\xe0\x02end2\0\xf8\x03\x2a\xf0\x00\x18\xe4\xf1\xf7\x05\xe3\x02\xe2\x18\xe5\x2a\xf0\x00\x18\xe4\xe3";
     let rows = saved_line_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
     assert_eq!(rows.len(), 2);
     for (row, id) in rows.iter().zip([1, 2]) {
