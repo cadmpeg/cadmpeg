@@ -5840,16 +5840,22 @@ pub fn state_blend_supports_in_rail_order_with_solves(
                 points,
             });
         }
-        let starts = ReplaySolves::rail_starts(solves, ctx, &candidates, |ctx, candidate| {
-            blend_rail_start_at_points(
-                &index,
-                candidate.surface,
-                candidate.spine,
-                candidate.points,
-                0,
-                ctx,
-            )
-        })?;
+        let starts = ReplaySolves::rail_starts(
+            solves,
+            ctx,
+            cadmpeg_core::parallelism(),
+            &candidates,
+            |ctx, candidate| {
+                blend_rail_start_at_points(
+                    &index,
+                    candidate.surface,
+                    candidate.spine,
+                    candidate.points,
+                    0,
+                    ctx,
+                )
+            },
+        )?;
         candidates
             .iter()
             .zip(starts)

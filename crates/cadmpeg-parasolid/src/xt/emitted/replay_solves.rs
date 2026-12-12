@@ -246,8 +246,8 @@ impl ReplaySolves {
     }
 
     /// The rail orders `read` gives for `items`, in order. One state at a
-    /// time reads its items on workers that share its projections; from the
-    /// first item a worker cannot read, in the other states, and without
+    /// time reads its items on up to `workers` threads that share its projections.
+    /// From the first item a worker cannot read, in the other states, and without
     /// `solves`, the items are read in order on `ctx`.
     ///
     /// # Errors
@@ -256,16 +256,15 @@ impl ReplaySolves {
     pub(crate) fn rail_starts<I: Sync>(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
+        workers: usize,
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
         let permit = solves.and_then(|solves| Some((solves, solves.rail_workers.try_lock().ok()?)));
         let mut starts = match &permit {
-            Some((solves, _)) => {
-                ctx.fork_prefix(cadmpeg_core::parallelism(), items, |ctx, item| {
-                    solves.with_projections(|| read(ctx, item)).ok()
-                })
-            }
+            Some((solves, _)) => ctx.fork_prefix(workers, items, |ctx, item| {
+                solves.with_projections(|| read(ctx, item)).ok()
+            }),
             None => Vec::new(),
         };
         drop(permit);

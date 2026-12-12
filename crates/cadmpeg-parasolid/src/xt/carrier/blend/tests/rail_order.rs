@@ -564,7 +564,7 @@ fn a_reordered_blend_keeps_the_lanes_that_completion_did_not_derive() {
 }
 
 #[test]
-fn a_state_that_reads_its_rail_orders_on_workers_reorders_the_blends_an_ordered_read_does() {
+fn a_single_blend_with_shared_solves_uses_the_order_of_its_rails() {
     crate::test_support::with_decode_context(|ctx| {
         let solves = crate::xt::emitted::replay_solves::ReplaySolves::default();
         for (direction, expected) in [
