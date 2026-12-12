@@ -2996,7 +2996,7 @@ fn body_membership(
         let foreign_cages = if ordinary.is_none()
             && closed
             && facts.observations.is_empty()
-            && serializers_have_one_frame(types, serializers)
+            && serializers_have_a_frame(types, serializers)
             && declares_no_tracking_member(ctx, source, types)?
         {
             cage_entries_of_other_owners(scan, types, serializers, &foreign_surfaces)
@@ -3086,17 +3086,15 @@ fn declares_no_tracking_member(
     Ok(tracked)
 }
 
-/// Whether each registered Form serializer record has one well-formed frame
-/// that names a local record.
-fn serializers_have_one_frame(types: &FormRecordTypes, serializers: &FormCageSerializers) -> bool {
+/// Whether each registered Form serializer record has a frame that names a
+/// surface.
+fn serializers_have_a_frame(types: &FormRecordTypes, serializers: &FormCageSerializers) -> bool {
     types.serializers.iter().all(|record| {
         serializers
             .entries
             .values()
             .flatten()
-            .filter(|serializer| serializer.record == *record)
-            .count()
-            == 1
+            .any(|serializer| serializer.record == *record)
     })
 }
 
