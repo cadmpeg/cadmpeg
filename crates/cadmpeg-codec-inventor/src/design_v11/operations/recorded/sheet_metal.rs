@@ -92,6 +92,9 @@ pub(super) fn kind(
                 transition_radius: Dimension::Literal(bend.transition),
             }
         }
+        Operation::CornerSeam { .. } => sheet::SheetMetalKind::Native(
+            cadmpeg_core::nonblank_literal!("inventor:SheetMetalCornerSeam"),
+        ),
         Operation::Corner { bend } => {
             let source = nodes
                 .stated()

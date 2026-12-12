@@ -616,6 +616,16 @@ not create fabricated parameter identities. A binding whose expression text is e
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
 
+A CAM property bag is an `App::FeaturePython` object whose `Proxy`, an
+`App::PropertyPythonObject`, names class `PropertyBag` of module `Path.Base.PropertyBag`. A
+property bag in a Body membership list has a feature. Each property of that bag that stores a
+`group` attribute (a dynamic property), has type `App::PropertyLength`, `App::PropertyDistance`, or
+`App::PropertyAngle`, and stores a finite value is a parameter of the bag's feature with that value:
+a length in millimetres, or an angle stored in degrees. A property whose name already gives the
+feature a parameter keeps that parameter. An expression path `<<label>>.property` names the object
+whose label is `label` when exactly one object has that label. A path `name.property` names the
+object named `name`, or else the object whose label is `name` when exactly one object has that label.
+
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
 `.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
@@ -1114,8 +1124,17 @@ state is at the start of the Body container. A `Tip` that names an object with n
 object outside the Body, leaves rollback unspecified and states the current state after the Body
 container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Body membership gives each feature its product component.
-A sketch linked by a member also belongs to that component. A sketch used by
-members of two Bodies has no single product component. Suppressed, active,
+A Body listing in `Group` or `Model` takes precedence over operation use.
+For an unlisted sketch, local links from Body members select candidate Bodies.
+Operand carriers include `Profile`, `Sketch`, `Base`, `Source`, `Sections`, `Spine`,
+`Path`, and `AuxiliarySpine`. Other property links, including `ExternalGeometry`
+and `Support`, and object dependencies select candidates as a fallback, including
+when an operand payload is unreadable. Exactly one candidate gives the sketch
+that component. Zero or several candidates leave the component unset.
+`design.component-unstated` names the sketch, candidate Bodies, and operand or
+fallback links for each inferred component or component withheld between several
+candidates. Listed sketches keep their membership component without this loss.
+Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.

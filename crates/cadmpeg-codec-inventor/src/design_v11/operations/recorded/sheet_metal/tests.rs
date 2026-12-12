@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
 use cadmpeg_ir::ids::HistoricalEdgeId;
@@ -266,4 +267,12 @@ fn generated_attachments_keep_producer_and_local_name() {
                 .expect("generated edge name")
         );
     }
+}
+
+#[test]
+fn corner_seam_keeps_its_native_source_kind() {
+    assert!(
+        matches!(kind(&Operation::CornerSeam { edges: crate::feature::operation::operands::EdgeRead::Native("synthetic".into()) }, SketchData::default(), Nodes::EMPTY),
+        Ok(sheet::SheetMetalKind::Native(name)) if name.as_str() == "inventor:SheetMetalCornerSeam")
+    );
 }

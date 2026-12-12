@@ -32,7 +32,10 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn project(source: &Source<'_>) -> Reading<FeatureOperation> {
+pub(super) fn project(
+    source: &Source<'_>,
+    context: &super::Context<'_, '_>,
+) -> Reading<FeatureOperation> {
     match source.kind() {
         Some("deleteFace") => {
             controls(source, &["deleteFaceType", "entities", "includeFillet"])?;
@@ -59,29 +62,126 @@ pub(super) fn project(source: &Source<'_>) -> Reading<FeatureOperation> {
                     "splitType",
                     "targets",
                     "tool",
+                    "faceTargets",
+                    "faceTools",
                     "keepTools",
                     "extendToCompletion",
+                    "keepBothSides",
+                    "keepFront",
+                    "projectionType",
+                    "directionQuery",
+                    "useSketchPlaneDirection",
+                    "useTrimmed",
+                    "keepToolSurfaces",
                 ],
             )?;
-            if source.tag("splitType") != Some("PART") {
-                return Err("split: only body intersection by a retained tool is resolved".into());
+            let face = match source.tag("splitType") {
+                Some("PART") => false,
+                Some("FACE") => true,
+                _ => return Err("split: unknown target class".into()),
+            };
+            let (targets, tool) = if face {
+                ("faceTargets", "faceTools")
+            } else {
+                ("targets", "tool")
+            };
+            let retained = source.flag("keepTools")?;
+            if !face && !retained {
+                let ids = picks::ids(source, tool)?;
+                let queries = crate::reader::rows(
+                    crate::reader::features::parameter(source.record, tool)?,
+                    "queries",
+                )?;
+                let non_solid = !ids.is_empty()
+                    && (ids.iter().all(|id| context.states_sketch(id))
+                        || queries.iter().all(|q| {
+                            matches!(q["bodyType"].as_str(), Some("SHEET" | "WIRE"))
+                                || matches!(
+                                    q["entityType"].as_str(),
+                                    Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+                                )
+                        }));
+                if !non_solid {
+                    return Err("split: consuming a solid or unclassified tool has no exact split operation".into());
+                }
             }
-            if !source.flag("keepTools")? {
-                return Err("split: consuming the split tool has no exact split operation".into());
+            let kept = if crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
+                && !source.flag("keepBothSides")?
+            {
+                let front = crate::reader::features::parameter(source.record, "keepFront").is_ok()
+                    && source.flag("keepFront")?;
+                Kept::Side {
+                    side: super::Dimension::Literal(!front),
+                }
+            } else {
+                source.usage.ignore_false(&["keepFront"]);
+                Kept::All { form: None }
+            };
+            let method = if face {
+                use cadmpeg_ir::design::options::ProjectionDirection;
+                let projection = match source.tag("projectionType") {
+                    Some("NORMAL_TO_TARGET") => ProjectionDirection::SurfaceNormal,
+                    Some("DIRECTION") if source.flag("useSketchPlaneDirection")? => {
+                        ProjectionDirection::SketchNormal
+                    }
+                    Some("DIRECTION") => {
+                        use cadmpeg_ir::design::construction::{
+                            Construction, ConstructionInput, InputReference,
+                        };
+                        ProjectionDirection::Along(Construction {
+                            inputs: vec![ConstructionInput {
+                                role: None,
+                                reference: Some(InputReference::Picks(picks::selected(
+                                    source,
+                                    "directionQuery",
+                                )?)),
+                                value: None,
+                                reversed: None,
+                            }],
+                            after: Vec::new(),
+                            solution: None,
+                            mode: None,
+                            resolved: None,
+                            resolved_in: std::collections::BTreeMap::new(),
+                        })
+                    }
+                    None => return Err("split: FACE projectionType is absent".into()),
+                    _ => return Err("split: unknown projectionType".into()),
+                };
+                SplitMethod::Project(Box::new(projection))
+            } else {
+                if source.tag("projectionType").is_some()
+                    || source.flag("useSketchPlaneDirection")?
+                    || crate::reader::features::parameter(source.record, "directionQuery")
+                        .is_ok_and(|row| row["queries"].as_array().is_some_and(|q| !q.is_empty()))
+                {
+                    return Err(
+                        "split: active PART projection controls have no intersection mapping"
+                            .into(),
+                    );
+                }
+                SplitMethod::Intersect
+            };
+            for key in ["useTrimmed", "keepToolSurfaces"] {
+                if source.flag(key)? {
+                    return Err(format!("split: active {key} has no exact split operation").into());
+                }
             }
+            source.usage.ignore_false(&["useSketchPlaneDirection"]);
+            source.usage.ignore_empty_queries(&["directionQuery"]);
             Ok(FeatureOperation::Split(Box::new(Split {
                 mode: SplitMode::ByTools {
-                    targets: Some(picks::selected(source, "targets")?),
+                    targets: Some(picks::selected(source, targets)?),
                     tools: SplitTool::Geometry {
-                        tools: picks::selected(source, "tool")?,
+                        tools: picks::selected(source, tool)?,
                         extend: Some(if source.flag("extendToCompletion")? {
                             ToolExtension::Extended { method: None }
                         } else {
                             ToolExtension::Off
                         }),
                     },
-                    method: Some(SplitMethod::Intersect),
-                    kept: Some(Kept::All { form: None }),
+                    method: Some(method),
+                    kept: Some(kept),
                 },
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),

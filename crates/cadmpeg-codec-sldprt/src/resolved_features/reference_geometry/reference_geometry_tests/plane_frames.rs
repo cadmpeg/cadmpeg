@@ -1,6 +1,6 @@
 //! Tests for the `reference_geometry` module's plane-frame pairs.
 
-use super::super::super::datums::Plane;
+use super::super::super::datums::{Datums, Plane, PlaneDataForm, PlaneFrame};
 use super::super::super::{CLASS_MARKER, NAME_MARKER};
 use super::super::{
     constraint_reference_plane_frame, minimal_reference_plane_frame,
@@ -15,6 +15,12 @@ use crate::records::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
+
+/// The frame of the token-written plane-data object of `lane` in
+/// `start..end`, however it is read.
+fn tagged_frame(lane: &FeatureInputLane, start: usize, end: usize) -> Option<PlaneFrame> {
+    tagged_plane_data_frame(lane, start, end).map(|(frame, _)| frame)
+}
 #[test]
 fn offset_plane_frame_pair_accepts_complete_matrix_frames() {
     let sine = 0.390_731_128_489_273_27_f64;
@@ -323,7 +329,7 @@ fn a_tagged_plane_data_object_stores_its_frame_after_the_token() {
     let (payload, _) = tagged_plane_object(0x816d, &matrix_only(0.0125));
     let end = payload.len();
     assert_eq!(
-        tagged_plane_data_frame(&plane_lane("lane", payload), 0, end),
+        tagged_frame(&plane_lane("lane", payload), 0, end),
         Some((
             Point3::new(12.5, 0.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -331,21 +337,78 @@ fn a_tagged_plane_data_object_stores_its_frame_after_the_token() {
         ))
     );
     let lane = plane_lane("lane", tagged_plane_object(0, &matrix_only(0.0125)).0);
-    assert_eq!(tagged_plane_data_frame(&lane, 0, end), None);
+    assert_eq!(tagged_frame(&lane, 0, end), None);
 }
 
-#[test]
-fn a_tagged_plane_frame_read_in_two_forms_that_differ_is_unread() {
-    let frame = matrix_rows(
+/// A matrix frame whose first two rows, read as the u- and v-axes of the
+/// 97-byte fixed form, give u-axis `+y` where the matrix's first column is
+/// `-y`.
+fn matrix_and_fixed_differ() -> [u8; matrix_plane::LEN] {
+    matrix_rows(
         0.0125,
         [0.0, 0.0, 1.0],
         [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-    );
-    let (payload, _) = tagged_plane_object(0x816d, &frame);
+    )
+}
+
+#[test]
+fn a_tagged_plane_frame_read_in_two_forms_that_differ_takes_the_matrix_frame() {
+    let (payload, _) = tagged_plane_object(0x816d, &matrix_and_fixed_differ());
     let end = payload.len();
     assert_eq!(
         tagged_plane_data_frame(&plane_lane("lane", payload), 0, end),
-        None
+        Some((
+            (
+                Point3::new(12.5, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, -1.0, 0.0),
+            ),
+            PlaneDataForm::MatrixAssumed,
+        ))
+    );
+    let (payload, _) = tagged_plane_object(0x816d, &matrix_only(0.0125));
+    let end = payload.len();
+    assert!(matches!(
+        tagged_plane_data_frame(&plane_lane("lane", payload), 0, end),
+        Some((_, PlaneDataForm::Agreed))
+    ));
+}
+
+/// The interval of each plane also holds a second, different frame, so the
+/// plane takes the frame of its tagged plane-data object.
+#[test]
+fn a_plane_whose_tagged_frame_takes_the_matrix_form_charges_the_assumption() {
+    let assumed = plane(&[plane_lane(
+        "lane",
+        ambiguous_plane_with(&matrix_and_fixed_differ()),
+    )]);
+    assert_eq!(
+        assumed.frame,
+        Some((
+            Point3::new(12.5, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, -1.0, 0.0),
+        ))
+    );
+    assert_eq!(assumed.frame_form, PlaneDataForm::MatrixAssumed);
+    let agreed = plane(&[plane_lane("lane", ambiguous_tagged_plane())]);
+    assert!(agreed.frame.is_some());
+    assert_eq!(agreed.frame_form, PlaneDataForm::Agreed);
+
+    let mut datums = Datums::default();
+    datums.planes.insert("plane".into(), assumed);
+    let losses = datums.plane_form_losses();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss names the planes: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::SldprtLossCode::FeaturePlaneDataMatrixFormAssumed.kind()
+    );
+    assert!(
+        loss.message.starts_with("1 reference plane(s) (plane)"),
+        "{}",
+        loss.message
     );
 }
 
@@ -359,12 +422,9 @@ fn a_tagged_plane_frame_is_read_within_its_object() {
     );
     let (payload, at) = tagged_plane_object(0x816d, &tilted);
     let end = payload.len();
-    assert!(tagged_plane_data_frame(&plane_lane("lane", payload.clone()), 0, end).is_some());
+    assert!(tagged_frame(&plane_lane("lane", payload.clone()), 0, end).is_some());
     let lane = plane_lane("lane", payload);
-    assert_eq!(
-        tagged_plane_data_frame(&lane, 0, at + fixed_plane::LEN),
-        None
-    );
+    assert_eq!(tagged_frame(&lane, 0, at + fixed_plane::LEN), None);
 }
 
 #[test]
@@ -429,10 +489,7 @@ fn a_tagged_plane_data_object_can_store_the_repeated_normal_frame() {
     ));
     let (payload, _) = tagged_plane_object(0x816d, &repeated_normal());
     let end = payload.len();
-    assert_eq!(
-        tagged_plane_data_frame(&plane_lane("lane", payload), 0, end),
-        up
-    );
+    assert_eq!(tagged_frame(&plane_lane("lane", payload), 0, end), up);
     assert_eq!(
         plane(&[plane_lane("lane", ambiguous_plane_with(&repeated_normal()))]).frame,
         Some((
@@ -440,19 +497,6 @@ fn a_tagged_plane_data_object_can_store_the_repeated_normal_frame() {
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         ))
-    );
-}
-
-#[test]
-fn a_plane_whose_tagged_forms_differ_in_an_ambiguous_interval_stays_unread() {
-    let frame = matrix_rows(
-        0.0125,
-        [0.0, 0.0, 1.0],
-        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-    );
-    assert_eq!(
-        plane(&[plane_lane("lane", ambiguous_plane_with(&frame))]).frame,
-        None
     );
 }
 

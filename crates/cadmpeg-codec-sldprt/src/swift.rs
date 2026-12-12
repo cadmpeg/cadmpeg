@@ -162,21 +162,6 @@ impl TopologyIdentityIndex {
             edges,
             vertices,
         } = topology;
-        let face_ids = AttributeIds::new(
-            faces.iter().map(|face| &face.id),
-            "sldprt:brep:face#",
-            FaceId::as_str,
-        );
-        let edge_ids = AttributeIds::new(
-            edges.iter().map(|edge| &edge.id),
-            "sldprt:brep:edge#",
-            EdgeId::as_str,
-        );
-        let vertex_ids = AttributeIds::new(
-            vertices.iter().map(|vertex| &vertex.id),
-            "sldprt:brep:vertex#",
-            VertexId::as_str,
-        );
         let mut index = Self::default();
         for body in bodies {
             index.insert_primary_id(
@@ -202,22 +187,37 @@ impl TopologyIdentityIndex {
                 },
             );
         }
+        let faces = AttributeIds::new(
+            faces.iter().map(|face| &face.id),
+            "sldprt:brep:face#",
+            FaceId::as_str,
+        );
         for &(sequence, attr) in face_bridge_sequences {
-            let target = face_ids
+            let target = faces
                 .get(attr)
                 .cloned()
                 .map(|face| PmiTarget::Face { face });
             index.insert_sequence_target(sequence, target);
         }
+        let edges = AttributeIds::new(
+            edges.iter().map(|edge| &edge.id),
+            "sldprt:brep:edge#",
+            EdgeId::as_str,
+        );
         for &(sequence, attr) in edge_use_sequences {
-            let target = edge_ids
+            let target = edges
                 .get(attr)
                 .cloned()
                 .map(|edge| PmiTarget::Edge { edge });
             index.insert_sequence_target(sequence, target);
         }
+        let vertices = AttributeIds::new(
+            vertices.iter().map(|vertex| &vertex.id),
+            "sldprt:brep:vertex#",
+            VertexId::as_str,
+        );
         for &(sequence, attr) in vertex_use_sequences {
-            let target = vertex_ids
+            let target = vertices
                 .get(attr)
                 .cloned()
                 .map(|vertex| PmiTarget::Vertex { vertex });
@@ -263,16 +263,14 @@ impl TopologyIdentityIndex {
     }
 }
 
-/// The ids of one arena, grouped by the attribute number they name.
-///
-/// An id names attribute `n` when it is `<prefix>n` (exact) or `<prefix>n@...`
-/// (alternate). One pass groups every id, so a lookup does not scan the arena.
+/// The ids of one arena by the attribute their key names: `<prefix><attr>`
+/// exactly, or one `<prefix><attr>@<site>` where no exact id exists or every
+/// site-qualified id is the same.
 struct AttributeIds<'a, T> {
-    groups: BTreeMap<&'a str, AttributeCandidates<'a, T>>,
+    by_attr: HashMap<u32, AttributeMatch<'a, T>>,
 }
 
-/// The ids that name one attribute number.
-struct AttributeCandidates<'a, T> {
+struct AttributeMatch<'a, T> {
     exact: Option<&'a T>,
     alternate: Option<(&'a str, &'a T)>,
     ambiguous: bool,
@@ -282,43 +280,50 @@ impl<'a, T> AttributeIds<'a, T> {
     fn new(
         ids: impl IntoIterator<Item = &'a T>,
         prefix: &str,
-        as_str: impl Fn(&T) -> &str,
+        as_str: impl Fn(&'a T) -> &'a str,
     ) -> Self {
-        let mut groups: BTreeMap<&'a str, AttributeCandidates<'a, T>> = BTreeMap::new();
+        let mut by_attr = HashMap::<u32, AttributeMatch<'a, T>>::new();
         for id in ids {
             let name = as_str(id);
-            let Some(rest) = name.strip_prefix(prefix) else {
+            let Some(key) = name.strip_prefix(prefix) else {
                 continue;
             };
-            let (number, alternate) = match rest.split_once('@') {
-                Some((number, _)) => (number, true),
-                None => (rest, false),
+            let (digits, site) = key
+                .split_once('@')
+                .map_or((key, false), |(digits, _)| (digits, true));
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(attr) = digits.parse::<u32>() else {
+                continue;
             };
-            let group = groups.entry(number).or_insert(AttributeCandidates {
+            if attr.to_string() != digits {
+                continue;
+            }
+            let entry = by_attr.entry(attr).or_insert(AttributeMatch {
                 exact: None,
                 alternate: None,
                 ambiguous: false,
             });
-            if alternate {
-                match group.alternate {
-                    Some((first_name, _)) if first_name != name => group.ambiguous = true,
-                    _ => group.alternate = Some((name, id)),
+            if site {
+                match entry.alternate {
+                    Some((first, _)) if first != name => entry.ambiguous = true,
+                    Some(_) => {}
+                    None => entry.alternate = Some((name, id)),
                 }
             } else {
-                group.exact = Some(id);
+                entry.exact = Some(id);
             }
         }
-        Self { groups }
+        Self { by_attr }
     }
 
-    /// The id that names `attr`: the exact id, or the alternate id when it is
-    /// the only alternate name and no exact id exists.
     fn get(&self, attr: u32) -> Option<&'a T> {
-        let group = self.groups.get(attr.to_string().as_str())?;
-        if group.ambiguous {
-            group.exact
+        let entry = self.by_attr.get(&attr)?;
+        if entry.ambiguous {
+            entry.exact
         } else {
-            group.exact.or_else(|| group.alternate.map(|(_, id)| id))
+            entry.exact.or_else(|| entry.alternate.map(|(_, id)| id))
         }
     }
 }

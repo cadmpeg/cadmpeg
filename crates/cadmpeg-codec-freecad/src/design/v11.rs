@@ -110,6 +110,7 @@ pub(crate) fn project(
         properties,
         &assembly.nodes.records,
         &ir.model.product_definitions,
+        losses,
     );
     let mut grouped = history
         .features
