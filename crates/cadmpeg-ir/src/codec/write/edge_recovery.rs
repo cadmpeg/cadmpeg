@@ -167,7 +167,8 @@ pub fn recover_edge_curves<'a>(
         if let Some((geometry, range)) = exact_curve(&candidate, &index, &work).or_else(|| {
             bounded_line_composition(
                 &candidate,
-                edge.tolerance.map_or(residual_limit, |t| t.get()),
+                edge.tolerance
+                    .map_or(residual_limit, crate::scalar::PositiveLength::get),
                 &index,
                 &work,
             )
