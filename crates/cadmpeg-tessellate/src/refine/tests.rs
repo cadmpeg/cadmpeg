@@ -178,19 +178,13 @@ fn a_triangle_within_the_chord_limit_stays_whole() {
 fn replacement_keeps_the_edge_order_of_a_fresh_traversal() {
     let mut mesh = square(Vec::new());
     let mut edges = mesh.edges();
-    let mut queue = Vec::new();
-    mesh.replace(
-        &mut edges,
-        &mut queue,
-        0,
-        &[[0, 1, 4], [1, 2, 4], [2, 0, 4]],
-    );
-    mesh.replace(&mut edges, &mut queue, 1, &[[0, 4, 3], [4, 2, 3]]);
+    mesh.replace(&mut edges, 0, &[[0, 1, 4], [1, 2, 4], [2, 0, 4]]);
+    mesh.replace(&mut edges, 1, &[[0, 4, 3], [4, 2, 3]]);
     edges.discard_unused();
     let fresh = mesh.edges();
     assert!(edges.iter().eq(fresh.iter()));
     assert_eq!(edges.get((0, 4)).unwrap().as_slice(), &[2, 4, 5]);
-    mesh.replace(&mut edges, &mut queue, 4, &[]);
+    mesh.replace(&mut edges, 4, &[]);
     edges.discard_unused();
     assert!(edges.iter().eq(mesh.edges().iter()));
     assert_eq!(edges.get((0, 4)).unwrap().as_slice(), &[2, 5]);
@@ -201,7 +195,39 @@ fn removing_a_triangle_clears_every_use_of_a_repeated_edge() {
     let mut mesh = square(Vec::new());
     mesh.triangles = vec![Some([0, 1, 0])];
     let mut edges = mesh.edges();
-    mesh.replace(&mut edges, &mut Vec::new(), 0, &[[0, 1, 2]]);
+    mesh.replace(&mut edges, 0, &[[0, 1, 2]]);
     edges.discard_unused();
     assert!(edges.iter().eq(mesh.edges().iter()));
+}
+
+#[test]
+fn flip_appends_after_other_uses_of_the_sides_and_new_diagonal() {
+    use super::FlipPass;
+
+    let mut mesh = square(Vec::new());
+    mesh.uv[3] = [0.0, 0.5];
+    mesh.triangles.extend([
+        Some([0, 1, 3]),
+        Some([1, 2, 3]),
+        Some([1, 2, 1]),
+        Some([0, 3, 0]),
+    ]);
+    let mut edges = mesh.edges();
+    for edge in edges.by_low.iter_mut().flatten() {
+        edge.changed = false;
+    }
+    assert_eq!(mesh.try_flip(&mut edges, (0, 2), FlipPass::Sweep), None);
+    assert_eq!(
+        mesh.try_flip(&mut edges, (0, 2), FlipPass::Legalize),
+        Some((1, 3))
+    );
+    assert_eq!(mesh.triangles[6..], [Some([1, 2, 3]), Some([1, 3, 0])]);
+    assert_eq!(edges.get((1, 3)).unwrap().as_slice(), &[2, 3, 6, 7]);
+    assert_eq!(edges.get((1, 2)).unwrap().as_slice(), &[3, 4, 4, 6]);
+    assert_eq!(edges.get((0, 3)).unwrap().as_slice(), &[2, 5, 5, 7]);
+    edges.discard_unused();
+    assert!(edges.iter().eq(mesh.edges().iter()));
+    for side in [(0, 1), (0, 3), (1, 2), (1, 3), (2, 3)] {
+        assert!(edges.find_mut(side).unwrap().changed);
+    }
 }
