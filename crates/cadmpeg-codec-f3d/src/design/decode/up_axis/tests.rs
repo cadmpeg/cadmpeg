@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::up_axis::UpAxis;
 
-use super::{apply, read_stream, UpAxisRead, Y_UP_PAIR, Z_UP_PAIR};
+use super::{
+    apply, read_registered_stream, read_stream, registered_record, Registration, UpAxisRead,
+    TYPE_GUID, Y_UP_PAIR, Z_UP_PAIR,
+};
 use crate::layout::base_feature_asset_settings as settings;
 
 /// The layout template at stream offset `prefix` with the given pairs. Its
@@ -430,4 +433,138 @@ fn an_unstored_form_is_unreadable() {
             "scale value {value}"
         );
     }
+}
+
+/// A stream whose first record, record 0, is another record and whose
+/// `AssetSettings` record, with the given pairs, is record `record`.
+fn later_record_stream(
+    record: u32,
+    first: ([f64; 3], [f64; 3]),
+    second: ([f64; 3], [f64; 3]),
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(b"002");
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&[0xBB; 40]);
+    let settings_at = out.len();
+    out.extend_from_slice(&stream(0, first, second));
+    out[settings_at + 7..settings_at + 11].copy_from_slice(&record.to_le_bytes());
+    out
+}
+
+#[test]
+fn a_registered_later_record_is_read_at_its_index() {
+    let bytes = later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR);
+    assert_eq!(
+        read_registered_stream(&bytes, Registration::Record(4)),
+        Some(UpAxisRead::Stated(UpAxis::Y))
+    );
+    assert_eq!(
+        read_registered_stream(&bytes, Registration::Unregistered),
+        Some(UpAxisRead::RecordUnreadable)
+    );
+}
+
+#[test]
+fn an_unreadable_registered_record_names_itself_and_ignores_record_zero() {
+    let mut bytes = stream(0, Z_UP_PAIR, Z_UP_PAIR);
+    let later = bytes.len();
+    bytes.extend_from_slice(&stream(0, Y_UP_PAIR, Y_UP_PAIR));
+    bytes[later + 7..later + 11].copy_from_slice(&4u32.to_le_bytes());
+    bytes[later + settings::KEY + 4] ^= 0xFF;
+    assert_eq!(read_stream(&bytes), Some(UpAxisRead::Stated(UpAxis::Z)));
+    assert_eq!(
+        read_registered_stream(&bytes, Registration::Record(4)),
+        Some(UpAxisRead::RegisteredRecordUnreadable { record: 4 })
+    );
+    assert_eq!(
+        read_registered_stream(&bytes, Registration::Record(9)),
+        Some(UpAxisRead::RegisteredRecordUnreadable { record: 9 })
+    );
+}
+
+#[test]
+fn registered_record_zero_and_no_registration_keep_the_record_zero_rule() {
+    for bytes in [
+        stream(0, Y_UP_PAIR, Y_UP_PAIR),
+        stream(0, Z_UP_PAIR, Y_UP_PAIR),
+        vec![0u8; 600],
+        later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR),
+    ] {
+        for registration in [Registration::Record(0), Registration::Unregistered] {
+            assert_eq!(
+                read_registered_stream(&bytes, registration),
+                read_stream(&bytes)
+            );
+        }
+    }
+}
+
+#[test]
+fn only_one_row_with_one_record_registers_the_settings_record() {
+    let meta = |rows: Vec<Vec<u64>>| crate::metastream::MetaStream {
+        types: rows
+            .into_iter()
+            .map(|ids| {
+                crate::design::test_support::design_type(TYPE_GUID, None, 18, "CommonData", ids)
+            })
+            .collect(),
+        records: Vec::new(),
+        secondary_records: Vec::new(),
+    };
+    assert_eq!(
+        registered_record(&meta(vec![vec![4]])),
+        Registration::Record(4)
+    );
+    assert_eq!(
+        registered_record(&meta(vec![vec![]])),
+        Registration::Unregistered
+    );
+    assert_eq!(
+        registered_record(&meta(vec![vec![4, 5]])),
+        Registration::Unregistered
+    );
+    assert_eq!(
+        registered_record(&meta(vec![vec![4], vec![4]])),
+        Registration::Unregistered
+    );
+    assert_eq!(
+        registered_record(&meta(Vec::new())),
+        Registration::Unregistered
+    );
+    let lower = crate::metastream::MetaStream {
+        types: vec![crate::design::test_support::design_type(
+            &TYPE_GUID.to_ascii_lowercase(),
+            None,
+            18,
+            "CommonData",
+            vec![4],
+        )],
+        records: Vec::new(),
+        secondary_records: Vec::new(),
+    };
+    assert_eq!(registered_record(&lower), Registration::Record(4));
+}
+
+#[test]
+fn an_unreadable_registered_record_charges_the_record_loss_with_its_index() {
+    let mut axis = Some(UpAxis::Z);
+    let mut losses = Vec::new();
+    apply(
+        UpAxisRead::RegisteredRecordUnreadable { record: 4 },
+        &mut axis,
+        &mut losses,
+    );
+    assert_eq!(axis, None);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::SettingsUpAxisRecordUnreadable.kind()
+    );
+    assert!(
+        losses[0].message.contains("record 4"),
+        "{}",
+        losses[0].message
+    );
 }
