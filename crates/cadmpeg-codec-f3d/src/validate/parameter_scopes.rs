@@ -1409,27 +1409,9 @@ pub(super) fn validate_parameter_scopes(
         let thread_link = match scope.thread_construction() {
             None => true,
             Some(construction) => {
-                let references = scope
-                    .reference_members()
-                    .values()
-                    .copied()
-                    .collect::<Vec<_>>();
-                let expected_groups = if construction.form
-                    == records::feature::thread::DesignThreadForm::StandardExtended
-                {
-                    construction
-                        .form
-                        .owner_ordinals(scope, &native.design_parameter_owners)
-                        .map(|ordinals| {
-                            records::feature::thread::DesignThreadForm::extended_standard_face_groups(
-                                &references,
-                                ordinals,
-                            )
-                        })
-                        .unwrap_or_default()
-                } else {
-                    construction.form.face_groups(&references)
-                };
+                let expected_groups = construction
+                    .form
+                    .scoped_face_groups(scope, &native.design_parameter_owners);
                 construction
                     .form
                     .owners_hold(scope, &native.design_parameter_owners)

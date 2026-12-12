@@ -140,7 +140,7 @@ impl DesignThreadForm {
         match self {
             Self::CompactOwnersTrailing => Some((count.checked_sub(2)?, count.checked_sub(1)?)),
             Self::CompactExtended(_) | Self::CompactOwnersLeading => Some((0, 1)),
-            Self::StandardExtended => {
+            Self::Standard | Self::StandardExtended => {
                 let ordinal_of = |local_ordinal: u32| {
                     let mut ordinals = (0..count).filter(|ordinal| {
                         thread_owner_at(scope, owners, *ordinal)
@@ -204,6 +204,31 @@ impl DesignThreadForm {
             .map(|(_, reference)| *reference)
             .step_by(2)
             .collect()
+    }
+
+    pub(crate) fn scoped_face_groups(
+        self,
+        scope: &super::scope::DesignParameterScope,
+        owners: &[crate::records::parameters::DesignParameterOwner],
+    ) -> Vec<u32> {
+        let references = scope
+            .reference_members()
+            .values()
+            .copied()
+            .collect::<Vec<_>>();
+        match (self, self.owner_ordinals(scope, owners)) {
+            (Self::StandardExtended, Some(ordinals)) => {
+                Self::extended_standard_face_groups(&references, ordinals)
+            }
+            (Self::Standard, Some((offset, length))) => references
+                .iter()
+                .enumerate()
+                .filter(|(ordinal, _)| *ordinal != offset && *ordinal != length)
+                .map(|(_, reference)| *reference)
+                .take(1)
+                .collect(),
+            _ => self.face_groups(&references),
+        }
     }
 
     pub(crate) const fn face_reference_start(self) -> usize {
