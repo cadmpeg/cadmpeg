@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{curve_lanes, surface_lanes, AxisBasis, CurveLanes, SurfaceLanes};
+use super::{curve_lanes, surface_bases, surface_lanes, CurveLanes, SurfaceLanes};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::surface_local::nurbs_surface_parameters;
 use crate::eval::EvaluationFailure;
@@ -12,6 +12,8 @@ use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::WorkBudget;
+
+type AxisBasis = super::AxisBasis<{ decode::INLINE_SUPPORT }>;
 
 thread_local! {
     /// While set, every NURBS surface evaluation takes the exact path.
@@ -179,9 +181,9 @@ impl Dd {
 }
 
 /// The point and the partials `u`, `v`, `uu`, `uv` and `vv` of `surface`
-/// over the bases of `lanes`, in double-double arithmetic.
-fn truth(surface: &NurbsSurface, lanes: &SurfaceLanes) -> [[f64; 3]; 6] {
-    let [u_basis, v_basis] = &lanes.bases;
+/// over the supplied bases, in double-double arithmetic.
+fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
+    let [u_basis, v_basis] = bases;
     let mut sums = [[Dd::new(0.0); 4]; 6];
     for a in 0..=u_basis.degree {
         for b in 0..=v_basis.degree {
@@ -262,9 +264,9 @@ fn fast_jet(lanes: &SurfaceLanes) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Whether every local pole of `surface` at `at` has one coordinate on `axis`.
-fn constant_axis(surface: &NurbsSurface, lanes: &SurfaceLanes, axis: usize) -> bool {
-    let [u_basis, v_basis] = &lanes.bases;
+/// Whether every pole in the support of `bases` has one coordinate on `axis`.
+fn constant_axis(surface: &NurbsSurface, bases: &[AxisBasis; 2], axis: usize) -> bool {
+    let [u_basis, v_basis] = bases;
     let coordinate = |i, j| {
         let pole = surface.pole(i, j).unwrap();
         [pole.x, pole.y, pole.z][axis]
@@ -342,14 +344,15 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
             }
         }
         let fast = fast_jet(&lanes);
-        let truth = truth(&surface, &lanes);
+        let bases = surface_bases::<2, { decode::INLINE_SUPPORT }>(&surface, at).unwrap();
+        let truth = truth(&surface, &bases);
         let exact = exact_jet(&surface, at).expect("the exact path has partials");
         accepted[0] += 1;
         accepted[1] += usize::from(fast.len() > 1);
         accepted[2] += usize::from(fast.len() > 3);
         for (order, vector) in fast.iter().enumerate() {
             for (axis, coordinate) in vector.iter().enumerate() {
-                if constant_axis(&surface, &lanes, axis) && order > 0 {
+                if constant_axis(&surface, &bases, axis) && order > 0 {
                     assert_eq!(*coordinate, 0.0, "{surface:?} at {at:?}");
                 }
             }
@@ -390,6 +393,16 @@ fn fast_basis_is_the_exact_basis() {
                 .map(|value| value.to_bits())
                 .collect::<Vec<_>>()
         };
+        if degree < super::CUBIC_SUPPORT {
+            let compact =
+                super::AxisBasis::<{ super::CUBIC_SUPPORT }>::at(&knots, degree, count, t, 2)
+                    .unwrap();
+            assert_eq!(compact.span, fast.span);
+            assert_eq!(compact.value_work(), fast.value_work());
+            for level in 0..=2 {
+                assert_eq!(bits(compact.level(level)), bits(fast.level(level)));
+            }
+        }
         assert_eq!(bits(fast.values()), bits(&values), "{knots:?} at {t}");
         assert_eq!(bits(fast.level(1)), bits(&slopes), "{knots:?} at {t}");
         assert_eq!(bits(fast.level(2)), bits(&curvatures), "{knots:?} at {t}");
@@ -505,9 +518,11 @@ fn fast_surface_keeps_a_constant_axis() {
 fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
     for weight in [None, Some(0.7)] {
         let surface = bicubic(|i, j| Point3::new(i, j, i * i), weight);
-        let lanes = surface_lanes::<2>(&surface, [0.3, 0.6], true).unwrap();
+        let at = [0.3, 0.6];
+        let lanes = surface_lanes::<2>(&surface, at, true).unwrap();
         let jet = fast_jet(&lanes);
-        let truth = truth(&surface, &lanes);
+        let bases = surface_bases::<2, { decode::INLINE_SUPPORT }>(&surface, at).unwrap();
+        let truth = truth(&surface, &bases);
         assert_eq!(jet.len(), 6);
         for order in 0..6 {
             assert!(relative(&jet, &truth, order) < EPS_FAST_RELATIVE);
