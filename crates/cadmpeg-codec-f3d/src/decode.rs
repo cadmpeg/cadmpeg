@@ -1439,6 +1439,7 @@ fn try_decode_text_model(
 /// decode hand over the merged graph, the facts of the primary carrier, the
 /// resolved body visibilities, and the count of candidates whose decode
 /// produced nothing.
+#[allow(clippy::too_many_arguments)]
 fn finish_model_decode<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -1447,6 +1448,7 @@ fn finish_model_decode<'a>(
     body_visibilities: Vec<crate::records::bodies::BodyVisibility>,
     undecoded_candidates: usize,
     session_state: DecodeSessionState,
+    pending: Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let (session, path) = F3dDecodeSession::from_geometry(
         ctx,
@@ -1457,7 +1459,7 @@ fn finish_model_decode<'a>(
         undecoded_candidates,
         session_state,
     )?;
-    session.into_result(path)
+    session.into_result(path, pending)
 }
 
 /// Optional geometry index after a successful B-rep transfer.
@@ -1847,9 +1849,13 @@ impl<'a> F3dDecodeSession<'a> {
     }
 
     /// Decode design graph, products, annotations, and the report.
-    fn into_result(mut self, path: SessionPath) -> Result<AuthoredDecoded, CodecError> {
+    fn into_result(
+        mut self,
+        path: SessionPath,
+        pending: Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
+    ) -> Result<AuthoredDecoded, CodecError> {
         self.admit_model_entities("admit F3D geometry entities")?;
-        let prereqs = self.decode_product_prereqs(&path)?;
+        let prereqs = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
             .extend(prereqs.design_parameter_scope_losses.iter().cloned());
@@ -2124,6 +2130,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_product_prereqs(
         &mut self,
         path: &SessionPath,
+        pending: Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
     ) -> Result<prereqs::ProductPrereqs, CodecError> {
         let design_body_bindings = match path {
             SessionPath::Geometry(_) => std::mem::take(&mut self.native.design_body_bindings),
@@ -2136,7 +2143,13 @@ impl<'a> F3dDecodeSession<'a> {
                 )?
             }
         };
-        let mut prereqs = prereqs::decode(self.ctx, self.scan, design_body_bindings)?;
+        let allowance = self.ctx.retained_allowance();
+        let mut prereqs = match pending {
+            Some(fork) if self.ctx.commit_fork(&fork) => fork.value,
+            _ => prereqs::decode(self.ctx, self.scan)?,
+        };
+        prereqs.history_retained_allowance = allowance;
+        prereqs.design_body_bindings = design_body_bindings;
         self.given_up.append(&mut prereqs.given_up);
         Ok(prereqs)
     }
@@ -2743,6 +2756,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let history = cadmpeg_core::decode::DecodeArena::new();
     let mut buffers = container::ProjectionBuffers {
         design: &design,
+        history: &history,
         breps: std::collections::BTreeMap::default(),
     };
     let scan = crate::f3z::observer::phase(crate::f3z::F3zPhase::Scan, || {
@@ -3068,7 +3082,8 @@ fn decode_scanned_document<'a>(
             qualify_ids,
             only_history_bodies,
         };
-        let streams = selected.decode(ctx, scan, &model_breps, cadmpeg_core::parallelism());
+        let (streams, pending) =
+            selected.decode(ctx, scan, &model_breps, cadmpeg_core::parallelism());
         for (&candidate, stream) in model_breps.iter().zip(streams) {
             let stream = stream?;
             brep_given_up.extend(stream.given_up);
@@ -3098,6 +3113,7 @@ fn decode_scanned_document<'a>(
                     model_selection_losses: model_selection.losses,
                     given_up: brep_given_up,
                 },
+                pending,
             );
         }
     }
@@ -3118,6 +3134,7 @@ fn decode_scanned_document<'a>(
                 model_selection_losses: model_selection.losses,
                 given_up: brep_given_up,
             },
+            None,
         );
     }
 
@@ -3133,7 +3150,7 @@ fn decode_scanned_document<'a>(
         },
         &brep_outcome,
     )?;
-    session.into_result(path)
+    session.into_result(path, None)
 }
 
 /// Projected mesh geometry and the Design records that own it.
@@ -4694,16 +4711,27 @@ impl SelectedBreps {
         scan: &'a ContainerScan<'a>,
         breps: &'a [&'a BrepFacts],
         workers: usize,
-    ) -> impl Iterator<Item = Result<ModelStream, CodecError>> + 'a {
-        let prefix = ctx.fork_prefix(workers, breps, |local, candidate| {
-            self.stream(local, scan, candidate).ok()
-        });
+    ) -> (
+        impl Iterator<Item = Result<ModelStream, CodecError>> + 'a,
+        Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
+    ) {
+        let (forks, pending) = ctx.fork_each_beside(
+            workers,
+            breps,
+            |local, candidate| self.stream(local, scan, candidate).ok(),
+            Some(|local: &DecodeContext<'_>| prereqs::decode(local, scan).ok()),
+        );
+        let prefix = forks
+            .into_iter()
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            .collect::<Vec<_>>();
         let remaining = &breps[prefix.len()..];
-        prefix.into_iter().map(Ok).chain(
+        let streams = prefix.into_iter().map(Ok).chain(
             remaining
                 .iter()
                 .map(move |candidate| self.stream(ctx, scan, candidate)),
-        )
+        );
+        (streams, if remaining.is_empty() { pending } else { None })
     }
 
     /// Keep the selection and identity charges in the same transaction as framing.

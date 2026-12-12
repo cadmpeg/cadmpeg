@@ -205,20 +205,20 @@ impl ProductPrereqs {
 pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    design_body_bindings: Vec<DesignBodyBinding>,
 ) -> Result<ProductPrereqs, CodecError> {
-    let history_retained_allowance = ctx.retained_allowance();
     // Scope-variant admission reads state identities and chain links only.
-    let mut history_index = Vec::new();
-    for history_brep in container::history_breps(scan) {
-        let bytes = scan.entry_bytes(&history_brep.name)?;
-        if let Some(history) = crate::history::decode_header_index(
+    let breps = container::history_breps(scan).collect::<Vec<_>>();
+    let headers = crate::history::map_headers(&breps, |brep| {
+        let bytes = scan.entry_bytes(&brep.name)?;
+        Ok::<_, CodecError>(crate::history::decode_header_index(
             bytes,
-            &history_brep.name,
-            history_ref_width(history_brep),
-        ) {
-            history_index.push(history);
-        }
+            &brep.name,
+            history_ref_width(brep),
+        ))
+    });
+    let mut history_index = Vec::new();
+    for header in headers {
+        history_index.extend(header?);
     }
     let construction_recipes = crate::design::decode::parameters::decode_recipes(scan)?;
     let design_material_assignments = crate::materials::decode_design_assignments(scan)?;
@@ -392,9 +392,9 @@ pub(super) fn decode(
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,
-        design_body_bindings,
+        design_body_bindings: Vec::new(),
         design_body_members,
-        history_retained_allowance,
+        history_retained_allowance: 0,
         xref,
     })
 }

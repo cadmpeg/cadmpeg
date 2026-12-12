@@ -60,7 +60,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext};
+use cadmpeg_core::decode::{
+    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::evaluation::{
@@ -78,6 +80,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
+use std::rc::Rc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering::Relaxed},
+    Arc,
+};
 
 use crate::container::ContainerScan;
 use crate::decode::geometry_admission::Note;
@@ -1332,7 +1339,7 @@ struct Chain<'c, 'e> {
     wants: &'c [Vec<Option<Want>>],
     histories: &'c [History<'c>],
     heads: &'c [Option<i64>],
-    reads: &'c [Result<Walk, String>],
+
     /// The current bodies of each history.
     held: &'c [BTreeSet<BodyId>],
     /// The one owner of the current bodies of each history, if any.
@@ -1487,7 +1494,15 @@ impl<'r> Reader<'r, '_> {
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
-        let reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
+        let mut reads = self.reads(
+            &histories,
+            &held,
+            &heads,
+            &consumed,
+            &wants,
+            &current,
+            cadmpeg_core::parallelism(),
+        )?;
         for (((history, consumed), read), owner) in
             histories.iter().zip(&consumed).zip(&reads).zip(&owners)
         {
@@ -1507,14 +1522,13 @@ impl<'r> Reader<'r, '_> {
             wants: &wants,
             histories: &histories,
             heads: &heads,
-            reads: &reads,
             held: &held,
             owners: &owners,
             consumed: &consumed,
             current: &current,
         };
         let mut marks = Marks::new();
-        let stop = self.emit(&chain, configuration, &mut marks, out, carried)?;
+        let stop = self.emit(&chain, &mut reads, configuration, &mut marks, out, carried)?;
         if let Some(stop) = stop {
             self.losses.extend(stopped(&scope.definition, &stop));
         }
@@ -1692,6 +1706,7 @@ impl<'r> Reader<'r, '_> {
 
     /// The head of each of `histories` and its steps into the states that
     /// `wants` names, or why they are not read.
+    #[allow(clippy::too_many_arguments)]
     fn reads(
         &self,
         histories: &[History<'_>],
@@ -1700,7 +1715,14 @@ impl<'r> Reader<'r, '_> {
         consumed: &[Consumed],
         wants: &[Vec<Option<Want>>],
         current: &ResolvedState,
+        workers: usize,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
+        struct Attempt {
+            walk: Result<Walk, String>,
+            items: Vec<usize>,
+            stop: usize,
+            cancelled: bool,
+        }
         let scaled = histories
             .iter()
             .try_fold(0_usize, |total, history| {
@@ -1714,9 +1736,7 @@ impl<'r> Reader<'r, '_> {
             self.ir.tolerances,
             stored_states::MAX_STATE_WORK.max(scaled),
         );
-        let revision_work = std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(
-            stored_states::MAX_STATE_WORK.max(scaled),
-        ));
+        let revision_work = Rc::new(WorkBudget::new(stored_states::MAX_STATE_WORK.max(scaled)));
         let owners = history_owners(held, current);
         let names = current
             .names()
@@ -1724,10 +1744,18 @@ impl<'r> Reader<'r, '_> {
             .map(EntityRef::id)
             .collect::<HashSet<_>>();
         let records = Current::new(current.records());
-        let native = std::cell::OnceCell::new();
-        let mut out = Vec::with_capacity(histories.len());
-        let mut reach = Reach::default();
-        for (index, history) in histories.iter().enumerate() {
+        let native = std::sync::OnceLock::new();
+        let ir = self.ir;
+        let fidelity = self.fidelity;
+        let prefix = history_prefix(self.scope.definition.as_str());
+        let read = |ctx: &DecodeContext<'_>,
+                    reader: &stored_states::StateReader,
+                    revision_work: &Rc<WorkBudget>,
+                    index: usize,
+                    reach: Reach,
+                    shared: Option<&AtomicUsize>|
+         -> Result<Attempt, CodecError> {
+            let history = &histories[index];
             let head = heads[index].map(|state| Want {
                 state,
                 consumed: BTreeSet::new(),
@@ -1735,7 +1763,7 @@ impl<'r> Reader<'r, '_> {
             let keys = consumed[index].keys();
             let unconsumed = consumed[index].unconsumed();
             let bodies = stored_states::HeadBodies {
-                prefix: &history_prefix(self.scope.definition.as_str()),
+                prefix: &prefix,
                 current: &held[index],
                 keys: &keys,
                 unnamed: owners[index].is_some(),
@@ -1743,8 +1771,12 @@ impl<'r> Reader<'r, '_> {
             };
             let projected = bodies.projected();
             if !projected && wants.iter().all(|wants| wants[index] == head) {
-                out.push(Err("its states are not read".to_owned()));
-                continue;
+                return Ok(Attempt {
+                    walk: Err("its states are not read".to_owned()),
+                    items: Vec::new(),
+                    stop: usize::MAX,
+                    cancelled: false,
+                });
             }
             let wanted = wants
                 .iter()
@@ -1753,35 +1785,143 @@ impl<'r> Reader<'r, '_> {
                 .collect();
             let (targets, items) = reach.targets(head.as_ref(), wants, index, projected);
             let mut stepper = Stepper::new(targets, projected, &records, &names, &history.space);
+            if let Some(shared) = shared {
+                stepper.set_reach(shared, &items);
+            }
             stepper.set_revision_budget(revision_work.clone());
             stepper.set_stop(Box::new(CarryStop {
-                ctx: self.ctx,
-                ir: self.ir,
-                fidelity: self.fidelity,
+                ctx,
+                ir,
+                fidelity,
                 native: &native,
                 carried: HashMap::new(),
             }));
-            let walk = reader
-                .read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)?
-                .and_then(|read| {
-                    if Some(read.head) != heads[index] {
-                        return Err(format!(
-                            "its walk starts at state {}, which is not its latest state",
-                            read.head
-                        ));
-                    }
-                    if stepper.head_differs() {
-                        return Err(
-                            "the records of its head differ from the current geometry".to_owned()
+            let read = reader.read(ctx, &history.blob, &bodies, &wanted, &mut stepper)?;
+            let cancelled = stepper.cancelled.get();
+            let walk = read.and_then(|read| {
+                if Some(read.head) != heads[index] {
+                    return Err(format!(
+                        "its walk starts at state {}, which is not its latest state",
+                        read.head
+                    ));
+                }
+                if stepper.head_differs() {
+                    return Err(
+                        "the records of its head differ from the current geometry".to_owned()
+                    );
+                }
+                Ok(Walk {
+                    read,
+                    steps: stepper.finish(),
+                })
+            });
+            let mut stop = Reach::default();
+            stop.walked(&walk, &items, head.as_ref(), wants, index);
+            Ok(Attempt {
+                walk,
+                items,
+                stop: stop.0,
+                cancelled,
+            })
+        };
+        let mut out = Vec::with_capacity(histories.len());
+        let mut reach = Reach::default();
+        let workers = workers.min(histories.len());
+        if workers > 1 {
+            let indices = (0..histories.len()).collect::<Vec<_>>();
+            let options = ForkOptions {
+                workers,
+                max_inflight_weight: Some(48 * 1024 * 1024),
+            };
+            'waves: for end in [
+                workers.saturating_mul(2),
+                workers.saturating_mul(4),
+                histories.len(),
+            ] {
+                let end = end.min(histories.len());
+                let start = out.len();
+                if end <= start {
+                    continue;
+                }
+                let shared = AtomicUsize::new(reach.0);
+                let work = reader.work.remaining();
+                let revisions = revision_work.remaining();
+                let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
+                let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
+                let forks = self.ctx.fork_each_with(
+                    options,
+                    &indices[start..end],
+                    |&index| u64_from_index(histories[index].blob.bytes.len()),
+                    |ctx, &index| {
+                        let reader = stored_states::StateReader::with_budget(
+                            ir.tolerances,
+                            WorkBudget::drawing_from(&state_pool, work),
                         );
+                        let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                        let result = read(
+                            ctx,
+                            &reader,
+                            &revision,
+                            index,
+                            Reach(shared.load(Relaxed)),
+                            Some(&shared),
+                        )
+                        .ok()?;
+                        if reader.work.exhausted() || revision.exhausted() {
+                            return None;
+                        }
+                        if !result.cancelled {
+                            shared.fetch_min(result.stop, Relaxed);
+                        }
+                        Some((result, reader.work.consumed(), revision.consumed()))
+                    },
+                );
+                let complete = forks.len() == end - start;
+                for fork in forks {
+                    let index = out.len();
+                    let (attempt, state, revision) = &fork.value;
+                    let head = heads[index].map(|state| Want {
+                        state,
+                        consumed: BTreeSet::new(),
+                    });
+                    let projected =
+                        owners[index].is_some() || !consumed[index].unconsumed().is_empty();
+                    // The item indices identify the exact prefix of this history's target sequence.
+                    if attempt.cancelled
+                        || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
+                    {
+                        if end == histories.len() {
+                            break 'waves;
+                        }
+                        continue 'waves;
                     }
-                    Ok(Walk {
-                        read,
-                        steps: stepper.finish(),
-                    })
-                });
-            reach.walked(&walk, &items, head.as_ref(), wants, index);
-            out.push(walk);
+                    if *state > reader.work.remaining()
+                        || *revision > revision_work.remaining()
+                        || !self.ctx.commit_fork(&fork)
+                    {
+                        break 'waves;
+                    }
+                    reader.work.charge_by(*state);
+                    revision_work.charge_by(*revision);
+                    reach.0 = reach.0.min(attempt.stop);
+                    out.push(fork.value.0.walk);
+                }
+                if !complete {
+                    break;
+                }
+            }
+        }
+        for index in out.len()..histories.len() {
+            let attempt = read(
+                self.ctx,
+                &reader,
+                &revision_work,
+                index,
+                Reach(reach.0),
+                None,
+            )?;
+            reach.0 = reach.0.min(attempt.stop);
+            out.push(attempt.walk);
         }
         Ok(out)
     }
@@ -1796,6 +1936,7 @@ impl<'r> Reader<'r, '_> {
     fn emit(
         &mut self,
         chain: &Chain<'_, '_>,
+        reads: &mut [Result<Walk, String>],
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         out: &mut Vec<Evaluation>,
@@ -1804,24 +1945,38 @@ impl<'r> Reader<'r, '_> {
         let scope = self.scope;
         let current = chain.current;
         let empty = Target::default();
-        let consumed = chain
-            .reads
-            .iter()
-            .zip(chain.consumed)
-            .map(|(read, consumed)| {
-                read.as_ref()
-                    .map(|walk| {
-                        consumed
+        let mut changes = Vec::with_capacity(reads.len());
+        let mut previous = Vec::with_capacity(reads.len());
+        let mut unnamed = Vec::with_capacity(reads.len());
+        let mut consumed = Vec::with_capacity(reads.len());
+        for ((read, head), owners) in reads.iter_mut().zip(chain.heads).zip(chain.consumed) {
+            let target = head.map(|state| Want {
+                state,
+                consumed: BTreeSet::new(),
+            });
+            match read {
+                Ok(walk) => {
+                    changes.push(Ok(walk.steps.changes.iter_mut()));
+                    previous.push((target, &walk.steps.first));
+                    unnamed.push(walk.steps.unnamed);
+                    consumed.push(
+                        owners
                             .owners
                             .iter()
                             .filter_map(|(key, owner)| {
                                 Some((walk.read.head_consumed.get(key)?, owner))
                             })
-                            .collect::<HashMap<_, _>>()
-                    })
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>();
+                            .collect::<HashMap<_, _>>(),
+                    );
+                }
+                Err(reason) => {
+                    changes.push(Err(reason.as_str()));
+                    previous.push((target, &empty));
+                    unnamed.push(false);
+                    consumed.push(HashMap::new());
+                }
+            }
+        }
         let unstepped = ids(current.records())
             .into_iter()
             .filter(|id| {
@@ -1831,29 +1986,6 @@ impl<'r> Reader<'r, '_> {
                     .any(|history| id.starts_with(&history.space))
             })
             .collect::<BTreeSet<_>>();
-        // The target each history stands at, and the number of its steps taken.
-        let mut previous = chain
-            .heads
-            .iter()
-            .zip(chain.reads)
-            .map(|(head, read)| {
-                (
-                    head.map(|state| Want {
-                        state,
-                        consumed: BTreeSet::new(),
-                    }),
-                    read.as_ref().map_or(&empty, |walk| &walk.steps.first),
-                    0_usize,
-                )
-            })
-            .collect::<Vec<_>>();
-        // Whether the first step of each history is into its head state with
-        // the unnamed bodies of its head, from its head.
-        let mut unnamed = chain
-            .reads
-            .iter()
-            .map(|read| read.as_ref().is_ok_and(|walk| walk.steps.unnamed))
-            .collect::<Vec<_>>();
         let mut entries = current
             .owners()
             .iter()
@@ -1881,10 +2013,10 @@ impl<'r> Reader<'r, '_> {
                 if previous[at].0 == *target && !unnamed[at] {
                     continue;
                 }
-                let (before, taken) = (previous[at].1, previous[at].2);
+                let before = previous[at].1;
                 let history = &chain.histories[at];
-                let walk = match &chain.reads[at] {
-                    Ok(walk) => walk,
+                let steps = match &mut changes[at] {
+                    Ok(steps) => steps,
                     Err(reason) => {
                         return Ok(Some(chain.stop(
                             index,
@@ -1895,7 +2027,7 @@ impl<'r> Reader<'r, '_> {
                 let name = target
                     .as_ref()
                     .map_or_else(|| "empty".to_owned(), |target| target.state.to_string());
-                let next = match walk.steps.changes.get(taken) {
+                let next = match steps.next() {
                     Some(Change::Stepped(change, next)) => {
                         merge(&mut delta, change);
                         next
@@ -1950,7 +2082,7 @@ impl<'r> Reader<'r, '_> {
                         entries.insert(body.clone(), owner.clone());
                     }
                 }
-                previous[at] = (target.clone(), next, taken + 1);
+                previous[at] = (target.clone(), next);
                 unnamed[at] = false;
             }
             let held = carrying.carried.len();
@@ -1985,9 +2117,7 @@ impl<'r> Reader<'r, '_> {
             if !current.names().is_empty() {
                 let holds = |id: &str| {
                     unstepped.contains(id)
-                        || previous
-                            .iter()
-                            .any(|(_, target, _)| target.named.contains(id))
+                        || previous.iter().any(|(_, target)| target.named.contains(id))
                 };
                 self.names(&mut delta, &mut named, current, &holds, &id);
             }
@@ -2248,16 +2378,16 @@ fn referenced(
 /// The checks of [`Reader::carry`] on the native records that the steps of
 /// one history reference, against the document and against the records
 /// that the earlier steps of the history carry.
-struct CarryStop<'r, 'c> {
-    ctx: &'r DecodeContext<'c>,
+struct CarryStop<'r, 'c, 'task> {
+    ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
-    native: &'r std::cell::OnceCell<HashSet<&'r str>>,
+    native: &'r std::sync::OnceLock<HashSet<&'r str>>,
     /// The first record with each id that an earlier step carries.
     carried: HashMap<String, UnknownRecord>,
 }
 
-impl StepStop for CarryStop<'_, '_> {
+impl StepStop for CarryStop<'_, '_, '_> {
     fn stops(&mut self, change: &StateDelta, source: &Source) -> bool {
         let held = source
             .unknowns
@@ -2376,14 +2506,21 @@ fn targets(
 }
 
 /// Adds the records and removals of `change` to `delta`.
-fn merge(delta: &mut StateDelta, change: &StateDelta) {
+fn merge(delta: &mut StateDelta, change: &mut StateDelta) {
+    fn append<T>(into: &mut Vec<T>, from: &mut Vec<T>) {
+        if into.is_empty() {
+            *into = std::mem::take(from);
+        } else {
+            into.append(from);
+        }
+    }
     macro_rules! extend {
         ($($field:ident $arm:ident),*) => {
-            $(delta.records.$field.extend(change.records.$field.iter().cloned());)*
+            $(append(&mut delta.records.$field, &mut change.records.$field);)*
         };
     }
     topology_arenas!(extend);
-    delta.removed.extend(change.removed.iter().cloned());
+    append(&mut delta.removed, &mut change.removed);
 }
 
 /// A bound of the retained bytes that attaching `records` to a document
@@ -2542,8 +2679,9 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
                 .collect(),
         ),
     };
+    let ids = crate::history::map_headers(&blobs, stored_states::state_ids);
     let mut out = Vec::new();
-    for mut blob in blobs {
+    for (mut blob, states) in blobs.into_iter().zip(ids) {
         let basename = blob.stream.rsplit('/').next().unwrap_or(blob.stream);
         if qualified {
             let Some(namespace) = crate::decode::brep_identity_namespace(blob.stream) else {
@@ -2554,7 +2692,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             };
             blob.namespace = Some(namespace);
         }
-        let Some(states) = stored_states::state_ids(&blob) else {
+        let Some(states) = states else {
             return Ok(Err(format!(
                 "the history of the model blob {} does not decode",
                 blob.stream

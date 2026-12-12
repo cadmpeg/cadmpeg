@@ -361,6 +361,7 @@ fn head_reads(
             &[Consumed::default()],
             &[vec![head.clone()], vec![head]],
             &current,
+            4,
         )
         .expect("no ceiling")
 }
@@ -487,4 +488,74 @@ fn a_history_with_an_unconsumed_body_whose_read_fails_leaves_the_other_states() 
     };
     assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
     assert_eq!(content(b).1.records.points, [point("y", 1.0)]);
+}
+
+#[test]
+fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .unwrap();
+    let bytes = crate::test_support::history_stream::DesignScale {
+        states: 2,
+        bodies: 2,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let histories = (0..19)
+        .map(|_| History {
+            blob: Blob {
+                bytes: &bytes,
+                stream: "BREP.x",
+                width: RefWidth::Eight,
+                namespace: None,
+            },
+            name: "BREP.x",
+            space: "f3d:brep:".to_owned(),
+            states: BTreeMap::new(),
+        })
+        .collect::<Vec<_>>();
+    let count = histories.len();
+    let held = vec![BTreeSet::new(); count];
+    let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+    let heads = vec![Some(3); count];
+    let wants = vec![vec![Some(want(2, &[])); count], vec![None; count]];
+    let run = |workers, limit| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_retained_bytes = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let before = ctx.retained_allowance();
+            let reader = Reader {
+                projected_ends: 0,
+                ctx,
+                ir: &design.ir,
+                fidelity: &no_fidelity(),
+                scope: &design.scope,
+                tails: &Tails::new(),
+                pairs: &std::collections::HashMap::new(),
+                bindings: &[],
+                body_states: &BTreeSet::new(),
+                losses: &mut Vec::new(),
+            };
+            let outcomes = reader
+                .reads(
+                    &histories, &held, &heads, &consumed, &wants, &current, workers,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
+                .collect::<Vec<_>>();
+            assert_eq!(ctx.resource_refusal(), None);
+            (outcomes, before - ctx.retained_allowance())
+        })
+    };
+    let full = run(1, u64::MAX);
+    assert!(full.1 > 0);
+    assert!(full.0.iter().all(Result::is_ok));
+    assert_eq!(run(4, u64::MAX), full);
+    let short = run(1, full.1 - 1);
+    assert_ne!(short, full);
+    assert_eq!(run(4, full.1 - 1), short);
 }
