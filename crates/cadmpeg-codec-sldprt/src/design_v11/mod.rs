@@ -205,6 +205,14 @@ pub(crate) fn project(
         marks,
         solves,
     } = part;
+    for sketch in &read.sketches {
+        if sketch.resolved_placement().is_none() {
+            losses.push(SldprtLossCode::SketchPlacementUnread.note(format!(
+                "sketch {} has no decoded placement frame",
+                sketch.id
+            )));
+        }
+    }
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
     if !timeline.unplaced_folders.is_empty() {

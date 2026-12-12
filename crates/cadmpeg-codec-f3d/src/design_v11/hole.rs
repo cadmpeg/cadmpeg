@@ -305,7 +305,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
             {
                 source.assume(
                     F3dLossCode::HoleStartFaceAssumed,
-                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; the identity of its face selection binds no face",
+                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face",
                 );
             }
             Some(source.records([record], "the start face"))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Share exact surface projections between stored-state reads.
+//! Share exact surface projections across reads of a site.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -7,22 +7,22 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit, WorkBudget};
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
+use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 
 // resource-cap: MAX_SHARED_PROJECTION_BYTES = N
 const MAX_SHARED_PROJECTION_BYTES: u64 = 5 * 1024 * 1024;
-// resource-cap: MAX_SURFACE_KEY_WORDS = N
-const MAX_SURFACE_KEY_WORDS: usize = 32 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Query {
     point: [u64; 3],
     seed: Option<[u64; 2]>,
     tolerance: u64,
-    allowance: usize,
+    /// A search that exhausts its slice answers only for that allowance.
+    /// A completed search answers for any slice that can pay its work.
+    allowance: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -92,7 +92,7 @@ impl Drop for Landing {
     }
 }
 
-/// Exact projections shared by one site's stored-state reads.
+/// Exact projections shared by one site's current and stored states.
 #[derive(Default)]
 pub struct Projections {
     store: Mutex<Store>,
@@ -100,7 +100,6 @@ pub struct Projections {
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Projections>>> = const { RefCell::new(None) };
-    static KEY_BUFFER: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Scope(Option<Arc<Projections>>);
@@ -120,20 +119,6 @@ impl Projections {
     }
 }
 
-struct SurfaceKey(Vec<u64>);
-
-impl Drop for SurfaceKey {
-    fn drop(&mut self) {
-        self.0.clear();
-        KEY_BUFFER.with(|buffer| {
-            let mut buffer = buffer.borrow_mut();
-            if self.0.capacity() > buffer.capacity() {
-                *buffer = std::mem::take(&mut self.0);
-            }
-        });
-    }
-}
-
 pub(in crate::xt::carrier) fn solve(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -150,27 +135,38 @@ pub(in crate::xt::carrier) fn solve(
     if budget.exhausted() || budget.remaining() == 0 {
         return run(budget);
     }
-    let Some(key) = surface_key(surface) else {
+    let Some(key) = SurfaceKey::new(surface) else {
         return run(budget);
     };
     let query = Query {
         point: [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
         seed: seed.map(|seed| [seed.u.to_bits(), seed.v.to_bits()]),
         tolerance: tolerance.to_bits(),
-        allowance: budget.remaining(),
+        allowance: Some(budget.remaining()),
+    };
+    let completed = Query {
+        allowance: None,
+        ..query
     };
     let lookup = {
         let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = store
             .surfaces
-            .get(key.0.as_slice())
-            .and_then(|surface| surface.entries.get(&query))
+            .get(key.words())
+            .and_then(|surface| {
+                surface.entries.get(&query).or_else(|| {
+                    surface
+                        .entries
+                        .get(&completed)
+                        .filter(|entry| entry.work <= budget.remaining())
+                })
+            })
             .cloned()
         {
             Lookup::Hit(entry)
         } else if let Some(flight) = store
             .surfaces
-            .get(key.0.as_slice())
+            .get(key.words())
             .and_then(|surface| surface.running.get(&query))
             .cloned()
         {
@@ -182,10 +178,10 @@ pub(in crate::xt::carrier) fn solve(
         } else if store.full {
             Lookup::Direct
         } else {
-            let available = if store.surfaces.contains_key(key.0.as_slice()) {
+            let available = if store.surfaces.contains_key(key.words()) {
                 true
             } else {
-                let bytes = u64_from_index(key.0.len())
+                let bytes = u64_from_index(key.words().len())
                     .checked_mul(8)
                     .and_then(|bytes| bytes.checked_add(256));
                 if let Some(bytes) = bytes
@@ -199,7 +195,7 @@ pub(in crate::xt::carrier) fn solve(
                 {
                     store
                         .surfaces
-                        .insert(Arc::from(key.0.as_slice()), Surface::default());
+                        .insert(Arc::from(key.words()), Surface::default());
                     store.bytes += bytes;
                     true
                 } else {
@@ -210,10 +206,10 @@ pub(in crate::xt::carrier) fn solve(
                 Lookup::Direct
             } else if let Some(surface_key) = store
                 .surfaces
-                .get_key_value(key.0.as_slice())
+                .get_key_value(key.words())
                 .map(|(key, _)| Arc::clone(key))
             {
-                if let Some(surface) = store.surfaces.get_mut(key.0.as_slice()) {
+                if let Some(surface) = store.surfaces.get_mut(key.words()) {
                     if surface.running.try_reserve(1).is_ok() {
                         let flight = Arc::new(Flight {
                             runner: std::thread::current().id(),
@@ -302,10 +298,11 @@ pub(in crate::xt::carrier) fn solve(
         drop(store);
         return Ok(value);
     }
-    let Some(surface) = store.surfaces.get_mut(key.0.as_slice()) else {
+    let Some(surface) = store.surfaces.get_mut(key.words()) else {
         drop(store);
         return Ok(value);
     };
+    let query = if exhausted { query } else { completed };
     if !surface.entries.contains_key(&query) && surface.entries.try_reserve(1).is_ok() {
         surface.entries.insert(query, entry);
         store.bytes += entry_bytes;
@@ -325,60 +322,6 @@ fn replay(ctx: &DecodeContext<'_>, budget: &WorkBudget, entry: &Entry) -> bool {
         budget.exhaust();
     }
     true
-}
-
-fn surface_key(surface: &NurbsSurface) -> Option<SurfaceKey> {
-    let mut words = SurfaceKey(KEY_BUFFER.with(|buffer| std::mem::take(&mut *buffer.borrow_mut())));
-    let mut add = |values: &[u64]| {
-        if words.0.len().checked_add(values.len())? > MAX_SURFACE_KEY_WORDS {
-            return None;
-        }
-        words.0.extend_from_slice(values);
-        Some(())
-    };
-    add(&[
-        u64::from(surface.u_degree()),
-        u64::from(surface.v_degree()),
-        u64::from(surface.u_periodic()),
-        u64::from(surface.v_periodic()),
-        u64::from(surface.normal_reversed()),
-    ])?;
-    let fit = surface.cache_fit_tolerance().map(FitTolerance::get);
-    add(&[u64::from(fit.is_some()), fit.unwrap_or(0.0).to_bits()])?;
-    for knots in [surface.u_knots(), surface.v_knots()] {
-        add(&[u64_from_index(knots.len())])?;
-        for value in knots.as_slice() {
-            add(&[value.to_bits()])?;
-        }
-    }
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            add(&[0, u64_from_index(rows.len())])?;
-            for row in rows {
-                add(&[u64_from_index(row.len())])?;
-                for pole in row {
-                    let p = pole.get();
-                    add(&[p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])?;
-                }
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            add(&[1, u64_from_index(rows.len())])?;
-            for row in rows {
-                add(&[u64_from_index(row.len())])?;
-                for pole in row {
-                    let p = pole.point.get();
-                    add(&[
-                        p.x.to_bits(),
-                        p.y.to_bits(),
-                        p.z.to_bits(),
-                        pole.weight.get().to_bits(),
-                    ])?;
-                }
-            }
-        }
-    }
-    Some(words)
 }
 
 #[cfg(test)]
@@ -405,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn projections_share_surface_and_replay_work_for_each_exact_query() {
+    fn completed_projections_share_work_across_sufficient_allowances() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
             let surface = surface();
@@ -416,6 +359,7 @@ mod tests {
                     (Point3::new(0.2, 0.3, 0.0), 100),
                     (Point3::new(0.4, 0.3, 0.0), 100),
                     (Point3::new(0.2, 0.3, 0.0), 101),
+                    (Point3::new(0.2, 0.3, 0.0), 5),
                 ] {
                     let budget = WorkBudget::new(limit);
                     let result = solve(ctx, &surface, point, None, 0.01, &budget, |work| {
@@ -428,10 +372,40 @@ mod tests {
                     assert_eq!(budget.consumed(), 5);
                 }
             });
-            assert_eq!(calls.get(), 3);
+            assert_eq!(calls.get(), 2);
             let store = shared.store.lock().unwrap();
             assert_eq!(store.surfaces.len(), 1);
-            assert_eq!(store.surfaces.values().next().unwrap().entries.len(), 3);
+            assert_eq!(store.surfaces.values().next().unwrap().entries.len(), 2);
+        });
+    }
+
+    #[test]
+    fn an_exhausted_search_only_replays_at_its_own_allowance() {
+        crate::test_support::with_decode_context(|ctx| {
+            let shared = Arc::new(Projections::default());
+            let surface = surface();
+            let point = Point3::new(0.2, 0.3, 0.0);
+            let calls = Cell::new(0);
+            shared.scope(|| {
+                for limit in [4, 8, 3, 4, 5] {
+                    let parent = WorkBudget::new(10);
+                    let slice = parent.charging_slice(limit);
+                    let result = solve(ctx, &surface, point, None, 0.01, &slice, |work| {
+                        calls.set(calls.get() + 1);
+                        assert!(work.charge_by(2));
+                        Ok(if work.charge_by(3) {
+                            FinitePoint2::new(Point2::new(point.x, point.y))
+                        } else {
+                            None
+                        })
+                    })
+                    .unwrap();
+                    assert_eq!(result.is_some(), limit >= 5);
+                    assert_eq!(slice.exhausted(), limit < 5);
+                    assert_eq!(parent.consumed(), if limit >= 5 { 5 } else { 2 });
+                }
+            });
+            assert_eq!(calls.get(), 3);
         });
     }
 

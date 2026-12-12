@@ -151,9 +151,9 @@ fn orient_edges_along_fitted_curves(
     }
 }
 
-/// Worker threads that refine the intersection charts of one B-rep.
-// resource-cap: MAX_CHART_WORKERS = N
-const MAX_CHART_WORKERS: usize = 8;
+/// Worker threads for the intersection charts or blend faces of one B-rep.
+// resource-cap: MAX_FIT_WORKERS = N
+const MAX_FIT_WORKERS: usize = 8;
 
 /// Refine every degree-one surface-intersection chart onto the exact
 /// intersection of its two supports. A refinement replaces the chart when
@@ -252,15 +252,16 @@ pub fn refine_intersection_charts(
         }
         charts.push((index, stored, sides, tolerance));
     }
+    let local_spines = super::super::blend_fit::SolvedSpines::default();
+    let solved_spines = solves.map_or(&local_spines, |solves| &solves.spines);
     let refine =
         |ctx: &DecodeContext<'_>,
          &(index, stored, sides, tolerance): &Chart<'_, '_>|
          -> Result<Option<(usize, super::super::chart_refine::RefinedChart)>, CodecError> {
-            let solved_spines = super::super::blend_fit::SolvedSpines::default();
             let rolling = RollingSides {
                 ctx,
                 index: &rolling_index,
-                solved_spines: &solved_spines,
+                solved_spines,
             };
             let vertices = ends(stored).map_or_else(Vec::new, Vec::from);
             let memo: RollingMemo<'_, '_> = std::cell::RefCell::new(HashMap::new());
@@ -320,7 +321,7 @@ pub fn refine_intersection_charts(
             };
             Ok((reaches && solved.chord_error_mm <= tolerance).then_some((index, solved)))
         };
-    let workers = cadmpeg_core::parallelism().min(MAX_CHART_WORKERS);
+    let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
     let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
     let committed = forked.len();
     let mut refined = forked.into_iter().flatten().collect::<Vec<_>>();
@@ -1343,7 +1344,8 @@ fn solve_blend_faces(
                 .filter_map(|vertex| vertex_points.get(vertex).copied())
                 .collect();
             let directrix = curves.get(sweep.directrix())?.solved()?;
-            let patch = linear_sweep_patch(directrix, sweep.direction().get(), &face_vertices)?;
+            let patch =
+                linear_sweep_patch(directrix, sweep.direction().get(), &face_vertices, 0.0)?;
             Some((&surface.id, patch))
         })
         .collect();
@@ -1373,31 +1375,31 @@ fn solve_blend_faces(
         .map(|(position, surface)| (&surface.id, position))
         .collect();
     let index = RollingIndex::new(brep).with_stored_spines(stored_spines);
-    let solved_spines = super::super::blend_fit::SolvedSpines::default();
-    let rolling = RollingSides {
-        ctx,
-        index: &index,
-        solved_spines: &solved_spines,
-    };
-    let mut caches = Vec::new();
-    for &position in positions {
+    let local_spines = super::super::blend_fit::SolvedSpines::default();
+    let solved_spines = solves.map_or(&local_spines, |solves| &solves.spines);
+    let solve = |ctx: &DecodeContext<'_>, &position: &usize| {
+        let rolling = RollingSides {
+            ctx,
+            index: &index,
+            solved_spines,
+        };
         let face = &brep.faces[position];
         let Some(&surface) = surface_positions.get(&face.surface) else {
-            continue;
+            return Ok::<_, CodecError>((None, None));
         };
         let SurfaceGeometry::Procedural {
             construction,
             cache: None,
         } = &brep.surfaces[surface].geometry
         else {
-            continue;
+            return Ok((None, None));
         };
         let Some(ProceduralSurfaceDefinition::Blend(blend)) = constructions.get(construction)
         else {
-            continue;
+            return Ok((None, None));
         };
         let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
-            continue;
+            return Ok((None, None));
         };
         let radius = signed_radius.abs().magnitude().get();
         let unsolved = |why| BlendCacheIssue::Unsolved {
@@ -1406,8 +1408,7 @@ fn solve_blend_faces(
             why,
         };
         let Some(spine) = index.spines.get(construction) else {
-            issues.push((position, unsolved(BlendUnsolved::NoSpine)));
-            continue;
+            return Ok((None, Some(unsolved(BlendUnsolved::NoSpine))));
         };
         let spine: &CurveGeometry = spine;
         let mut vertices = Vec::new();
@@ -1442,12 +1443,14 @@ fn solve_blend_faces(
                         .zip(edge.end().and_then(|vertex| vertex_points.get(vertex)))
                         .map(|(start, end)| [*start, *end]);
                     let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
-                    boundary.extend(super::super::blend_surface::edge_samples(
-                        ctx, curve, range, ends,
-                    )?);
-                    covered.extend(super::super::blend_surface::edge_samples(
-                        ctx, curve, range, None,
-                    )?);
+                    super::super::blend_surface::sample_edge(
+                        ctx,
+                        curve,
+                        range,
+                        ends,
+                        &mut boundary,
+                        &mut covered,
+                    )?;
                 }
             }
         }
@@ -1463,6 +1466,48 @@ fn solve_blend_faces(
                 .copied()
                 .or_else(|| sweep_patches.get(surface))
         };
+        // A linear sweep that no FACE carries states no ruling extent of its
+        // own: the boundary of the blend FACE bounds it, one ball diameter
+        // past each end of the ruling.
+        let mut boundary_points = vertices.clone();
+        boundary_points.extend_from_slice(&boundary);
+        let hidden_patch = |surface: &cadmpeg_ir::ids::SurfaceId| {
+            if brep.faces.iter().any(|face| face.surface == *surface) {
+                return None;
+            }
+            let SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } = &brep
+                .surfaces
+                .iter()
+                .find(|candidate| candidate.id == *surface)?
+                .geometry
+            else {
+                return None;
+            };
+            let Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) =
+                constructions.get(construction)
+            else {
+                return None;
+            };
+            let directrix = curves.get(sweep.directrix())?.solved()?;
+            linear_sweep_patch(
+                directrix,
+                sweep.direction().get(),
+                &boundary_points,
+                2.0 * radius,
+            )
+        };
+        let mut hidden = [None, None];
+        for (slot, support) in blend.supports().iter().enumerate() {
+            let Some(support) = support else {
+                continue;
+            };
+            if solved_support(&support.surface).is_none() {
+                hidden[slot] = hidden_patch(&support.surface);
+            }
+        }
         let mut supports = [None, None];
         let mut members = [None, None];
         for (slot, support) in blend.supports().iter().enumerate() {
@@ -1479,7 +1524,9 @@ fn solve_blend_faces(
                         &vertices,
                         adjacent,
                     )?;
-                    members[slot].and_then(solved_support)
+                    hidden[slot]
+                        .as_ref()
+                        .or_else(|| members[slot].and_then(solved_support))
                 }
             };
         }
@@ -1509,8 +1556,8 @@ fn solve_blend_faces(
             Some(solved) => (None, Some(solved.cache)),
             None => (None, None),
         };
-        let accepted = if let Some(cache) = held {
-            Some((cache.fit_tolerance, cache, spine))
+        let (fitted, cache, spine) = if let Some(cache) = held {
+            (cache.fit_tolerance, cache, spine)
         } else {
             // A blend the section solve leaves without a cache that holds
             // takes the rolling-ball fit, which also rolls against a support
@@ -1594,58 +1641,72 @@ fn solve_blend_faces(
                         Some(miss) if miss <= branch => {
                             let fitted = cache.fit_tolerance;
                             cache.fit_tolerance = fitted.max(miss);
-                            Some((fitted, cache, cache_spine))
+                            (fitted, cache, cache_spine)
                         }
                         Some(miss) => {
-                            issues.push((
-                                position,
-                                unsolved(BlendUnsolved::Missed {
+                            return Ok((
+                                None,
+                                Some(unsolved(BlendUnsolved::Missed {
                                     miss,
                                     allowed: branch,
-                                }),
+                                })),
                             ));
-                            None
                         }
                         None => {
-                            issues.push((position, unsolved(BlendUnsolved::VerticesOffSpine)));
-                            None
+                            return Ok((None, Some(unsolved(BlendUnsolved::VerticesOffSpine))));
                         }
                     }
                 }
-                None => {
-                    issues.push((position, unsolved(sections)));
-                    None
-                }
+                None => return Ok((None, Some(unsolved(sections)))),
             }
-        };
-        let Some((fitted, cache, spine)) = accepted else {
-            continue;
         };
         let allowed = branch.min(edge_allowance + fitted);
         covered.extend_from_slice(&vertices);
-        if ReplaySolves::covers(solves, ctx, &cache, spine, &covered, allowed)? == Some(false) {
+        let issue = if ReplaySolves::covers(solves, ctx, &cache, spine, &covered, allowed)?
+            == Some(false)
+        {
             let vertex =
                 ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &vertices)?.unwrap_or(0.0);
             let edge =
                 ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &covered)?.unwrap_or(0.0);
-            issues.push((
-                position,
-                BlendCacheIssue::Approximate {
-                    face: face.id.clone(),
-                    radius,
-                    miss: vertex.max(edge),
-                    at_vertex: vertex >= edge,
-                    allowed,
-                },
-            ));
-        }
-        caches.push((
+            Some(BlendCacheIssue::Approximate {
+                face: face.id.clone(),
+                radius,
+                miss: vertex.max(edge),
+                at_vertex: vertex >= edge,
+                allowed,
+            })
+        } else {
+            None
+        };
+        let cache = (
             position,
             surface,
             (*construction).clone(),
             SolvedSurfaceGeometry::Nurbs(cache.surface),
             cache.fit_tolerance,
-        ));
+        );
+        Ok((Some(cache), issue))
+    };
+    let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
+    let permit = solves.and_then(|solves| solves.blend_workers.try_lock().ok());
+    let forked = if solves.is_none() || permit.is_some() {
+        ctx.fork_prefix(workers, positions, |ctx, position| {
+            solve(ctx, position).ok()
+        })
+    } else {
+        Vec::new()
+    };
+    drop(permit);
+    let mut caches = Vec::new();
+    let mut ready = forked.into_iter();
+    for position in positions {
+        let (cache, issue) = match ready.next() {
+            Some(fit) => fit,
+            None => solve(ctx, position)?,
+        };
+        caches.extend(cache);
+        issues.extend(issue.map(|issue| (*position, issue)));
     }
     Ok(caches)
 }
@@ -2377,14 +2438,16 @@ fn conic_full_turn_nurbs(
 }
 
 /// The NURBS patch of the linear sweep of `directrix` along `direction` that
-/// spans `vertices` in the sweep direction. The patch is exact: each
-/// directrix pole sweeps to one degree-1 row, and a circle or ellipse
-/// directrix sweeps through its full-turn rational form. Another directrix,
-/// or vertices that span no sweep interval, give no patch.
+/// spans `vertices` in the sweep direction, one `margin` past each end of
+/// them. The patch is exact: each directrix pole sweeps to one degree-1 row,
+/// and a circle or ellipse directrix sweeps through its full-turn rational
+/// form. Another directrix, or vertices that span no sweep interval, give no
+/// patch.
 pub(crate) fn linear_sweep_patch(
     directrix: &cadmpeg_ir::geometry::SolvedCurveGeometry,
     direction: cadmpeg_ir::math::Vector3,
     vertices: &[cadmpeg_ir::math::Point3],
+    margin: f64,
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -2438,7 +2501,7 @@ pub(crate) fn linear_sweep_patch(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
             (lo.min(along(*point)), hi.max(along(*point)))
         });
-    let (start, end) = (first - pole_high, last - pole_low);
+    let (start, end) = (first - pole_high - margin, last - pole_low + margin);
     (start.is_finite() && end.is_finite() && start < end).then_some(())?;
     let shifted = |point: Point3, distance: f64| {
         Point3::new(

@@ -1,0 +1,1 @@
+The Alibre reader decodes inline `exppc` coedge pcurves, compact subtype references, and the pcurve slots of summary `parcur` constructions through the shared ACIS reader. Inline pcurves retain their fit tolerances.

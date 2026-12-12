@@ -2677,33 +2677,12 @@ impl<'a> F3dDecodeSession<'a> {
             let sketches = &self.sketches;
             let native = &self.native;
             let unknowns = &self.unknowns;
-            let brep_name = &geometry.primary_model_brep_name;
-            let brep_records = &geometry.annotation_records;
-            let ann_handle = scope.spawn(move || {
-                populate_annotations(
-                    ir,
-                    sketches,
-                    scan,
-                    native,
-                    Some((brep_name, brep_records)),
-                    unknowns,
-                )
-            });
+            let records = geometry.annotation_records.as_slice();
+            let annotate =
+                move || populate_annotations(ir, sketches, scan, native, Some(records), unknowns);
+            let ann_handle = scope.spawn(annotate);
             let store_res = self.native.store(ctx, &mut f3d_namespace);
-            let annotations_res = match ann_handle.join() {
-                Ok(res) => res,
-                Err(_) => populate_annotations(
-                    &self.ir,
-                    &self.sketches,
-                    scan,
-                    &self.native,
-                    Some((
-                        &geometry.primary_model_brep_name,
-                        &geometry.annotation_records,
-                    )),
-                    &self.unknowns,
-                ),
-            };
+            let annotations_res = ann_handle.join().unwrap_or_else(|_| annotate());
             (store_res, annotations_res)
         });
         *self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")) = f3d_namespace;
@@ -3016,144 +2995,27 @@ fn decode_scanned_document<'a>(
                 binding.asm_body_key,
             );
         }
-        for &candidate in &model_breps {
-            // A stream that fails to frame is reported even when another
-            // selected stream decoded with no geometry.
-            let Some(mut part) = try_decode_brep(ctx, scan, candidate)? else {
-                let (cause, reason) = match candidate.kernel {
-                    Some(crate::container::KernelFraming::Asm { .. }) => (
-                        Cause::Unreadable,
-                        "F3D BREP entry: its ASM record stream does not frame",
-                    ),
-                    Some(crate::container::KernelFraming::Acis(_)) => (
-                        Cause::Undecoded,
-                        "F3D BREP entry: the decoder reads no ACIS binary record stream",
-                    ),
-                    Some(crate::container::KernelFraming::Text { .. }) => (
-                        Cause::Undecoded,
-                        "F3D BREP entry: the decoder reads no text kernel stream",
-                    ),
-                    None => (
-                        Cause::Unreadable,
-                        "F3D BREP entry: it stores no kernel stream header",
-                    ),
-                };
-                brep_given_up.extend(scan.give_up_entry(
-                    ctx,
-                    &candidate.name,
-                    cause,
-                    crate::design::decode::record::give_up_error(cause, reason),
-                )?);
-                brep_outcome = ModelBrepOutcome::Failed {
-                    stream: candidate.name.clone(),
-                };
-                continue;
-            };
-            let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
-            part.sketch_region_bodies_omitted = part.omit_sketch_region_bodies(
-                ctx,
-                selected_body_keys
-                    .get(blob_name)
-                    .map_or(0, std::collections::HashSet::len),
-            )?;
-            let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
-            let holds_geometry = !part.asm.surfaces.is_empty()
-                || !part.asm.points.is_empty()
-                || !part.asm.faces.is_empty();
-            if let Some(keys) = selected_body_keys
-                .get(blob_name)
-                .filter(|_| !no_bodies && holds_geometry)
+        let selected = SelectedBreps {
+            selected_body_keys,
+            all_body_visibility,
+            qualify_ids,
+            only_history_bodies,
+        };
+        let streams = selected.decode(ctx, scan, &model_breps, cadmpeg_core::parallelism());
+        for (&candidate, stream) in model_breps.iter().zip(streams) {
+            let stream = stream?;
+            brep_given_up.extend(stream.given_up);
+            if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
             {
-                part.retain_body_keys(ctx, keys)?;
+                brep_outcome = stream.outcome;
             }
-            // The give-up follows the body selection, so that each shell it
-            // marks is a shell the document keeps.
-            brep_given_up.extend(
-                part.give_up_withheld(
-                    ctx,
-                    scan,
-                    &candidate.name,
-                    qualify_ids
-                        .then(|| brep_identity_namespace(&candidate.name))
-                        .flatten(),
-                )?,
-            );
-            if no_bodies {
-                if !matches!(brep_outcome, ModelBrepOutcome::Failed { .. }) {
-                    brep_outcome = ModelBrepOutcome::NoPhysicalModel;
-                }
-                continue;
+            if let Some(part) = stream.part {
+                primary_model_brep.get_or_insert(candidate);
+                body_visibilities.extend(stream.visibilities);
+                brep.append(part);
+                decoded_brep_count += 1;
             }
-            if only_history_bodies && !matches!(brep_outcome, ModelBrepOutcome::Failed { .. }) {
-                brep_outcome = ModelBrepOutcome::NoPhysicalModel;
-            } else if !matches!(brep_outcome, ModelBrepOutcome::Failed { .. }) {
-                brep_outcome = ModelBrepOutcome::Empty {
-                    stream: candidate.name.clone(),
-                };
-            }
-            if part.asm.surfaces.is_empty()
-                && part.asm.points.is_empty()
-                && part.asm.faces.is_empty()
-            {
-                continue;
-            }
-            primary_model_brep.get_or_insert(candidate);
-            let mut body_selectors = match selected_body_keys.get(blob_name) {
-                Some(keys) => part.body_selectors_for(keys)?,
-                None => part.body_selectors(),
-            };
-            for body in &mut part.asm.bodies {
-                if let Some(visibility) = body_selectors.get(&body.id).and_then(|selector| {
-                    body_visibility_for(&all_body_visibility, blob_name, *selector)
-                }) {
-                    body.visible = Some(visibility.visible);
-                }
-            }
-            if qualify_ids {
-                let namespace = brep_identity_namespace(&candidate.name).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "BREP entry has no stable blob identity: {}",
-                        candidate.name
-                    ))
-                })?;
-                part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
-                body_selectors = match selected_body_keys.get(blob_name) {
-                    Some(keys) => part.body_selectors_for(keys)?,
-                    None => part.body_selectors(),
-                };
-            }
-            for body in &part.asm.bodies {
-                if let Some((body_selector, visibility)) =
-                    body_selectors.get(&body.id).and_then(|selector| {
-                        body_visibility_for(&all_body_visibility, blob_name, *selector)
-                            .map(|visibility| (*selector, visibility))
-                    })
-                {
-                    let id = crate::ids::native_scoped_id(
-                        &candidate.name,
-                        "body-visibility",
-                        body_selector,
-                    );
-
-                    let visibility = crate::records::bodies::BodyVisibility::try_from(
-                        crate::records::bodies::BodyVisibilityWire {
-                            id,
-                            body: body.id.clone(),
-                            stream: visibility.stream.clone(),
-                            byte_offset: visibility.byte_offset,
-                            asm_body_key_offset: visibility.asm_body_key_offset,
-                            asm_body_key: body_selector,
-                            entity_suffix: visibility.entity_suffix,
-                            browser_node_entity: visibility.browser_node_entity,
-                            visible: visibility.visible,
-                        },
-                    )
-                    .map_err(CodecError::Malformed)?;
-                    body_visibilities.push(visibility);
-                }
-            }
-            brep.append(part);
-            decoded_brep_count += 1;
         }
         if let Some(primary_model_brep) = primary_model_brep {
             return finish_model_decode(
@@ -4403,7 +4265,7 @@ fn populate_annotations(
     sketches: &crate::design::sketches::Sketches,
     scan: &ContainerScan,
     native: &F3dNative,
-    brep: Option<(&str, &[cadmpeg_asm::brep::annotations::AnnotationRecord])>,
+    brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
     unknowns: &[UnknownRecord],
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
@@ -4419,17 +4281,20 @@ fn populate_annotations(
             (name.as_str().to_owned(), StreamHandle::new(name))
         })
         .collect::<HashMap<_, _>>();
-    if let Some((stream_name, records)) = brep {
-        let stream = annotation_stream(stream_name)?;
-        for record in records {
-            annotations.note(
-                &record.id,
-                &stream,
-                record.offset,
-                Some(record.tag.as_str()),
-            );
-            for field in &record.derived_fields {
-                annotations.derived(&record.id, field)?;
+    if let Some(records) = brep {
+        // Offsets are local to each ZIP entry, even after the graphs merge.
+        for run in records.chunk_by(|left, right| left.stream == right.stream) {
+            let stream = annotation_stream(&run[0].stream)?;
+            for record in run {
+                annotations.note(
+                    &record.id,
+                    &stream,
+                    record.offset,
+                    Some(record.tag.as_str()),
+                );
+                for field in &record.derived_fields {
+                    annotations.derived(&record.id, field)?;
+                }
             }
         }
     }
@@ -4727,6 +4592,198 @@ fn source_has_history_records(scan: &ContainerScan<'_>) -> Result<bool, CodecErr
     Ok(false)
 }
 
+struct ModelStream {
+    outcome: ModelBrepOutcome,
+    given_up: Vec<GivenUpPart>,
+    part: Option<Brep>,
+    visibilities: Vec<crate::records::bodies::BodyVisibility>,
+}
+
+#[cfg_attr(test, derive(Default))]
+struct SelectedBreps {
+    selected_body_keys: std::collections::HashMap<String, std::collections::HashSet<u64>>,
+    all_body_visibility: std::collections::HashMap<
+        (String, u64),
+        crate::design::decode::body::DecodedBodyVisibility,
+    >,
+    qualify_ids: bool,
+    only_history_bodies: bool,
+}
+
+impl SelectedBreps {
+    fn decode<'a>(
+        &'a self,
+        ctx: &'a DecodeContext<'a>,
+        scan: &'a ContainerScan<'a>,
+        breps: &'a [&'a BrepFacts],
+        workers: usize,
+    ) -> impl Iterator<Item = Result<ModelStream, CodecError>> + 'a {
+        let prefix = ctx.fork_prefix(workers, breps, |local, candidate| {
+            self.stream(local, scan, candidate).ok()
+        });
+        let remaining = &breps[prefix.len()..];
+        prefix.into_iter().map(Ok).chain(
+            remaining
+                .iter()
+                .map(move |candidate| self.stream(ctx, scan, candidate)),
+        )
+    }
+
+    /// Keep the selection and identity charges in the same transaction as framing.
+    fn stream(
+        &self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        candidate: &BrepFacts,
+    ) -> Result<ModelStream, CodecError> {
+        let Self {
+            selected_body_keys,
+            all_body_visibility,
+            qualify_ids,
+            only_history_bodies,
+        } = self;
+        let Some(mut part) = try_decode_brep(ctx, scan, candidate)? else {
+            let (cause, reason) = match candidate.kernel {
+                Some(crate::container::KernelFraming::Asm { .. }) => (
+                    Cause::Unreadable,
+                    "F3D BREP entry: its ASM record stream does not frame",
+                ),
+                Some(crate::container::KernelFraming::Acis(_)) => (
+                    Cause::Undecoded,
+                    "F3D BREP entry: the decoder reads no ACIS binary record stream",
+                ),
+                Some(crate::container::KernelFraming::Text { .. }) => (
+                    Cause::Undecoded,
+                    "F3D BREP entry: the decoder reads no text kernel stream",
+                ),
+                None => (
+                    Cause::Unreadable,
+                    "F3D BREP entry: it stores no kernel stream header",
+                ),
+            };
+            let given_up = scan.give_up_entry(
+                ctx,
+                &candidate.name,
+                cause,
+                crate::design::decode::record::give_up_error(cause, reason),
+            )?;
+            return Ok(ModelStream {
+                outcome: ModelBrepOutcome::Failed {
+                    stream: candidate.name.clone(),
+                },
+                given_up: given_up.into_iter().collect(),
+                part: None,
+                visibilities: Vec::new(),
+            });
+        };
+        let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
+        part.sketch_region_bodies_omitted = part.omit_sketch_region_bodies(
+            ctx,
+            selected_body_keys
+                .get(blob_name)
+                .map_or(0, std::collections::HashSet::len),
+        )?;
+        let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
+        let holds_geometry = !part.asm.surfaces.is_empty()
+            || !part.asm.points.is_empty()
+            || !part.asm.faces.is_empty();
+        if let Some(keys) = selected_body_keys
+            .get(blob_name)
+            .filter(|_| !no_bodies && holds_geometry)
+        {
+            part.retain_body_keys(ctx, keys)?;
+        }
+        // The give-up follows the body selection, so that each shell it
+        // marks is a shell the document keeps.
+        let given_up = part.give_up_withheld(
+            ctx,
+            scan,
+            &candidate.name,
+            qualify_ids
+                .then(|| brep_identity_namespace(&candidate.name))
+                .flatten(),
+        )?;
+        let outcome = if no_bodies || *only_history_bodies {
+            ModelBrepOutcome::NoPhysicalModel
+        } else {
+            ModelBrepOutcome::Empty {
+                stream: candidate.name.clone(),
+            }
+        };
+        let mut visibilities = Vec::new();
+        if no_bodies
+            || (part.asm.surfaces.is_empty()
+                && part.asm.points.is_empty()
+                && part.asm.faces.is_empty())
+        {
+            return Ok(ModelStream {
+                outcome,
+                given_up,
+                part: None,
+                visibilities,
+            });
+        }
+        let mut body_selectors = match selected_body_keys.get(blob_name) {
+            Some(keys) => part.body_selectors_for(keys)?,
+            None => part.body_selectors(),
+        };
+        for body in &mut part.asm.bodies {
+            if let Some(visibility) = body_selectors
+                .get(&body.id)
+                .and_then(|selector| body_visibility_for(all_body_visibility, blob_name, *selector))
+            {
+                body.visible = Some(visibility.visible);
+            }
+        }
+        if *qualify_ids {
+            let namespace = brep_identity_namespace(&candidate.name).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "BREP entry has no stable blob identity: {}",
+                    candidate.name
+                ))
+            })?;
+            part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+            body_selectors = match selected_body_keys.get(blob_name) {
+                Some(keys) => part.body_selectors_for(keys)?,
+                None => part.body_selectors(),
+            };
+        }
+        for body in &part.asm.bodies {
+            if let Some((body_selector, visibility)) =
+                body_selectors.get(&body.id).and_then(|selector| {
+                    body_visibility_for(all_body_visibility, blob_name, *selector)
+                        .map(|visibility| (*selector, visibility))
+                })
+            {
+                let id =
+                    crate::ids::native_scoped_id(&candidate.name, "body-visibility", body_selector);
+
+                let visibility = crate::records::bodies::BodyVisibility::try_from(
+                    crate::records::bodies::BodyVisibilityWire {
+                        id,
+                        body: body.id.clone(),
+                        stream: visibility.stream.clone(),
+                        byte_offset: visibility.byte_offset,
+                        asm_body_key_offset: visibility.asm_body_key_offset,
+                        asm_body_key: body_selector,
+                        entity_suffix: visibility.entity_suffix,
+                        browser_node_entity: visibility.browser_node_entity,
+                        visible: visibility.visible,
+                    },
+                )
+                .map_err(CodecError::Malformed)?;
+                visibilities.push(visibility);
+            }
+        }
+        Ok(ModelStream {
+            outcome,
+            given_up,
+            part: Some(part),
+            visibilities,
+        })
+    }
+}
+
 /// Frame and decode one Design-selected or explicit fallback BREP SAB stream.
 ///
 /// Return `None` when the header or record framing cannot be read.
@@ -4963,9 +5020,8 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             F3dLossCode::SurfaceShapeNotDecoded,
             format_args!(
                 "{} face(s) rest on spline/procedural surfaces whose shape was not decoded into a \
-             typed carrier (no inline cached B-spline block: the cache is reached through a \
-             subtype reference, or the record is a procedural form this codec does not \
-             evaluate); the face, its loops, and trims are emitted with an unknown-geometry \
+             typed carrier (the resolved subtype has no supported solved B-spline cache \
+             or evaluable construction); the face, its loops, and trims are emitted with an unknown-geometry \
              surface linking to the preserved record bytes. Topology is transferred; the \
              underlying surface shape is not. Native kinds: {}.",
                 s.unknown_surface_faces(),

@@ -61,6 +61,8 @@ use text::{
     quoted, real, tuple, tuple32, Emitter, Names,
 };
 
+/// Face target for each of B-rep export and fallback in a batch of bodies.
+const AHEAD_FACES: usize = 512;
 /// Name of the root prim.
 const ROOT: &str = "World";
 /// Name of the abstract prim that holds shared definitions.
@@ -433,8 +435,6 @@ struct Writer<'ir> {
     physics: physics::Plan,
     /// Meshes the faces of bodies with no tessellation.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
-    /// The bodies whose B-rep faces the tessellator meshed ahead.
-    ahead: brep_array::Ahead<'ir>,
     /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     /// The identity index of the model.
@@ -633,7 +633,6 @@ impl<'ir> Writer<'ir> {
                 out
             },
             definition_meshes,
-            ahead: brep_array::Ahead::default(),
             mesh_options: BTreeMap::new(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
@@ -777,10 +776,12 @@ impl<'ir> Writer<'ir> {
                     }
                 }
                 let root = self.root_placement();
-                for body in &self.ir.geometry.bodies {
-                    if !self.owned.contains(&body.id) {
-                        self.body(body, &mut names, &root, None);
-                    }
+                for chunk in self.ir.geometry.bodies.chunks(AHEAD_FACES) {
+                    let unowned: Vec<_> = chunk
+                        .iter()
+                        .filter(|body| !self.owned.contains(&body.id))
+                        .collect();
+                    self.bodies(&unowned, &mut names, &root, None);
                 }
                 for tessellation in &self.ir.model.tessellations {
                     if self.is_free_mesh(tessellation) {
@@ -1097,7 +1098,7 @@ impl<'ir> Writer<'ir> {
                     if !has_binding
                         && named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence"))
                     {
-                        self.body(body, names, &placement, Some(&name));
+                        self.bodies(&bodies, names, &placement, Some(&name));
                         self.stack.pop();
                         self.occurrence_active.pop();
                         return;
@@ -1158,9 +1159,7 @@ impl<'ir> Writer<'ir> {
                 child_names.reserve(&self.body_name(body));
             }
         }
-        for body in bodies {
-            self.body(body, &mut child_names, &Placement::default(), None);
-        }
+        self.bodies(&bodies, &mut child_names, &Placement::default(), None);
         self.definition_mesh_prims(&meshes, &mut child_names);
         for child in children {
             self.occurrence(child, &mut child_names, None, &path);
@@ -1511,6 +1510,24 @@ impl<'ir> Writer<'ir> {
             })
     }
 
+    /// Writes the bodies of one prim or the layer in their given order.
+    /// A single body can take the name of its enclosing prim.
+    fn bodies(
+        &mut self,
+        bodies: &[&'ir Body],
+        names: &mut Names,
+        placement: &Placement<'_>,
+        name: Option<&str>,
+    ) {
+        let mut prepared = 0;
+        for (at, body) in bodies.iter().enumerate() {
+            if self.exact_brep && at == prepared {
+                prepared += self.mesh_ahead(&bodies[at..], AHEAD_FACES);
+            }
+            self.body(body, names, placement, name);
+        }
+    }
+
     /// Writes one body. A body of one geometry prim is written as that prim
     /// with `placement`; otherwise an `Xform` prim with `placement` holds the
     /// geometry prims.
@@ -1780,9 +1797,13 @@ impl<'ir> Writer<'ir> {
             bounds = Some(grow(bounds, values));
         }
         self.extent(bounds);
-        let triangles = tessellation.triangles();
+        let triangles = match tessellation.mesh() {
+            TessellationMesh::List { triangles, .. }
+            | TessellationMesh::ShadedList { triangles, .. } => triangles,
+            _ => &tessellation.triangles(),
+        };
         self.out
-            .values("int[] faceVertexCounts", &triangles, "", |line, _| {
+            .values("int[] faceVertexCounts", triangles, "", |line, _| {
                 line.push('3');
             });
         self.out.values(
@@ -2312,7 +2333,7 @@ impl<'ir> Writer<'ir> {
             // own prim inside the prototype prim.
             match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
                 ([body], [], []) if named_as(body, &name) => {
-                    self.body(body, &mut names, &Placement::default(), Some(&name));
+                    self.bodies(&bodies, &mut names, &Placement::default(), Some(&name));
                     continue;
                 }
                 ([], [], [mesh]) if mesh_named_as(mesh, &name) => {
@@ -2325,9 +2346,7 @@ impl<'ir> Writer<'ir> {
             self.out.line(&format!("def Xform {}", quoted(&name)));
             self.out.open();
             self.stack.extend([PROTOTYPES.to_owned(), name.clone()]);
-            for body in bodies {
-                self.body(body, &mut names, &Placement::default(), None);
-            }
+            self.bodies(&bodies, &mut names, &Placement::default(), None);
             self.definition_mesh_prims(&meshes, &mut names);
             for occurrence in occurrences {
                 self.occurrence(occurrence, &mut names, None, &[]);

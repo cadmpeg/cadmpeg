@@ -62,8 +62,10 @@ mod bezier;
 mod depth;
 mod model_surface_point;
 mod near_point;
+pub mod nurbs_projection;
 mod pole_hull_bounds;
 mod polyline;
+pub(crate) mod projected_curve;
 mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
@@ -2519,13 +2521,13 @@ pub fn nurbs_pcurve_contains_point(
             return None;
         }
         let middle = start.midpoint(end);
-        // Standard admission has no session or work slice, and the pcurve
-        // differential does not nest, so this evaluation is never refused.
+        // Standard admission has no session or work slice. The midpoint
+        // evaluation does not nest, so it cannot incur a refusal.
         let scratch = decode::Scratch::new(admission::EvaluationAdmission::Standard);
         let curve_uv = FiniteReal::new(middle)
             .ok_or(EvaluationFailure::NoValue)
             .and_then(|middle| {
-                nurbs_pcurve_differential_with(
+                nurbs_pcurve_point_with(
                     &scratch,
                     degree,
                     knots,
@@ -2534,7 +2536,6 @@ pub fn nurbs_pcurve_contains_point(
                     weights,
                     middle,
                 )
-                .map(|differential| differential.point)
             })
             .ok()
             .map(Point2::from)?;
@@ -4954,6 +4955,14 @@ fn model_curve_point_by_id_inner(
         return crate::eval::decode::curve_point(admission, &curve.geometry, parameter);
     };
     match procedural.definition() {
+        ProceduralCurveDefinition::Projection(payload)
+            if curve.geometry.solved_cache().is_none() =>
+        {
+            projected_curve::projection_point(admission, index, payload, parameter)
+        }
+        ProceduralCurveDefinition::Offset(payload) if curve.geometry.solved_cache().is_none() => {
+            projected_curve::offset_point(admission, index, payload, parameter)
+        }
         ProceduralCurveDefinition::Replica { source, transform } => placed_point(
             *transform,
             model_curve_point_by_id_inner(admission, index, source, parameter),
