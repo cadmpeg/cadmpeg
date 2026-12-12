@@ -2145,7 +2145,7 @@ pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
-) -> Result<Result<Vec<crate::native::CarrierCensusRecord>, CodecError>, CodecError> {
+) -> Result<Result<Vec<CarrierCensusRecord>, CodecError>, CodecError> {
     let jobs = PayloadJobs::of(ctx, properties, entries, |_| true);
     let counted = ctx.map_ordered(&jobs.jobs, |ctx, job| {
         job.parse()
@@ -2304,17 +2304,41 @@ pub(crate) fn direct_shape_entry(
         .map(str::to_owned))
 }
 
-/// Derive an exhaustive family census from successfully parsed exact-shape payloads.
-pub(crate) fn carrier_census(
-    ctx: &DecodeContext<'_>,
-    payloads: &[ShapePayloadRecord],
-) -> Result<Vec<crate::native::CarrierCensusRecord>, CodecError> {
-    let mut census = Vec::new();
-    for payload in payloads {
-        census.extend(census_of(ctx, payload)?);
-    }
-    census.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(census)
+/// Carrier grammar counted by a census record. Empty payloads have no census.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CarrierCensusForm {
+    /// Compact text shape-set grammar.
+    Text,
+    /// Binary shape-set grammar.
+    Binary,
+}
+
+/// Machine-derived carrier and topology-family census for one exact shape payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct CarrierCensusRecord {
+    /// Stable census identity derived from the shape payload.
+    pub(crate) id: String,
+    /// Shape payload being counted.
+    pub(crate) payload: String,
+    /// `text` or `binary` carrier grammar.
+    pub(crate) form: CarrierCensusForm,
+    /// Grammar version declared by the shape-set header.
+    pub(crate) topology_version: u8,
+    /// Recursive 2D-curve family counts.
+    pub(crate) curves_2d: BTreeMap<String, u64>,
+    /// Recursive 3D-curve family counts.
+    pub(crate) curves_3d: BTreeMap<String, u64>,
+    /// Recursive surface-family counts.
+    pub(crate) surfaces: BTreeMap<String, u64>,
+    /// Topological shape-family counts.
+    pub(crate) topology: BTreeMap<String, u64>,
+    /// Standalone polygon carrier count.
+    pub(crate) polygons_3d: u64,
+    /// Polygon-on-triangulation carrier count.
+    pub(crate) polygons_on_triangulations: u64,
+    /// Triangulation carrier count.
+    pub(crate) triangulations: u64,
 }
 
 /// The family census of one parsed exact-shape payload; an empty payload has
@@ -2322,7 +2346,7 @@ pub(crate) fn carrier_census(
 fn census_of(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
-) -> Result<Option<crate::native::CarrierCensusRecord>, CodecError> {
+) -> Result<Option<CarrierCensusRecord>, CodecError> {
     let Some(facts) = payload.payload.shape_set() else {
         return Ok(None);
     };
@@ -2336,12 +2360,12 @@ fn census_of(
     let indexed = facts.polygons_on_triangulations.len();
     let triangulations = facts.triangulations.len();
     let tshapes = &facts.tshapes;
-    let mut record = crate::native::CarrierCensusRecord {
+    let mut record = CarrierCensusRecord {
         id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
         payload: payload.id.clone(),
         form: match payload.payload.form() {
-            ShapePayloadForm::Text => crate::native::CarrierCensusForm::Text,
-            ShapePayloadForm::Binary => crate::native::CarrierCensusForm::Binary,
+            ShapePayloadForm::Text => CarrierCensusForm::Text,
+            ShapePayloadForm::Binary => CarrierCensusForm::Binary,
             ShapePayloadForm::Empty => return Ok(None),
         },
         topology_version: version,

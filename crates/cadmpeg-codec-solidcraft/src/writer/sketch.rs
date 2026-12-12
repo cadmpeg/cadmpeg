@@ -5,7 +5,8 @@ use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation,
+    AngleOperands, AngleSector, Contact, DistanceAxis, Operand, Planar, RadialMeasure,
+    SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::parameter::ParameterValue;
@@ -159,6 +160,658 @@ impl SketchEntityMap {
     }
 }
 
+/// Millimetres. A line end this close to one circle or arc is moved onto that
+/// carrier. Profile splitting already treats a point this close as on the
+/// carrier. Side matching rejects the rebuilt piece unless the radius agrees
+/// within about one part in a billion of the carrier size.
+const CARRIER_SNAP_MM: f64 = 1.0e-5;
+
+/// Millimetres. A stored distance matches one circle edge gap when the two
+/// differ by at most this. A centre distance misses that gap by about a radius.
+const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
+
+/// Sine of the angle between two line directions. Directions at or under this
+/// sine are parallel. A sine of this size is about 5.7e-5 degrees, above float
+/// noise and below a visible sketch angle.
+const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
+
+/// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
+/// that comes before the start is the long turn. A sweep of one full turn is
+/// zero, the same rule the region arrangement uses.
+pub(super) fn ccw_sweep(start: f64, end: f64) -> f64 {
+    let sweep = end - start;
+    if sweep > 0.0 && sweep < std::f64::consts::TAU {
+        sweep
+    } else {
+        sweep.rem_euclid(std::f64::consts::TAU)
+    }
+}
+
+struct Carrier {
+    center: [f64; 2],
+    radius: f64,
+    /// `None` is a full circle. An arc stores its counter-clockwise start and sweep.
+    span: Option<(f64, f64)>,
+}
+
+fn is_construction_or_centerline(curve: &Value) -> bool {
+    curve.get("construction").and_then(Value::as_bool) == Some(true)
+        || curve.get("centerline").and_then(Value::as_bool) == Some(true)
+}
+
+fn round_carriers(points: &[[f64; 2]], curves: &[Value]) -> Vec<Carrier> {
+    let mut carriers = Vec::new();
+    for curve in curves {
+        if is_construction_or_centerline(curve) {
+            continue;
+        }
+        let Some(center) = curve
+            .get("c")
+            .and_then(indexed_point)
+            .and_then(|index| points.get(index).copied())
+        else {
+            continue;
+        };
+        match curve.get("type").and_then(Value::as_str) {
+            Some("circle") => {
+                let Some(radius) = curve.get("r").and_then(Value::as_f64) else {
+                    continue;
+                };
+                if radius > 0.0 {
+                    carriers.push(Carrier {
+                        center,
+                        radius,
+                        span: None,
+                    });
+                }
+            }
+            Some("arc") => {
+                let Some(start) = curve
+                    .get("a")
+                    .and_then(indexed_point)
+                    .and_then(|index| points.get(index).copied())
+                else {
+                    continue;
+                };
+                let Some(end) = curve
+                    .get("b")
+                    .and_then(indexed_point)
+                    .and_then(|index| points.get(index).copied())
+                else {
+                    continue;
+                };
+                let radius = (start[0] - center[0]).hypot(start[1] - center[1]);
+                if radius <= 0.0 {
+                    continue;
+                }
+                let start_angle = (start[1] - center[1]).atan2(start[0] - center[0]);
+                let end_angle = (end[1] - center[1]).atan2(end[0] - center[0]);
+                carriers.push(Carrier {
+                    center,
+                    radius,
+                    span: Some((start_angle, ccw_sweep(start_angle, end_angle))),
+                });
+            }
+            _ => {}
+        }
+    }
+    carriers
+}
+
+fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
+    let du = point[0] - carrier.center[0];
+    let dv = point[1] - carrier.center[1];
+    let radial = du.hypot(dv);
+    if (radial - carrier.radius).abs() > CARRIER_SNAP_MM || radial == 0.0 {
+        return false;
+    }
+    let Some((start, sweep)) = carrier.span else {
+        return true;
+    };
+    let along = (dv.atan2(du) - start).rem_euclid(std::f64::consts::TAU);
+    let margin = CARRIER_SNAP_MM / carrier.radius;
+    along <= sweep + margin || along >= std::f64::consts::TAU - margin
+}
+
+/// Millimetres. Two round carriers count as the same circle when their centers
+/// and radii agree within this floating-point rounding bound.
+const SAME_CARRIER_AGREEMENT_MM: f64 = 1.0e-9;
+
+/// Move a profile line end that lies within [`CARRIER_SNAP_MM`] of exactly one
+/// profile circle or arc carrier onto that carrier. The fixed origin, every
+/// fixed point, round center, ellipse major point, and spline control point
+/// stay where they are. Two distinct carriers in range leave the point.
+fn snap_line_ends_onto_rounds(
+    points: &mut [[f64; 2]],
+    curves: &[Value],
+    fixed_points: &BTreeSet<usize>,
+) {
+    let carriers = round_carriers(points, curves);
+    if carriers.is_empty() {
+        return;
+    }
+    let mut reserved = BTreeSet::from([0]);
+    reserved.extend(fixed_points.iter().copied());
+    let mut ends = BTreeSet::new();
+    for curve in curves {
+        for field in ["c", "m"] {
+            if let Some(index) = curve.get(field).and_then(indexed_point) {
+                reserved.insert(index);
+            }
+        }
+        if let Some(pts) = curve.get("pts").and_then(Value::as_array) {
+            for index in pts.iter().filter_map(indexed_point) {
+                reserved.insert(index);
+            }
+        }
+        if is_construction_or_centerline(curve)
+            || curve.get("type").and_then(Value::as_str) != Some("line")
+        {
+            continue;
+        }
+        for field in ["a", "b"] {
+            if let Some(index) = curve.get(field).and_then(indexed_point) {
+                ends.insert(index);
+            }
+        }
+    }
+    for index in ends {
+        if reserved.contains(&index) {
+            continue;
+        }
+        let Some(point) = points.get(index).copied() else {
+            continue;
+        };
+        let mut found: Option<([f64; 2], f64)> = None;
+        for carrier in &carriers {
+            if !on_carrier(carrier, point) {
+                continue;
+            }
+            if let Some((prev_center, prev_radius)) = found {
+                let same_circle = (carrier.center[0] - prev_center[0])
+                    .hypot(carrier.center[1] - prev_center[1])
+                    <= SAME_CARRIER_AGREEMENT_MM
+                    && (carrier.radius - prev_radius).abs() <= SAME_CARRIER_AGREEMENT_MM;
+                if same_circle {
+                    continue;
+                }
+                found = None;
+                break;
+            }
+            found = Some((carrier.center, carrier.radius));
+        }
+        let Some((center, radius)) = found else {
+            continue;
+        };
+        let du = point[0] - center[0];
+        let dv = point[1] - center[1];
+        let radial = du.hypot(dv);
+        if radial == 0.0 {
+            continue;
+        }
+        let scale = radius / radial;
+        points[index] = [center[0] + du * scale, center[1] + dv * scale];
+    }
+}
+
+fn planar_of<'a>(ir: &'a CadIr, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
+    let entity = ir.design.sketch_entities.iter().find(|e| &e.id == id)?;
+    match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DistEnd {
+    Point {
+        index: usize,
+        at: [f64; 2],
+    },
+    Line {
+        index: usize,
+        a: [f64; 2],
+        b: [f64; 2],
+    },
+    Round {
+        index: usize,
+        center: [f64; 2],
+        radius: f64,
+    },
+}
+
+fn dist_end(
+    ir: &CadIr,
+    map: &SketchEntityMap,
+    origin: usize,
+    operand: &Operand<Planar>,
+) -> Option<DistEnd> {
+    if let Some(index) = map.point(operand, origin) {
+        let at = match operand {
+            Operand::Frame(PrincipalEntity::Origin) => [0.0, 0.0],
+            Operand::Entity(id) => {
+                let PlanarCurve::Point(point) = planar_of(ir, id)? else {
+                    return None;
+                };
+                position(*point)
+            }
+            _ => return None,
+        };
+        return Some(DistEnd::Point { index, at });
+    }
+    let Operand::Entity(id) = operand else {
+        return None;
+    };
+    let index = map.curve(operand)?;
+    match planar_of(ir, id)? {
+        PlanarCurve::Line { start, end } => Some(DistEnd::Line {
+            index,
+            a: position(*start),
+            b: position(*end),
+        }),
+        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
+            Some(DistEnd::Round {
+                index,
+                center: position(*center),
+                radius: radius.get(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn line_to_center(a: [f64; 2], b: [f64; 2], center: [f64; 2]) -> Option<f64> {
+    let du = b[0] - a[0];
+    let dv = b[1] - a[1];
+    let len = du.hypot(dv);
+    if len == 0.0 {
+        return None;
+    }
+    let cross = (center[0] - a[0]) * dv - (center[1] - a[1]) * du;
+    Some(cross.abs() / len)
+}
+
+fn gap_matches(stored: f64, gap: f64) -> bool {
+    (stored - gap).abs() <= DISTANCE_GAP_AGREEMENT_MM
+}
+
+fn circle_edge(distance: f64, radius: f64) -> (f64, bool) {
+    ((distance - radius).abs(), distance < radius)
+}
+
+fn with_inside(mut record: Value, inside: bool) -> Value {
+    if inside {
+        record["inside"] = json!(true);
+    }
+    record
+}
+
+fn two_circles(distance: f64, left: f64, right: f64) -> (&'static str, f64) {
+    if distance >= left + right {
+        ("apart", distance - left - right)
+    } else if distance <= (left - right).abs() {
+        ("nested", (left - right).abs() - distance)
+    } else {
+        ("crossing", left + right - distance)
+    }
+}
+
+fn line_entity(operand: &Operand<Planar>) -> Option<&SketchEntityId> {
+    match operand {
+        Operand::Entity(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn operands_are(
+    a: &Operand<Planar>,
+    b: &Operand<Planar>,
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+) -> bool {
+    match (line_entity(a), line_entity(b)) {
+        (Some(a), Some(b)) => (a == left && b == right) || (a == right && b == left),
+        _ => false,
+    }
+}
+
+fn lines_already_parallel(
+    ir: &CadIr,
+    sketch: &SketchId,
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+) -> bool {
+    let mut horizontal = BTreeSet::new();
+    let mut vertical = BTreeSet::new();
+    let mut perpendicular = Vec::new();
+    for entry in ir.design.sketch_constraints.iter().filter(|entry| {
+        &entry.sketch == sketch && !matches!(entry.active, Some(Dimension::Literal(false)))
+    }) {
+        match &entry.relation {
+            SketchRelation::Parallel { a, b } if operands_are(a, b, left, right) => return true,
+            SketchRelation::Horizontal { a, b: None } => {
+                if let Some(id) = line_entity(a) {
+                    horizontal.insert(id.clone());
+                }
+            }
+            SketchRelation::Vertical { a, b: None } => {
+                if let Some(id) = line_entity(a) {
+                    vertical.insert(id.clone());
+                }
+            }
+            SketchRelation::Perpendicular { a, b } => {
+                if let (Some(a), Some(b)) = (line_entity(a), line_entity(b)) {
+                    perpendicular.push((a.clone(), b.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if horizontal.contains(left) && horizontal.contains(right) {
+        return true;
+    }
+    if vertical.contains(left) && vertical.contains(right) {
+        return true;
+    }
+    perpendicular.iter().any(|(a, b)| {
+        let third = if a == left {
+            Some(b)
+        } else if b == left {
+            Some(a)
+        } else {
+            None
+        };
+        third.is_some_and(|third| {
+            third != left
+                && third != right
+                && perpendicular
+                    .iter()
+                    .any(|(c, d)| (c == right && d == third) || (d == right && c == third))
+        })
+    })
+}
+
+fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
+    let du = to[0] - from[0];
+    let dv = to[1] - from[1];
+    let len = du.hypot(dv);
+    if !len.is_finite() || len == 0.0 {
+        return None;
+    }
+    Some([du / len, dv / len])
+}
+
+/// `None` leaves every other distance to [`distance_record`]. Two parallel
+/// lines use the distance from the first line's start to the second line.
+/// A parallel constraint is added only when the sketch does not already
+/// keep the lines parallel.
+fn line_line_distance(
+    ir: &CadIr,
+    names: &super::expr::Names,
+    map: &SketchEntityMap,
+    origin: usize,
+    sketch: &SketchId,
+    relation: &SketchRelation<Planar>,
+) -> Result<Option<Vec<Value>>, CodecError> {
+    let SketchRelation::Distance {
+        a,
+        b,
+        along,
+        doubled,
+        value,
+    } = relation
+    else {
+        return Ok(None);
+    };
+    if !matches!(along, None | Some(DistanceAxis::Aligned)) || *doubled == Some(true) {
+        return Ok(None);
+    }
+    let (
+        Some(DistEnd::Line {
+            index: first,
+            a: from,
+            b: to,
+        }),
+        Some(DistEnd::Line {
+            index: second,
+            a: other_from,
+            b: other_to,
+        }),
+    ) = (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b))
+    else {
+        return Ok(None);
+    };
+    let (Some(left), Some(right)) = (line_entity(a), line_entity(b)) else {
+        return Ok(None);
+    };
+    if first == second || left == right {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let (Some(u1), Some(u2)) = (
+        unit_direction(from, to),
+        unit_direction(other_from, other_to),
+    ) else {
+        return Err(refuse("distance has unsupported operands"));
+    };
+    let sine = (u1[0] * u2[1] - u1[1] * u2[0]).abs();
+    if !sine.is_finite() || sine > PARALLEL_LINE_SIN_TOLERANCE {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+    let Some(gap) = line_to_center(other_from, other_to, from) else {
+        return Err(refuse("distance has unsupported operands"));
+    };
+    if gap <= DISTANCE_GAP_AGREEMENT_MM && number <= DISTANCE_GAP_AGREEMENT_MM {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    if !gap_matches(number, gap) {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let start = map
+        .0
+        .get(left)
+        .and_then(|entry| entry.start)
+        .ok_or_else(|| refuse("distance has unsupported operands"))?;
+    let mut distance =
+        json!({"type": "point_line_distance", "p": start, "l": second, "value": number});
+    if let Some(param) = binding {
+        distance["param"] = json!(param);
+    }
+    let mut records = Vec::new();
+    if !lines_already_parallel(ir, sketch, left, right) {
+        records.push(json!({"type": "parallel", "a": first, "b": second}));
+    }
+    records.push(distance);
+    Ok(Some(records))
+}
+
+fn distance_record(
+    ir: &CadIr,
+    names: &super::expr::Names,
+    map: &SketchEntityMap,
+    origin: usize,
+    ends: (&Operand<Planar>, &Operand<Planar>),
+    along: Option<&DistanceAxis<Planar>>,
+    measure: (bool, &Dimension<cadmpeg_ir::scalar::Length>),
+) -> Result<(Value, Option<String>), CodecError> {
+    let (a, b) = ends;
+    let (doubled, value) = measure;
+    let kind = match along {
+        None | Some(DistanceAxis::Aligned) => "distance",
+        Some(DistanceAxis::Horizontal) => "distance_x",
+        Some(DistanceAxis::Vertical) => "distance_y",
+        Some(DistanceAxis::Along(_)) => return Err(refuse("has an unsupported distance axis")),
+    };
+    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+    let record = match (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b)) {
+        (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Point { index: q, .. }))
+            if !doubled =>
+        {
+            json!({"type": kind, "p": p, "q": q, "value": number})
+        }
+        (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Line { index: l, .. }))
+        | (Some(DistEnd::Line { index: l, .. }), Some(DistEnd::Point { index: p, .. }))
+            if kind == "distance" && !doubled =>
+        {
+            json!({"type": "point_line_distance", "p": p, "l": l, "value": number})
+        }
+        (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Line { index: l, .. }))
+        | (Some(DistEnd::Line { index: l, .. }), Some(DistEnd::Point { index: p, .. }))
+            if kind == "distance" && doubled =>
+        {
+            json!({"type": "linear_diameter", "p": p, "l": l, "value": number})
+        }
+        (
+            Some(DistEnd::Point { index: p, at }),
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+        )
+        | (
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+            Some(DistEnd::Point { index: p, at }),
+        ) if kind == "distance" && !doubled => {
+            let radial = (at[0] - center[0]).hypot(at[1] - center[1]);
+            let (gap, inside) = circle_edge(radial, radius);
+            if !gap_matches(number, gap)
+                || gap_matches(number, radial)
+                || gap <= DISTANCE_GAP_AGREEMENT_MM
+            {
+                return Err(refuse("distance does not match a circle edge gap"));
+            }
+            with_inside(
+                json!({"type": "point_circle_distance", "p": p, "c": c, "value": number}),
+                inside,
+            )
+        }
+        (
+            Some(DistEnd::Line {
+                index: l,
+                a: from,
+                b: to,
+            }),
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+        )
+        | (
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+            Some(DistEnd::Line {
+                index: l,
+                a: from,
+                b: to,
+            }),
+        ) if kind == "distance" && !doubled => {
+            let Some(radial) = line_to_center(from, to, center) else {
+                return Err(refuse("distance has unsupported operands"));
+            };
+            let (gap, inside) = circle_edge(radial, radius);
+            if !gap_matches(number, gap)
+                || gap_matches(number, radial)
+                || gap <= DISTANCE_GAP_AGREEMENT_MM
+            {
+                return Err(refuse("distance does not match a circle edge gap"));
+            }
+            with_inside(
+                json!({"type": "line_circle_distance", "l": l, "c": c, "value": number}),
+                inside,
+            )
+        }
+        (
+            Some(DistEnd::Round {
+                index: left,
+                center: ca,
+                radius: ra,
+            }),
+            Some(DistEnd::Round {
+                index: right,
+                center: cb,
+                radius: rb,
+            }),
+        ) if kind == "distance" && !doubled => {
+            if left == right {
+                return Err(refuse("distance has unsupported operands"));
+            }
+            let radial = (ca[0] - cb[0]).hypot(ca[1] - cb[1]);
+            let (circles, gap) = two_circles(radial, ra, rb);
+            let near_tangency = gap <= DISTANCE_GAP_AGREEMENT_MM
+                || (radial - (ra + rb)).abs() <= DISTANCE_GAP_AGREEMENT_MM
+                || (radial - (ra - rb).abs()).abs() <= DISTANCE_GAP_AGREEMENT_MM;
+            if !gap_matches(number, gap) || gap_matches(number, radial) || near_tangency {
+                return Err(refuse("distance does not match a circle edge gap"));
+            }
+            let mut record =
+                json!({"type": "circle_circle_distance", "a": left, "b": right, "value": number});
+            if circles != "apart" {
+                record["circles"] = json!(circles);
+            }
+            record
+        }
+        _ => return Err(refuse("distance has unsupported operands")),
+    };
+    Ok((record, binding))
+}
+
+/// `line_angle` is the stored start-to-end direction from the sketch x axis.
+/// A directed angle runs counter-clockwise from the first operand to the
+/// second. An axis in the first place adds its direction. An axis in the
+/// second place subtracts the value from its direction.
+fn axis_line_angle(
+    map: &SketchEntityMap,
+    a: &Operand<Planar>,
+    b: &Operand<Planar>,
+    sector: Option<&AngleSector>,
+    value: f64,
+) -> Option<(usize, f64, bool)> {
+    let directed = matches!(
+        sector,
+        Some(AngleSector::Directed {
+            second_reversed: false,
+            clockwise: false,
+        })
+    );
+    let x_first = sector.is_none() && matches!(a, Operand::Frame(PrincipalEntity::XAxis));
+    if !directed && !x_first {
+        return None;
+    }
+    let from_axis = match a {
+        Operand::Frame(PrincipalEntity::XAxis) => Some((0.0, true)),
+        Operand::Frame(PrincipalEntity::YAxis) if directed => {
+            Some((std::f64::consts::FRAC_PI_2, false))
+        }
+        _ => None,
+    };
+    if let Some((offset, identity)) = from_axis {
+        return Some((map.curve(b)?, value + offset, identity));
+    }
+    if !directed {
+        return None;
+    }
+    let offset = match b {
+        Operand::Frame(PrincipalEntity::XAxis) => 0.0,
+        Operand::Frame(PrincipalEntity::YAxis) => std::f64::consts::FRAC_PI_2,
+        _ => return None,
+    };
+    Some((map.curve(a)?, offset - value, false))
+}
+
+fn push_named(constraints: &mut Vec<Value>, mut value: Value) {
+    value["id"] = json!(format!("k{}", constraints.len() + 1));
+    constraints.push(value);
+}
+
 fn scalar<T: Copy>(
     ir: &CadIr,
     names: &super::expr::Names,
@@ -243,11 +896,6 @@ fn constraint(
         SketchRelation::Perpendicular { a, b } => pair("perpendicular", a, b)?,
         SketchRelation::Collinear { a, b } => pair("collinear", a, b)?,
         SketchRelation::Concentric { a, b } => pair("concentric", a, b)?,
-        SketchRelation::Tangent {
-            a,
-            b,
-            contact: None,
-        } => pair("tangent", a, b)?,
         SketchRelation::Midpoint { point: p, of } => {
             json!({"type":"midpoint","p":point(&Operand::Entity(p.clone()))?,"l":curve(of)?})
         }
@@ -260,42 +908,54 @@ fn constraint(
             along,
             doubled,
             value,
-        } if *doubled != Some(true) => {
-            let kind = match along {
-                None | Some(DistanceAxis::Aligned) => "distance",
-                Some(DistanceAxis::Horizontal) => "distance_x",
-                Some(DistanceAxis::Vertical) => "distance_y",
-                _ => return Err(refuse("has an unsupported distance axis")),
-            };
-            let (number, binding) =
-                scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+        } => {
+            let (record, binding) = distance_record(
+                ir,
+                names,
+                map,
+                origin,
+                (a, b),
+                along.as_ref(),
+                (*doubled == Some(true), value),
+            )?;
             param = binding;
-            match (
-                map.point(a, origin),
-                map.point(b, origin),
-                map.curve(a),
-                map.curve(b),
-            ) {
-                (Some(p), Some(q), _, _) => json!({"type":kind,"p":p,"q":q,"value":number}),
-                (Some(p), _, _, Some(l)) | (_, Some(p), Some(l), _) if kind == "distance" => {
-                    json!({"type":"point_line_distance","p":p,"l":l,"value":number})
-                }
-                _ => return Err(refuse("distance has unsupported operands")),
-            }
+            record
         }
         SketchRelation::Angle {
             between: AngleOperands::Between([a, b]),
-            sector: None,
+            sector,
             value,
         } => {
             let (number, binding) =
                 scalar(ir, names, value, cadmpeg_ir::scalar::Angle::get, " rad")?;
-            param = binding;
-            if matches!(a, Operand::Frame(PrincipalEntity::XAxis)) {
-                json!({"type":"line_angle","l":curve(b)?,"value":number})
-            } else {
+            if let Some((line, angle, identity)) =
+                axis_line_angle(map, a, b, sector.as_ref(), number)
+            {
+                if !identity && binding.is_some() {
+                    return Err(refuse("has a parameterized transformed axis angle"));
+                }
+                param = binding;
+                json!({"type":"line_angle","l":line,"value":angle})
+            } else if sector.is_none() {
+                param = binding;
                 json!({"type":"angle","a":curve(a)?,"b":curve(b)?,"value":number})
+            } else {
+                return Err(refuse("has an unsupported angle"));
             }
+        }
+        SketchRelation::Length { of, value } => {
+            let [id] = of.as_slice() else {
+                return Err(refuse("length has an unsupported curve"));
+            };
+            let Some(DistEnd::Line { index, .. }) =
+                dist_end(ir, map, origin, &Operand::Entity(id.clone()))
+            else {
+                return Err(refuse("length has an unsupported curve"));
+            };
+            let (number, binding) =
+                scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+            param = binding;
+            json!({"type":"length","l":index,"value":number})
         }
         SketchRelation::Radial { of, measure, value } => {
             let kind = match measure {
@@ -596,6 +1256,19 @@ pub(super) fn record(
         );
     }
     let origin_index = 0;
+    let fixed_points: BTreeSet<usize> = ir
+        .design
+        .sketch_constraints
+        .iter()
+        .filter(|entry| {
+            entry.sketch == *id && !matches!(entry.active, Some(Dimension::Literal(false)))
+        })
+        .filter_map(|entry| match &entry.relation {
+            SketchRelation::Fixed { of } => entities.point(of, origin_index),
+            _ => None,
+        })
+        .collect();
+    snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
     let mut constraints = Vec::new();
     for entry in ir
         .design
@@ -628,6 +1301,63 @@ pub(super) fn record(
                 curves[index]["fixed"] = json!(true);
                 continue;
             }
+        }
+        if let SketchRelation::Tangent { a, b, contact } = &entry.relation {
+            let left = entities
+                .curve(a)
+                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+            let right = entities
+                .curve(b)
+                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+            push_named(
+                &mut constraints,
+                json!({"type": "tangent", "a": left, "b": right}),
+            );
+            match contact {
+                None => {}
+                Some(Contact::Via(point)) => {
+                    let index = entities
+                        .point(&Operand::Entity(point.clone()), origin_index)
+                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                    for (curve, curve_index) in [(a, left), (b, right)] {
+                        let Operand::Entity(id) = curve else {
+                            return Err(refuse("tangent constraint has an unsupported curve"));
+                        };
+                        let already = entities.0.get(id).is_some_and(|entry| {
+                            entry.start == Some(index) || entry.end == Some(index)
+                        });
+                        if !already {
+                            push_named(
+                                &mut constraints,
+                                json!({"type": "point_on_curve", "p": index, "c": curve_index}),
+                            );
+                        }
+                    }
+                }
+                Some(Contact::Ends([p, q])) => {
+                    let first = entities
+                        .point(&Operand::Entity(p.clone()), origin_index)
+                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                    let second = entities
+                        .point(&Operand::Entity(q.clone()), origin_index)
+                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                    if first != second {
+                        push_named(
+                            &mut constraints,
+                            json!({"type": "coincident", "p": first, "q": second}),
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(records) =
+            line_line_distance(ir, names, &entities, origin_index, id, &entry.relation)?
+        {
+            for record in records {
+                push_named(&mut constraints, record);
+            }
+            continue;
         }
         if let SketchRelation::Native {
             kind,
@@ -977,5 +1707,393 @@ mod tests {
             panic!("an offset was accepted");
         };
         assert!(message.contains("unsupported constraint relation"));
+    }
+
+    /// Millimetres. A point moved onto a carrier lies on that radius within this residual.
+    const SNAPPED_RADIUS_RESIDUAL_MM: f64 = 1.0e-9;
+
+    fn point_index(value: &Value) -> usize {
+        usize::try_from(value.as_u64().unwrap()).unwrap()
+    }
+
+    fn point_xy(value: &Value, index: usize) -> [f64; 2] {
+        let pos = &value["sketch"]["points"][index]["pos"];
+        [pos[0].as_f64().unwrap(), pos[1].as_f64().unwrap()]
+    }
+
+    #[test]
+    fn a_line_end_near_one_circle_moves_onto_that_circle() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let gap = CARRIER_SNAP_MM / 10.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::circle([0.0, 0.0], 10.0),
+                design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
+        assert!((end[0].hypot(end[1]) - 10.0).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+        assert_eq!(point_xy(&value, 0), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_line_end_off_the_arc_or_near_two_circles_stays_put() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let gap = CARRIER_SNAP_MM / 10.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::arc([0.0, 0.0], 10.0, 0.0, 0.2),
+                design::line([-(10.0 + gap), 0.0], [-(10.0 + gap), 3.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
+        assert!((end[0] + 10.0 + gap).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+
+        let near = CARRIER_SNAP_MM / 2.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::circle([0.0, 0.0], 10.0),
+                design::circle([0.0, 0.0], 10.0 + near),
+                design::line([10.0 + near / 2.0, 0.0], [10.0 + near / 2.0, 4.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let end = point_xy(&value, point_index(&value["sketch"]["curves"][2]["a"]));
+        assert!((end[0] - (10.0 + near / 2.0)).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+    }
+
+    #[test]
+    fn a_circle_center_is_not_moved_onto_another_circle() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let gap = CARRIER_SNAP_MM / 10.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::circle([0.0, 0.0], 10.0),
+                design::circle([10.0 + gap, 0.0], 1.0),
+                design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let center = point_index(&value["sketch"]["curves"][1]["c"]);
+        let at = point_xy(&value, center);
+        assert!((at[0] - (10.0 + gap)).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+        assert_eq!(at[1], 0.0);
+    }
+
+    fn line_sketch(curves: Vec<PlanarCurve>) -> CadIr {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            curves,
+        );
+        ir
+    }
+
+    fn refused(ir: &CadIr) -> String {
+        match write_sketch(ir, "Sketch") {
+            Err(CodecError::NotImplemented(message)) => message,
+            Ok(value) => panic!("accepted {value}"),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    #[test]
+    fn distance_operands_outside_the_native_constraints_stay_refused() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+
+        let length = || Dimension::Literal(Length::new(4.0).unwrap());
+        let mut parallel = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        design::push_constraint(
+            &mut parallel,
+            "Sketch",
+            "gap",
+            SketchRelation::Distance {
+                a: line("Sketch-0"),
+                b: line("Sketch-1"),
+                along: None,
+                doubled: None,
+                value: length(),
+            },
+        );
+        let written = write_sketch(&parallel, "Sketch").unwrap();
+        let kinds: Vec<_> = written["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|constraint| constraint["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["parallel", "point_line_distance"]);
+
+        parallel.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut parallel,
+            "Sketch",
+            "doubled",
+            SketchRelation::Distance {
+                a: line("Sketch-0"),
+                b: line("Sketch-1"),
+                along: None,
+                doubled: Some(true),
+                value: length(),
+            },
+        );
+        assert!(refused(&parallel).contains("unsupported operands"));
+
+        let mut point_line = line_sketch(vec![design::line([0.0, 0.0], [10.0, 0.0])]);
+        point_line.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "p",
+            PlanarCurve::Point(design::point(2.0, 4.0)),
+        ));
+        design::push_constraint(
+            &mut point_line,
+            "Sketch",
+            "horizontal",
+            SketchRelation::Distance {
+                a: Operand::Entity(design::entity_id("p")),
+                b: line("Sketch-0"),
+                along: Some(DistanceAxis::Horizontal),
+                doubled: None,
+                value: length(),
+            },
+        );
+        assert!(refused(&point_line).contains("unsupported operands"));
+
+        let mut center = line_sketch(vec![design::circle([0.0, 0.0], 5.0)]);
+        center.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "p",
+            PlanarCurve::Point(design::point(10.0, 0.0)),
+        ));
+        design::push_constraint(
+            &mut center,
+            "Sketch",
+            "centers",
+            SketchRelation::Distance {
+                a: Operand::Entity(design::entity_id("p")),
+                b: line("Sketch-0"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(10.0).unwrap()),
+            },
+        );
+        assert!(refused(&center).contains("does not match a circle edge gap"));
+
+        let mut axis = line_sketch(vec![design::line([0.0, 0.0], [2.0, 2.0])]);
+        design::push_constraint(
+            &mut axis,
+            "Sketch",
+            "y",
+            SketchRelation::Angle {
+                between: AngleOperands::Between([
+                    Operand::Frame(PrincipalEntity::YAxis),
+                    line("Sketch-0"),
+                ]),
+                sector: None,
+                value: Dimension::Literal(cadmpeg_ir::scalar::Angle::new(0.0).unwrap()),
+            },
+        );
+        assert!(refused(&axis).contains("unsupported curve"));
+
+        axis.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut axis,
+            "Sketch",
+            "clockwise",
+            SketchRelation::Angle {
+                between: AngleOperands::Between([
+                    Operand::Frame(PrincipalEntity::XAxis),
+                    line("Sketch-0"),
+                ]),
+                sector: Some(AngleSector::Directed {
+                    second_reversed: false,
+                    clockwise: true,
+                }),
+                value: Dimension::Literal(
+                    cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+                ),
+            },
+        );
+        assert!(refused(&axis).contains("unsupported angle"));
+    }
+
+    fn constraint_kinds(ir: &CadIr) -> Vec<String> {
+        write_sketch(ir, "Sketch").unwrap()["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|constraint| constraint["type"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn distance(
+        a: &str,
+        b: &str,
+        value: f64,
+        along: Option<DistanceAxis<cadmpeg_ir::design::ops::sketch::Planar>>,
+    ) -> SketchRelation<cadmpeg_ir::design::ops::sketch::Planar> {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        SketchRelation::Distance {
+            a: Operand::Entity(design::entity_id(a)),
+            b: Operand::Entity(design::entity_id(b)),
+            along,
+            doubled: None,
+            value: Dimension::Literal(Length::new(value).unwrap()),
+        }
+    }
+
+    #[test]
+    fn parallel_lines_that_are_already_horizontal_omit_a_second_parallel() {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        for (key, line) in [("h0", "Sketch-0"), ("h1", "Sketch-1")] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                key,
+                SketchRelation::Horizontal {
+                    a: Operand::Entity(design::entity_id(line)),
+                    b: None,
+                },
+            );
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert_eq!(
+            constraint_kinds(&ir),
+            ["horizontal", "horizontal", "point_line_distance"]
+        );
+    }
+
+    #[test]
+    fn shared_perpendicular_lines_omit_a_second_parallel() {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+            design::line([0.0, 0.0], [0.0, 4.0]),
+        ]);
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        for (key, a, b) in [
+            ("p0", "Sketch-0", "Sketch-2"),
+            ("p1", "Sketch-1", "Sketch-2"),
+        ] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                key,
+                SketchRelation::Perpendicular {
+                    a: line(a),
+                    b: line(b),
+                },
+            );
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert_eq!(
+            constraint_kinds(&ir),
+            ["perpendicular", "perpendicular", "point_line_distance"]
+        );
+    }
+
+    #[test]
+    fn non_parallel_same_line_mismatch_and_collinear_zero_stay_refused() {
+        use cadmpeg_test_support::design;
+        let mut crossed = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 0.0], [10.0, 4.0]),
+        ]);
+        design::push_constraint(
+            &mut crossed,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert!(refused(&crossed).contains("unsupported operands"));
+
+        let mut same = line_sketch(vec![design::line([0.0, 0.0], [10.0, 0.0])]);
+        design::push_constraint(
+            &mut same,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-0", 4.0, None),
+        );
+        assert!(refused(&same).contains("unsupported operands"));
+
+        let mut mismatch = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        design::push_constraint(
+            &mut mismatch,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 9.0, None),
+        );
+        assert!(refused(&mismatch).contains("unsupported operands"));
+
+        let mut collinear = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([2.0, 0.0], [12.0, 0.0]),
+        ]);
+        design::push_constraint(
+            &mut collinear,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 0.0, None),
+        );
+        assert!(refused(&collinear).contains("unsupported operands"));
     }
 }

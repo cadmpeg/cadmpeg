@@ -86,25 +86,19 @@ pub(super) fn write_and_decode(
     (report, decoded)
 }
 
-/// No `export:native.records-omitted` loss of `report` names a
-/// configuration document of `written`.
+/// No `export:native.records-omitted` loss of `report` charges the
+/// configuration documents of `written`.
 fn assert_configuration_tables_not_omitted(
     report: &cadmpeg_ir::report::export::ExportReport,
     written: &cadmpeg_ir::CadIr,
 ) {
-    let documents = f3d_native(written).design_configurations;
-    assert!(!documents.is_empty());
+    assert!(!f3d_native(written).design_configurations.is_empty());
     for loss in &report.losses {
-        if loss.code.to_string() != "export/native.records-omitted" {
-            continue;
-        }
-        for document in &documents {
-            assert!(
-                !loss.message.contains(document.id().as_str()),
-                "{}: {loss:#?}",
-                document.id()
-            );
-        }
+        assert!(
+            loss.code.to_string() != "export/native.records-omitted"
+                || !loss.message.contains("arena `design_configurations`"),
+            "{loss:#?}"
+        );
     }
 }
 
@@ -648,17 +642,14 @@ fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
         "{:#?}",
         report.losses
     );
-    let scope_id = f3d_native(&ir)
-        .design_parameter_scopes
-        .iter()
-        .find(|record| record.record_index == scope)
-        .unwrap()
-        .id
-        .clone();
+    let scopes = f3d_native(&ir).design_parameter_scopes;
+    assert!(scopes.iter().any(|record| record.record_index == scope));
+    let scopes = u64::try_from(scopes.len()).unwrap();
     assert!(
         report.losses.iter().any(
             |loss| loss.code.to_string() == "export/native.records-omitted"
-                && loss.message.contains(&scope_id)
+                && loss.message.contains("arena `design_parameter_scopes`")
+                && loss.count == Some(scopes)
         ),
         "{:#?}",
         report.losses
