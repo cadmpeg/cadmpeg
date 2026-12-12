@@ -64,7 +64,7 @@ fn key(a: usize, b: usize) -> (usize, usize) {
 
 /// The triangles on each edge of a mesh. Each vertex lists its higher
 /// neighbours in ascending order, each with the triangles on that edge, so
-/// lookups scan a vertex's few neighbours and iteration runs in edge order.
+/// lookups and iteration use the same edge order.
 #[derive(Default)]
 struct Edges {
     by_low: Vec<Vec<Edge>>,
@@ -72,32 +72,70 @@ struct Edges {
 
 struct Edge {
     high: usize,
-    triangles: Vec<usize>,
+    triangles: Incident,
     changed: bool,
+}
+
+/// Triangle indices in insertion order. Only non-manifold edges need a list.
+#[derive(Clone, Default)]
+enum Incident {
+    #[default]
+    Empty,
+    One(usize),
+    Two([usize; 2]),
+    Many(Vec<usize>),
+}
+
+impl Incident {
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Empty => &[],
+            Self::One(at) => std::slice::from_ref(at),
+            Self::Two(pair) => pair,
+            Self::Many(indices) => indices,
+        }
+    }
+
+    fn push(&mut self, at: usize) {
+        match self {
+            Self::Empty => *self = Self::One(at),
+            Self::One(first) => *self = Self::Two([*first, at]),
+            Self::Two([first, second]) => *self = Self::Many(vec![*first, *second, at]),
+            Self::Many(indices) => indices.push(at),
+        }
+    }
+
+    fn remove(&mut self, at: usize) {
+        match self {
+            Self::One(only) if *only == at => *self = Self::Empty,
+            Self::Two([first, second]) if *first == at && *second == at => *self = Self::Empty,
+            Self::Two([first, second]) if *first == at => *self = Self::One(*second),
+            Self::Two([first, second]) if *second == at => *self = Self::One(*first),
+            Self::Many(indices) => indices.retain(|other| *other != at),
+            _ => {}
+        }
+    }
 }
 
 impl Edges {
     fn find_mut(&mut self, (low, high): (usize, usize)) -> Option<&mut Edge> {
-        self.by_low
-            .get_mut(low)?
-            .iter_mut()
-            .find(|edge| edge.high == high)
+        let neighbours = self.by_low.get_mut(low)?;
+        let at = neighbours
+            .binary_search_by_key(&high, |edge| edge.high)
+            .ok()?;
+        Some(&mut neighbours[at])
     }
 
-    fn get(&self, (low, high): (usize, usize)) -> Option<&Vec<usize>> {
-        self.by_low
-            .get(low)?
-            .iter()
-            .find(|edge| edge.high == high)
-            .map(|edge| &edge.triangles)
-    }
-
-    fn get_mut(&mut self, edge: (usize, usize)) -> Option<&mut Vec<usize>> {
-        self.find_mut(edge).map(|edge| &mut edge.triangles)
+    fn get(&self, (low, high): (usize, usize)) -> Option<&Incident> {
+        let neighbours = self.by_low.get(low)?;
+        let at = neighbours
+            .binary_search_by_key(&high, |edge| edge.high)
+            .ok()?;
+        Some(&neighbours[at].triangles)
     }
 
     /// The triangles of edge `(low, high)`, listed empty when it is new.
-    fn entry(&mut self, (low, high): (usize, usize)) -> &mut Vec<usize> {
+    fn entry(&mut self, (low, high): (usize, usize)) -> &mut Incident {
         if self.by_low.len() <= low {
             self.by_low.resize_with(low + 1, Vec::new);
         }
@@ -108,7 +146,7 @@ impl Edges {
                 at,
                 Edge {
                     high,
-                    triangles: Vec::new(),
+                    triangles: Incident::Empty,
                     changed: false,
                 },
             );
@@ -117,19 +155,26 @@ impl Edges {
     }
 
     /// Every edge with its triangles, in ascending edge order.
-    fn iter(&self) -> impl Iterator<Item = ((usize, usize), &Vec<usize>)> {
+    fn iter(&self) -> impl Iterator<Item = ((usize, usize), &[usize])> {
         self.by_low
             .iter()
             .enumerate()
             .flat_map(|(low, neighbours)| {
                 neighbours
                     .iter()
-                    .map(move |edge| ((low, edge.high), &edge.triangles))
+                    .map(move |edge| ((low, edge.high), edge.triangles.as_slice()))
             })
     }
 
     fn keys(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.iter().map(|(edge, _)| edge)
+    }
+
+    /// Start the next phase with only the edges of the current triangles.
+    fn discard_unused(&mut self) {
+        for neighbours in &mut self.by_low {
+            neighbours.retain(|edge| !edge.triangles.as_slice().is_empty());
+        }
     }
 
     fn mark_all_changed(&mut self) {
@@ -212,12 +257,20 @@ impl Mesh {
         map
     }
 
-    /// Refines every triangle to `limits`.
+    /// Seeds the interior, refines every triangle to `limits` and flips the
+    /// resulting mesh. Each replacement appends its triangles to each edge
+    /// in the same order as a fresh traversal of the mesh.
     pub(crate) fn refine(
         &mut self,
         carrier: &Carrier<'_, '_>,
         limits: &Limits,
+        stretch: bool,
     ) -> Result<bool, Refusal> {
+        let mut edges = self.edges();
+        if !carrier.planar() {
+            self.seed(carrier, limits, stretch, &mut edges)?;
+            edges.discard_unused();
+        }
         let mut exhausted = false;
         let total: f64 = self
             .triangles
@@ -226,7 +279,6 @@ impl Mesh {
             .map(|[a, b, c]| cross2(self.uv[*a], self.uv[*b], self.uv[*c]).abs())
             .sum();
         let smallest = total * SMALLEST_AREA_RATIO;
-        let mut edges = self.edges();
         let mut queue: Vec<usize> = (0..self.triangles.len()).collect();
         while let Some(at) = queue.pop() {
             if self.uv.len() >= limits.max_vertices {
@@ -327,13 +379,18 @@ impl Mesh {
                 None => self.split_centre(carrier, &mut edges, &mut queue, at, centre)?,
             }
         }
+        edges.discard_unused();
+        self.flip_edges(edges);
         Ok(exhausted)
     }
 
     /// Flips interior edges toward a Delaunay triangulation of the model
     /// points.
     pub(crate) fn flip(&mut self) {
-        let mut edges = self.edges();
+        self.flip_edges(self.edges());
+    }
+
+    fn flip_edges(&mut self, mut edges: Edges) {
         let mut ignored = Vec::new();
         // An edge whose two triangles are unchanged since it last held keeps
         // holding, so only an edge of a flipped quadrilateral is judged again.
@@ -372,7 +429,7 @@ impl Mesh {
         if self.fixed.contains(&edge) {
             return None;
         }
-        let &[first, second] = edges.get(edge).map(Vec::as_slice)? else {
+        let &[first, second] = edges.get(edge)?.as_slice() else {
             return None;
         };
         let (t1, t2) = (self.triangles[first]?, self.triangles[second]?);
@@ -451,8 +508,8 @@ impl Mesh {
     ) {
         if let Some([a, b, c]) = self.triangles[at].take() {
             for (from, to) in [(a, b), (b, c), (c, a)] {
-                if let Some(list) = edges.get_mut(key(from, to)) {
-                    list.retain(|other| *other != at);
+                if let Some(edge) = edges.find_mut(key(from, to)) {
+                    edge.triangles.remove(at);
                 }
             }
         }
@@ -481,7 +538,7 @@ impl Mesh {
         };
         // A vertex that folds a triangle over its fixed boundary segment,
         // where the surface bows past the segment's chord, stays out.
-        for at in &sharing {
+        for at in sharing.as_slice() {
             let Some(corners) = self.triangles[*at] else {
                 continue;
             };
@@ -511,7 +568,7 @@ impl Mesh {
             return Ok(());
         };
         let mut opposite = Vec::new();
-        for at in sharing {
+        for &at in sharing.as_slice() {
             let Some(corners) = self.triangles[at] else {
                 continue;
             };
@@ -543,11 +600,12 @@ impl Mesh {
     /// parameter is what the chord and angle limits allow for the surface's
     /// curvature in that direction, and never less than the median boundary
     /// segment, so that refinement starts from well-shaped triangles.
-    pub(crate) fn seed(
+    fn seed(
         &mut self,
         carrier: &Carrier<'_, '_>,
         limits: &Limits,
         stretch: bool,
+        edges: &mut Edges,
     ) -> Result<(), Refusal> {
         let mut lengths: Vec<f64> = self
             .fixed
@@ -639,7 +697,6 @@ impl Mesh {
         {
             return Ok(());
         }
-        let mut edges = self.edges();
         // Seeding splits interior triangles only, so the mesh boundary stays.
         let boundary: Vec<(usize, usize)> = edges
             .iter()
@@ -659,7 +716,7 @@ impl Mesh {
                     low[0] + step[0] * (column - 0.5),
                     low[1] + step[1] * (row - 0.5),
                 ];
-                let Some(at) = self.locate(&edges, &boundary, uv) else {
+                let Some(at) = self.locate(edges, &boundary, uv) else {
                     continue;
                 };
                 let Some([a, b, c]) = self.triangles[at] else {
@@ -672,7 +729,7 @@ impl Mesh {
                     du.portable_hypot(dv) < 0.5
                 });
                 if !near {
-                    self.split_centre(carrier, &mut edges, &mut queue, at, uv)?;
+                    self.split_centre(carrier, edges, &mut queue, at, uv)?;
                 }
             }
         }
@@ -703,9 +760,13 @@ impl Mesh {
             let Some((edge, _)) = exit else {
                 return Some(at);
             };
-            let next = edges
-                .get(key(edge.0, edge.1))
-                .and_then(|sharing| sharing.iter().copied().find(|other| *other != at));
+            let next = edges.get(key(edge.0, edge.1)).and_then(|sharing| {
+                sharing
+                    .as_slice()
+                    .iter()
+                    .copied()
+                    .find(|other| *other != at)
+            });
             match next {
                 Some(other) => at = other,
                 None if !self.encloses(boundary, uv) => return None,

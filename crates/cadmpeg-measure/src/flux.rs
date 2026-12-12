@@ -472,6 +472,12 @@ impl FluxFrame<'_, '_> {
             return Ok(exact);
         }
         let column = Column::new(eval, self.chart, u)?;
+        if let Some((value, error)) = column
+            .affine(eval)?
+            .and_then(|a| a.orientation(interval[0], interval[1], self.origin))
+        {
+            return Ok((value, error));
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
             Ok(orientation_density(&column.partials(eval, s)?, self.origin))
@@ -502,6 +508,12 @@ impl FluxFrame<'_, '_> {
         [from, to]: [f64; 2],
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         let row = Column::across(eval, self.chart, v)?;
+        if let Some((value, error)) = row
+            .affine(eval)?
+            .and_then(|a| a.orientation(from, to, self.origin))
+        {
+            return Ok((value, error));
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
             Ok(orientation_density(&row.partials(eval, s)?, self.origin))

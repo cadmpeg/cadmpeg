@@ -273,21 +273,13 @@ pub(crate) fn tessellate_within(
         max_vertices: options.max_vertices,
     };
     let unrefined = mesh.clone();
-    if !carrier.planar() {
-        mesh.seed(&carrier, &limits, true)?;
-    }
-    let mut refinement_exhausted = mesh.refine(&carrier, &limits)?;
-    mesh.flip();
+    let mut refinement_exhausted = mesh.refine(&carrier, &limits, true)?;
     // Triangles stretched along a direction the surface turns out to bend
     // in can fold the mesh over; the face then refines in the surface
     // metric.
     if mesh.stretched() && mesh.folded() {
         mesh = unrefined;
-        if !carrier.planar() {
-            mesh.seed(&carrier, &limits, false)?;
-        }
-        refinement_exhausted = mesh.refine(&carrier, &limits)?;
-        mesh.flip();
+        refinement_exhausted = mesh.refine(&carrier, &limits, false)?;
     }
     // Refinement reads a surface point that the spent budget withholds as
     // one with no error; a mesh it left folded misses its surface.

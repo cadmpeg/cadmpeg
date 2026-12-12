@@ -11053,6 +11053,33 @@ source = "spec"
 anchor = "Byte 33 opens a same-segment marked reference"
 
 [[record]]
+name = "loft_rail_list_trailer"
+kind = "byte"
+section = "3.1"
+anchor = "the first of the six bytes is the closed flag"
+size = 6
+note = "Offsets are relative to the first byte after the rail list of the Loft scope body, in the standard and compact forms."
+
+[[record.field]]
+name = "closed_flag"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "the first of the six bytes is the closed flag"
+
+[[record.field]]
+name = "solid_flag"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "the second is the solid flag"
+
+[[record.gap]]
+offset = 2
+size = 4
+note = "Bytes that DR-331 keeps open."
+
+[[record]]
 name = "loft_scope_body_head"
 kind = "byte"
 section = "3.1"
@@ -11174,6 +11201,52 @@ source = "spec"
 anchor = "and byte `1` at offset 25"
 
 [[record]]
+name = "standard_sweep_prologue"
+kind = "byte"
+section = "3.1"
+anchor = "the standard prologue of nine zero bytes at offsets 11 through 19"
+size = 29
+note = "Offsets are relative to the primary indexed scope header. The scope body follows the operation."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the standard prologue of nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "presence"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "byte `1` at offset 20"
+
+[[record.field]]
+name = "zero_word"
+offset = 21
+type = "u32"
+value = 0
+source = "spec"
+anchor = "a u32 `0` at offset 21"
+
+[[record.field]]
+name = "operation"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "A standard `Sweep` stores the same operation enum at offset 25"
+
+[[record]]
 name = "six_lane_sweep_controls"
 kind = "byte"
 section = "3.1"
@@ -11188,9 +11261,40 @@ type = "u32"
 source = "spec"
 anchor = "after the result-operation u32 of a six-lane Sweep scope"
 
-[[record.gap]]
+[[record.field]]
+name = "lead_flag"
 offset = 4
-size = 124
+type = "u8"
+value = 1
+source = "spec"
+anchor = "in which byte `1`"
+
+[[record.field]]
+name = "lead_word"
+offset = 5
+type = "u32"
+value = 3
+source = "spec"
+anchor = "a u32 `3`"
+
+[[record.field]]
+name = "zero_pair"
+offset = 9
+type = "bytes[2]"
+value = [0, 0]
+source = "spec"
+anchor = "two zero bytes follow the result-operation u32"
+
+[[record.field]]
+name = "solid_flag"
+offset = 11
+type = "u8"
+source = "spec"
+anchor = "the next byte is the solid flag"
+
+[[record.gap]]
+offset = 12
+size = 116
 note = "Marked references of the scope body."
 
 [[record.field]]

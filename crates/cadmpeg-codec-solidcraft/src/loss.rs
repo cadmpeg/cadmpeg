@@ -85,6 +85,11 @@ pub(crate) enum SolidcraftLossCode {
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
     PendingChangeUnread,
+    /// A split piece named a side that was read from its saved witness point.
+    SplitSideInferred,
+    /// A feature could not be written, so the writer replaced a timeline
+    /// prefix with a STEP import and kept the features after that prefix.
+    WriterHistoryStepFallback,
 }
 
 impl SolidcraftLossCode {
@@ -122,6 +127,8 @@ impl SolidcraftLossCode {
         Self::AssemblyOccurrenceUnplaced,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
+        Self::SplitSideInferred,
+        Self::WriterHistoryStepFallback,
     ];
 
     #[must_use]
@@ -159,6 +166,8 @@ impl SolidcraftLossCode {
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
+            Self::SplitSideInferred => "history.split-side-inferred",
+            Self::WriterHistoryStepFallback => "writer.history-step-fallback",
         }
     }
 
@@ -170,7 +179,8 @@ impl SolidcraftLossCode {
             | Self::EntryRetained
             | Self::PcurveOmitted
             | Self::BlendReduced
-            | Self::SweepReduced => Severity::Info,
+            | Self::SweepReduced
+            | Self::SplitSideInferred => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -195,7 +205,8 @@ impl SolidcraftLossCode {
             | Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyLinksUndecoded
-            | Self::PendingChangeUnread => Severity::Warning,
+            | Self::PendingChangeUnread
+            | Self::WriterHistoryStepFallback => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -214,7 +225,9 @@ impl SolidcraftLossCode {
             | Self::ModelCacheUndecoded
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
-            | Self::SketchConstraintNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::SketchConstraintNative
+            | Self::SplitSideInferred
+            | Self::WriterHistoryStepFallback => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -319,6 +332,8 @@ mod tests {
                 "assembly.occurrence-unplaced",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
+                "history.split-side-inferred",
+                "writer.history-step-fallback",
             ]
         );
     }

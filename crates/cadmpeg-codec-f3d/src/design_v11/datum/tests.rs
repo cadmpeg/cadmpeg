@@ -644,7 +644,10 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
             Expect::Offset => {
                 assert!(matches!(
                     &input.reference,
-                    Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread)
+                    Some(InputReference::Picks(selection)) if matches!(
+                        &selection.picks, Picks::Named(picks)
+                            if picks.as_slice().len() == 1 && picks.as_slice()[0].witness.is_some()
+                    )
                 ));
                 assert_eq!(
                     input.role,
@@ -658,7 +661,8 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
                     Some(ScalarDimension::Length(Dimension::Parameter(parameter)))
                         if Some(parameter) == distance.as_ref()
                 ));
-                assert!(parent.is_some_and(|text| text.contains("DR-1004")) && unread.is_none());
+                assert!(parent.is_none() && unread.is_none());
+                assert!(note(F3dLossCode::WorkPlaneOffsetParentInferred).is_some());
             }
             Expect::Reason(reason) => {
                 assert!(input.role.is_none() && input.value.is_none() && parent.is_none());
@@ -1935,5 +1939,25 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                 assert!(unread.contains(reason), "{unread}");
             }
         }
+    }
+}
+
+#[test]
+fn offset_parent_witness_subtracts_signed_distance_along_the_normal() {
+    use cadmpeg_ir::geometry::InlineSurface;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    let plane = PlaneValue {
+        origin: FinitePoint3::new(Point3::new(4.0, 20.0, 6.0)).unwrap(),
+        normal: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    };
+    for (distance, y) in [(20.0, 0.0), (-10.0, 30.0)] {
+        let witness = super::offset_parent_witness(&plane, distance).unwrap();
+        let Some(InlineSurface::Plane(parent)) = witness.surface else {
+            panic!("parent plane")
+        };
+        assert_eq!(parent.origin().get(), Point3::new(4.0, y, 6.0));
+        assert_eq!(*parent.frame().axis(), UnitVector3::Y_AXIS);
     }
 }

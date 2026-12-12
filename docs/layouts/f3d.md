@@ -3636,6 +3636,21 @@ Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
+## `loft_rail_list_trailer`
+
+Spec §3.1 · layout: byte offsets · size: 6 B
+
+Offsets are relative to the first byte after the rail list of the Loft scope body, in the standard and compact forms.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `closed_flag` | `u8` | little | spec | the first of the six bytes is the closed flag |
+| 1 | 1 | `solid_flag` | `u8` | little | spec | the second is the solid flag |
+
+Unstated regions:
+
+- `2..6` (4 B): Bytes that DR-331 keeps open.
+
 ## `loft_scope_body_head`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -3678,6 +3693,20 @@ Offsets are relative to the primary indexed scope header. The scope body follows
 | 21 | 4 | `operation` | `u32` | little | spec | the u32 operation enum at offset 21 |
 | 25 | 1 | `marker` | `u8` | little | spec | and byte `1` at offset 25 · value `1` |
 
+## `standard_sweep_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 29 B
+
+Offsets are relative to the primary indexed scope header. The scope body follows the operation.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the standard prologue of nine zero bytes at offsets 11 through 19 |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `presence` | `u8` | little | spec | byte `1` at offset 20 · value `1` |
+| 21 | 4 | `zero_word` | `u32` | little | spec | a u32 `0` at offset 21 · value `0` |
+| 25 | 4 | `operation` | `u32` | little | spec | A standard `Sweep` stores the same operation enum at offset 25 |
+
 ## `six_lane_sweep_controls`
 
 Spec §3.1 · layout: byte offsets · size: 136 B
@@ -3687,12 +3716,16 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | after the result-operation u32 of a six-lane Sweep scope |
+| 4 | 1 | `lead_flag` | `u8` | little | spec | in which byte `1` · value `1` |
+| 5 | 4 | `lead_word` | `u32` | little | spec | a u32 `3` · value `3` |
+| 9 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes follow the result-operation u32 · value `[0, 0]` |
+| 11 | 1 | `solid_flag` | `u8` | little | spec | the next byte is the solid flag |
 | 128 | 4 | `orientation` | `u32` | little | spec | stores the section orientation as a u32 at 128 bytes after |
 | 132 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `4..128` (124 B): Marked references of the scope body.
+- `12..128` (116 B): Marked references of the scope body.
 
 ## `two_lane_sweep_controls`
 

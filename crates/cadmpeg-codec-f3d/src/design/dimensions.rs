@@ -508,9 +508,13 @@ fn project_all_dimension_constraints(
                 );
             }
             let copied = parameter.clone();
-            if let Some(definition) =
-                directional_point_dimension(&entities, evaluated_mm, copied, linear_tolerance)
-            {
+            if let Some(definition) = directional_point_dimension(
+                &entities,
+                evaluated_mm,
+                copied,
+                linear_tolerance,
+                kind_mask,
+            ) {
                 return Some(definition);
             }
             if point_line_separation(entities[0], entities[1], evaluated_mm, linear_tolerance)
@@ -662,6 +666,7 @@ fn project_all_dimension_constraints(
                 parameter.evaluated_value().get() * 10.0,
                 copied,
                 linear_tolerance,
+                None,
             ) {
                 return Some(definition);
             }
@@ -1785,6 +1790,7 @@ fn explicit_linear_dimension_definition(
         expected,
         parameter_id.clone(),
         linear_tolerance,
+        None,
     ) {
         return Some(definition);
     }
@@ -4920,11 +4926,15 @@ fn oriented_annotation_point_dimension(
     }
 }
 
+/// The horizontal or vertical distance between two points that measures
+/// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
+/// selects one.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
     parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
+    kind_mask: Option<u64>,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -4949,6 +4959,11 @@ fn directional_point_dimension(
         evaluated_mm,
         linear_tolerance,
     );
+    let (horizontal, vertical) = match (horizontal, vertical, kind_mask) {
+        (true, true, Some(HORIZONTAL_KIND)) => (true, false),
+        (true, true, Some(VERTICAL_KIND)) => (false, true),
+        measured => (measured.0, measured.1),
+    };
     match (horizontal, vertical) {
         (true, false) => Some(Definition::HorizontalDistance {
             first: first_locus,
@@ -5040,6 +5055,7 @@ fn recipe_linear_dimension_candidates(
                 evaluated_mm,
                 parameter.clone(),
                 0.0,
+                None,
             ) {
                 candidates.push(definition);
             }
@@ -5619,6 +5635,11 @@ fn circular_entity_contains_point(
 const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
 const ELLIPSE_MAJOR_RADIUS_KIND: u64 = 0x100_0000;
 const ELLIPSE_MINOR_RADIUS_KIND: u64 = 0x200_0000;
+
+/// The kind masks of a horizontal and a vertical linear dimension (f3d.md
+/// §3.1, Sketch dimensions).
+const HORIZONTAL_KIND: u64 = 0x40_0000;
+const VERTICAL_KIND: u64 = 0x80_0000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;

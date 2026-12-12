@@ -50,17 +50,12 @@ pub(crate) fn decode_state(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),
     };
-    let mut brep = match decode_records_with_solves(
-        ctx,
-        records,
-        &header,
-        section.source_stream(),
-        Some(solves),
-    ) {
-        Ok(brep) => brep,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => return Ok(Err(error.to_string())),
-    };
+    let mut brep =
+        match decode_records_with_solves(ctx, records, &header, section.source_stream(), solves) {
+            Ok(brep) => brep,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => return Ok(Err(error.to_string())),
+        };
     if let Some(site) = qualifier {
         brep.qualify_ids(ctx, site)?;
     }

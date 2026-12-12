@@ -3103,7 +3103,10 @@ pub(crate) fn project_geometry(
         trailing_pointer_analysis,
         global,
         ctx,
-        &sequences,
+        &super::presentation::Earlier {
+            sequences: &sequences,
+            admitted: &decoded,
+        },
     )?
     .merge_into(&mut decoded, &mut losses);
 

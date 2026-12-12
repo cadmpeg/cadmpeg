@@ -170,6 +170,38 @@ fn a_triangle_within_the_chord_limit_stays_whole() {
         angle: 0.25,
         max_vertices: 1000,
     };
-    mesh.refine(&carrier, &limits).unwrap();
+    mesh.refine(&carrier, &limits, true).unwrap();
     assert_eq!(mesh.uv.len(), 3);
+}
+
+#[test]
+fn replacement_keeps_the_edge_order_of_a_fresh_traversal() {
+    let mut mesh = square(Vec::new());
+    let mut edges = mesh.edges();
+    let mut queue = Vec::new();
+    mesh.replace(
+        &mut edges,
+        &mut queue,
+        0,
+        &[[0, 1, 4], [1, 2, 4], [2, 0, 4]],
+    );
+    mesh.replace(&mut edges, &mut queue, 1, &[[0, 4, 3], [4, 2, 3]]);
+    edges.discard_unused();
+    let fresh = mesh.edges();
+    assert!(edges.iter().eq(fresh.iter()));
+    assert_eq!(edges.get((0, 4)).unwrap().as_slice(), &[2, 4, 5]);
+    mesh.replace(&mut edges, &mut queue, 4, &[]);
+    edges.discard_unused();
+    assert!(edges.iter().eq(mesh.edges().iter()));
+    assert_eq!(edges.get((0, 4)).unwrap().as_slice(), &[2, 5]);
+}
+
+#[test]
+fn removing_a_triangle_clears_every_use_of_a_repeated_edge() {
+    let mut mesh = square(Vec::new());
+    mesh.triangles = vec![Some([0, 1, 0])];
+    let mut edges = mesh.edges();
+    mesh.replace(&mut edges, &mut Vec::new(), 0, &[[0, 1, 2]]);
+    edges.discard_unused();
+    assert!(edges.iter().eq(mesh.edges().iter()));
 }

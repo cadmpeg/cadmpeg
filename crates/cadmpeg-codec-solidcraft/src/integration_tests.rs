@@ -623,7 +623,7 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     let kind = |index: usize| features[index]["definition"]["operation"]["kind"].clone();
     assert_eq!(kind(2), "split");
     assert_eq!(kind(3), "split");
-    assert_eq!(kind(4), "native");
+    assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
     assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
@@ -632,9 +632,15 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         .to_string()
         .contains("solidcraft:design:feature#2"));
     assert_eq!(
-        features[3]["definition"]["operation"]["value"]["mode"]["tools"]["kind"],
-        "plane"
+        features[3]["definition"]["operation"]["value"]["mode"]["targets"]["picks"]["kind"],
+        "unread"
     );
+    let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    assert_eq!(origin_split["tools"]["kind"], "plane");
+    assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
+    assert!(origin_split["tools"]["inputs"]
+        .to_string()
+        .contains("xy_plane"));
 }
 
 #[test]
@@ -1989,4 +1995,5 @@ fn generated_primitive_keeps_its_parameter_binding() {
     assert_eq!(result["features"][0]["length"], "w");
 }
 
+mod live_chain;
 pub(crate) mod sketch_writer;

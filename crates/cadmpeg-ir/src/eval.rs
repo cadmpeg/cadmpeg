@@ -62,6 +62,7 @@ mod bezier;
 mod depth;
 mod model_surface_point;
 mod near_point;
+pub mod nurbs_projection;
 mod pole_hull_bounds;
 mod polyline;
 mod rational;

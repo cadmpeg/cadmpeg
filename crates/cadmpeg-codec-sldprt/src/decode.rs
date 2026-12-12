@@ -3232,6 +3232,7 @@ fn build_ir(
     } else {
         crate::design_v11::Projection::default()
     };
+    drop(solves);
     drop(stored_marks);
     if !geometry_only {
         pmi_losses.extend(crate::cam::losses(ctx, scan)?);

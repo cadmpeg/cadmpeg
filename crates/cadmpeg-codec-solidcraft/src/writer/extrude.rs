@@ -248,7 +248,7 @@ pub(super) fn set_targets(
                 .as_slice()
                 .iter()
                 .map(|pick| {
-                    resolve_body(lineage, pick, picks.as_slice().len() == 1)
+                    resolve_body(lineage, pick, picks.as_slice().len() == 1)?
                         .cloned()
                         .ok_or_else(|| refuse("target body has not been written"))
                 })
@@ -340,7 +340,7 @@ pub(super) fn resolve_body<'a>(
     lineage: &'a Lineage,
     pick: &cadmpeg_ir::design::selection::Picked,
     single: bool,
-) -> Option<&'a String> {
+) -> Result<Option<&'a String>, CodecError> {
     use cadmpeg_ir::design::names::{NameKind, TopoName};
     use cadmpeg_ir::design::refs::EntityRef;
     let feature = match &pick.target {
@@ -352,21 +352,36 @@ pub(super) fn resolve_body<'a>(
         }) => Some(feature),
         _ => None,
     };
-    feature
+    if let Some(id) = feature {
+        lineage.require_feature(id)?;
+    }
+    let resolved = feature
         .and_then(|id| lineage.feature_bodies.get(id))
         .or_else(|| {
-            pick.resolved
-                .as_ref()?
-                .iter()
-                .find_map(|entity| match entity {
+            pick.resolved.as_ref().and_then(|resolved| {
+                resolved.iter().find_map(|entity| match entity {
                     EntityRef::Body(id) => lineage.body_ids.get(id),
                     _ => None,
                 })
-        })
-        .or_else(|| {
-            (single
-                && lineage.active_bodies.len() == 1
-                && matches!(pick.target, PickTarget::Native { .. }))
-            .then(|| &lineage.active_bodies[0])
-        })
+            })
+        });
+    let resolved = if resolved.is_some() {
+        resolved
+    } else if single
+        && lineage.active_bodies.len() == 1
+        && matches!(pick.target, PickTarget::Native { .. })
+    {
+        if lineage.has_untracked_bodies {
+            return Err(refuse(
+                "target body is untracked after a pattern that allocates bodies",
+            ));
+        }
+        Some(&lineage.active_bodies[0])
+    } else {
+        None
+    };
+    if let Some(body) = resolved {
+        lineage.require_body(body)?;
+    }
+    Ok(resolved)
 }

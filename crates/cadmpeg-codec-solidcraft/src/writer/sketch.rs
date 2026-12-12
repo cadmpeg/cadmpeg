@@ -320,6 +320,14 @@ fn constraint(
     Ok(Some(record))
 }
 
+const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
+
+fn agrees(left: [f64; 3], right: [f64; 3]) -> bool {
+    left.iter()
+        .zip(right)
+        .all(|(left, right)| (left - right).abs() <= EMITTED_FRAME_AGREEMENT)
+}
+
 pub(super) fn record(
     ir: &CadIr,
     id: &SketchId,
@@ -354,27 +362,18 @@ pub(super) fn record(
                         &pick.target
                     {
                         if let Some(target) = lineage.datum_planes.get(feature) {
-                            let matching = ir
-                                .design
-                                .features
-                                .iter()
-                                .find(|f| &f.id == feature)
-                                .and_then(|f| match &f.definition.operation {
-                                    cadmpeg_ir::design::feature::FeatureOperation::Datum(datum) => {
-                                        match &datum.element {
-                                            cadmpeg_ir::design::ops::datum::DatumElement::Plane(
-                                                plane,
-                                            ) => plane.resolved.as_ref(),
-                                            _ => None,
-                                        }
-                                    }
-                                    _ => None,
-                                })
-                                .is_some_and(|datum| {
-                                    datum.origin == frame.origin
-                                        && datum.x_axis == frame.x_axis
-                                        && datum.normal == frame.z_axis
-                                });
+                            let origin = frame.origin.get();
+                            let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+                            let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                            let matching =
+                                lineage
+                                    .datum_plane_frames
+                                    .get(feature)
+                                    .is_some_and(|datum| {
+                                        agrees(datum.origin, [origin.x, origin.y, origin.z])
+                                            && agrees(datum.x_axis, [x.x, x.y, x.z])
+                                            && agrees(datum.normal, [z.x, z.y, z.z])
+                                    });
                             if matching {
                                 plane_ref =
                                     Some(json!({"type": "construction", "feature": target}));
