@@ -109,6 +109,7 @@ fn line_reference_tail_axes(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
+    circular: bool,
 ) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
     const ADDRESS: std::ops::Range<usize> = 4..8;
@@ -158,13 +159,20 @@ fn line_reference_tail_axes(
                     .enumerate()
                     .all(|(index, byte)| ADDRESS.contains(&index) || *byte == 0)
             });
-            let terminated = payload.get(tail + record_tail::ZERO..tail + record_tail::LEN)
+            let boundary = |at: usize| {
+                payload.get(at..at + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+                    || View::u16_le_at(payload, at).is_some_and(is_class_token)
+            };
+            let end = tail + record_tail::LEN;
+            let terminated = payload.get(tail + record_tail::ZERO..end)
                 == Some(record_tail::ZERO_VALUE.as_slice())
-                && (payload
-                    .get(tail + record_tail::LEN..tail + record_tail::LEN + CLASS_MARKER.len())
-                    == Some(CLASS_MARKER)
-                    || View::u16_le_at(payload, tail + record_tail::LEN)
-                        .is_some_and(is_class_token));
+                && (boundary(end)
+                    || (circular
+                        && payload.get(end).is_some_and(|flag| *flag <= 1)
+                        && payload.get(end + 1..).is_some_and(|bytes| {
+                            let padding = bytes.iter().take_while(|byte| **byte == 0).count();
+                            boundary(end + 1 + padding)
+                        })));
             let field = |offset: usize, value: &[u8]| {
                 payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
             };
@@ -187,6 +195,13 @@ fn line_reference_tail_axes(
         }
     }
     axes
+}
+
+pub(super) fn circular_pattern_axes(payload: &[u8], start: usize, end: usize) -> Vec<AxisValue> {
+    line_reference_tail_axes(payload, start, end, true)
+        .into_iter()
+        .map(|(origin, direction)| AxisValue { origin, direction })
+        .collect()
 }
 
 pub(super) fn line_reference_direction(payload: &[u8], class_offset: u64) -> Option<UnitVector3> {
@@ -1137,7 +1152,7 @@ pub(crate) fn revolution_inputs<'a>(
                     known_profiles,
                 );
                 let tail_axes = if line_reference.is_none() {
-                    line_reference_tail_axes(&lane.native_payload, start, end)
+                    line_reference_tail_axes(&lane.native_payload, start, end, false)
                 } else {
                     Vec::new()
                 };
