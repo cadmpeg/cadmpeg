@@ -1531,6 +1531,9 @@ fn nurbs_curve_point_unsettled(
     t: FiniteReal,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let t = t.get();
+    if let Some(point) = fast_curve_point(scratch, degree, knots, count, &pole, &weight, t) {
+        return Ok(point);
+    }
     let no_value = EvaluationFailure::NoValue;
     let unreached = EvaluationFailure::NonFinite(UNREACHED_POINT);
     let degree = usize::try_from(degree).map_err(|_| no_value)?;
@@ -1548,6 +1551,84 @@ fn nurbs_curve_point_unsettled(
     // finite only where one of its terms left the finite range.
     let basis = basis::bspline_basis(scratch, knots, degree, span, t).ok_or(unreached)?;
     nurbs_curve_point_from_basis(scratch, &basis, span, pole, weight)
+}
+
+/// The point, and the tangent through `ORDER`, of a possibly-rational
+/// B-spline as [`fast_nurbs`] forms them, with nothing paid; `None` leaves
+/// the evaluation to the exact path.
+fn fast_curve_lanes<const ORDER: usize>(
+    scratch: &decode::Scratch<'_, '_>,
+    degree: u32,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+) -> Option<fast_nurbs::CurveLanes> {
+    if !fast_nurbs::enabled() {
+        return None;
+    }
+    fast_nurbs::curve_lanes::<ORDER>(
+        usize::try_from(degree).ok()?,
+        knots,
+        count,
+        pole,
+        weight,
+        t,
+        scratch.admission.counted_work().is_some(),
+    )
+}
+
+/// [`nurbs_curve_point_unsettled`] as [`fast_nurbs`] forms it, with the
+/// exact path's charges paid at once; `None` charges nothing.
+fn fast_curve_point(
+    scratch: &decode::Scratch<'_, '_>,
+    degree: u32,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+) -> Option<FinitePoint3> {
+    let lanes = fast_curve_lanes::<0>(scratch, degree, knots, count, pole, weight, t)?;
+    pay_at_once(scratch, lanes.point_work)?;
+    Some(finite_point(lanes.point))
+}
+
+/// The point and tangent of a possibly-rational B-spline from one
+/// [`fast_nurbs`] pass, each with the exact path's charges for its own
+/// evaluation paid at once when it is taken; an evaluation that is `None`
+/// charges nothing and is left to the exact path.
+struct FastCurvePointAndTangent {
+    lanes: Option<fast_nurbs::CurveLanes>,
+}
+
+impl FastCurvePointAndTangent {
+    fn new(
+        scratch: &decode::Scratch<'_, '_>,
+        degree: u32,
+        knots: &[f64],
+        count: usize,
+        pole: impl Fn(usize) -> Option<FinitePoint3>,
+        weight: impl Fn(usize) -> Option<f64>,
+        t: f64,
+    ) -> Self {
+        Self {
+            lanes: fast_curve_lanes::<1>(scratch, degree, knots, count, pole, weight, t),
+        }
+    }
+
+    fn point(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FinitePoint3> {
+        let lanes = self.lanes.as_ref()?;
+        pay_at_once(scratch, lanes.point_work)?;
+        Some(finite_point(lanes.point))
+    }
+
+    fn tangent(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FiniteVector3> {
+        let (tangent, work) = self.lanes.as_ref()?.tangent?;
+        pay_at_once(scratch, work)?;
+        Some(finite_vector(tangent))
+    }
 }
 
 fn nurbs_curve_point_from_basis(
@@ -1814,17 +1895,34 @@ fn nurbs_curve_parameter_near_point_newton(
             parameter_interval_containing(search.boundaries, seed).unwrap_or(search.domain);
         let mut parameter = window.project(ExtendedReal::from_finite(seed));
         for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
-            let Some(position) = finite_or_refusal(nurbs_curve_point_evaluation(
+            let pole = |index: usize| poles.get(index).copied();
+            let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
+            let fast = FastCurvePointAndTangent::new(
                 &scratch,
                 curve.degree(),
                 curve.knots(),
                 poles.len(),
-                |index| poles.get(index).copied(),
-                |index| weights.and_then(|weights| weights.get(index).copied()),
-                parameter,
-            ))?
-            else {
-                return Ok(None);
+                pole,
+                weight,
+                parameter.get(),
+            );
+            let position = match fast.point(&scratch) {
+                Some(position) => position,
+                None => {
+                    let Some(position) = finite_or_refusal(nurbs_curve_point_evaluation(
+                        &scratch,
+                        curve.degree(),
+                        curve.knots(),
+                        poles.len(),
+                        pole,
+                        weight,
+                        parameter,
+                    ))?
+                    else {
+                        return Ok(None);
+                    };
+                    position
+                }
             };
             let residual = Vector3::new(
                 position.x - point.x,
@@ -1834,17 +1932,23 @@ fn nurbs_curve_parameter_near_point_newton(
             if residual.norm() <= tolerance {
                 return Ok(Some(parameter));
             }
-            let Some(tangent) = finite_or_refusal(nurbs_curve_derivative(
-                &scratch,
-                curve.degree(),
-                curve.knots(),
-                poles,
-                weights,
-                parameter,
-                CurveDerivative::First,
-            ))?
-            else {
-                return Ok(None);
+            let tangent = match fast.tangent(&scratch) {
+                Some(tangent) => tangent,
+                None => {
+                    let Some(tangent) = finite_or_refusal(nurbs_curve_derivative(
+                        &scratch,
+                        curve.degree(),
+                        curve.knots(),
+                        poles,
+                        weights,
+                        parameter,
+                        CurveDerivative::First,
+                    ))?
+                    else {
+                        return Ok(None);
+                    };
+                    tangent
+                }
             };
             let tangent = tangent.get();
             let denominator = tangent.dot(tangent);
@@ -4041,6 +4145,20 @@ fn nurbs_curve_poles_derivative_unsettled(
     order: CurveDerivative,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
     let t = t.get();
+    if order == CurveDerivative::First {
+        let fast = FastCurvePointAndTangent::new(
+            scratch,
+            degree,
+            knots,
+            poles.len(),
+            |index| poles.point_at(index),
+            |index| poles.weight_at(index),
+            t,
+        );
+        if let Some(tangent) = fast.tangent(scratch) {
+            return Ok(tangent);
+        }
+    }
     let no_value = EvaluationFailure::NoValue;
     let non_finite = EvaluationFailure::NonFinite(());
     let second = order == CurveDerivative::Second;

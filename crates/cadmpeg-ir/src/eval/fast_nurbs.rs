@@ -407,41 +407,31 @@ const fn sum_count(order: usize) -> usize {
     }
 }
 
-/// Whether the exact path's binary64 pass replays lane `lane` of the sum of
-/// the poles local to `first`, blended by `u` along `u` and `v` along `v`:
-/// that pass, term by term in `u`-major order.
-fn exact_pass_replays<P: GridPole>(
-    rows: &[Vec<P>],
-    first: [usize; 2],
-    [u, v]: [&[f64]; 2],
-    lane: usize,
-) -> bool {
+/// Whether the exact path's binary64 pass replays lane `lane` of the sum
+/// of `terms`, each a pair of blends, a weight and a pole: that pass, term
+/// by term.
+fn exact_pass_replays(terms: impl Iterator<Item = ([f64; 2], f64, [f64; 3])>, lane: usize) -> bool {
     let mut sum = 0.0_f64;
     let mut largest = 0.0_f64;
-    for (row, &u_value) in rows[first[0]..].iter().zip(u) {
-        for (pole, &v_value) in row[first[1]..].iter().zip(v) {
-            if u_value == 0.0 || v_value == 0.0 {
-                continue;
-            }
-            let point = pole.point();
-            let factor = [point.x, point.y, point.z, 1.0][lane];
-            let term = u_value * v_value * pole.weight() * factor;
-            sum += term;
-            if term.abs() > largest {
-                largest = term.abs();
-            }
+    for ([u_value, v_value], weight, point) in terms {
+        if u_value == 0.0 || v_value == 0.0 {
+            continue;
+        }
+        let factor = [point[0], point[1], point[2], 1.0][lane];
+        let term = u_value * v_value * weight * factor;
+        sum += term;
+        if term.abs() > largest {
+            largest = term.abs();
         }
     }
     largest != 0.0 && sum.abs() / largest < f64::EPSILON
 }
 
 /// The replays the exact path's binary64 pass makes over the four lanes of
-/// `lanes`. A lane whose sum settles by [`SETTLED`] is not replayed; any
-/// other lane is decided by that pass.
-fn replays<P: GridPole>(
-    rows: &[Vec<P>],
-    first: [usize; 2],
-    blends: [&[f64]; 2],
+/// `lanes`, the sum of `terms`. A lane whose sum settles by [`SETTLED`] is
+/// not replayed; any other lane is decided by that pass.
+fn replays(
+    terms: &(impl Iterator<Item = ([f64; 2], f64, [f64; 3])> + Clone),
     lanes: &Lanes,
 ) -> usize {
     (0..4)
@@ -449,7 +439,7 @@ fn replays<P: GridPole>(
             let (sum, magnitude) = (lanes.sum[lane], lanes.magnitude[lane]);
             magnitude != 0.0
                 && sum.abs() < SETTLED * magnitude
-                && exact_pass_replays(rows, first, blends, lane)
+                && exact_pass_replays(terms.clone(), lane)
         })
         .count()
 }
@@ -614,8 +604,24 @@ fn grid_lanes<P: GridPole, const ORDER: usize>(
             return 0;
         }
         let [u_level, v_level] = LEVELS[sum];
-        let blends = [u_basis.level(u_level), v_basis.level(v_level)];
-        terms * (5 + replays(rows, first_pole, blends, &sums[sum].untranslated(reference)))
+        let [u_values, v_values] = [u_basis.level(u_level), v_basis.level(v_level)];
+        let grid = rows[first_pole[0]..]
+            .iter()
+            .zip(u_values)
+            .flat_map(|(row, &u_value)| {
+                row[first_pole[1]..]
+                    .iter()
+                    .zip(v_values)
+                    .map(move |(pole, &v_value)| {
+                        let point = pole.point();
+                        (
+                            [u_value, v_value],
+                            pole.weight(),
+                            [point.x, point.y, point.z],
+                        )
+                    })
+            });
+        terms * (5 + replays(&grid, &sums[sum].untranslated(reference)))
     };
     let partials = Partials::of(&sums, ORDER);
     let offset = partials.values[POINT];
@@ -651,6 +657,101 @@ fn grid_lanes<P: GridPole, const ORDER: usize>(
         point_work,
         first,
         second,
+    })
+}
+
+/// A curve point with its tangent where asked for and accepted, and the
+/// work the exact path charges for each evaluation.
+pub(super) struct CurveLanes {
+    pub(super) point: [FiniteReal; 3],
+    pub(super) point_work: usize,
+    /// The tangent, with the work of the exact path's tangent evaluation,
+    /// which forms the point again.
+    pub(super) tangent: Option<([FiniteReal; 3], usize)>,
+}
+
+/// The point of a possibly-rational B-spline of `degree` over `count`
+/// poles that `pole` and `weight` hand out, with its tangent through
+/// `ORDER`, at `t`. `charged` states an admission that counts work steps.
+/// `None` states a point that the exact path decides.
+pub(super) fn curve_lanes<const ORDER: usize>(
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+    charged: bool,
+) -> Option<CurveLanes> {
+    let basis = AxisBasis::at(knots, degree, count, t, ORDER)?;
+    let support = degree + 1;
+    let mut points = [[0.0; 3]; INLINE_SUPPORT];
+    let mut weights = [0.0; INLINE_SUPPORT];
+    let mut admitted = true;
+    for local in 0..support {
+        let point = pole(basis.first() + local)?;
+        let weight = weight(basis.first() + local).unwrap_or(1.0);
+        admitted &= weight > 0.0 && in_range(weight, WEIGHT_RANGE);
+        points[local] = [point.x, point.y, point.z];
+        for coordinate in points[local] {
+            admitted &= coordinate == 0.0 || in_range(coordinate, COORDINATE_RANGE);
+        }
+        weights[local] = weight;
+    }
+    if !admitted {
+        return None;
+    }
+    let reference = points[basis.largest()];
+    let mut sums = [Lanes::default(); SUMS];
+    for local in 0..support {
+        let mut pole_lanes = Lanes::default();
+        for axis in 0..3 {
+            pole_lanes.sum[axis] = (points[local][axis] - reference[axis]) * weights[local];
+            pole_lanes.magnitude[axis] = pole_lanes.sum[axis].abs();
+        }
+        pole_lanes.sum[3] = weights[local];
+        pole_lanes.magnitude[3] = weights[local];
+        sums[POINT].add(basis.levels[0][local], &pole_lanes);
+        if ORDER >= 1 {
+            sums[DU].add(basis.levels[1][local], &pole_lanes);
+        }
+    }
+    if !sums[POINT].sum[3].is_normal() {
+        return None;
+    }
+    let acceptance = f64_from_index(2 * degree + 30)? * ACCEPTANCE_UNIT;
+    // The exact path sizes a sum by its terms when there are more than two.
+    let sized = if support > 2 { support } else { 0 };
+    let sum_work = |sum: usize, level: usize| {
+        if !charged || sized == 0 {
+            return 0;
+        }
+        let terms = (0..support).map(|local| {
+            (
+                [basis.levels[level][local], 1.0],
+                weights[local],
+                points[local],
+            )
+        });
+        sized * (5 + replays(&terms, &sums[sum].untranslated(reference)))
+    };
+    let partials = Partials::of(&sums, ORDER.min(1));
+    let offset = partials.values[POINT];
+    let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
+    let point = accepted(point, partials.scales[POINT], acceptance)?;
+    let point_work = basis.value_work() + sum_work(POINT, 0);
+    let tangent = if ORDER >= 1 {
+        partials.accepted(DU, acceptance).map(|tangent| {
+            let work = point_work + basis.slope_work() + sized + sum_work(DU, 1);
+            (tangent, work)
+        })
+    } else {
+        None
+    };
+    Some(CurveLanes {
+        point,
+        point_work,
+        tangent,
     })
 }
 

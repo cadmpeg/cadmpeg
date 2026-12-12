@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{surface_lanes, AxisBasis, SurfaceLanes};
+use super::{curve_lanes, surface_lanes, AxisBasis, CurveLanes, SurfaceLanes};
 use crate::eval::admission::EvaluationAdmission;
+use crate::eval::EvaluationFailure;
 use crate::eval::{basis, decode, nurbs_surface_parameters, SurfaceSecondPartials};
-use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use crate::geometry::nurbs::{
+    NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
+};
+use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::{FinitePoint3, FiniteVector3};
@@ -611,6 +615,200 @@ fn fast_surface_charges_and_refuses_as_the_exact_path() {
             for order in 0..fast_values.len() {
                 assert!(relative(&fast_values, &exact_values, order) <= EPS_FAST_RELATIVE);
             }
+        }
+    }
+}
+
+/// A random curve of degree in `1..=7`, polynomial or rational, whose poles
+/// sit in a box of side `extent` at `offset` from the origin.
+fn random_curve(random: &mut Lcg, extent: f64, offset: f64) -> NurbsCurve {
+    let degree = 1 + random.below(7);
+    let count = degree + 1 + random.below(5);
+    let knots = clamped_knots(random, degree, count);
+    let points = (0..count)
+        .map(|_| {
+            let mut coordinate = || offset + random.between(-0.5 * extent, 0.5 * extent);
+            Point3::new(coordinate(), coordinate(), coordinate())
+        })
+        .collect();
+    let weights =
+        (random.below(2) == 0).then(|| (0..count).map(|_| random.between(0.2, 5.0)).collect());
+    NurbsCurve::new(
+        u32::try_from(degree).unwrap(),
+        knots,
+        NurbsPoles3::from_lanes(points, weights).unwrap(),
+        false,
+    )
+    .unwrap()
+}
+
+/// The fast point and tangent of `curve` at `t`, through `ORDER`.
+fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLanes> {
+    let poles = curve.pole_rows();
+    curve_lanes::<ORDER>(
+        usize::try_from(curve.degree()).unwrap(),
+        curve.knots(),
+        poles.count(),
+        |index| poles.point_at(index),
+        |index| poles.weight_at(index),
+        t,
+        true,
+    )
+}
+
+/// The point and tangent of `curve` at `t` over the basis of the fast
+/// path, in double-double arithmetic.
+fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
+    let degree = usize::try_from(curve.degree()).unwrap();
+    let count = curve.pole_rows().count();
+    let basis = AxisBasis::at(curve.knots(), degree, count, t, 1).unwrap();
+    let poles = curve.pole_rows();
+    let mut sums = [[Dd::new(0.0); 4]; 2];
+    for local in 0..=degree {
+        let index = basis.first() + local;
+        let pole = poles.point_at(index).unwrap();
+        let weight = poles.weight_at(index).unwrap_or(1.0);
+        for (level, sum) in sums.iter_mut().enumerate() {
+            let blend = Dd::product(basis.levels[level][local], weight);
+            for (lane, factor) in [pole.x, pole.y, pole.z, 1.0].into_iter().enumerate() {
+                sum[lane] = sum[lane].add(blend.mul(Dd::new(factor)));
+            }
+        }
+    }
+    let mut result = [[0.0; 3]; 2];
+    for axis in 0..3 {
+        let point = sums[0][axis].div(sums[0][3]);
+        let tangent = sums[1][axis].sub(sums[1][3].mul(point)).div(sums[0][3]);
+        result[0][axis] = point.0 + point.1;
+        result[1][axis] = tangent.0 + tangent.1;
+    }
+    result
+}
+
+/// The point, or the `tangent`, of `curve` at `t` under `admission`.
+fn exact_curve(
+    admission: EvaluationAdmission<'_, '_>,
+    curve: &NurbsCurve,
+    t: f64,
+    tangent: bool,
+) -> Result<[f64; 3], EvaluationFailure<()>> {
+    if tangent {
+        let geometry = SolvedCurveGeometry::Nurbs(curve.clone());
+        let tangent = crate::eval::curve_tangent_solved(admission, &geometry, t)?;
+        return Ok([tangent.x, tangent.y, tangent.z]);
+    }
+    let point = crate::eval::decode::nurbs_curve_point_at(admission, curve, t)
+        .map_err(|failure| failure.map(|_| ()))?;
+    Ok([point.x, point.y, point.z])
+}
+
+/// A parameter of `knots` inside the domain or at a knot.
+fn curve_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
+    match random.below(4) {
+        0 => knots[random.below(knots.len())],
+        _ => random.between(knots[0], *knots.last().unwrap()),
+    }
+}
+
+#[test]
+fn fast_curve_stays_within_the_relative_bound() {
+    for (seed, extent, offset) in [(23, 2.0, 0.0), (29, 1.0, 500.0)] {
+        let mut random = Lcg(seed);
+        let mut accepted = 0;
+        let mut from_truth = [0.0_f64; 2];
+        let mut from_exact = [0.0_f64; 2];
+        for _ in 0..6000 {
+            let curve = random_curve(&mut random, extent, offset);
+            let t = curve_parameter(&mut random, curve.knots());
+            let Some(lanes) = fast_curve::<1>(&curve, t) else {
+                continue;
+            };
+            let point_only = fast_curve::<0>(&curve, t).unwrap();
+            assert_eq!(point_only.point, lanes.point);
+            assert_eq!(point_only.point_work, lanes.point_work);
+            let Some((tangent, _)) = lanes.tangent else {
+                continue;
+            };
+            accepted += 1;
+            let fast = [lanes.point, tangent].map(|vector| vector.map(FiniteReal::get));
+            let truth = curve_truth(&curve, t);
+            EXACT_ONLY.set(true);
+            let exact = [false, true].map(|tangent| {
+                exact_curve(EvaluationAdmission::Standard, &curve, t, tangent)
+                    .expect("the exact path has a tangent")
+            });
+            EXACT_ONLY.set(false);
+            for order in 0..2 {
+                from_truth[order] = from_truth[order].max(relative(&fast, &truth, order));
+                from_exact[order] = from_exact[order].max(relative(&fast, &exact, order));
+            }
+        }
+        assert!(accepted > 5000, "{accepted}");
+        assert!(
+            from_truth
+                .iter()
+                .all(|difference| *difference < EPS_FAST_RELATIVE),
+            "{from_truth:?}"
+        );
+        // The exact path's tangent far from the origin keeps a rounding error
+        // of that distance.
+        assert!(from_exact[0] < EPS_FAST_RELATIVE, "{from_exact:?}");
+        if offset == 0.0 {
+            assert!(from_exact[1] < EPS_FAST_RELATIVE, "{from_exact:?}");
+        }
+    }
+}
+
+#[test]
+fn fast_curve_charges_and_refuses_as_the_exact_path() {
+    let mut random = Lcg(31);
+    let mut checked = 0;
+    while checked < 60 {
+        let curve = random_curve(&mut random, 2.0, 0.5);
+        let t = curve_parameter(&mut random, curve.knots());
+        let Some(CurveLanes {
+            point_work,
+            tangent: Some((_, tangent_work)),
+            ..
+        }) = fast_curve::<1>(&curve, t)
+        else {
+            continue;
+        };
+        checked += 1;
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        for (tangent, work) in [(false, point_work), (true, tangent_work)] {
+            let sliced = |budget: usize, exact: bool| {
+                EXACT_ONLY.set(exact);
+                let parent = WorkBudget::new(budget);
+                let outcome = EvaluationAdmission::Decode(&ctx)
+                    .within_work_slice(&parent, |admission| {
+                        exact_curve(admission, &curve, t, tangent)
+                    });
+                EXACT_ONLY.set(false);
+                (
+                    outcome.map_err(|failure| format!("{failure:?}")),
+                    parent.remaining(),
+                )
+            };
+            let unlimited = 1 << 40;
+            let (exact_value, remaining) = sliced(unlimited, true);
+            let charged = unlimited - remaining;
+            assert_eq!(work, charged, "tangent {tangent}");
+            for budget in (0..=charged + 1).chain([unlimited]) {
+                let (fast, fast_remaining) = sliced(budget, false);
+                let (exact, exact_remaining) = sliced(budget, true);
+                assert_eq!(
+                    fast_remaining, exact_remaining,
+                    "budget {budget} of {charged}"
+                );
+                assert_eq!(fast.is_ok(), exact.is_ok(), "budget {budget} of {charged}");
+                if fast.is_err() {
+                    assert_eq!(fast, exact, "budget {budget} of {charged}");
+                }
+            }
+            let fast = sliced(unlimited, false).0.unwrap();
+            let exact = exact_value.unwrap();
+            assert!(relative(&[fast], &[exact], 0) <= EPS_FAST_RELATIVE);
         }
     }
 }
