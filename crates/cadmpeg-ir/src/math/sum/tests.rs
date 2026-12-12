@@ -832,3 +832,71 @@ proptest! {
         );
     }
 }
+
+/// A blend as a basis or its derivative states it: a value of one sign
+/// below one, or the difference of two such values, which cancel in a sum.
+fn any_blend() -> impl Strategy<Value = f64> {
+    prop_oneof![
+        2 => (0_u64..1 << 52, 1000_u64..=1022).prop_map(|(fraction, field)| {
+            f64::from_bits((field << 52) | fraction)
+        }),
+        2 => (0_u64..1 << 52, 1000_u64..=1022, 0_u64..1 << 52, 1000_u64..=1022).prop_map(
+            |(left, left_field, right, right_field)| {
+                f64::from_bits((left_field << 52) | left) - f64::from_bits((right_field << 52) | right)
+            }
+        ),
+        1 => any_factor(),
+    ]
+}
+
+/// The sum of `left[i] · right[j] · factor` over every pair, as the replay
+/// of a tensor-product lane forms it.
+fn every_pair(left: &[f64], right: &[f64], factor: f64) -> ScaledParts {
+    let mut sum = ExactSignedSum::default();
+    for &left in left {
+        for &right in right {
+            sum.add_factors([left, right, 1.0, factor]);
+        }
+    }
+    scaled_parts(sum.finish())
+}
+
+proptest! {
+    #[test]
+    fn a_separable_sum_rounds_the_sum_of_every_pair(
+        left in proptest::collection::vec(any_blend(), 0..=6),
+        right in proptest::collection::vec(any_blend(), 0..=6),
+        factor in prop_oneof![3 => Just(1.0), 1 => any_factor()],
+    ) {
+        if let LaneSum::Settled(value) = super::separable_product_sum(&left, &right, factor) {
+            prop_assert_eq!(scaled_parts(value), every_pair(&left, &right, factor));
+        } else {
+            prop_assert!(
+                left.iter().chain(&right).chain([&factor]).any(|value| !value.is_finite())
+                    || left.iter().chain(&right).any(|value| value.abs() > 1.0e300)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_separable_sum_rounds_a_cancelling_derivative_blend() {
+    // The derivative blends of a cubic span sum to zero in exact arithmetic
+    // only up to their rounding; the separable sum keeps that remainder.
+    let derivative = [
+        -2.999_999_999_999_999_6,
+        1.000_000_000_000_000_2,
+        1.5,
+        0.499_999_999_999_999_9,
+    ];
+    let basis = [0.125, 0.375, 0.375, 0.125 + f64::EPSILON];
+    for factor in [1.0, -7.25e3, 3.0e-310] {
+        assert_eq!(
+            match super::separable_product_sum(&derivative, &basis, factor) {
+                LaneSum::Settled(value) => scaled_parts(value),
+                LaneSum::Replay => panic!("a finite separable sum settles"),
+            },
+            every_pair(&derivative, &basis, factor)
+        );
+    }
+}

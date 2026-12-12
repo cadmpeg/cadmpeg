@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A decode below `Design` holds no carrier census, and the native validator
-//! accepts its namespace without one.
+//! A `Geometry` decode keeps of the `fcstd` native records only those the
+//! model names, and its report says so.
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -24,22 +24,33 @@ fn decode(depth: DecodeDepth) -> cadmpeg_ir::codec::DecodeResult {
         .expect("decode fixture")
 }
 
-fn holds_census(decoded: &cadmpeg_ir::codec::DecodeResult) -> bool {
+fn arenas(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     decoded
         .ir()
         .native
         .namespace("fcstd")
-        .expect("fcstd namespace")
-        .arenas()
-        .contains_key("carrier_census")
+        .into_iter()
+        .flat_map(|namespace| namespace.arenas().keys())
+        .map(ToString::to_string)
+        .collect()
 }
 
 #[test]
-fn only_a_design_decode_holds_a_carrier_census() {
+fn a_geometry_decode_keeps_only_the_native_records_the_model_names() {
     let design = decode(DecodeDepth::Design);
-    assert!(holds_census(&design));
+    assert!(arenas(&design).iter().any(|arena| arena == "entries"));
     assert!(crate::test_support::validate_native(design.ir()).is_empty());
     let geometry = decode(DecodeDepth::Geometry);
-    assert!(!holds_census(&geometry));
+    assert_eq!(arenas(&geometry), ["document", "objects"]);
     assert!(crate::test_support::validate_native(geometry.ir()).is_empty());
+    assert!(geometry
+        .report()
+        .notes
+        .iter()
+        .any(|note| note == crate::GEOMETRY_NATIVE_NOTE));
+    assert!(!design
+        .report()
+        .notes
+        .iter()
+        .any(|note| note == crate::GEOMETRY_NATIVE_NOTE));
 }

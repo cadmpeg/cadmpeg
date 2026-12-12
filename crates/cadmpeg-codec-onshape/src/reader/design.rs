@@ -657,6 +657,9 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
+                true
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
@@ -665,6 +668,23 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
+                if matches!(operation, FeatureOperation::Split(_)) {
+                    if let Some(assumed) = operation::split_side_assumed(source) {
+                        note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
+                    }
+                    let tools = operation::retained_split_tools(source, &context);
+                    if !tools.is_empty() {
+                        note(
+                            notes,
+                            OnshapeLossCode::SplitConsumedToolRetained,
+                            name,
+                            &format!(
+                                "split retains sheet or wire body tools consumed by the source: {}",
+                                tools.join(", ")
+                            ),
+                        );
+                    }
+                }
                 if let Some((code, assumed)) = assumed {
                     note(notes, code, name, assumed);
                 }

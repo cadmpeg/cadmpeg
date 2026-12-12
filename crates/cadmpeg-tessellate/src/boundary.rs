@@ -71,11 +71,14 @@ const TURN_LENGTH_RATIO: f64 = 1e-6;
 /// The samples of one edge, from its start vertex to its end vertex.
 #[derive(Debug)]
 pub(crate) struct EdgeSamples {
-    /// Curve parameters, increasing; empty for an edge with no curve.
+    /// Curve parameters, increasing; empty for a degenerate edge.
     pub(crate) params: Vec<f64>,
     pub(crate) points: Vec<Point3>,
-    /// The edge has no curve: its samples are its two vertices.
+    /// The edge has no curve, or is closed on one vertex on a curve of one
+    /// point at that vertex and states no parameter range: its samples are
+    /// its two vertices.
     pub(crate) degenerate: bool,
+    pub(crate) refinement_exhausted: bool,
 }
 
 /// The samples of an edge, or why it has none.
@@ -280,12 +283,26 @@ impl Sampler<'_, '_> {
                     self.vertex_point(&ends.end)?,
                 ],
                 degenerate: true,
+                refinement_exhausted: false,
             },
             (None, None) => {
                 return Err(Refusal::new(format!(
                     "the edge {} has neither a curve nor a vertex",
                     edge.id
                 )));
+            }
+            (Some(curve), Some(ends))
+                if ends.start == ends.end
+                    && edge.param_range().is_none()
+                    && self.is_point_at(curve, edge, &ends.start)? =>
+            {
+                let vertex = self.vertex_point(&ends.start)?;
+                EdgeSamples {
+                    params: Vec::new(),
+                    points: vec![vertex, vertex],
+                    degenerate: true,
+                    refinement_exhausted: false,
+                }
             }
             (Some(curve), Some(ends)) => self.sample(
                 edge,
@@ -305,6 +322,42 @@ impl Sampler<'_, '_> {
             }
         };
         Ok(Arc::new(samples))
+    }
+
+    /// Whether `curve` is a degenerate curve, one point, that lies at
+    /// `vertex` within the largest of the tolerances of `edge` and `vertex`
+    /// and the chord tolerance.
+    fn is_point_at(
+        &self,
+        curve: &CurveId,
+        edge: &Edge,
+        vertex: &cadmpeg_ir::ids::VertexId,
+    ) -> Result<bool, Refusal> {
+        let degenerate = matches!(
+            self.index
+                .curves(curve.as_str(), StandardIndex)
+                .and_then(|curve| curve.geometry.solved())
+                .map(basis),
+            Some(SolvedCurveGeometry::Degenerate(_))
+        );
+        if !degenerate {
+            return Ok(false);
+        }
+        let Some(point) = self.curve_point(curve, 0.0)? else {
+            return Ok(false);
+        };
+        let at = self.vertex_point(vertex)?;
+        let reach = [
+            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
+            self.index
+                .vertices(vertex.as_str(), StandardIndex)
+                .and_then(|vertex| vertex.tolerance)
+                .map(|tolerance| tolerance.magnitude().get()),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(self.chord, f64::max);
+        Ok(distance(point, at) <= reach)
     }
 
     fn sample(
@@ -348,12 +401,19 @@ impl Sampler<'_, '_> {
         let seeds_f = f64_from_index(seeds).ok_or_else(|| Refusal::new("too many edge seeds"))?;
         let mut params = vec![low];
         let mut points = vec![start];
+        let mut exhausted = false;
         for seed in 0..seeds {
             let from = low + span * f64_from_index(seed).unwrap_or_default() / seeds_f;
             let to = low + span * f64_from_index(seed + 1).unwrap_or_default() / seeds_f;
             let a = if seed == 0 { start } else { point(from)? };
             let b = if seed + 1 == seeds { end } else { point(to)? };
-            self.bisect(&point, (from, a), (to, b), 0, &mut params, &mut points)?;
+            self.bisect(
+                &point,
+                (from, a),
+                (to, b),
+                0,
+                (&mut params, &mut points, &mut exhausted),
+            )?;
             if params.len() > MAX_EDGE_SAMPLES {
                 return Err(Refusal::new(format!(
                     "the edge {} needs too many samples",
@@ -371,6 +431,7 @@ impl Sampler<'_, '_> {
             params,
             points,
             degenerate: false,
+            refinement_exhausted: exhausted,
         })
     }
 
@@ -381,8 +442,7 @@ impl Sampler<'_, '_> {
         a: (f64, Point3),
         b: (f64, Point3),
         depth: u32,
-        params: &mut Vec<f64>,
-        points: &mut Vec<Point3>,
+        output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
     ) -> Result<(), Refusal> {
         let middle = f64::midpoint(a.0, b.0);
         let on = point(middle)?;
@@ -397,13 +457,20 @@ impl Sampler<'_, '_> {
         } else {
             0.0
         };
-        if depth < MAX_DEPTH && (exceeds_limit(sag, self.chord) || exceeds_limit(turn, self.angle))
-        {
-            self.bisect(point, a, (middle, on), depth + 1, params, points)?;
-            self.bisect(point, (middle, on), b, depth + 1, params, points)?;
+        let exceeds = exceeds_limit(sag, self.chord) || exceeds_limit(turn, self.angle);
+        if depth < MAX_DEPTH && exceeds {
+            self.bisect(
+                point,
+                a,
+                (middle, on),
+                depth + 1,
+                (&mut *output.0, &mut *output.1, &mut *output.2),
+            )?;
+            self.bisect(point, (middle, on), b, depth + 1, output)?;
         } else {
-            params.push(b.0);
-            points.push(b.1);
+            *output.2 |= exceeds;
+            output.0.push(b.0);
+            output.1.push(b.1);
         }
         Ok(())
     }
@@ -420,6 +487,7 @@ pub(crate) struct Traced<'ir> {
     pub(crate) degenerate: bool,
     /// The trace comes from the coedge's pcurve.
     pub(crate) from_pcurve: bool,
+    pub(crate) refinement_exhausted: bool,
 }
 
 /// A loop in the parameter plane.
@@ -475,6 +543,7 @@ pub(crate) fn trace<'ir>(
             params,
             degenerate: samples.degenerate,
             from_pcurve,
+            refinement_exhausted: samples.refinement_exhausted,
         });
     }
     // The loop's first sample has no seed and can land on another turn of

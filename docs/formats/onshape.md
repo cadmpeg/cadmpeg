@@ -331,12 +331,35 @@ keep their declared JSON types. A sketch entity whose geometry the decoder
 cannot read or admit charges `sketch.geometry-not-supported`; the entity keeps
 a native geometry record with the refusal reason.
 
+A `BTMSketchTextEntity-1761` stores `text`, `fontName`, `baselineStartX`,
+`baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`.
+The decoder maps `text` to sketch text content, `fontName` to the font,
+the baseline start to an anchor point, and the baseline vector to rotation
+from the sketch x axis. It reads `ascent` in metres as cap height and charges
+`sketch.text-assumed` for the height, direction and font readings
+(ONSHAPE-043). `entityId` supplies the entity identity; `isConstruction`
+supplies its construction state. Nonempty `parameters` and `controlBoxIds`
+charge `history.parameter-not-projected`. Missing or blank `text` keeps a
+native entity with `sketch.geometry-not-supported`; other sketch entities
+remain decoded.
+
 Sketch plane queries can name built-in planes, created geometry or a
 historical face. A built-in plane has a conventional frame. A selected
 region carries connected, closed, directed boundary loops. A hole lies
 inside its outer loop. Boundary interiors are disjoint. Directed sides
 select the material side of each boundary.
 Region selections can restrict the parameter interval of an exact curve.
+A boundary edge of a line carries two `INTERSECT` vertices in its own
+`TOPOLOGY` disambiguation, each with the sides `-1` and `1`. Each vertex names
+the line and one other sketch line. A vertex that does not name the line
+exactly once retains the native operation. The other line crosses the stored segment
+of the line inside its own stored segment. The boundary keeps the part of the
+line between the two crossings, as fractions of the stored segment from its
+start to its end. A crossing at an end of the segment is that end.
+A compressed region query whose expanded form is a `UNION` of `FACE`
+`IMPRINT` queries selects each face as one region. It stores one
+deterministic id for each face, and the expanded faces name the sketch
+operations that the extrude depends on.
 Loop closure follows stored curve endpoints and parameter intervals. Analytic
 intersection and containment of closed boundaries establish hole nesting.
 Directed carrier turns establish loop sense.
@@ -419,8 +442,10 @@ perpendicular to the selected line through the selected point.
 `CURVE_POINT` defines a plane perpendicular to a selected curve at a
 selected point. `angle` is an angle quantity; its default is zero degrees.
 `flipNormal` and `flipAlignment` default to false.
-`width` and `height` are display length quantities with defaults of
-0.15 metres.
+`width`, `height` and `size` are display length quantities; `width` and `height`
+default to 0.15 metres. They size the displayed plane and do not change its
+geometry. The datum keeps each stored display quantity as a source setting
+named by the parameter, and no loss is charged for it.
 
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.
@@ -890,7 +915,22 @@ Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 
 For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
 by `targets` with the `tool` query. `keepTools` retains the tool, and
-`extendToCompletion` extends the tool through the targets.
+`extendToCompletion` extends the tool through the targets. An absent
+`keepTools` means false. With false retention, sheet and wire body tools are
+consumed. Plane and sketch tools remain because they are construction entities.
+Face and edge tools select subentities; their owning bodies remain. A solid or
+unclassified tool requires `keepTools` true. An absent `keepBothSides` keeps
+both sides. `keepBothSides` false keeps the front side when `keepFront` is true
+and the opposite side when it is false; an absent `keepFront` is then read as
+false. The decoder reads the front side as the side the tool's oriented
+normal points to and charges `history.split-side-assumed` for each one-side
+split (ONSHAPE-042).
+`FACE` cuts `faceTargets` with
+`faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
+`DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
+otherwise `directionQuery` supplies the direction. Active `useTrimmed` and
+`keepToolSurfaces` controls require an unresolved operation. Unread parameters
+receive `history.parameter-not-projected` losses.
 
 For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
 closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
@@ -1098,3 +1138,19 @@ or isoHoleTableEx parameter carries the resolved table entry.
 
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row retains the
 operation as unresolved with hole.version-unsupported.
+
+### Sweep path sketch frames
+
+A sweep resolves its profile and path independently. Each selected path edge
+keeps its source sketch identity. Path connectivity uses endpoints in model
+coordinates from each source sketch frame. Connected edges form one open or
+closed chain. Repeated edges, construction curves, branches and disconnected
+chains retain the native operation. Each source sketch precedes the sweep.
+
+### Loft section order
+
+A solid loft stores sections in `sheetProfilesArray.items`, with queries in
+`sheetProfileEntities`. A surface loft uses `wireProfilesArray.items` and
+`wireProfileEntities`. Array order is section order. Each section resolves its
+own sketch and plane. Two or more sections form a loft design operation.
+Unsupported section controls retain a loss that names the control.

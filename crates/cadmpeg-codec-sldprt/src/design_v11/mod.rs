@@ -58,7 +58,6 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitio
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::brep::replay_solves::ReplaySolves;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
@@ -70,6 +69,7 @@ use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::Persistent;
@@ -205,6 +205,14 @@ pub(crate) fn project(
         marks,
         solves,
     } = part;
+    for sketch in &read.sketches {
+        if sketch.resolved_placement().is_none() {
+            losses.push(SldprtLossCode::SketchPlacementUnread.note(format!(
+                "sketch {} has no decoded placement frame",
+                sketch.id
+            )));
+        }
+    }
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
     if !timeline.unplaced_folders.is_empty() {
@@ -337,7 +345,7 @@ pub(crate) fn project(
                 lane,
                 own,
                 datums,
-                read::selections::Hops::read(lane, scan, persistent, active),
+                read::selections::Hops::read(lane, scan, persistent, active, &mut Vec::new()),
                 read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
                 ir.tolerances.angular.get(),
             ),
@@ -373,7 +381,7 @@ pub(crate) fn project(
         lanes,
         datums,
         datums,
-        read::selections::Hops::read(lanes, scan, persistent, active),
+        read::selections::Hops::read(lanes, scan, persistent, active, losses),
         objects,
         ir.tolerances.angular.get(),
     );

@@ -52,6 +52,48 @@ mod surface;
 
 use picks::{pick, selection};
 
+/// The side assumption a one-side split makes, or `None` when the split
+/// keeps both sides.
+pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
+    let one_side = crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
+        && source.peek_flag("keepBothSides").is_ok_and(|both| !both);
+    if !one_side {
+        return None;
+    }
+    Some(
+        if crate::reader::features::parameter(source.record, "keepFront").is_err() {
+            "an absent keepFront is read as false; the front side is read as the side the tool's oriented normal points to"
+        } else {
+            "the front side is read as the side the tool's oriented normal points to"
+        },
+    )
+}
+
+pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_>) -> Vec<String> {
+    if source.peek_tag("splitType") != Some("PART") || source.peek_flag("keepTools").unwrap_or(true)
+    {
+        return Vec::new();
+    }
+    let Ok(parameter) = features::parameter(source.record, "tool") else {
+        return Vec::new();
+    };
+    crate::reader::rows(parameter, "queries")
+        .unwrap_or_default()
+        .iter()
+        .filter(|query| matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE")))
+        .filter(|query| {
+            !matches!(
+                query["entityType"].as_str(),
+                Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+            )
+        })
+        .flat_map(|query| query["deterministicIds"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|id| !context.states_sketch(id))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A full turn within this many radians is a full revolve.
 const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
@@ -77,6 +119,12 @@ pub(super) struct Context<'c, 'a> {
 }
 
 impl Context<'_, '_> {
+    /// Whether a stored deterministic id names a sketch the design states.
+    pub(super) fn states_sketch(&self, native: &str) -> bool {
+        self.sketches
+            .contains(crate::reader::id("sketch", native).as_str())
+    }
+
     fn state(&self, source: &Source<'_>) -> Option<Rc<InputState>> {
         self.topology.input_state(source.ordinal, source.record)
     }
@@ -285,7 +333,7 @@ fn read<'a>(
                 Some(planes::project(source, context))
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
-            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
@@ -1072,7 +1120,7 @@ fn offset_plane(
         }),
         link: None,
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings: planes::display_settings(source),
     })
 }
 

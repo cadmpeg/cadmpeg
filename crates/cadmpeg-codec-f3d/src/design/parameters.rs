@@ -6,7 +6,7 @@ mod order;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -22,7 +22,7 @@ use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
@@ -148,6 +148,9 @@ pub(crate) struct Parameter {
     pub(crate) dependencies: Vec<ParameterId>,
     /// The source kind of a model parameter.
     pub(crate) role: Option<String>,
+    /// The Hole feature of the one Thread scope that names that Hole, where
+    /// that Thread scope lists the owner record.
+    pub(crate) hole: Option<FeatureId>,
     pub(crate) comment: Option<String>,
     pub(crate) driven: Option<Driven>,
 }
@@ -193,6 +196,7 @@ pub(crate) fn read(
             features.entry((stream, envelope)).or_insert(feature);
         }
     }
+    let hole_threads = hole_threads(inputs.scopes);
     let owners = inputs
         .owners
         .iter()
@@ -236,6 +240,10 @@ pub(crate) fn read(
             let bound = owner_record.and_then(|owner| {
                 Some((owner, features.get(&(stream, owner.scope_record_index()))?))
             });
+            let hole = owner_record
+                .and_then(|owner| hole_threads.get(&(stream, owner.scope_record_index())))
+                .and_then(|&hole| features.get(&(stream, hole)))
+                .cloned();
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),
                 (Some(index), None) => Owner::Unresolved(index),
@@ -270,6 +278,7 @@ pub(crate) fn read(
                 dependencies: Vec::new(),
                 role: (record.kind() != DesignParameterKind::User)
                     .then(|| record.source_kind_str().to_owned()),
+                hole,
                 comment: record.comment().map(str::to_owned),
                 driven: driven.then(|| Driven {
                     measured: reading.and_then(|reading| reading.measured),
@@ -287,6 +296,51 @@ pub(crate) fn read(
     }
     parameters.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(parameters)
+}
+
+/// The Hole record of each Thread scope whose stored form names a Hole scope
+/// of its stream that no other Thread scope names, by the stream and the
+/// Thread record. A stream with an undecoded Thread scope has none.
+fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
+    let holes = scopes
+        .iter()
+        .filter(|scope| scope.kind() == DesignFeatureKind::Hole)
+        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
+        .collect::<HashSet<_>>();
+    let undecoded = scopes
+        .iter()
+        .filter(|scope| {
+            scope.kind() == DesignFeatureKind::Thread && scope.thread_construction().is_none()
+        })
+        .filter_map(|scope| native_stream(&scope.id))
+        .collect::<HashSet<_>>();
+    let mut named = HashMap::<(&str, u32), Vec<u32>>::new();
+    for thread in scopes {
+        let Some(stream) = native_stream(&thread.id).filter(|stream| !undecoded.contains(stream))
+        else {
+            continue;
+        };
+        let Some(hole) = thread
+            .thread_construction()
+            .and_then(|construction| construction.form.hole_reference())
+        else {
+            continue;
+        };
+        let hole = hole.value.get();
+        if holes.contains(&(stream, hole)) {
+            named
+                .entry((stream, hole))
+                .or_default()
+                .push(thread.record_index);
+        }
+    }
+    named
+        .into_iter()
+        .filter_map(|((stream, hole), threads)| match threads[..] {
+            [thread] => Some(((stream, thread), hole)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Bind the names in each expression. A name is that of a parameter of the

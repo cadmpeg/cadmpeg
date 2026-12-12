@@ -134,23 +134,71 @@ fn an_unreadable_primary_point_keeps_its_roster_position() {
     assert!(spatial(&lane, "source").is_none());
 }
 
+fn point_markers(lane: &mut crate::records::FeatureInputLane, owner: &str) -> usize {
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    let lists = SketchRecordLists::new(&lane.native_payload);
+    let offset = usize::try_from(lane.sketch_entities[0].offset()).unwrap();
+    let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
+        panic!("curve")
+    };
+    let points = (0..5)
+        .map(|index| sketch.point(index).unwrap())
+        .collect::<Vec<_>>();
+    for point in &points {
+        let mut marker = SketchInputEntity::new(
+            format!("marker#{point}"),
+            "lane#1",
+            9,
+            u64::try_from(*point).unwrap(),
+            SketchInputKind::Point,
+        );
+        marker.feature_ref = Some(owner.into());
+        lane.sketch_entities.push(marker);
+    }
+    points.len()
+}
+
+#[test]
+fn selected_point_records_are_no_path_members() {
+    let mut lane = sketch(false);
+    let points = point_markers(&mut lane, "source");
+    assert_eq!(points, 5);
+    let first = usize::try_from(lane.sketch_entities[3].offset()).unwrap();
+    assert!(selected_curve(&lane.native_payload, first));
+    let curves = planar(&lane, "source").unwrap();
+    assert_eq!(curves.len(), 3);
+    assert_eq!(curves[0].start, Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(curves[2].end, Point3::new(18.0, 22.0, 0.0));
+}
+
+#[test]
+fn selected_point_records_of_another_feature_leave_the_path_unchanged() {
+    let mut lane = sketch(false);
+    point_markers(&mut lane, "other");
+    assert_eq!(planar(&lane, "source").unwrap().len(), 3);
+}
+
+#[test]
+fn a_missing_curve_still_breaks_a_path_that_lists_its_points() {
+    let mut lane = sketch(false);
+    point_markers(&mut lane, "source");
+    lane.sketch_entities.remove(2);
+    assert!(planar(&lane, "source").is_none());
+}
+
 #[test]
 fn an_unadmitted_selected_marker_retains_the_path() {
-    use crate::records::{SketchInputEntity, SketchInputKind};
     let mut lane = sketch(false);
     assert!(planar(&lane, "source").is_some());
-    // The first point record carries the selected head but is not a listed curve.
-    let offset = 32 + 4 + 6 + 4;
+    let mut record = Vec::new();
+    crate::resolved_features::sweeps::tests::head(&mut record);
+    record.extend_from_slice(&[0; 40]);
+    append_selected_record(&mut lane, &record);
+    let offset = usize::try_from(lane.sketch_entities.last().unwrap().offset()).unwrap();
     assert!(selected_curve(&lane.native_payload, offset));
-    let mut marker = SketchInputEntity::new(
-        String::from("marker#point"),
-        "lane#1",
-        9,
-        u64::try_from(offset).unwrap(),
-        SketchInputKind::LineOrCircle,
-    );
-    marker.feature_ref = Some("source".into());
-    lane.sketch_entities.push(marker);
+    assert!(SketchRecordLists::new(&lane.native_payload)
+        .record(offset)
+        .is_none());
     assert!(planar(&lane, "source").is_none());
 }
 
@@ -209,4 +257,96 @@ fn a_selected_unlisted_spatial_record_retains_the_path() {
         .record(offset)
         .is_none());
     assert!(spatial(&lane, "source").is_none());
+}
+
+fn line(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
+    use cadmpeg_ir::units::FinitePoint2;
+    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    SketchGeometry::from_parts(SketchGeometryDefinition::Line {
+        start: point(start),
+        end: point(end),
+    })
+    .unwrap()
+}
+
+fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> SketchGeometry {
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::units::FinitePoint2;
+    SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
+        center: FinitePoint2::new(Point2::new(center[0], center[1])).unwrap(),
+        radius: PositiveLength::new(radius).unwrap(),
+        start_angle: Angle::new(start).unwrap(),
+        end_angle: Angle::new(end).unwrap(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn two_readings_that_differ_in_the_last_digits_are_one_curve() {
+    assert!(same_curve(
+        &line([0.0, 0.0], [30.0, 0.0]),
+        &line([0.0, 0.0], [30.0 + 5.0e-15, 0.0])
+    ));
+    assert!(same_curve(
+        &arc([30.0, 10.0], 10.0, -std::f64::consts::FRAC_PI_2, 0.0),
+        &arc(
+            [30.0, 10.000_000_000_000_005],
+            10.000_000_000_000_005,
+            -std::f64::consts::FRAC_PI_2,
+            -4.4e-16
+        )
+    ));
+}
+
+#[test]
+fn a_curve_that_moves_by_more_than_the_tolerance_is_another_curve() {
+    assert!(!same_curve(
+        &line([0.0, 0.0], [30.0, 0.0]),
+        &line([0.0, 0.0], [30.001, 0.0])
+    ));
+    assert!(!same_curve(
+        &line([0.0, 0.0], [30.0, 0.0]),
+        &line([30.0, 0.0], [0.0, 0.0])
+    ));
+    let quarter = arc([0.0, 0.0], 10.0, 0.0, std::f64::consts::FRAC_PI_2);
+    assert!(!same_curve(
+        &quarter,
+        &arc([0.0, 0.0], 10.0, 0.0, std::f64::consts::FRAC_PI_2 + 1.0e-3)
+    ));
+    assert!(!same_curve(
+        &quarter,
+        &arc([0.0, 0.0], 10.001, 0.0, std::f64::consts::FRAC_PI_2)
+    ));
+    assert!(!same_curve(&quarter, &line([0.0, 0.0], [10.0, 0.0])));
+}
+
+#[test]
+fn an_unadmitted_first_or_last_curve_retains_the_planar_path() {
+    for index in [0, 1] {
+        let mut lane = sketch(false);
+        lane.sketch_entities.remove(index);
+        assert!(planar(&lane, "source").is_none());
+    }
+}
+
+#[test]
+fn a_selected_planar_curve_in_a_later_list_is_no_path_member() {
+    let mut lane = sketch(false);
+    let first = usize::try_from(lane.sketch_entities[0].offset()).unwrap();
+    let second = usize::try_from(lane.sketch_entities[1].offset()).unwrap();
+    let line = lane.native_payload[first..second].to_vec();
+    let mut bytes = lane.native_payload.to_vec();
+    crate::resolved_features::sweeps::tests::head(&mut bytes);
+    bytes.extend_from_slice(&[0; 40]);
+    lane.native_payload = bytes.into();
+    append_selected_record(&mut lane, &line);
+    let offset = usize::try_from(lane.sketch_entities.last().unwrap().offset()).unwrap();
+    assert!(matches!(
+        SketchRecordLists::new(&lane.native_payload).record(offset),
+        Some(ListedRecord::Curve { later: true, .. })
+    ));
+    let curves = planar(&lane, "source").unwrap();
+    assert_eq!(curves.len(), 3);
+    assert_eq!(curves[0].start, Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(curves[2].end, Point3::new(18.0, 22.0, 0.0));
 }

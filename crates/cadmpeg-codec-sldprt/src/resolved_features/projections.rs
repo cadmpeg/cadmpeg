@@ -836,11 +836,14 @@ pub(crate) fn note_blend_edge_generators(
     generators: &super::side_generators::SideGenerators,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let mut classes_by_lane = HashMap::new();
     for lane in lanes {
-        if super::side_generators::SurfaceClasses::of(lane).is_some_and(|classes| classes.assumed) {
+        let classes = super::side_generators::SurfaceClasses::of(lane);
+        if classes.is_some_and(|classes| classes.assumed) {
             losses.push(crate::loss::SldprtLossCode::FeatureSurfaceClassCellAssumed.note(
                 "the sole unmatched surface class cell is taken as the end-face class after inline identity joins".to_owned()));
         }
+        classes_by_lane.entry(lane.id.as_str()).or_insert(classes);
     }
     let history = crate::records::HistoryFeatures::new(histories);
     let unresolved = |feature: &cadmpeg_ir::design::feature::Feature| -> Vec<String> {
@@ -862,10 +865,10 @@ pub(crate) fn note_blend_edge_generators(
         }
         let mut reasons = Vec::new();
         for selection in operands {
-            let classes = lanes
-                .iter()
-                .find(|lane| lane.id == selection.parent)
-                .and_then(super::side_generators::SurfaceClasses::of);
+            let classes = classes_by_lane
+                .get(selection.parent.as_str())
+                .copied()
+                .flatten();
             let source = selection
                 .terminal_feature_ref
                 .as_deref()

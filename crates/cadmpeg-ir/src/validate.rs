@@ -365,9 +365,10 @@ fn run_passes_on(
         .into_iter()
         .filter(|pass| scope.runs(pass.families))
         .collect();
-    let started = std::time::Instant::now();
+    let started = (!schedule.runs_serially()).then(std::time::Instant::now);
     let mut next = 0;
-    while next < passes.len() && (schedule.workers < 2 || started.elapsed() < schedule.serial_span)
+    while next < passes.len()
+        && started.is_none_or(|started| started.elapsed() < schedule.serial_span)
     {
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());

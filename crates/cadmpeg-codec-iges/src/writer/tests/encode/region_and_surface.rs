@@ -8,10 +8,13 @@ use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::topology::Sense;
@@ -653,6 +656,402 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
     }
 }
 
+/// What the writer and the reader report on the written Type 128 entity.
+#[derive(Clone, Copy)]
+enum Type128ReadBack {
+    /// No loss on write or read.
+    Clean,
+    /// No spline claim loss on write or read.
+    Agrees,
+    /// The writer states a closure flag that the boundary controls do not
+    /// decide, with a message that holds each of these texts, and the reader
+    /// reports only unchecked claims.
+    Unchecked(&'static [&'static str]),
+}
+
+/// Writes `nurbs` alone at the Global minimum resolution `resolution`, reads
+/// the file back, and checks Type 128 `PROP1` to `PROP3` against `expected`
+/// and the losses against `read_back`.
+fn assert_type_128_properties(
+    name: &str,
+    nurbs: NurbsSurface,
+    resolution: f64,
+    expected: [i64; 3],
+    read_back: Type128ReadBack,
+) {
+    let mut ir = CadIr::empty();
+    ir.tolerances.linear =
+        cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
+    ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+        source_object: None,
+    });
+    let plan = IgesCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                IgesVersion::V5_3.descriptor().id.as_str(),
+            )),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let assumed = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            [
+                crate::loss::IgesLossCode::WriterSplineClaimSampled,
+                crate::loss::IgesLossCode::WriterSplineClaimAssumed,
+            ]
+            .iter()
+            .any(|code| loss.code == code.kind())
+        })
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    let mut written = Vec::new();
+    plan.write_to(&mut written)
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let decoded = IgesCodec
+        .decode(&mut Cursor::new(written), &DecodeOptions::default())
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_eq!(
+        decoded.ir().tolerances.linear.get(),
+        resolution,
+        "{name}: Global minimum resolution"
+    );
+    let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+        .iter()
+        .find(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(128))
+        .unwrap_or_else(|| panic!("{name}: missing Type 128 entity"));
+    let parameters = crate::test_support::native_parameters(&decoded, entity);
+    let parameters = parameters.as_array().unwrap();
+    for (index, expected_value) in expected.into_iter().enumerate() {
+        assert_eq!(
+            parameters[index + 5]["value"]["value"].as_i64(),
+            Some(expected_value),
+            "{name}: Type 128 property {}",
+            index + 1
+        );
+    }
+    let losses = &decoded.report().losses;
+    let claims = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::IgesLossCode::SplineClaimRecovered.kind())
+        .collect::<Vec<_>>();
+    match read_back {
+        Type128ReadBack::Clean => {
+            assert!(assumed.is_empty(), "{name}: {assumed:?}");
+            assert!(losses.is_empty(), "{name}: {losses:?}");
+        }
+        Type128ReadBack::Agrees => {
+            assert!(assumed.is_empty(), "{name}: {assumed:?}");
+            assert!(claims.is_empty(), "{name}: {claims:?}");
+        }
+        Type128ReadBack::Unchecked(texts) => {
+            for text in texts {
+                assert!(
+                    assumed.iter().any(|message| message.contains(text)),
+                    "{name}: {text}: {assumed:?}"
+                );
+            }
+            assert!(
+                !claims.is_empty()
+                    && claims
+                        .iter()
+                        .all(|loss| loss.message.contains("could not be checked")),
+                "{name}: {claims:?}"
+            );
+        }
+    }
+}
+
+/// Type 128 `PROP1` and `PROP2` state whether the boundary curves at the ends
+/// of the stated `u` and `v` ranges coincide within the Global minimum
+/// resolution that the written file states, and `PROP3` states whether the
+/// weights are equal.
+#[test]
+fn type_128_claims_follow_the_written_minimum_resolution() {
+    let resolution = 0.1;
+    let cases = [
+        ("closed-u-within-resolution", 0.05, 1.0, None, [1, 0, 1]),
+        ("open", 0.2, 1.0, None, [0, 0, 1]),
+        ("closed-v-within-resolution", 0.2, 0.05, None, [0, 1, 1]),
+        ("equal-weights", 0.2, 1.0, Some(2.0), [0, 0, 1]),
+    ];
+    for (name, u_gap, v_gap, weight, expected) in cases {
+        let rows = vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, v_gap, 0.0)],
+            vec![Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, v_gap, 1.0)],
+            vec![Point3::new(u_gap, 0.0, 0.0), Point3::new(u_gap, v_gap, 0.0)],
+        ];
+        let weights = weight.map(|weight| vec![vec![weight; 2]; 3]);
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(rows, weights),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_type_128_properties(name, nurbs, resolution, expected, Type128ReadBack::Clean);
+    }
+}
+
+/// The `u` boundaries differ by a cubic whose Bezier controls are
+/// `[0, 1, -1, 0]`: they meet at both ends and at the middle of the `v` range,
+/// and part by more than the Global minimum resolution elsewhere. `PROP1`
+/// follows the reader's rule, which compares the boundary controls, and
+/// states the surface open in `u`.
+#[test]
+fn a_type_128_boundary_that_meets_only_at_samples_is_stated_open() {
+    let resolution = 0.01;
+    let row = |x: f64, offsets: [f64; 4]| {
+        [0.0, 1.0, 2.0, 3.0]
+            .into_iter()
+            .zip(offsets)
+            .map(|(y, z)| Point3::new(x, y, z))
+            .collect::<Vec<_>>()
+    };
+    let rows = vec![
+        row(0.0, [0.0; 4]),
+        row(1.0, [0.0; 4]),
+        row(0.0, [0.0, 1.0, -1.0, 0.0]),
+    ];
+    let nurbs = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(rows, None),
+        false,
+    )
+    .expect("a valid surface");
+    assert_type_128_properties(
+        "cubic-gap",
+        nurbs,
+        resolution,
+        [0, 0, 1],
+        Type128ReadBack::Clean,
+    );
+}
+
+/// The `u` boundaries carry a control point near the largest finite value,
+/// with a weight that differs from the others. The reader's rule compares the
+/// boundaries with normalized weights and decides; `PROP1` follows it, also
+/// where the `u` axis is periodic and the boundaries part.
+#[test]
+fn a_type_128_closure_with_a_far_weighted_pole_follows_the_reader() {
+    let resolution = 0.01;
+    let far = 1.5e308;
+    let row = |x: f64, last: f64| {
+        (0..9u32)
+            .map(|index| {
+                let y = f64::from(index);
+                if index == 2 {
+                    Point3::new(x, far, 0.0)
+                } else {
+                    Point3::new(x, y, if index == 8 { last } else { 0.0 })
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let v_knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 8.0];
+    let weights = || {
+        let mut lane = vec![1.0; 9];
+        lane[2] = 2.0;
+        Some(vec![lane; 3])
+    };
+    let cases = [
+        ("closed", false, 0.0, [1, 0, 0]),
+        ("open", false, 1.0, [0, 0, 0]),
+        ("periodic-open", true, 1.0, [0, 0, 0]),
+    ];
+    for (name, periodic, gap, expected) in cases {
+        let rows = vec![row(0.0, 0.0), row(1.0, 0.0), row(0.0, gap)];
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], periodic),
+            NurbsSurfaceAxis::new(1, v_knots.clone(), false),
+            NurbsSurfaceLanes::new(rows, weights()),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_type_128_properties(name, nurbs, resolution, expected, Type128ReadBack::Agrees);
+    }
+}
+
+/// A boundary control whose coordinate underflows to zero when scaled by its
+/// normalized weight leaves the reader's rule without a decision. `PROP1`
+/// then states whether the boundaries meet at three samples within the Global
+/// minimum resolution, also where the `u` axis is periodic, and the writer and
+/// the reader report the claims.
+#[test]
+fn a_type_128_closure_the_reader_cannot_decide_follows_the_samples() {
+    let resolution = 0.01;
+    let row = |x: f64, gap: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, gap)];
+    let cases = [
+        ("meets-at-samples", false, 0.0, [1, 0, 0]),
+        ("meets-within-resolution", false, 0.005, [1, 0, 0]),
+        ("parted", false, 1.0, [0, 0, 0]),
+        ("periodic-parted", true, 1.0, [0, 0, 0]),
+    ];
+    for (name, periodic, gap, expected) in cases {
+        let rows = vec![row(1.0e-30, 0.0), row(1.0, 0.0), row(1.0e-30, gap)];
+        let weights = vec![vec![1.0e-300, 1.0], vec![1.0; 2], vec![1.0e-300, 1.0]];
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], periodic),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(rows, Some(weights)),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_type_128_properties(
+            name,
+            nurbs,
+            resolution,
+            expected,
+            Type128ReadBack::Unchecked(&["U-closed flag", "from three boundary samples"]),
+        );
+    }
+}
+
+/// Where the boundary controls do not decide a Type 128 closure flag, the
+/// flag follows the three boundary samples where they decide it, and the
+/// periodic flag of that direction otherwise.
+#[test]
+fn an_undecided_type_128_closure_follows_its_samples_then_its_period() {
+    use crate::loss::IgesLossCode::{WriterSplineClaimAssumed, WriterSplineClaimSampled};
+    use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::{U, V};
+    let row = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)];
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], true),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(vec![row(0.0), row(1.0), row(0.0)], None),
+        false,
+    )
+    .expect("a valid surface");
+    for (sampled, axis, closed, code) in [
+        (Some(true), V, true, WriterSplineClaimSampled),
+        (Some(false), U, false, WriterSplineClaimSampled),
+        (None, U, true, WriterSplineClaimAssumed),
+        (None, V, false, WriterSplineClaimAssumed),
+    ] {
+        let (stated, charged, _) = crate::writer::undecided_closure(sampled, &surface, axis);
+        assert_eq!(
+            (stated, charged.kind()),
+            (closed, code.kind()),
+            "{sampled:?} {axis:?}"
+        );
+    }
+}
+
+/// The boundary samples of a Type 128 closure flag part where the distance
+/// between their points exceeds the Global minimum resolution, also where
+/// each coordinate differs by less.
+#[test]
+fn type_128_boundary_samples_compare_by_distance() {
+    let resolution = 0.01;
+    for (offset, meets) in [
+        (Point3::new(0.005, 0.005, 0.0), true),
+        (Point3::new(0.007, 0.007, 0.007), false),
+    ] {
+        let row = |delta: Point3| {
+            vec![
+                Point3::new(delta.x, delta.y, delta.z),
+                Point3::new(delta.x, 1.0 + delta.y, delta.z),
+            ]
+        };
+        let surface = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    row(Point3::new(0.0, 0.0, 0.0)),
+                    row(Point3::new(1.0, 0.0, 1.0)),
+                    row(offset),
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("a valid surface");
+        assert_eq!(
+            crate::writer::nurbs_surface_boundaries_meet_at_samples(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &surface,
+                cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
+                [0.0, 2.0],
+                [0.0, 1.0],
+                resolution,
+            )
+            .expect("sampled"),
+            Some(meets),
+            "{offset:?}"
+        );
+    }
+}
+
+fn surface_entity(body: &str, surface: Option<NurbsSurface>) -> crate::writer::Entity {
+    crate::writer::Entity {
+        type_code: 128,
+        form: 0,
+        label: "NURBSSRF",
+        status: crate::writer::EntityStatus::Independent,
+        parameter_body: body.as_bytes().to_vec(),
+        transform: None,
+        restates: Vec::new(),
+        spline_claims: surface.map(|surface| crate::writer::SplineClaims::Surface {
+            surface,
+            ranges: [[0.0, 2.0], [0.0, 1.0]],
+        }),
+    }
+}
+
+#[test]
+fn an_unstated_type_128_claim_is_refused() {
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("a valid surface");
+    for (name, entity) in [
+        (
+            "missing claim",
+            surface_entity("2,1,1,1,@CLOSED-U@,0,1,0,0;", Some(surface.clone())),
+        ),
+        (
+            "repeated claim",
+            surface_entity(
+                "2,1,1,1,@CLOSED-U@,@CLOSED-U@,@CLOSED-V@,0,0;",
+                Some(surface),
+            ),
+        ),
+        (
+            "claim without values",
+            surface_entity("2,1,1,1,@CLOSED-U@,@CLOSED-V@,1,0,0;", None),
+        ),
+    ] {
+        let mut entities = [entity];
+        assert!(
+            matches!(
+                crate::writer::state_spline_claims(
+                    &cadmpeg_core::decode::test_support::service_decode_context(),
+                    &mut entities,
+                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+                    &mut Vec::new(),
+                ),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn encode_nurbs_declares_actual_planarity_and_closedness() {
     let cases = [
@@ -834,4 +1233,133 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
             decoded.report().losses
         );
     }
+}
+
+/// The names of the faces of `ir`, sorted.
+fn face_names(ir: &CadIr) -> Vec<String> {
+    let mut names = ir
+        .geometry
+        .faces
+        .iter()
+        .filter_map(|face| face.name.clone())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[test]
+fn synthesized_solid_round_trips_a_face_name() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some("BORE FACE".into());
+    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
+        .expect("synthesis");
+    assert!(!generated.losses.iter().any(|loss| {
+        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
+    }));
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    assert_eq!(face_names(round_trip.ir()), ["BORE FACE"]);
+}
+
+#[test]
+fn a_face_name_that_no_name_property_encodes_is_charged() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some("TAB\tFACE".into());
+    let face = ir.geometry.faces[0].id.as_str().to_owned();
+    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
+        .expect("synthesis");
+    let charged = generated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind())
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        charged,
+        [format!(
+            "IGES face name \"TAB\\tFACE\" cannot be encoded as a Type 406 Form 15 name: {face}"
+        )]
+    );
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    assert!(face_names(round_trip.ir()).is_empty());
+}
+
+/// The trimmed Directory labels of the Type 510 entities of `ir`.
+fn face_labels(ir: &CadIr) -> Vec<String> {
+    ir.native.namespace("iges").expect("IGES native").arenas()["entities"]
+        .iter()
+        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(510))
+        .map(|record| {
+            let bytes =
+                crate::test_support::native_bytes(&record.field("label").expect("Directory label"));
+            String::from_utf8(bytes)
+                .expect("ASCII label")
+                .trim()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The distinct Type 510 labels, sorted, and the face names that a write of
+/// the void solid whose first face is named `name` reads back with. An
+/// unnamed face takes the label `FACE`.
+fn written_face(name: &str) -> (Vec<String>, Vec<String>) {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some(name.into());
+    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    let mut labels = face_labels(round_trip.ir());
+    labels.sort();
+    labels.dedup();
+    (labels, face_names(round_trip.ir()))
+}
+
+#[test]
+fn a_short_face_name_is_also_the_face_label() {
+    assert_eq!(
+        written_face("SHORT"),
+        (
+            vec!["FACE".to_owned(), "SHORT".to_owned()],
+            vec!["SHORT".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn a_face_name_longer_than_a_label_writes_no_label() {
+    assert_eq!(
+        written_face("NINE CHAR"),
+        (vec!["FACE".to_owned()], vec!["NINE CHAR".to_owned()])
+    );
+}
+
+#[test]
+fn a_face_name_with_a_leading_space_writes_no_label() {
+    assert_eq!(
+        written_face(" LEAD"),
+        (vec!["FACE".to_owned()], vec![" LEAD".to_owned()])
+    );
 }

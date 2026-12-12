@@ -26,12 +26,14 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
     KernelUnverified,
+    KernelSchemaFieldsAssumed,
     AttributesPending,
     WireTopologyUnsupported,
     BodyKindAssumed,
@@ -54,6 +56,9 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
+    BodyRoleAssumed,
+    BodyDisplayUnread,
+    BodyNameAssumed,
 }
 }
 
@@ -97,6 +102,7 @@ impl SolidEdgeLossCode {
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
@@ -120,6 +126,10 @@ impl SolidEdgeLossCode {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
             Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelSchemaFieldsAssumed => (
+                "kernel.schema-fields-assumed",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,
@@ -191,6 +201,11 @@ impl SolidEdgeLossCode {
                 "body.placement-unread",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
+            Self::BodyRoleAssumed => ("body.role-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayUnread => {
+                ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };

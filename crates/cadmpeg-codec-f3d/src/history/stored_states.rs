@@ -212,6 +212,10 @@ pub(crate) trait Sink {
     /// Takes back the records that [`Sink::release`] gave, where the
     /// records of the state read next do not take them.
     fn restore(&mut self, _records: StateRecords) {}
+    /// The sink uses no state after the head that it has not taken.
+    fn done(&self) -> bool {
+        false
+    }
 }
 
 /// The bodies of the head of a history that a read keeps.
@@ -322,7 +326,7 @@ impl StateReader {
             active_count,
             &archived_ids,
             |index, versions| {
-                if failure.is_some() {
+                if failure.is_some() || (head.is_some() && sink.done()) {
                     return;
                 }
                 if let Some(later) = undone.replace(index) {

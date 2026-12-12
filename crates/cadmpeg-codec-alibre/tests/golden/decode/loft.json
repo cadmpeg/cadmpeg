@@ -408,7 +408,11 @@
                 "cross": [],
                 "guides": [],
                 "native_options": {},
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "sections": [
                   {
                     "form": {
@@ -1223,7 +1227,15 @@
           "edge": "alibre:brep:entity#113",
           "id": "alibre:brep:entity#107",
           "owner_loop": "alibre:brep:entity#52",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#141"
+            }
+          ],
           "radial_next": "alibre:brep:entity#67",
           "sense": "reversed"
         },
@@ -1231,7 +1243,15 @@
           "edge": "alibre:brep:entity#118",
           "id": "alibre:brep:entity#108",
           "owner_loop": "alibre:brep:entity#52",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#142"
+            }
+          ],
           "radial_next": "alibre:brep:entity#73",
           "sense": "forward"
         },
@@ -1271,7 +1291,15 @@
           "edge": "alibre:brep:entity#25",
           "id": "alibre:brep:entity#24",
           "owner_loop": "alibre:brep:entity#19",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                -0.7853981633974485
+              ],
+              "pcurve": "alibre:brep:entity#43"
+            }
+          ],
           "radial_next": "alibre:brep:entity#14",
           "sense": "forward"
         },
@@ -1279,7 +1307,15 @@
           "edge": "alibre:brep:entity#35",
           "id": "alibre:brep:entity#32",
           "owner_loop": "alibre:brep:entity#19",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                2.0
+              ],
+              "pcurve": "alibre:brep:entity#55"
+            }
+          ],
           "radial_next": "alibre:brep:entity#21",
           "sense": "reversed"
         },
@@ -1311,7 +1347,15 @@
           "edge": "alibre:brep:entity#38",
           "id": "alibre:brep:entity#37",
           "owner_loop": "alibre:brep:entity#68",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                2.356194490192345,
+                0.0
+              ],
+              "pcurve": "alibre:brep:entity#69"
+            }
+          ],
           "radial_next": "alibre:brep:entity#22",
           "sense": "forward"
         },
@@ -1319,7 +1363,15 @@
           "edge": "alibre:brep:entity#40",
           "id": "alibre:brep:entity#39",
           "owner_loop": "alibre:brep:entity#30",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                -0.7853981633974485,
+                -2.356194490192345
+              ],
+              "pcurve": "alibre:brep:entity#75"
+            }
+          ],
           "radial_next": "alibre:brep:entity#23",
           "sense": "forward"
         },
@@ -1327,7 +1379,15 @@
           "edge": "alibre:brep:entity#79",
           "id": "alibre:brep:entity#41",
           "owner_loop": "alibre:brep:entity#19",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#80"
+            }
+          ],
           "radial_next": "alibre:brep:entity#74",
           "sense": "reversed"
         },
@@ -1335,7 +1395,15 @@
           "edge": "alibre:brep:entity#81",
           "id": "alibre:brep:entity#42",
           "owner_loop": "alibre:brep:entity#19",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#82"
+            }
+          ],
           "radial_next": "alibre:brep:entity#66",
           "sense": "forward"
         },
@@ -1343,7 +1411,15 @@
           "edge": "alibre:brep:entity#57",
           "id": "alibre:brep:entity#54",
           "owner_loop": "alibre:brep:entity#30",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                2.0
+              ],
+              "pcurve": "alibre:brep:entity#93"
+            }
+          ],
           "radial_next": "alibre:brep:entity#33",
           "sense": "reversed"
         },
@@ -1359,7 +1435,15 @@
           "edge": "alibre:brep:entity#59",
           "id": "alibre:brep:entity#58",
           "owner_loop": "alibre:brep:entity#68",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                2.0
+              ],
+              "pcurve": "alibre:brep:entity#98"
+            }
+          ],
           "radial_next": "alibre:brep:entity#34",
           "sense": "reversed"
         },
@@ -1367,7 +1451,15 @@
           "edge": "alibre:brep:entity#65",
           "id": "alibre:brep:entity#64",
           "owner_loop": "alibre:brep:entity#52",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                3.9269908169872414,
+                2.356194490192345
+              ],
+              "pcurve": "alibre:brep:entity#109"
+            }
+          ],
           "radial_next": "alibre:brep:entity#36",
           "sense": "forward"
         },
@@ -1375,7 +1467,15 @@
           "edge": "alibre:brep:entity#81",
           "id": "alibre:brep:entity#66",
           "owner_loop": "alibre:brep:entity#68",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                -1.0
+              ],
+              "pcurve": "alibre:brep:entity#112"
+            }
+          ],
           "radial_next": "alibre:brep:entity#42",
           "sense": "reversed"
         },
@@ -1383,7 +1483,15 @@
           "edge": "alibre:brep:entity#113",
           "id": "alibre:brep:entity#67",
           "owner_loop": "alibre:brep:entity#68",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#114"
+            }
+          ],
           "radial_next": "alibre:brep:entity#107",
           "sense": "forward"
         },
@@ -1391,7 +1499,15 @@
           "edge": "alibre:brep:entity#118",
           "id": "alibre:brep:entity#73",
           "owner_loop": "alibre:brep:entity#30",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#119"
+            }
+          ],
           "radial_next": "alibre:brep:entity#108",
           "sense": "reversed"
         },
@@ -1399,7 +1515,15 @@
           "edge": "alibre:brep:entity#79",
           "id": "alibre:brep:entity#74",
           "owner_loop": "alibre:brep:entity#30",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "alibre:brep:entity#120"
+            }
+          ],
           "radial_next": "alibre:brep:entity#41",
           "sense": "forward"
         },
@@ -1407,7 +1531,15 @@
           "edge": "alibre:brep:entity#94",
           "id": "alibre:brep:entity#92",
           "owner_loop": "alibre:brep:entity#52",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                2.0
+              ],
+              "pcurve": "alibre:brep:entity#131"
+            }
+          ],
           "radial_next": "alibre:brep:entity#56",
           "sense": "reversed"
         }
@@ -2104,7 +2236,608 @@
           "id": "alibre:brep:entity#7"
         }
       ],
-      "pcurves": [],
+      "pcurves": [
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              2.356194490192345,
+              2.356194490192345,
+              3.9269908169872414,
+              3.9269908169872414
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#109",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              -1.0,
+              -1.0,
+              0.0,
+              0.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#112",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#114",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#119",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#120",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              2.0,
+              2.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#131",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#141",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#142",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              -0.7853981633974485,
+              -0.7853981633974485,
+              0.0,
+              0.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#43",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              2.0,
+              2.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#55",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              2.356194490192345,
+              2.356194490192345
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#69",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              -2.356194490192345,
+              -2.356194490192345,
+              -0.7853981633974485,
+              -0.7853981633974485
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#75",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#80",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 0.0,
+                  "v": 1.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#82",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": false
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              2.0,
+              2.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#93",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              0.0,
+              0.0,
+              2.0,
+              2.0
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                {
+                  "u": 1.0,
+                  "v": 0.0
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#98",
+          "metadata": {
+            "form": {
+              "fit_tolerance": 0.0,
+              "uv_offset": [
+                0.0,
+                0.0
+              ],
+              "wrapper_reversed": true
+            },
+            "kind": "general"
+          }
+        }
+      ],
       "points": [
         {
           "id": "alibre:brep:entity#104",
@@ -6258,18 +6991,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "geometry.pcurve-undecoded",
-            "kind": "geometry_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "16 coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: pcurve=16",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.loft-settings-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6745,6 +7466,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
+        "alibre:brep:entity#109": {
+          "offset": 15215,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#11": {
           "offset": 1090,
           "stream": "alibre:SAB_DATA",
@@ -6755,10 +7481,20 @@
           "stream": "alibre:SAB_DATA",
           "tag": "ellipse-curve"
         },
+        "alibre:brep:entity#112": {
+          "offset": 15607,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#113": {
           "offset": 15663,
           "stream": "alibre:SAB_DATA",
           "tag": "edge"
+        },
+        "alibre:brep:entity#114": {
+          "offset": 15790,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#117": {
           "offset": 15961,
@@ -6770,10 +7506,20 @@
           "stream": "alibre:SAB_DATA",
           "tag": "edge"
         },
+        "alibre:brep:entity#119": {
+          "offset": 16141,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#12": {
           "offset": 1233,
           "stream": "alibre:SAB_DATA",
           "tag": "loop"
+        },
+        "alibre:brep:entity#120": {
+          "offset": 16337,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#123": {
           "offset": 16508,
@@ -6795,6 +7541,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "plane-surface"
         },
+        "alibre:brep:entity#131": {
+          "offset": 17420,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#133": {
           "offset": 17673,
           "stream": "alibre:SAB_DATA",
@@ -6814,6 +7565,16 @@
           "offset": 1447,
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
+        },
+        "alibre:brep:entity#141": {
+          "offset": 18181,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
+        "alibre:brep:entity#142": {
+          "offset": 18377,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#145": {
           "offset": 18547,
@@ -6950,6 +7711,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
+        "alibre:brep:entity#43": {
+          "offset": 6340,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#45": {
           "offset": 6607,
           "stream": "alibre:SAB_DATA",
@@ -6984,6 +7750,11 @@
           "offset": 8720,
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
+        },
+        "alibre:brep:entity#55": {
+          "offset": 8779,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#56": {
           "offset": 8975,
@@ -7050,6 +7821,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "loop"
         },
+        "alibre:brep:entity#69": {
+          "offset": 9997,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#7": {
           "offset": 739,
           "stream": "alibre:SAB_DATA",
@@ -7075,6 +7851,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
+        "alibre:brep:entity#75": {
+          "offset": 12230,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#77": {
           "offset": 12483,
           "stream": "alibre:SAB_DATA",
@@ -7095,10 +7876,20 @@
           "stream": "alibre:SAB_DATA",
           "tag": "plane-surface"
         },
+        "alibre:brep:entity#80": {
+          "offset": 12787,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#81": {
           "offset": 12983,
           "stream": "alibre:SAB_DATA",
           "tag": "edge"
+        },
+        "alibre:brep:entity#82": {
+          "offset": 13110,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#85": {
           "offset": 13427,
@@ -7120,6 +7911,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
+        "alibre:brep:entity#93": {
+          "offset": 13881,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#94": {
           "offset": 14077,
           "stream": "alibre:SAB_DATA",
@@ -7134,6 +7930,11 @@
           "offset": 14299,
           "stream": "alibre:SAB_DATA",
           "tag": "straight-curve"
+        },
+        "alibre:brep:entity#98": {
+          "offset": 14413,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:procedural_surface#20": {
           "offset": 1899,
@@ -7178,7 +7979,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "773b0b1ce080903d75bc344daec078d2fb359b53d620cf52ffcafb1893faffd9",
+    "content_digest": "02d26e98374b4322e55beef8e1cff335dde5b4349bdfe595d66c4bf1220af7f4",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

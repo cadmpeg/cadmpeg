@@ -401,6 +401,8 @@ pub(super) struct Value {
     /// The hole parameters follow an earlier unaligned run that also reads
     /// as four parameter references.
     pub(super) hole_parameters_assumed: bool,
+    /// The major diameter, in millimetres, of a thread hole note.
+    pub(super) thread_diameter: Option<f64>,
 }
 
 /// The hole tolerance form code that maps to an equal-bilateral value-record
@@ -438,16 +440,24 @@ pub(super) fn value(
     let nominal_parameter = expect_type(segment, nominal, &[PARAMETER], "nominal parameter")?;
     let reference = cursor.reference("value reference parameter")?;
     expect_type(segment, reference, &[PARAMETER], "reference parameter")?;
-    let (tolerance, upper, lower, hole_parameters_assumed) = if kind == Measure::HoleNote {
-        if tolerance != 0 {
-            return Err(CodecError::malformed(
-                "Inventor hole-note value stores a dimension tolerance form",
-            ));
-        }
-        hole_tolerance(ctx, segment, cursor.view().unread())?
-    } else {
-        (tolerance, upper, lower, false)
-    };
+    let (tolerance, upper, lower, hole_parameters_assumed, thread_diameter) =
+        if kind == Measure::HoleNote {
+            if tolerance != 0 {
+                return Err(CodecError::malformed(
+                    "Inventor hole-note value stores a dimension tolerance form",
+                ));
+            }
+            let tail = cursor.view().unread();
+            match hole_tolerance(ctx, segment, tail) {
+                Ok((form, upper, lower, assumed)) => (form, upper, lower, assumed, None),
+                Err(error) => match thread_diameter(ctx, segment, tail) {
+                    Some(diameter) => (0, 0.0, 0.0, false, Some(diameter)),
+                    None => return Err(error),
+                },
+            }
+        } else {
+            (tolerance, upper, lower, false, None)
+        };
     Ok(Value {
         measure,
         tolerance,
@@ -458,7 +468,90 @@ pub(super) fn value(
         shaft_fit,
         nominal_parameter,
         hole_parameters_assumed,
+        thread_diameter,
     })
+}
+
+/// The major diameter, in millimetres, of a thread hole note: the first run
+/// of four qualified parameter references follows a counted size text and a
+/// counted ISO metric designation `M<d>x<p>` that state the same
+/// `d`, and then three bytes, a counted tap-drill text, a counted
+/// thread-class text, a byte, a u32, and a counted text that shows
+/// `<THDCD>`.
+pub(super) fn thread_diameter(
+    ctx: &DecodeContext<'_>,
+    segment: &Segment<'_>,
+    tail: &[u8],
+) -> Option<f64> {
+    let parameter_at = |offset: usize| {
+        View::u32_le_at(tail, offset)
+            .map(PmDcReference::from_packed)
+            .is_some_and(|reference| {
+                reference.qualified() && segment.target_type(reference) == Some(PARAMETER)
+            })
+    };
+    let start =
+        (0..tail.len()).find(|offset| (0..4).all(|index| parameter_at(offset + 4 * index)))?;
+    let (designation, designation_start) = counted_text_before(ctx, tail, start)?;
+    let (size, _) = counted_text_before(ctx, tail, designation_start)?;
+    let diameter = metric_size(&designation)?;
+    if decimal(&size)? != diameter {
+        return None;
+    }
+    let mut thread = Cursor::new(View::over_retained(tail.get(start + 16..)?));
+    thread.take_array::<3>("thread-note bytes").ok()?;
+    thread.utf16(ctx, "thread-note tap drill").ok()?;
+    thread.utf16(ctx, "thread-note class").ok()?;
+    thread.u8("thread-note byte").ok()?;
+    thread.u32("thread-note value").ok()?;
+    let text = thread.utf16(ctx, "thread-note text").ok()?;
+    text.contains("<THDCD>").then_some(diameter)
+}
+
+/// The counted UTF-16LE text that ends at `end` and the offset of its u32
+/// unit count, when exactly one unit count of at most
+/// `MAX_THREAD_TEXT_UNITS` frames such a text.
+fn counted_text_before(
+    ctx: &DecodeContext<'_>,
+    tail: &[u8],
+    end: usize,
+) -> Option<(String, usize)> {
+    let mut texts = (1..=MAX_THREAD_TEXT_UNITS).filter_map(|units| {
+        let start = end.checked_sub(4 + 2 * units)?;
+        if View::u32_le_at(tail, start)? != u32::try_from(units).ok()? {
+            return None;
+        }
+        let mut cursor = Cursor::new(View::over_retained(tail.get(start..end)?));
+        let text = cursor.utf16(ctx, "thread-note designation").ok()?;
+        (cursor.remaining() == 0).then_some((text, start))
+    });
+    let text = texts.next()?;
+    texts.next().is_none().then_some(text)
+}
+
+/// Largest unit count of a thread-note size or designation text.
+// resource-cap: MAX_THREAD_TEXT_UNITS = 1
+const MAX_THREAD_TEXT_UNITS: usize = 64;
+
+/// The size `d` of an ISO metric thread designation `M<d>x<p>`, with `d`
+/// and `p` positive decimal numbers.
+fn metric_size(designation: &str) -> Option<f64> {
+    let (size, pitch) = designation.strip_prefix('M')?.split_once('x')?;
+    decimal(pitch)?;
+    decimal(size)
+}
+
+/// The positive value of `text` written as decimal digits with at most one
+/// decimal point between digits.
+fn decimal(text: &str) -> Option<f64> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !(digits(whole) && digits(fraction)) {
+        return None;
+    }
+    text.parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value > 0.0)
 }
 
 /// The diameter tolerance of a plain hole note, as a value-record tolerance

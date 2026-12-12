@@ -645,9 +645,7 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_and_construction_reading
 }
 
 #[test]
-fn a_planar_tail_that_marks_a_fixed_line_charges_the_unprojected_fixed_state() {
-    use crate::loss::F3dLossCode;
-
+fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
     let (bytes, meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
     let tail_at = live_curve_at + 133 + 96;
     for fixed in [0, 1] {
@@ -679,18 +677,8 @@ fn a_planar_tail_that_marks_a_fixed_line_charges_the_unprojected_fixed_state() {
         .expect("indexed sketch curves with a two-reference tail");
         assert_eq!(curves[0].tail_marker, Some(0), "fixed byte {fixed}");
         assert_eq!(curves[0].construction, Some(false), "fixed byte {fixed}");
-        let codes = losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>();
-        if fixed == 1 {
-            assert_eq!(codes, [F3dLossCode::SketchFixedLineUnprojected.kind()]);
-            assert!(losses[0]
-                .message
-                .starts_with("1 planar sketch curve(s) in Design/BulkStream.dat"));
-        } else {
-            assert!(codes.is_empty());
-        }
+        assert_eq!(curves[0].fixed, Some(fixed == 1), "fixed byte {fixed}");
+        assert!(losses.is_empty(), "fixed byte {fixed}: {losses:?}");
     }
 }
 

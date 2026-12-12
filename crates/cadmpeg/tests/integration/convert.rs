@@ -1836,3 +1836,59 @@ fn a_cadir_rewrite_omits_the_read_stub_and_its_retained_text() {
         .pointer("/native/cadir/unknowns")
         .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)));
 }
+
+/// A USD layer is written the same with one worker thread as with several.
+#[cfg(feature = "usd")]
+#[test]
+fn the_worker_count_does_not_change_a_written_usd_layer() {
+    let dir = tempdir().unwrap();
+    #[allow(unused_mut)]
+    let mut inputs = vec![
+        (
+            "cylinder.usda",
+            include_bytes!(
+                "../../../cadmpeg-codec-usd/tests/golden/fixtures/brep_array_cylinder.usda"
+            )
+            .as_slice(),
+        ),
+        (
+            "patch.usda",
+            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/nurbs_patch.usda")
+                .as_slice(),
+        ),
+    ];
+    #[cfg(feature = "f3d")]
+    inputs.push((
+        "spline.f3d",
+        include_bytes!("../../../cadmpeg-codec-f3d/tests/golden/fixtures/cyl_spline_surface.f3d")
+            .as_slice(),
+    ));
+    for (name, bytes) in inputs {
+        let input = dir.path().join(name);
+        fs::write(&input, bytes).unwrap();
+        for (target, extension) in [("usd:usda", "usda"), ("usd:usdc-0.8.0", "usdc")] {
+            let written: Vec<Vec<u8>> = ["1", "8"]
+                .into_iter()
+                .map(|threads| {
+                    let output = dir.path().join(format!("{name}.{threads}.{extension}"));
+                    Command::cargo_bin("cadmpeg")
+                        .unwrap()
+                        .env("CADMPEG_THREADS", threads)
+                        .args([
+                            "convert",
+                            input.to_str().unwrap(),
+                            "--to",
+                            target,
+                            "-o",
+                            output.to_str().unwrap(),
+                        ])
+                        .assert()
+                        .success();
+                    fs::read(output).unwrap()
+                })
+                .collect();
+            assert!(!written[0].is_empty(), "{name} {target}");
+            assert!(written[0] == written[1], "{name} {target}");
+        }
+    }
+}

@@ -453,6 +453,57 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
     }
 }
 
+/// A sink that uses no state after the first `left` states it takes.
+struct Taking {
+    left: usize,
+    taken: Vec<Want>,
+}
+
+impl super::Sink for Taking {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, _: Result<StateRecords, String>) {
+        self.taken.push(want.clone());
+        self.left = self.left.saturating_sub(1);
+    }
+
+    fn done(&self) -> bool {
+        self.left == 0
+    }
+}
+
+#[test]
+fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let all =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    assert!(all.len() > 1);
+    let mut sink = Taking {
+        left: 1,
+        taken: Vec::new(),
+    };
+    let read = crate::test_support::with_decode_context(|ctx| {
+        StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+            .read(
+                ctx,
+                &blob(&bytes),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                },
+                &wanted,
+                &mut sink,
+            )
+            .expect("no ceiling")
+    });
+    assert!(read.is_ok(), "{:?}", read.err());
+    assert_eq!(sink.taken, [all[0].0.clone()]);
+}
+
 #[test]
 fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
     let bytes = CHANGES.history_smbh();

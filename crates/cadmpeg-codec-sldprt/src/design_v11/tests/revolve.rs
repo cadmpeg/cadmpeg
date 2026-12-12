@@ -889,7 +889,7 @@ fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
 /// than the linear resolution states no axis, and the loss names it.
 #[test]
 fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
-    let resolution = crate::brep::graph::LINEAR_RESOLUTION_MM;
+    let resolution = cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
     for (z, named) in [
         (0.0, false),
         (0.5 * resolution, false),

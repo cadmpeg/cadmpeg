@@ -36,6 +36,7 @@
 
 mod caches;
 mod configuration;
+mod configured;
 mod eval;
 pub(crate) mod history;
 pub(crate) mod listed;
@@ -62,6 +63,7 @@ use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
 
+pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
 pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
 
@@ -165,6 +167,32 @@ pub enum EditError {
     /// A configuration is its own ancestor through its parents.
     #[error("configuration {0} is its own ancestor")]
     ConfigurationCycle(ConfigurationId),
+    /// The configuration is not in the design, or is a configuration of
+    /// another scope than the one the resolver names (§5.11).
+    #[error("configuration {configuration} is no configuration of the scope {scope}")]
+    ConfigurationNotInScope {
+        /// The configuration.
+        configuration: ConfigurationId,
+        /// The scope.
+        scope: ProductDefinitionId,
+    },
+    /// A configuration's parent belongs to another scope (§5.11).
+    #[error("the parent {parent} of configuration {configuration} is of another scope")]
+    ParentInOtherScope {
+        /// The configuration whose parent chain is resolved.
+        configuration: ConfigurationId,
+        /// The ancestor of another scope.
+        parent: ConfigurationId,
+    },
+    /// An override of a configuration names a parameter, feature, or
+    /// occurrence that the scope does not hold (§5.11).
+    #[error("configuration {configuration} overrides {target}, which the scope does not hold")]
+    OverrideTargetMissing {
+        /// The configuration that states the override.
+        configuration: ConfigurationId,
+        /// The id of the missing record.
+        target: String,
+    },
     /// A rewritten record does not read back, or an id could not be minted.
     #[error("a record does not read back after the edit: {0}")]
     Malformed(String),

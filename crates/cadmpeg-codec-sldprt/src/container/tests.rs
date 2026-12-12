@@ -283,6 +283,28 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
         Confidence::High
     );
 
+    let paths = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(super::compound_paths_identify_solidworks(&paths(&[
+        "Contents",
+        "Contents/Config-0",
+        "Header2",
+        "_MO_VERSION_7000",
+        "_MO_VERSION_7000/History",
+    ])));
+    assert!(!super::compound_paths_identify_solidworks(&paths(&[
+        "Header2",
+        "_MO_VERSION_",
+    ])));
+    assert!(!super::compound_paths_identify_solidworks(&paths(&[
+        "Contents/Header2",
+        "_MO_VERSION_7000",
+    ])));
+
     let generic_compound_document = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&SldprtCodec, &generic_compound_document),

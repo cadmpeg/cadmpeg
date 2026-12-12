@@ -7,7 +7,8 @@
 //! edge-curve samples shared across adjacent faces. Triangulation refines
 //! until the chordal deviation and normal-angle bounds of [`Options`] hold.
 //! Each [`FaceMesh`] also carries directed parameter-space [`CoedgeTrace`]
-//! polylines and the maximum boundary-to-surface deviation.
+//! polylines, cubic [`DerivedPcurve`]s where [`Options::pcurve_tolerance`]
+//! asks for them, and the maximum boundary-to-surface deviation.
 //!
 //! ```
 //! use cadmpeg_tessellate::{Options, Tessellator};
@@ -25,12 +26,14 @@ mod count;
 mod domain;
 mod face;
 mod ordered;
+mod pcurve;
 mod plane;
 mod refine;
 mod surface;
 mod triangulate;
 
 pub use face::{CoedgeTrace, FaceMesh, Refusal};
+pub use pcurve::DerivedPcurve;
 
 use std::collections::{HashMap, HashSet};
 
@@ -131,12 +134,34 @@ impl<'ir> Tessellator<'ir> {
     /// A face that [`Self::mesh_ahead`] meshed under the options and edge
     /// samples this call uses is taken from there.
     pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
+        self.faces_deriving(faces, |_| true)
+    }
+
+    /// [`Self::faces`], with the pcurves of a face for which `derives`
+    /// fails traced at the display accuracy, as with no
+    /// [`Options::pcurve_tolerance`].
+    pub fn faces_deriving(
+        &mut self,
+        faces: &[&FaceId],
+        derives: impl Fn(&FaceId) -> bool + Sync,
+    ) -> Vec<Result<FaceMesh, Refusal>> {
         self.sample_edges(faces);
+        let options = self.options;
+        let options = |face: &FaceId| {
+            if derives(face) {
+                options
+            } else {
+                Options {
+                    pcurve_tolerance: None,
+                    ..options
+                }
+            }
+        };
         let early = faces
             .iter()
             .map(|face| {
                 let (inputs, mesh) = self.ahead.faces.remove(face.as_str())?;
-                let live = ahead::FaceInputs::read(&self.index, self.options, face, |edge| {
+                let live = ahead::FaceInputs::read(&self.index, options(face), face, |edge| {
                     self.edges.get(edge)
                 });
                 (live.as_ref() == Some(&inputs)).then_some(mesh)
@@ -148,7 +173,14 @@ impl<'ir> Tessellator<'ir> {
             self.admission,
             faces,
             early,
-            |admission, face| face::tessellate(face::Scope { admission, ..scope }, face),
+            |admission, face| {
+                let scope = face::Scope {
+                    admission,
+                    options: options(face),
+                    ..scope
+                };
+                face::tessellate(scope, face)
+            },
         )
     }
 

@@ -643,6 +643,12 @@ fn bind_one_extrude_profile_selection(
                     }
                     break 'feature_edit;
                 }
+                if let Some(selected) =
+                    compact_profile_arrangement(scope, sketch, curve_resolution, scoped_resolution)?
+                {
+                    *profile = selected;
+                    break 'feature_edit;
+                }
                 let explicit_profiles = scope
                     .extrude_profile()
                     .zip(native_stream(&scope.id))
@@ -4874,6 +4880,48 @@ fn resolve_profile_curve_regions(
         .map(ProfileRef::Planar)
 }
 
+fn compact_profile_arrangement(
+    scope: &DesignParameterScope,
+    sketch: &crate::design::sketches::Sketch,
+    resolution: &SketchCurveSelectionResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let Some(operand) = scope.extrude_profile() else {
+        return Ok(None);
+    };
+    let mut groups = resolution.groups.iter().filter(|group| {
+        native_stream(&group.id) == native_stream(&scope.id)
+            && group.scope_record_index == scope.record_index
+            && group.role() == DesignOperandRole::PROFILE
+            && matches!(group.members(), [member] if member.value == operand.record_index)
+    });
+    let Some(group) = groups.next().filter(|_| groups.next().is_none()) else {
+        return Ok(None);
+    };
+    if !resolution.profile_curves.iter().any(|selection| {
+        native_stream(&selection.id) == native_stream(&group.id)
+            && selection.scope_record_index == group.scope_record_index
+            && selection.group_record_index == group.record_index
+            && selection.compact_references()
+    }) {
+        return Ok(None);
+    }
+    let selected = resolve_profile_curve_arrangement_regions_with_unions(
+        group,
+        &resolution.path_resolution(),
+        scoped,
+        false,
+        false,
+    )?;
+    Ok(selected.filter(|selected| {
+        matches!(selected, ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+            sketch: selected_sketch, ..
+        }) if *selected_sketch == sketch.id)
+    }))
+}
+
 fn compact_profile_loops(
     scope: &DesignParameterScope,
     sketch: &crate::design::sketches::Sketch,
@@ -6282,47 +6330,28 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                     false,
                                 )?;
                                 if selected.is_some() {
-                                    return Ok((selected, false));
+                                    return Ok((selected, None));
                                 }
-                                let later_curve = region_members::resolve_later_curve_boundary(
+                                region_members::resolve_assumed_boundary(
                                     stream,
                                     &profile,
                                     source,
                                     resolution.curve_identities,
                                     resolution.sketch_entities,
                                     scoped,
-                                )?;
-                                if later_curve.is_some() {
-                                    profile_work.finish_selection();
-                                    return Ok((later_curve, false));
-                                }
-                                let bridged = region_members::resolve_arc_bridges(
-                                    stream,
-                                    &profile,
-                                    source,
-                                    resolution.curve_identities,
-                                    resolution.sketch_entities,
-                                    scoped,
-                                )?;
-                                let was_bridged = bridged.is_some();
-                                if was_bridged {
-                                    // Count the bridged selection's own assumption
-                                    // notes (`profile_work.note_*`) as one selection.
-                                    profile_work.finish_selection();
-                                }
-                                Ok::<_, CodecError>((bridged, was_bridged))
+                                    revolutions
+                                        .iter()
+                                        .find(|revolution| {
+                                            revolution.group == group.id
+                                                && revolution.stored.turns_full()
+                                        })
+                                        .and_then(|revolution| revolution.axis.as_ref()),
+                                )
                             });
-                            let (selected, bridged) = resolved?;
+                            let (selected, bridge) = resolved?;
+                            losses.extend(bridge);
                             if assumed {
                                 inferred.insert(group.id.clone());
-                            }
-                            if bridged {
-                                losses.push(
-                                    crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed.note(
-                                        "A unique unlisted arc joins selected profile endpoints."
-                                            .to_owned(),
-                                    ),
-                                );
                             }
                             selected
                         }

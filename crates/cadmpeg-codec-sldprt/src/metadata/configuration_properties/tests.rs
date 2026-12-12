@@ -149,10 +149,21 @@ fn duplicate_owners_and_conflicting_record_identities_do_not_choose_a_value() {
 }
 
 #[test]
+fn a_property_without_an_equation_attribute_transfers_its_literal() {
+    let source = xml(&RECORD.replace(" IsEquation=\"False\"", ""));
+    let (rows, _, losses) = facts(&[(MEMBER, source.as_bytes())]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].values.last(),
+        Some(&Some(AttributeValue::String("Merlin".into())))
+    );
+    assert!(losses.is_empty());
+}
+
+#[test]
 fn equations_nested_values_and_unsupported_scalars_stay_opaque() {
     for record in [
         RECORD.replace("IsEquation=\"False\"", "IsEquation=\"True\""),
-        RECORD.replace(" IsEquation=\"False\"", ""),
         RECORD.replace("<v:lpstr>Merlin</v:lpstr>", "<v:i4>37</v:i4>"),
         RECORD.replace(
             "<v:lpstr>Merlin</v:lpstr>",

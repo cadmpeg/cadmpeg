@@ -288,9 +288,13 @@ fn an_unstitch_prologue_without_one_face_group_keeps_the_assumption() {
 }
 
 fn extension(method_code: Option<u32>, edges: &[u32]) -> Stated {
+    extension_at(0.4, method_code, edges)
+}
+
+fn extension_at(distance: f64, method_code: Option<u32>, edges: &[u32]) -> Stated {
     Document::new([scope(DesignScopePayload::SurfaceExtend(Some(
         DesignSurfaceExtendOperation {
-            distance: real(0.4),
+            distance: real(distance),
             distance_offset: 0,
             distance_record_index: 120,
             boundary_record_index: 100,
@@ -332,6 +336,33 @@ fn an_extension_states_its_edges_distance_and_method() {
         assert!(stated.lost("the method") && stated.marked);
     }
     assert!(extension(Some(0), &[]).lost("the extended edges"));
+}
+
+#[test]
+fn an_extension_with_a_nonpositive_distance_keeps_it_as_a_native_option() {
+    for distance in [-0.5, 0.0] {
+        for (code, method) in [
+            (0, ExtendMethod::Perpendicular),
+            (1, ExtendMethod::Natural),
+            (2, ExtendMethod::Tangent),
+        ] {
+            let stated = extension_at(distance, Some(code), &[101]);
+            let FeatureOperation::Extend(extend) = &stated.operation else {
+                panic!("expected an extension")
+            };
+            assert_eq!(names(&extend.edges), [101]);
+            assert_eq!(extend.method, Some(method));
+            assert_eq!(extend.limit, None);
+            assert_eq!(extend.native_options.len(), 1);
+            assert_eq!(
+                extend.native_options[&cadmpeg_ir::codec_name!("f3d:extend_distance")],
+                NativeOption::Length(Dimension::Literal(Length::new(distance * 10.0).unwrap()))
+            );
+            assert!(stated.native("f3d:extend_distance"));
+            assert!(stated.marked);
+            assert!(stated.lost("the distance"));
+        }
+    }
 }
 
 fn untrimming(loops: DesignSurfaceUntrimLoops) -> DesignSurfaceUntrimOperation {

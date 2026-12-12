@@ -87,6 +87,7 @@ fn fixture() -> (
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         });
     }
     let profile = |primaries: &[u64]| {

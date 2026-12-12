@@ -190,6 +190,8 @@ pub(crate) enum FreecadLossCode {
     /// A sketch's attachment support names an object no design record
     /// restates; the plane's input is unread.
     DesignSketchSupportUnread,
+    /// Body membership is absent for a sketch.
+    DesignComponentUnstated,
     /// An external geometry links an object that no design record
     /// restates, or stores no link; its source is the native pick of the
     /// link, or unread.
@@ -300,6 +302,7 @@ impl FreecadLossCode {
             Self::FileVersionNoncanonical => "metadata.file-version-noncanonical",
             Self::FileVersionUnverified => "metadata.file-version-unverified",
             Self::ElementMapVersionUnresolved => "element-map.version-unresolved",
+            Self::DesignComponentUnstated => "design.component-unstated",
             Self::DesignSketchSupportUnread => "design.sketch-support-unread",
             Self::DesignSketchSourceUnread => "design.sketch-source-unread",
             Self::DesignSketchOffsetUnstated => "design.sketch-offset-unstated",
@@ -385,6 +388,7 @@ impl FreecadLossCode {
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified
             | Self::ElementMapVersionUnresolved
+            | Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
             | Self::DesignSketchSourceUnread
             | Self::DesignSketchOffsetUnstated
@@ -465,7 +469,8 @@ impl FreecadLossCode {
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ElementMapVersionUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DesignSketchSupportUnread
+            Self::DesignComponentUnstated
+            | Self::DesignSketchSupportUnread
             | Self::DesignSketchSourceUnread
             | Self::DesignSketchOffsetUnstated
             | Self::DesignSketchOffsetUnbound
@@ -596,6 +601,7 @@ mod tests {
                 "metadata.file-version-unverified",
                 "element-map.version-unresolved",
                 "design.sketch-support-unread",
+                "design.component-unstated",
                 "design.sketch-source-unread",
                 "design.sketch-offset-unstated",
                 "design.sketch-offset-unbound",

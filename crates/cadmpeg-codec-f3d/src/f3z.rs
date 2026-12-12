@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, Product};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -67,7 +67,12 @@ pub(crate) fn decode<'a>(
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
     let session = F3zSession::open_scanned(ctx, scan.fork())?;
-    compose(ctx, &session, &mut std::collections::BTreeMap::new())
+    let mut members = if ctx.container_only() {
+        std::collections::BTreeMap::new()
+    } else {
+        session.decode_reachable_members()
+    };
+    compose(ctx, &session, &mut members)
 }
 
 fn compose(
@@ -88,7 +93,7 @@ fn compose(
         mut scene_sources,
         joints,
         walk,
-    ) = session.take_member(ctx, &model_root, members)?;
+    ) = session.take_member(ctx, &model_root, members, false)?;
     let source = ir
         .source
         .take()
@@ -99,7 +104,10 @@ fn compose(
         .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
         .map(|image| image.untyped().clone())
         .unwrap_or_default();
-    fidelity.retain_unknown_records("f3d", [crate::decode::preserve_source_image(scan)])?;
+    fidelity.retain_unknown_records(
+        "f3d",
+        [crate::decode::preserve_source_image(scan.source_image)],
+    )?;
     // The archive image holds the root member's bytes, and with them what that
     // member's image left undecoded. At container depth no member is decoded,
     // so it is marked with every class a member's parts can hold.
@@ -293,6 +301,22 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
+    let mut member_scope_histories = std::collections::HashMap::new();
+    for (prefix, (_, member)) in &histories {
+        let Some(key) = prefix.strip_suffix('@') else {
+            continue;
+        };
+        let map = |id: &str| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            members.map(&scoped).unwrap_or(scoped)
+        };
+        member_scope_histories.extend(
+            member
+                .scope_histories
+                .iter()
+                .map(|(id, history)| (map(id), map(history))),
+        );
+    }
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
@@ -312,6 +336,7 @@ fn finalize_result(
                         document: None,
                         walk,
                         retain_member_scopes: true,
+                        member_scope_histories: Some(&member_scope_histories),
                     },
                     losses,
                 )?;
@@ -319,24 +344,26 @@ fn finalize_result(
             },
         )
     };
-    let walked = root.map(|(session, root)| {
-        session.archive.with_charged_member_scan(
-            ctx,
-            &session.scan,
-            &session.model_root,
-            |local, scan| {
-                Ok(project(
-                    local,
-                    Some(&crate::design_v11::Walk {
-                        scan,
-                        scope_histories: &root.scope_histories,
-                        history_owners: &root.history_owners,
-                        fidelity: &source_fidelity,
-                    }),
-                ))
-            },
-        )
-    });
+    let walked = root
+        .filter(|_| depth == DecodeDepth::Design)
+        .map(|(session, root)| {
+            session.archive.with_charged_member_scan(
+                ctx,
+                &session.scan,
+                &session.model_root,
+                |local, scan| {
+                    Ok(project(
+                        local,
+                        Some(&crate::design_v11::Walk {
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
+                            scope_histories: &root.scope_histories,
+                            history_owners: &root.history_owners,
+                            fidelity: &source_fidelity,
+                        }),
+                    ))
+                },
+            )
+        });
     match walked {
         Some(Ok(projection)) => projection?,
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
@@ -420,7 +447,7 @@ fn finalize_result(
                     .archive
                     .with_member_scan(&session.scan, &path, |scan| {
                         let walk = crate::design_v11::Walk {
-                            scan,
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
                             scope_histories: &scopes,
                             history_owners: &owners,
                             fidelity: &source_fidelity,
@@ -437,15 +464,19 @@ fn finalize_result(
                         )
                     });
                 match result {
-                    Ok((carried, projected_ends)) => {
-                        projected.carried.extend(carried);
-                        projected.line_endpoints += projected_ends;
+                    Ok(projection) => {
+                        projected.carried.extend(projection.carried);
+                        projected.line_endpoints += projection.projected_ends;
+                        projected.marks.extend(projection.marks);
                         crate::design_v11::state_picks::resolve(
                             &mut ir,
                             &records,
                             &scope.definition,
-                            &scopes,
-                            &projected.bound_move_faces,
+                            &crate::design_v11::state_picks::Inputs {
+                                scope_histories: &scopes,
+                                body_tails: &[],
+                                bound_move_faces: &projected.bound_move_faces,
+                            },
                             &mut projected.marks,
                             &mut body.losses,
                         )?;

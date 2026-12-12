@@ -28,6 +28,16 @@ native CAD or CADIR -> load + decode/parse -> CadIr
 
 CADIR JSON loads through `CadIr::read`, accepting exact `ir_version` `"11"`, applying defined repairs, and reporting losses.
 
+## Parametric compilation model
+
+cadmpeg compiles parametric CAD design history from one native format into an editable target file in another native format through `CadIr` version 11. Five design constraints govern this pipeline.
+
+1. **Kernel-free compiler architecture.** cadmpeg embeds no solid-modeling B-rep kernel and never automates or instruments vendor CAD applications. Decoders extract feature trees, sketches, constraints, expressions, configurations, and persistent topological references into `CadIr`. Target writers translate those construction programs into the target format's native design language. The target CAD application builds new B-rep geometry and resolves attachments when it reopens and rebuilds the file.
+2. **Symbolic references and stored historical states.** Target writers map source persistent references into the target format's reference rules. When lowering needs geometric context from an intermediate step, the writer queries decoded historical states in `design.evaluations`. It does not run a B-rep kernel to recreate intermediate bodies.
+3. **Behavioral preservation contract.** Matching initial static geometry is necessary, but it does not prove a parametric conversion. Converted files are verified against live edits: parameter changes, feature suppressions, pattern-count changes, and cache-free reopens. When a referenced entity vanishes, the converted file must fail on rebuild instead of attaching a downstream feature to another face or edge.
+4. **Standalone runtime.** cadmpeg runs standalone with no runtime dependency on any CAD application. External target CAD engines or CLIs are used only during development and testing as verification oracles for rebuilds, edits, and cache-free reopens.
+5. **Explicit dependency-aware fallback.** When a source feature or topological reference cannot lower natively into a target format, the writer must never bake the entire model silently into static geometry. Dependency-aware fallback freezes only the required boundary, such as an explicit imported B-rep step. The export report names the feature that triggered the cut and every upstream relationship that was severed.
+
 ## Source recovery
 
 Default decoding recovers every readable region of a file. Format conformance defects in descriptive metadata (absent, reordered, or invalid author, date, or producer strings) emit diagnostics and preserve raw bytes without fabricating replacements.
@@ -47,7 +57,7 @@ Callers invoke the sealed `Codec` trait (`inspect`, `decode`); format crates imp
 Codecs with a geometry-depth fast path skip design work below `Design`:
 
 - **FreeCAD / Inventor:** skip design projection below `Design`.
-- **Fusion (`.f3d`):** skips design-intent decoding while keeping product prerequisites and reading Canvas and Decal images alone (delivering `Design` for `.f3z` or bodyless designs).
+- **Fusion (`.f3d`, `.f3z`):** skips design-intent decoding while keeping product prerequisites and reading Canvas and Decal images alone. A bodyless design that is not an assembly delivers `Design`, and so does an `.f3z` archive whose root member is one, together with every member it merges.
 - **SolidWorks:** skips rollback marks, equations, design projection, and saved-state replay below `Design`, emitting active-configuration bodies only.
 
 `cadmpeg_test_support::depth` verifies that geometry-depth cuts leave non-design arenas, units, tolerances, source identity, and validation unchanged.
@@ -67,9 +77,9 @@ Decoders return `DecodeReport` (`DecodeTransfer` tagged as `container`, `geometr
 
 Encoders return `ExportReport` (format ID, `target`, entity census, losses, notes, and `write_path`):
 
-- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES).
-- `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD).
-- `synthesized`: generated from neutral IR (F3D, SLDPRT, IGES, CADIR, STEP, Rhino, USD).
+- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft).
+- `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD, SolidCraft).
+- `synthesized`: generated from neutral IR (F3D, SLDPRT, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
 
 Replaying or patching retained records marked `untyped` charges `export:source.carried` (Info), plus `export:source.unchecked` (Warning) on patched writes.
 
@@ -104,7 +114,7 @@ Replaying or patching retained records marked `untyped` charges `export:source.c
 | `cadmpeg-derive` | `DeserializeName`, `DeserializeTagged`, and `StructuralOrd` proc-macros for wire types. |
 | `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
-| `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, neutral-binary record reading, and Deltas parsing. |
+| `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
 | `cadmpeg-layout-tables` | Typed access to generated binary layout tables. |
 | `cadmpeg-test-support` | Shared fixtures, admissibility builders, depth checks, and golden helpers. |
@@ -123,10 +133,14 @@ Replaying or patching retained records marked `untyped` charges `export:source.c
 | `cadmpeg-codec-rhino` | Rhino `.3dm` decode and versioned source-less writing (archives 50 through 80). |
 | `cadmpeg-codec-sat` | Bare ASM/ACIS `.sat`/`.smt`/`.smb`/`.sab` stream decode. |
 | `cadmpeg-codec-sldprt` | SolidWorks `.sldprt`/`.sldasm` decode, replay, in-place patching, and bounded synthesis. |
+| `cadmpeg-codec-solidcraft` | SolidCraft `.sc`/`.solidcraft` decode, verbatim replay, parameter patching, and source-less parametric synthesis. |
 | `cadmpeg-codec-solidedge` | Solid Edge `.par`/`.psm`/`.asm` compound and Parasolid decode. |
 | `cadmpeg-codec-step` | STEP Part 21 (AP203/AP214/AP242) decode and semantic writing. |
 | `cadmpeg-codec-usd` | OpenUSD USDA/USDC/USDZ decode, composition, physics, materials, and writing. |
+| `cadmpeg-codec-xt` | Standalone Parasolid `.x_b` and `.x_t` transmit-file decode through the shared XT driver, and `.x_b` writing. |
 | `cadmpeg-fuzz` | Nightly `cargo-fuzz` targets (excluded from default workspace). |
+
+The `cadmpeg-parasolid` boundary: the crate owns the Parasolid XT stream grammar and model. It reads the schema token and the base or embedded schema field lists, the node-sequence and emitted compact record framing, the Deltas grammar, XMT identity and pointers, the carrier and topology model, and the neutral IR projection with its host policy. It also owns the XT stream emitter and the decode driver. NX, SLDPRT, and the standalone transmit file are hosts: each owns its container extraction, stream selection and merge, native object model, source attachments, loss vocabulary, and report prose.
 
 ## Codec interface
 

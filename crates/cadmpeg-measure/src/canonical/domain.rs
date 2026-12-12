@@ -413,5 +413,86 @@ fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
     }
 }
 
+/// The sampled fit `geometry` of `surface`, its oriented normal turned away
+/// from the ball centre where `surface` is a constant-radius circular blend
+/// with no native construction, as the canal chart of such a blend states
+/// it. A sampled section is an arc shorter than a half circle: its middle
+/// lies away from the centre beyond the chord between its ends.
+pub(crate) fn sampled_blend_facing_away(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    owners: &Owners<'_>,
+    surface: &Surface,
+    geometry: SolvedSurfaceGeometry,
+) -> Result<SolvedSurfaceGeometry, cadmpeg_core::decode::ResourceLimit> {
+    let SolvedSurfaceGeometry::Nurbs(fit) = &geometry else {
+        return Ok(geometry);
+    };
+    let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
+        return Ok(geometry);
+    };
+    let Some(ProceduralSurfaceDefinition::Blend(blend)) = owners
+        .procedural_surface(construction.as_str())
+        .map(ProceduralSurface::definition)
+    else {
+        return Ok(geometry);
+    };
+    if blend.native().is_some() || constant_radius(blend).is_none_or(|radius| radius == 0.0) {
+        return Ok(geometry);
+    }
+    let domain = |knots: &[f64], degree: u32, count: usize| -> Option<[f64; 2]> {
+        let degree = usize::try_from(degree).ok()?;
+        Some([*knots.get(degree)?, *knots.get(count)?])
+    };
+    let (Some([u_low, u_high]), Some([v_low, v_high])) = (
+        domain(fit.u_knots().as_slice(), fit.u_degree(), fit.u_count()),
+        domain(fit.v_knots().as_slice(), fit.v_degree(), fit.v_count()),
+    ) else {
+        return Ok(geometry);
+    };
+    let u = u_low.midpoint(u_high);
+    let mut partials = Vec::with_capacity(3);
+    for v in [v_low, v_low.midpoint(v_high), v_high] {
+        let Some(at) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::nurbs_surface_partials(ctx, fit, u, v),
+        )?
+        else {
+            return Ok(geometry);
+        };
+        partials.push(at.into_raw());
+    }
+    let [first, middle, last] = [&partials[0], &partials[1], &partials[2]];
+    let chord = cadmpeg_ir::math::Point3::new(
+        first.point.x.midpoint(last.point.x),
+        first.point.y.midpoint(last.point.y),
+        first.point.z.midpoint(last.point.z),
+    );
+    let side = middle
+        .du
+        .cross(middle.dv)
+        .dot(middle.point.vector_from(chord));
+    let toward = (side != 0.0 && side.is_finite()).then_some(side < 0.0);
+    let Some(toward) = toward else {
+        return Ok(geometry);
+    };
+    if toward == fit.normal_reversed() {
+        return Ok(geometry);
+    }
+    Ok(cadmpeg_ir::geometry::nurbs::NurbsSurface::new(
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+            fit.u_degree(),
+            fit.u_knots().as_slice().to_vec(),
+            fit.u_periodic(),
+        ),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+            fit.v_degree(),
+            fit.v_knots().as_slice().to_vec(),
+            fit.v_periodic(),
+        ),
+        fit.pole_grid().clone(),
+        toward,
+    )
+    .map_or(geometry.clone(), SolvedSurfaceGeometry::Nurbs))
+}
+
 #[cfg(test)]
 mod tests;

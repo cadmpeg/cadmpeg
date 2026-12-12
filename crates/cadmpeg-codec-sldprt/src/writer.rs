@@ -5,19 +5,17 @@ use cadmpeg_core::serde_erase::json;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
-use std::num::NonZeroU16;
+
 use std::sync::OnceLock;
 
 mod accounting;
 mod body_drop;
 mod default_properties;
-mod edge_direction;
 mod envelope;
 pub(crate) mod keywords_text;
 mod materials;
 mod metadata_owners;
 pub(crate) mod native;
-mod ownership;
 pub(crate) mod patch;
 mod reduce;
 mod stale;
@@ -43,22 +41,90 @@ use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
-use cadmpeg_ir::topology::{BodyKind, Color, Face, FaceBoundary, LoopBoundary, Region, Sense};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::topology::{BodyKind, Color};
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
 
 use crate::SourceRecord;
 
+use cadmpeg_parasolid::xt::encode::{
+    writable_model, write_transmit_header, write_transmit_stream, EmitterProfile,
+    SchemaDiscriminant,
+};
+
 use crate::container::MARKER;
 
-const MAGIC: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
+/// BODY `resolution_size` the SLDPRT emitter states, in native metres.
+const TYPED_BODY_RESOLUTION_SIZE: f64 = 1000.0;
+/// BODY `resolution_linear` the SLDPRT emitter states, in native metres.
+const TYPED_BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
+
+/// The maximum node type of base schema 11000, which the embedded header of
+/// a written bodiless deltas stream states.
+const BASE_11000_MAXIMUM_NODE_TYPE: u16 = 183;
+
+/// Product name the shared XT emitter states in its refusals.
+pub(crate) const XT_PRODUCT_LABEL: &str = "SLDPRT";
+
+/// Identity prefix of the derived sphere-seam curves a write omits.
+pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
+
+/// The values the shared XT emitter states for one SLDPRT stream.
+pub(crate) fn emitter_profile(
+    schema: SchemaDiscriminant,
+    length_scale: f64,
+) -> EmitterProfile<'static> {
+    EmitterProfile {
+        schema,
+        length_scale,
+        body_resolution_size: TYPED_BODY_RESOLUTION_SIZE,
+        body_linear_resolution: TYPED_BODY_LINEAR_RESOLUTION,
+        first_use_marker: Some(0xff),
+        terminator: None,
+        refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
+        color_attribute_family: "SDL/TYSA_COLOUR",
+        color_attribute_code: 8001,
+        product_label: XT_PRODUCT_LABEL,
+        derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
+        line_edge_trims: false,
+    }
+}
+
+/// The partition transmit stream of `ir`: its procedural carriers stated as
+/// their solved caches, written as one neutral-binary node sequence.
+fn partition_stream(ir: &CadIr, profile: &EmitterProfile<'_>) -> Result<Vec<u8>, CodecError> {
+    if let Some(face) = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.loops.boundary().is_none())
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT writes no partial face: {}",
+            face.id
+        )));
+    }
+    write_transmit_stream(&writable_model(ir)?.ir, profile)
+}
+
+/// The schema a scope declares: a sheet body selects `SCH_SW_32001_11000`.
+fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
+    if ir
+        .geometry
+        .bodies
+        .iter()
+        .any(|body| body.kind == BodyKind::Sheet)
+    {
+        SchemaDiscriminant::SchSw32001
+    } else {
+        SchemaDiscriminant::SchSw33103
+    }
+}
 
 pub(crate) const SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_swobjects_local_sha256";
 pub(crate) const SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE: &str =
@@ -210,7 +276,7 @@ pub(crate) struct RetainedImage<'a> {
 }
 
 type PartitionStreams = Vec<(cadmpeg_ir::ids::UnknownId, usize)>;
-type PartitionRead = Result<std::rc::Rc<crate::brep::graph::Brep>, SourceReadError>;
+type PartitionRead = Result<std::rc::Rc<crate::brep::site::Brep>, SourceReadError>;
 
 impl RetainedImage<'_> {
     pub(crate) fn has_member(&self, id: &str, stream: &str, payload: &[u8]) -> bool {
@@ -228,7 +294,7 @@ impl RetainedImage<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         streams: &[crate::container::ActiveParasolidSite<'_>],
-    ) -> Result<std::rc::Rc<crate::brep::graph::Brep>, CodecError> {
+    ) -> Result<std::rc::Rc<crate::brep::site::Brep>, CodecError> {
         let first = streams.first().ok_or_else(|| {
             CodecError::malformed("SLDPRT active partition carries no admissible body stream")
         })?;
@@ -242,11 +308,11 @@ impl RetainedImage<'_> {
             .or_insert_with(|| {
                 let bodies = streams
                     .iter()
-                    .map(|stream| (stream.payload, stream.header))
+                    .map(crate::container::ActiveParasolidSite::body_stream)
                     .collect::<Vec<_>>();
                 let arena = DecodeArena::new();
                 ctx.with_arena(&arena, |ctx| {
-                    crate::brep::graph::decode_bodies(ctx, &bodies, first.source_stream())
+                    crate::brep::xt_host::decode_bodies(ctx, &bodies, first.source_stream())
                 })
                 .map(std::rc::Rc::new)
                 .map_err(Into::into)
@@ -1441,20 +1507,11 @@ fn partition(
     length_scale: f64,
     linear_resolution: f64,
 ) -> Result<(String, Vec<u8>), CodecError> {
-    let schema_32001 = document
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.kind == BodyKind::Sheet);
-    let body = brep_body(document, length_scale, linear_resolution, schema_32001)?;
-    let schema = if schema_32001 {
-        "SCH_SW_32001_11000"
-    } else {
-        "SCH_SW_33103_11000"
-    };
+    let mut profile = emitter_profile(schema_discriminant(document), length_scale);
+    profile.body_linear_resolution = linear_resolution;
     Ok((
         format!("Contents/Config-{index}-Partition"),
-        parasolid_stream(&body, schema)?,
+        partition_stream(document, &profile)?,
     ))
 }
 
@@ -1652,11 +1709,12 @@ fn bodiless_partition(
     bodiless: &mut Vec<String>,
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
-    let mut payload = parasolid_stream(&[], "SCH_SW_33103_11000")?;
-    payload.extend(parasolid_stream_named(
-        &[],
-        "SCH_SW_33103_11000",
+    let profile = emitter_profile(SchemaDiscriminant::SchSw33103, 1.0);
+    let mut payload = partition_stream(&CadIr::empty(), &profile)?;
+    payload.extend(write_transmit_header(
         "deltas body",
+        "SCH_SW_33103_11000",
+        Some(BASE_11000_MAXIMUM_NODE_TYPE),
     )?);
     bodiless.push(section.clone());
     Ok((section, payload))
@@ -3010,6 +3068,7 @@ fn metadata_attributes(ir: &CadIr) -> Vec<&cadmpeg_ir::attributes::SourceAttribu
     let mut positioned = Vec::new();
     for attribute in &ir.model.attributes {
         if attribute.id.as_str().starts_with("sldprt:")
+            && !attribute.id.as_str().starts_with("sldprt:xt:")
             && !crate::metadata::is_saved_property_attribute(attribute)
         {
             let position = metadata_source_position(attribute.id.as_str());
@@ -3202,19 +3261,26 @@ fn retained_history_sections<'a>(
         .collect()
 }
 
+/// Validate the history feature graph.
+///
+/// A history feature is identified by its record and, in the `KeyWords`
+/// stream, by its element tag and `id`. One `id` can name elements of
+/// different tags.
 pub(crate) fn validate_feature_graph(
     features: &[crate::records::Feature],
 ) -> Result<(), CodecError> {
-    let mut by_id = HashMap::new();
-    let mut identified = 0usize;
+    let mut tagged_sources = HashSet::new();
+    let mut by_source = HashMap::new();
     for feature in features {
         if let Some(id) = feature.object_identity() {
-            identified += 1;
-            by_id.insert(id, feature);
+            if !tagged_sources.insert((feature.xml_tag.as_str(), id)) {
+                return Err(CodecError::Malformed("duplicate feature source id".into()));
+            }
+            by_source
+                .entry(id)
+                .and_modify(|unique: &mut Option<&crate::records::Feature>| *unique = None)
+                .or_insert(Some(feature));
         }
-    }
-    if by_id.len() != identified {
-        return Err(CodecError::Malformed("duplicate feature source id".into()));
     }
     let mut by_record = HashMap::new();
     for feature in features {
@@ -3225,30 +3291,39 @@ pub(crate) fn validate_feature_graph(
     }
     for feature in features {
         let mut seen = HashSet::new();
-        let mut parent = feature.parent_source_id();
-        while let Some(id) = parent {
-            // The reserved marker names no object, so no chain runs through it.
-            if id == crate::records::FeatureSource::Reserved {
-                break;
-            }
-            if !seen.insert(id) {
-                return Err(CodecError::Malformed("feature parent cycle".into()));
-            }
-            let node = by_id
-                .get(&id)
-                .ok_or_else(|| CodecError::Malformed("feature references missing parent".into()))?;
-            parent = node.parent_source_id();
-        }
-        let mut seen = HashSet::new();
-        let mut parent = feature.tree_parent_record_id();
-        while let Some(id) = parent {
-            if !seen.insert(id) {
+        let mut parent = feature.tree_parent.as_ref();
+        while let Some(link) = parent {
+            let node = match link.record_id() {
+                Some(id) => by_record.get(id).copied().ok_or_else(|| {
+                    CodecError::Malformed("feature references missing tree parent".into())
+                })?,
+                None => {
+                    let source = link.source_id().ok_or_else(|| {
+                        CodecError::Malformed("feature references missing parent".into())
+                    })?;
+                    // The reserved marker names no object, so no chain runs through it.
+                    if source == crate::records::FeatureSource::Reserved {
+                        break;
+                    }
+                    match by_source.get(&source) {
+                        Some(Some(node)) => *node,
+                        Some(None) => {
+                            return Err(CodecError::Malformed(
+                                "feature parent source id names more than one feature".into(),
+                            ))
+                        }
+                        None => {
+                            return Err(CodecError::Malformed(
+                                "feature references missing parent".into(),
+                            ))
+                        }
+                    }
+                }
+            };
+            if !seen.insert(node.id.as_str()) {
                 return Err(CodecError::Malformed("feature tree cycle".into()));
             }
-            let node = by_record.get(id).ok_or_else(|| {
-                CodecError::Malformed("feature references missing tree parent".into())
-            })?;
-            parent = node.tree_parent_record_id();
+            parent = node.tree_parent.as_ref();
         }
     }
     Ok(())
@@ -3537,855 +3612,6 @@ fn descriptor(
     Ok(())
 }
 
-/// `error` with the record it concerns named as a whole token (§3.2), so the
-/// encode retry can find the body that owns it.
-fn named_record(error: CodecError, id: &str) -> CodecError {
-    match error {
-        CodecError::NotImplemented(message) => {
-            CodecError::NotImplemented(format!("{message}: {id}"))
-        }
-        CodecError::Malformed(message) => CodecError::malformed(format_args!("{message}: {id}")),
-        CodecError::InvalidInput(message) => CodecError::InvalidInput(format!("{message}: {id}")),
-        other => other,
-    }
-}
-
-/// The partition body of `ir`, each BODY storing `linear_resolution`
-/// (metres).
-pub(crate) fn brep_body(
-    ir: &CadIr,
-    length_scale: f64,
-    linear_resolution: f64,
-    schema_32001: bool,
-) -> Result<Vec<u8>, CodecError> {
-    brep_body_from(
-        ir,
-        length_scale,
-        linear_resolution,
-        schema_32001,
-        FIRST_NODE_INDEX,
-    )
-}
-
-/// The first node index of a stream (`parasolid.md` §1).
-const FIRST_NODE_INDEX: u32 = 2;
-
-/// The partition body with its attributes allocated from `first`.
-pub(crate) fn brep_body_from(
-    ir: &CadIr,
-    length_scale: f64,
-    linear_resolution: f64,
-    schema_32001: bool,
-    first: u32,
-) -> Result<Vec<u8>, CodecError> {
-    if let Some(body) = ir
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| matches!(body.kind, BodyKind::Wire | BodyKind::General))
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT cannot write {:?} body {} as a solid lump",
-            body.kind, body.id
-        )));
-    }
-    let mut next = first;
-    let derived_sphere_seam_curves = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-            ) && curve
-                .id
-                .as_str()
-                .starts_with("sldprt:brep:curve#sphere-seam-face:")
-        })
-        .map(|curve| curve.id.clone())
-        .collect::<HashSet<_>>();
-    let surfaces = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|item| !derived_sphere_seam_curves.contains(&item.id))
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let coedges = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    // The sole FIN of each vertex loop (§4, coedge `00 11` marker `0x3f`).
-    let vertex_loop_fins = ir
-        .geometry
-        .loops
-        .iter()
-        .filter_map(|item| match &item.boundary {
-            LoopBoundary::Vertex { vertex, .. } => Some((item, vertex)),
-            LoopBoundary::Ring(_) => None,
-        })
-        .map(|(item, vertex)| Ok((item.id.clone(), (take_attr(&mut next)?, vertex))))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let loops = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|item| Ok((item.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let body_attrs = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| Ok((body.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let vertex_owners = ownership::vertex_body_owners(ir, &body_attrs)?;
-    let reversed_edges = edge_direction::reversed_edges(ir)?;
-    let mut out = Vec::new();
-    for surface in &ir.geometry.surfaces {
-        // A procedural carrier is written as the solved shape the source
-        // retains for it; its construction is charged by the arena coverage.
-        let solved = surface.geometry.solved().ok_or_else(|| {
-            CodecError::NotImplemented(format!(
-                "carrier has no solved geometry: {}",
-                surface.id.as_str()
-            ))
-        })?;
-        if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
-            write_nurbs_surface(
-                &mut out,
-                surfaces[&surface.id],
-                nurbs,
-                &mut next,
-                length_scale,
-                surface.id.as_str(),
-            )?;
-            continue;
-        }
-        let (kind, values) = surface_values(
-            &SurfaceGeometry::Solved(solved.clone()),
-            surface_reference(solved),
-            length_scale,
-        )
-        .map_err(|error| named_record(error, surface.id.as_str()))?;
-        compact(
-            &mut out,
-            kind,
-            surfaces[&surface.id],
-            surface_marker(solved),
-            &values,
-        )?;
-    }
-    for curve in &ir.geometry.curves {
-        if derived_sphere_seam_curves.contains(&curve.id) {
-            continue;
-        }
-        let solved = curve.geometry.solved().ok_or_else(|| {
-            CodecError::NotImplemented(format!(
-                "carrier has no solved geometry: {}",
-                curve.id.as_str()
-            ))
-        })?;
-        if let SolvedCurveGeometry::Nurbs(nurbs) = solved {
-            // A curve whose edges are all stored reversed runs along them.
-            let nurbs = if reversed_edges.curves.contains(&curve.id) {
-                let mut reversed = nurbs.clone();
-                reversed.reverse_parameterization();
-                std::borrow::Cow::Owned(reversed)
-            } else {
-                std::borrow::Cow::Borrowed(nurbs)
-            };
-            write_nurbs_curve(
-                &mut out,
-                curves[&curve.id],
-                &nurbs,
-                &mut next,
-                length_scale,
-                curve.id.as_str(),
-            )?;
-            continue;
-        }
-        let (kind, values) = curve_values(&CurveGeometry::Solved(solved.clone()), length_scale)
-            .map_err(|error| named_record(error, curve.id.as_str()))?;
-        compact(
-            &mut out,
-            kind,
-            curves[&curve.id],
-            if reversed_edges.curves.contains(&curve.id) {
-                CURVE_AGAINST_EDGES_MARKER
-            } else {
-                CURVE_ALONG_EDGES_MARKER
-            },
-            &values,
-        )?;
-    }
-    let face_owners = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| Ok((face.id.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let face_colors = face_colors(ir);
-    let mut colored_faces = face_colors.keys().collect::<Vec<_>>();
-    colored_faces.sort();
-    let color_attrs = colored_faces
-        .into_iter()
-        .map(|face| Ok((face.clone(), take_attr(&mut next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let face_color_definition = if color_attrs.is_empty() {
-        None
-    } else {
-        let key_node = take_attr(&mut next)?;
-        let definition_node = take_attr(&mut next)?;
-        Some((key_node, definition_node))
-    };
-    for point in &ir.geometry.points {
-        tag(&mut out, 0x1d);
-        pointer(&mut out, points[&point.id])?;
-        be32(&mut out, 0);
-        out.extend_from_slice(&[0; 8]);
-        for value in [
-            point.position().get().x,
-            point.position().get().y,
-            point.position().get().z,
-        ] {
-            bef64(&mut out, value * length_scale);
-        }
-    }
-    for vertex in &ir.geometry.vertices {
-        tag(&mut out, 0x12);
-        pointer(&mut out, vertices[&vertex.id])?;
-        be32(&mut out, 0);
-        for value in [0, 0, 0, 0, points[&vertex.point]] {
-            pointer(&mut out, value)?;
-        }
-        if let Some(tolerance) = vertex.tolerance {
-            let value = tolerance.get() * length_scale;
-            if !value.is_finite() || value <= 0.0 {
-                return Err(CodecError::NotImplemented(format!(
-                    "SLDPRT vertex tolerance is outside the finite positive source range: {}",
-                    vertex.id
-                )));
-            }
-            bef64(&mut out, value);
-        } else {
-            out.extend_from_slice(&MAGIC);
-        }
-        pointer(&mut out, vertex_owners[&vertex.id])?;
-    }
-    let mut canonical_fins = HashMap::new();
-    for coedge in &ir.geometry.coedges {
-        if reversed_edges.stored_sense(&coedge.edge, coedge.sense) == Sense::Forward {
-            canonical_fins
-                .entry(&coedge.edge)
-                .or_insert(coedges[&coedge.id]);
-        }
-    }
-    for edge in &ir.geometry.edges {
-        let ends = edge_ends(edge).map_err(|error| named_record(error, edge.id.as_str()))?;
-        let owner = vertex_owners.get(&ends.start).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "SLDPRT EDGE start has no BODY owner: {}",
-                edge.id
-            ))
-        })?;
-        if vertex_owners.get(&ends.end) != Some(owner) {
-            return Err(CodecError::NotImplemented(format!(
-                "SLDPRT EDGE endpoints do not have one BODY owner: {}",
-                edge.id
-            )));
-        }
-        tag(&mut out, 0x10);
-        pointer(&mut out, edges[&edge.id])?;
-        be32(&mut out, 0);
-        pointer(&mut out, 0)?;
-        out.extend_from_slice(&MAGIC);
-        // The canonical forward FIN, stated so that an edge with several
-        // forward FINs still names one (§4).
-        let canonical = canonical_fins.get(&edge.id).copied().unwrap_or(0);
-        for value in [
-            canonical,
-            0,
-            0,
-            edge.curve()
-                .and_then(|id| curves.get(id))
-                .copied()
-                .unwrap_or(0),
-            0,
-            0,
-        ] {
-            pointer(&mut out, value)?;
-        }
-        pointer(&mut out, *owner)?;
-    }
-    let mut edges_by_id = HashMap::new();
-    for edge in &ir.geometry.edges {
-        edges_by_id.entry(&edge.id).or_insert(edge);
-    }
-    let mut loops_by_id = HashMap::<_, Vec<_>>::new();
-    for lp in &ir.geometry.loops {
-        loops_by_id.entry(&lp.id).or_default().push(lp);
-    }
-    let mut faces_by_id = HashMap::new();
-    for face in &ir.geometry.faces {
-        faces_by_id.entry(&face.id).or_insert(face);
-    }
-    for coedge in &ir.geometry.coedges {
-        tag(&mut out, 0x11);
-        pointer(&mut out, coedges[&coedge.id])?;
-        let edge = edges_by_id.get(&coedge.edge).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "coedge references missing edge: {}",
-                coedge.id
-            ))
-        })?;
-        let ends = edge_ends(edge).map_err(|error| named_record(error, edge.id.as_str()))?;
-        let forward_vertex = if coedge.sense == Sense::Forward {
-            &ends.end
-        } else {
-            &ends.start
-        };
-        let (next, previous) = loops_by_id
-            .get(&coedge.owner_loop)
-            .into_iter()
-            .flatten()
-            .find_map(|lp| lp.ring_neighbors_of(coedge))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "coedge {} is absent from its owning loop ring",
-                    coedge.id
-                ))
-            })?;
-        for value in [
-            0,
-            loops[&coedge.owner_loop],
-            coedges[&next],
-            coedges[&previous],
-            vertices[forward_vertex],
-            coedges[&coedge.radial_next],
-            edges[&coedge.edge],
-            0,
-            0,
-        ] {
-            pointer(&mut out, value)?;
-        }
-        out.push(
-            if reversed_edges.stored_sense(&coedge.edge, coedge.sense) == Sense::Forward {
-                0x2b
-            } else {
-                0x2d
-            },
-        );
-    }
-    for lp in &ir.geometry.loops {
-        let Some((fin, vertex)) = vertex_loop_fins.get(&lp.id) else {
-            continue;
-        };
-        let vertex = vertices.get(*vertex).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "vertex loop references a missing vertex: {}",
-                lp.id
-            ))
-        })?;
-        tag(&mut out, 0x11);
-        pointer(&mut out, *fin)?;
-        for value in [0, loops[&lp.id], *fin, *fin, vertex, 0, 0, 0, 0] {
-            pointer(&mut out, value)?;
-        }
-        out.push(0x3f);
-    }
-    for lp in &ir.geometry.loops {
-        let face = faces_by_id.get(&lp.face).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!("loop references missing face: {}", lp.id))
-        })?;
-        let position = face_boundary(face)?
-            .iter()
-            .position(|id| id == &lp.id)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("face does not own referenced loop: {}", lp.id))
-            })?;
-        let next_loop = face_boundary(face)?
-            .iter()
-            .nth(position + 1)
-            .map_or(0, |id| loops[id]);
-        let first_fin = match vertex_loop_fins.get(&lp.id) {
-            Some((fin, _)) => *fin,
-            None => {
-                coedges[lp
-                    .coedges()
-                    .first()
-                    .ok_or_else(|| CodecError::malformed(format_args!("empty loop: {}", lp.id)))?]
-            }
-        };
-        tag(&mut out, 0x0f);
-        pointer(&mut out, loops[&lp.id])?;
-        be32(&mut out, 0);
-        for value in [0, first_fin, faces[&lp.face], next_loop] {
-            pointer(&mut out, value)?;
-        }
-    }
-    for face in &ir.geometry.faces {
-        tag(&mut out, 0x0e);
-        pointer(&mut out, faces[&face.id])?;
-        be32(&mut out, 0);
-        pointer(&mut out, face_owners[&face.id])?;
-        out.extend_from_slice(&MAGIC);
-        let first = face_boundary(face)?
-            .iter()
-            .next()
-            .ok_or_else(|| CodecError::malformed(format_args!("face has no loop: {}", face.id)))?;
-        for value in [0, 0, loops[first], 0, surfaces[&face.surface]] {
-            pointer(&mut out, value)?;
-        }
-        out.push(if face.sense == Sense::Forward {
-            0x2b
-        } else {
-            0x2d
-        });
-        out.extend_from_slice(&[0; 10]);
-    }
-    write_body_hierarchy(
-        ir,
-        &HierarchyIdentities {
-            faces: &faces,
-            surfaces: &surfaces,
-            body_attrs: &body_attrs,
-            face_owners: &face_owners,
-            color_attrs: &color_attrs,
-            face_color_definition,
-            schema_32001,
-            linear_resolution,
-        },
-        &mut next,
-        &mut out,
-    )?;
-    let mut colored_faces = face_colors.into_iter().collect::<Vec<_>>();
-    colored_faces.sort_by(|(left, _), (right, _)| left.cmp(right));
-    for (face, color) in colored_faces {
-        entity53(&mut out, color_attrs[&face], color)?;
-    }
-    Ok(out)
-}
-
-/// Attribute identities of the faces and surfaces that the native and typed
-/// hierarchy writers share.
-#[derive(Clone, Copy)]
-struct HierarchyIdentities<'a> {
-    body_attrs: &'a HashMap<cadmpeg_ir::ids::BodyId, u32>,
-    faces: &'a HashMap<cadmpeg_ir::ids::FaceId, u32>,
-    surfaces: &'a HashMap<cadmpeg_ir::ids::SurfaceId, u32>,
-    face_owners: &'a HashMap<cadmpeg_ir::ids::FaceId, u32>,
-    color_attrs: &'a HashMap<cadmpeg_ir::ids::FaceId, u32>,
-    face_color_definition: Option<(u32, u32)>,
-    schema_32001: bool,
-    /// The `res_linear` (metres) each BODY stores.
-    linear_resolution: f64,
-}
-
-fn write_body_hierarchy(
-    ir: &CadIr,
-    identities: &HierarchyIdentities<'_>,
-    next: &mut u32,
-    out: &mut Vec<u8>,
-) -> Result<(), CodecError> {
-    let HierarchyIdentities {
-        faces,
-        face_owners,
-        color_attrs,
-        face_color_definition,
-        schema_32001,
-        ..
-    } = *identities;
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .map(|shell| (shell.id.clone(), shell))
-        .collect::<HashMap<_, _>>();
-    let mut assigned = HashSet::new();
-    for body in &ir.geometry.bodies {
-        let root = take_attr(next)?;
-        let mut native_regions = Vec::new();
-        for region in complete_regions(ir, body)? {
-            let region_shells = complete_shells(ir, region)?;
-            if body.kind == BodyKind::Sheet && region_shells.len() != 1 {
-                return Err(CodecError::NotImplemented(format!(
-                    "SLDPRT sheet regions require exactly one shell: {}",
-                    body.id
-                )));
-            }
-            let native_region = take_attr(next)?;
-            native_regions.push(native_region);
-            let mut native_lumps = Vec::new();
-            for shell_id in region_shells {
-                let shell = shells.get(shell_id).ok_or_else(|| {
-                    CodecError::Malformed("region references missing shell".into())
-                })?;
-                let mut owned = Vec::new();
-                for face in ir.geometry.stated_shell_faces(&shell.id) {
-                    let face = &face.id;
-                    if !faces.contains_key(face) {
-                        return Err(CodecError::Malformed(
-                            "shell references missing face".into(),
-                        ));
-                    }
-                    if !assigned.insert(face.clone()) {
-                        return Err(CodecError::Malformed(
-                            "face belongs to multiple bodies".into(),
-                        ));
-                    }
-                    owned.push(face_owners[face]);
-                }
-                let head = write_face_list(
-                    out,
-                    &owned,
-                    next,
-                    if schema_32001 { 0x0015 } else { 0x0013 },
-                )?;
-                if body.kind == BodyKind::Sheet {
-                    entity51(out, 1, native_region, 0x001d, &[head, 0, 0, 0, 0, 0])?;
-                    continue;
-                }
-                let lump = take_attr(next)?;
-                let shell_node = take_attr(next)?;
-                let shell_link = take_attr(next)?;
-                native_lumps.push(lump);
-                entity51(out, 2, lump, 0x001f, &[shell_node, 0, 0, 0, 0, 0])?;
-                entity51(out, 2, shell_node, 0x0021, &[shell_link, 0, 0, 0, 0, 0])?;
-                entity51(out, 2, shell_link, 0x0023, &[head, 0, 0, 0, 0, 0])?;
-            }
-            if body.kind != BodyKind::Sheet {
-                entity51(
-                    out,
-                    1,
-                    native_region,
-                    0x001b,
-                    &fixed_refs(&native_lumps, "SLDPRT region has more than six shells")
-                        .map_err(|error| named_record(error, body.id.as_str()))?,
-                )?;
-            }
-        }
-        let mut root_refs = [0; 6];
-        if native_regions.is_empty() {
-            return Err(CodecError::malformed(format_args!(
-                "SLDPRT body has no regions: {}",
-                body.id
-            )));
-        }
-        if native_regions.len() > 5 {
-            return Err(CodecError::NotImplemented(format!(
-                "SLDPRT body has more than five regions: {}",
-                body.id
-            )));
-        }
-        root_refs[1..=native_regions.len()].copy_from_slice(&native_regions);
-        entity51(out, 2, root, 0x0017, &root_refs)?;
-    }
-    if assigned.len() != ir.geometry.faces.len() {
-        return Err(CodecError::Malformed(
-            "face is not assigned to a body".into(),
-        ));
-    }
-    write_typed_body_hierarchy(ir, identities, next, out)?;
-    if let Some((key_node, definition_node)) = face_color_definition {
-        attribute_definition(out, key_node, definition_node)?;
-    }
-    let mut face_owner_items = face_owners.iter().collect::<Vec<_>>();
-    face_owner_items.sort_by_key(|(left, _)| *left);
-    for (face, owner) in face_owner_items {
-        let mut refs = [0; 6];
-        refs[5] = color_attrs.get(face).copied().unwrap_or(0);
-        let disc = if color_attrs.contains_key(face) {
-            face_color_definition
-                .map(|(_, definition_node)| definition_node)
-                .ok_or_else(|| {
-                    CodecError::Malformed("colored face has no color attribute definition".into())
-                })?
-        } else if schema_32001 {
-            0x001f
-        } else {
-            0x0015
-        };
-        entity51(out, 1, *owner, disc, &refs)?;
-    }
-    Ok(())
-}
-
-/// Write the typed XT ownership graph used by the decoder for body membership.
-///
-/// The compact topology records use the same transmit attributes as the
-/// neutral arenas.  BODY, REGION, and SHELL receive fresh attributes because
-/// those nodes are ownership records rather than compact topology identities;
-/// FACE keeps the compact bridge attribute so the two record families join
-/// without a second identity map.
-fn write_typed_body_hierarchy(
-    ir: &CadIr,
-    identities: &HierarchyIdentities<'_>,
-    next: &mut u32,
-    out: &mut Vec<u8>,
-) -> Result<(), CodecError> {
-    let HierarchyIdentities {
-        body_attrs,
-        faces,
-        surfaces,
-        linear_resolution,
-        ..
-    } = *identities;
-    let region_attrs = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|region| Ok((region.id.clone(), take_attr(next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let shell_attrs = ir
-        .geometry
-        .shells
-        .iter()
-        .map(|shell| Ok((shell.id.clone(), take_attr(next)?)))
-        .collect::<Result<HashMap<_, _>, CodecError>>()?;
-    let mut face_shells = HashMap::new();
-    for face in &ir.geometry.faces {
-        if let Some(shell_attr) = shell_attrs.get(&face.shell) {
-            face_shells.insert(face.id.clone(), *shell_attr);
-        }
-    }
-
-    for (index, body) in ir.geometry.bodies.iter().enumerate() {
-        let body_attr = body_attrs[&body.id];
-        let first_body_region = complete_regions(ir, body)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| CodecError::Malformed("body has no typed region".into()))?;
-        let first_region = region_attrs[&first_body_region.id];
-        let first_shell = complete_shells(ir, first_body_region)?
-            .first()
-            .map(|shell| shell_attrs[shell])
-            .ok_or_else(|| CodecError::Malformed("typed region has no shell".into()))?;
-        typed_prefix(
-            out,
-            0x0c,
-            body_attr,
-            u32::try_from(index)
-                .ok()
-                .and_then(|index| 0x1000_0000_u32.checked_add(index))
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "SLDPRT typed topology node index exceeds the 32-bit range".into(),
-                    )
-                })?,
-        )?;
-        for value in [5_u32, 6, 1, 1, 1, 1] {
-            pointer(out, value)?;
-        }
-        bef64(out, 1000.0);
-        bef64(out, linear_resolution);
-        for value in [1_u32, 1, 1] {
-            pointer(out, value)?;
-        }
-        out.push(1);
-        pointer(out, 2_u32)?;
-        out.push(match body.kind {
-            BodyKind::Solid => 1,
-            BodyKind::Wire => 2,
-            BodyKind::Sheet => 3,
-            BodyKind::General => 6,
-        });
-        out.push(1);
-        for value in [first_shell, 1, 1, 1, 1, 1, 1] {
-            pointer(out, value)?;
-        }
-        for value in [first_region, 1, 1, 1] {
-            pointer(out, value)?;
-        }
-    }
-
-    for (index, shell) in ir.geometry.shells.iter().enumerate() {
-        let body = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| {
-                region
-                    .stated_shells()
-                    .any(|candidate| candidate == &shell.id)
-            })
-            .map(|region| &region.body)
-            .ok_or_else(|| CodecError::Malformed("typed shell has no region".into()))?;
-        let region = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| {
-                region
-                    .stated_shells()
-                    .any(|candidate| candidate == &shell.id)
-            })
-            .ok_or_else(|| CodecError::Malformed("typed shell has no region".into()))?;
-        typed_prefix(
-            out,
-            0x0d,
-            shell_attrs[&shell.id],
-            u32::try_from(index)
-                .ok()
-                .and_then(|index| 0x2000_0000_u32.checked_add(index))
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "SLDPRT typed topology node index exceeds the 32-bit range".into(),
-                    )
-                })?,
-        )?;
-        let next_shell = complete_shells(ir, region)?
-            .iter()
-            .skip_while(|candidate| *candidate != &shell.id)
-            .nth(1)
-            .map_or(1, |id| shell_attrs[id]);
-        for value in [
-            1,
-            body_attrs[body],
-            next_shell,
-            1,
-            1,
-            1,
-            region_attrs[&region.id],
-            1,
-        ] {
-            pointer(out, value)?;
-        }
-    }
-
-    for (index, region) in ir.geometry.regions.iter().enumerate() {
-        let body = body_attrs[&region.body];
-        let owner = ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|candidate| candidate.id == region.body)
-            .ok_or_else(|| CodecError::Malformed("typed region has no body".into()))?;
-        let body_regions = complete_regions(ir, owner)?
-            .into_iter()
-            .map(|candidate| &candidate.id)
-            .collect::<Vec<_>>();
-        let position = body_regions
-            .iter()
-            .position(|candidate| *candidate == &region.id)
-            .ok_or_else(|| CodecError::Malformed("body does not reference typed region".into()))?;
-        let next_region = body_regions
-            .get(position + 1)
-            .map_or(1, |id| region_attrs[*id]);
-        let previous_region = position
-            .checked_sub(1)
-            .and_then(|position| body_regions.get(position))
-            .map_or(1, |id| region_attrs[*id]);
-        let shell_head = complete_shells(ir, region)?
-            .first()
-            .map(|id| shell_attrs[id])
-            .ok_or_else(|| CodecError::Malformed("typed region has no shell".into()))?;
-        typed_prefix(
-            out,
-            0x13,
-            region_attrs[&region.id],
-            u32::try_from(index)
-                .ok()
-                .and_then(|index| 0x3000_0000_u32.checked_add(index))
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "SLDPRT typed topology node index exceeds the 32-bit range".into(),
-                    )
-                })?,
-        )?;
-        for value in [1, body, next_region, previous_region, shell_head] {
-            pointer(out, value)?;
-        }
-        out.push(b'S');
-    }
-
-    for (index, face) in ir.geometry.faces.iter().enumerate() {
-        let shell = face_shells
-            .get(&face.id)
-            .copied()
-            .ok_or_else(|| CodecError::Malformed("typed face has no shell".into()))?;
-        typed_prefix(
-            out,
-            0x0e,
-            faces[&face.id],
-            u32::try_from(index)
-                .ok()
-                .and_then(|index| 0x4000_0000_u32.checked_add(index))
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "SLDPRT typed topology node index exceeds the 32-bit range".into(),
-                    )
-                })?,
-        )?;
-        pointer(out, 1_u32)?;
-        out.extend_from_slice(&MAGIC);
-        for value in [1, 1, 0, shell, surfaces[&face.surface]] {
-            pointer(out, value)?;
-        }
-        out.push(match face.sense {
-            Sense::Forward => 0x2b,
-            Sense::Reversed => 0x2d,
-        });
-    }
-    Ok(())
-}
-
-fn typed_prefix(out: &mut Vec<u8>, kind: u8, attr: u32, node_id: u32) -> Result<(), CodecError> {
-    tag(out, kind);
-    pointer(out, attr)?;
-    be32(out, node_id);
-    Ok(())
-}
-
-/// Emit one node index or node pointer in its shortest XMT form
-/// (`parasolid.md` §1): one word through `0x7fff`, two words past it.
-fn pointer(out: &mut Vec<u8>, value: u32) -> Result<(), CodecError> {
-    cadmpeg_parasolid::pointer::write(out, value).ok_or_else(|| {
-        CodecError::NotImplemented("SLDPRT pointer exceeds the XT pointer range".into())
-    })
-}
-
-fn fixed_refs(values: &[u32], message: &str) -> Result<[u32; 6], CodecError> {
-    if values.len() > 6 {
-        return Err(CodecError::NotImplemented(message.into()));
-    }
-    let mut refs = [0; 6];
-    refs[..values.len()].copy_from_slice(values);
-    Ok(refs)
-}
-
 /// The colour of each face that states one: its own colour, else that of its
 /// first face appearance binding with a base colour.
 pub(crate) fn face_colors(ir: &CadIr) -> HashMap<cadmpeg_ir::ids::FaceId, Color> {
@@ -4429,805 +3655,6 @@ pub(super) fn face_colors_and_unwritten_bindings(
     (colors, unwritten)
 }
 
-fn entity53(out: &mut Vec<u8>, attr: u32, color: Color) -> Result<(), CodecError> {
-    tag(out, 0x53);
-    be32(out, 3);
-    pointer(out, attr)?;
-    for value in [color.r(), color.g(), color.b()] {
-        bef64(out, value);
-    }
-    Ok(())
-}
-
-fn attribute_definition(
-    out: &mut Vec<u8>,
-    key_node: u32,
-    definition_node: u32,
-) -> Result<(), CodecError> {
-    const FAMILY: &[u8] = b"SDL/TYSA_COLOUR";
-    tag(out, 0x4f);
-    be32(
-        out,
-        u32::try_from(FAMILY.len()).map_err(|_| {
-            CodecError::NotImplemented("SLDPRT attribute family name is too long".into())
-        })?,
-    );
-    pointer(out, key_node)?;
-    out.extend_from_slice(FAMILY);
-    tag(out, 0x50);
-    be32(out, 1);
-    pointer(out, definition_node)?;
-    pointer(out, 1)?;
-    pointer(out, key_node)?;
-    be32(out, 8001);
-    out.extend([0; 8]);
-    pointer(out, 1)?;
-    let mut legal_owners = [0; 14];
-    legal_owners[4] = 1;
-    out.extend(legal_owners);
-    out.push(2);
-    Ok(())
-}
-
-fn write_face_list(
-    out: &mut Vec<u8>,
-    owners: &[u32],
-    next: &mut u32,
-    disc: u32,
-) -> Result<u32, CodecError> {
-    let chunks = owners.chunks(5).collect::<Vec<_>>();
-    // The list always states a head node: an empty owner run writes the one
-    // node that names no face. The head is a value, so the answer is not an
-    // index into a list whose length the function would have to floor first.
-    let head = take_attr(next)?;
-    let attrs = std::iter::once(Ok(head))
-        .chain((1..chunks.len()).map(|_| take_attr(next)))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    for (index, attr) in attrs.iter().enumerate() {
-        let mut refs = [0u32; 6];
-        refs[0] = attrs.get(index + 1).copied().unwrap_or(0);
-        if let Some(chunk) = chunks.get(index) {
-            refs[1..=chunk.len()].copy_from_slice(chunk);
-        }
-        entity51(out, 2, *attr, disc, &refs)?;
-    }
-    Ok(head)
-}
-
-fn entity51(
-    out: &mut Vec<u8>,
-    flags: u8,
-    attr: u32,
-    disc: u32,
-    refs: &[u32; 6],
-) -> Result<(), CodecError> {
-    if !(1..=0x20).contains(&flags) {
-        return Err(CodecError::NotImplemented(
-            "SLDPRT ATTRIBUTE count is unsupported".into(),
-        ));
-    }
-    tag(out, 0x51);
-    be32(out, u32::from(flags));
-    pointer(out, attr)?;
-    be32(out, 1);
-    pointer(out, disc)?;
-    for reference in refs {
-        pointer(out, *reference)?;
-    }
-    for _ in 1..flags {
-        pointer(out, 1)?;
-    }
-    Ok(())
-}
-
-pub(super) fn surface_values(
-    geometry: &SurfaceGeometry,
-    reference: cadmpeg_ir::math::Vector3,
-    length_scale: f64,
-) -> Result<(u8, Vec<f64>), CodecError> {
-    let scaled = |value: f64| value * length_scale;
-    let result = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            (
-                0x32,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    normal.x,
-                    normal.y,
-                    normal.z,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let radius = cylinder_surface.radius().get();
-            (
-                0x33,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    scaled(radius),
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            if ratio != 1.0 {
-                return Err(CodecError::NotImplemented(
-                    "SLDPRT compact cone carriers encode circular cones only".into(),
-                ));
-            }
-            if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                return Err(CodecError::NotImplemented(
-                    "SLDPRT compact cone carriers require an acute positive half-angle".into(),
-                ));
-            }
-            (
-                0x34,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    scaled(radius),
-                    half_angle.sin(),
-                    half_angle.cos(),
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            // A negative radius is the same sphere with its normal reversed,
-            // which the orientation marker states (`surface_marker`).
-            let radius = sphere_surface.radius().get().abs();
-            let axis = *axis;
-            (
-                0x35,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    scaled(radius),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            // A negative tube radius is the same torus with its minor angle
-            // moved by a half turn; its natural normal still points out of
-            // the tube, so the magnitude keeps the face sense.
-            let minor_radius = torus_surface.minor_radius().get().abs();
-            (
-                0x36,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    scaled(major_radius),
-                    scaled(minor_radius),
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                ],
-            )
-        }
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Nurbs(_)
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. },
-        )
-        | SurfaceGeometry::Procedural { .. } => {
-            let kind = match geometry {
-                SurfaceGeometry::Procedural { .. } => "procedural",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => "nurbs",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_)) => "polygonal",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(_)) => "transformed",
-                SurfaceGeometry::Solved(_) => "unknown",
-            };
-            return Err(CodecError::NotImplemented(format!(
-                "semantic SLDPRT writer does not support this surface carrier ({kind})"
-            )));
-        }
-    };
-    Ok(result)
-}
-
-fn write_nurbs_curve(
-    out: &mut Vec<u8>,
-    wrapper: u32,
-    nurbs: &NurbsCurve,
-    next: &mut u32,
-    length_scale: f64,
-    entity: &str,
-) -> Result<(), CodecError> {
-    let descriptor = take_attr(next)?;
-    let control = take_attr(next)?;
-    let multiplicity = take_attr(next)?;
-    let knots = take_attr(next)?;
-    let degree = u16::try_from(nurbs.degree()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS curve {entity} degree {} exceeds the native u16 field",
-            nurbs.degree()
-        ))
-    })?;
-    let control_count = u32::try_from(nurbs.control_points().len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS curve {entity} pole count exceeds the native u32 field"
-        ))
-    })?;
-    let unique = unique_knots(nurbs.knots(), entity)?;
-    let knot_count = u32::try_from(unique.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS curve {entity} distinct-knot count exceeds the native u32 field"
-        ))
-    })?;
-    let rational = nurbs.weights().is_some();
-    tag(out, 0x86);
-    pointer(out, wrapper)?;
-    be32(out, 0);
-    out.extend_from_slice(&[0; 10]);
-    out.push(b'+');
-    pointer(out, descriptor)?;
-    pointer(out, 0)?;
-    tag(out, 0x88);
-    pointer(out, descriptor)?;
-    be16(out, degree);
-    be32(out, control_count);
-    be16(out, if rational { 4 } else { 3 });
-    be32(out, knot_count);
-    out.push(0);
-    out.extend_from_slice(&[u8::from(nurbs.periodic()), 0, u8::from(rational), 0]);
-    for attr in [control, multiplicity, knots] {
-        pointer(out, attr)?;
-    }
-    let poles = homogeneous_poles(nurbs.pole_rows(), length_scale)?;
-    f64_array(out, 0x2d, control, poles.into_iter(), entity)?;
-    u16_array(
-        out,
-        multiplicity,
-        unique.iter().map(|(_, multiplicity)| multiplicity.get()),
-        entity,
-    )?;
-    f64_array(
-        out,
-        0x80,
-        knots,
-        unique.iter().map(|(knot, _)| *knot),
-        entity,
-    )?;
-    Ok(())
-}
-
-fn write_nurbs_surface(
-    out: &mut Vec<u8>,
-    wrapper: u32,
-    nurbs: &NurbsSurface,
-    next: &mut u32,
-    length_scale: f64,
-    entity: &str,
-) -> Result<(), CodecError> {
-    let u_degree = u16::try_from(nurbs.u_degree()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS surface {entity} u degree exceeds the native u16 field"
-        ))
-    })?;
-    let v_degree = u16::try_from(nurbs.v_degree()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS surface {entity} v degree exceeds the native u16 field"
-        ))
-    })?;
-    if u_degree == 0 || v_degree == 0 {
-        return Err(CodecError::Malformed(
-            "NURBS surface degree must be positive".into(),
-        ));
-    }
-    let u_count = u32::try_from(nurbs.u_count()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS surface {entity} u pole count exceeds the native u32 field"
-        ))
-    })?;
-    let v_count = u32::try_from(nurbs.v_count()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS surface {entity} v pole count exceeds the native u32 field"
-        ))
-    })?;
-    let u_unique = unique_knots(nurbs.u_knots(), entity)?;
-    let v_unique = unique_knots(nurbs.v_knots(), entity)?;
-    let poles = homogeneous_grid_poles(nurbs.pole_grid(), length_scale)?;
-    let dimension = if nurbs.weights().is_some() { 4 } else { 3 };
-    let u_knot_count = u32::try_from(u_unique.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS surface {entity} u distinct knot count exceeds the native u32 field"
-        ))
-    })?;
-    let v_knot_count = u32::try_from(v_unique.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS surface {entity} v distinct knot count exceeds the native u32 field"
-        ))
-    })?;
-    let descriptor = take_attr(next)?;
-    let control = take_attr(next)?;
-    let u_multiplicity = take_attr(next)?;
-    let v_multiplicity = take_attr(next)?;
-    let u_knots = take_attr(next)?;
-    let v_knots = take_attr(next)?;
-    tag(out, 0x7c);
-    pointer(out, wrapper)?;
-    be32(out, 1);
-    out.extend_from_slice(&[0; 10]);
-    out.push(if nurbs.normal_reversed() { b'-' } else { b'+' });
-    pointer(out, descriptor)?;
-    pointer(out, 0)?;
-    tag(out, 0x7e);
-    pointer(out, descriptor)?;
-    out.extend_from_slice(&[u8::from(nurbs.u_periodic()), u8::from(nurbs.v_periodic())]);
-    be16(out, u_degree);
-    be16(out, v_degree);
-    be32(out, u_count);
-    be32(out, v_count);
-    out.extend_from_slice(&[1, 1]);
-    be32(out, u_knot_count);
-    be32(out, v_knot_count);
-    out.push(u8::from(nurbs.weights().is_some()));
-    out.extend_from_slice(&[0, 0]);
-    out.push(0x0c);
-    be16(out, dimension);
-    for attr in [control, u_multiplicity, v_multiplicity, u_knots, v_knots] {
-        pointer(out, attr)?;
-    }
-    f64_array(out, 0x2d, control, poles.into_iter(), entity)?;
-    u16_array(
-        out,
-        u_multiplicity,
-        u_unique.iter().map(|(_, multiplicity)| multiplicity.get()),
-        entity,
-    )?;
-    u16_array(
-        out,
-        v_multiplicity,
-        v_unique.iter().map(|(_, multiplicity)| multiplicity.get()),
-        entity,
-    )?;
-    f64_array(
-        out,
-        0x80,
-        u_knots,
-        u_unique.iter().map(|(knot, _)| *knot),
-        entity,
-    )?;
-    f64_array(
-        out,
-        0x80,
-        v_knots,
-        v_unique.iter().map(|(knot, _)| *knot),
-        entity,
-    )?;
-    Ok(())
-}
-
-/// Whether the XMT cell of `value` begins with the byte `ff`: the two-word
-/// form whose remainder magnitude is at most 256 (`parasolid.md` §1).
-fn cell_begins_ff(value: u32) -> bool {
-    value > 0x7fff && (value - 1) % 32_767 < 256
-}
-
-fn take_attr(next: &mut u32) -> Result<u32, CodecError> {
-    let mut attr = *next;
-    // After a type tag such a cell also reads from the byte after its `ff`
-    // (§4), so the writer leaves those indices unused.
-    if cell_begins_ff(attr) {
-        attr += 256 - (attr - 1) % 32_767;
-    }
-    if attr > cadmpeg_parasolid::pointer::MAX_VALUE {
-        return Err(CodecError::NotImplemented(
-            "SLDPRT attribute space exhausted: the XT pointer range ends at 1073709056".into(),
-        ));
-    }
-    *next = attr + 1;
-    Ok(attr)
-}
-
-fn append_homogeneous_pole(
-    out: &mut Vec<f64>,
-    point: FinitePoint3,
-    weight: Option<f64>,
-    length_scale: f64,
-    index: usize,
-) -> Result<(), CodecError> {
-    let point = point.get();
-    let homogeneous =
-        [point.x, point.y, point.z].map(|value| value * length_scale * weight.unwrap_or(1.0));
-    if !homogeneous.iter().all(|value| value.is_finite()) {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT NURBS pole {index} scaled by its weight has no finite coordinate"
-        )));
-    }
-    out.extend(homogeneous);
-    if let Some(weight) = weight {
-        out.push(weight);
-    }
-    Ok(())
-}
-
-fn homogeneous_poles(
-    poles: &NurbsPoles3<FinitePoint3>,
-    length_scale: f64,
-) -> Result<Vec<f64>, CodecError> {
-    let mut out = Vec::with_capacity(
-        poles.count()
-            * if matches!(poles, NurbsPoles3::Rational { .. }) {
-                4
-            } else {
-                3
-            },
-    );
-    match poles {
-        NurbsPoles3::Polynomial { points } => {
-            for (index, point) in points.iter().enumerate() {
-                append_homogeneous_pole(&mut out, *point, None, length_scale, index)?;
-            }
-        }
-        NurbsPoles3::Rational { points } => {
-            for (index, pole) in points.iter().enumerate() {
-                append_homogeneous_pole(
-                    &mut out,
-                    pole.point,
-                    Some(pole.weight.get()),
-                    length_scale,
-                    index,
-                )?;
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn homogeneous_grid_poles(
-    poles: &NurbsPoleGrid<FinitePoint3>,
-    length_scale: f64,
-) -> Result<Vec<f64>, CodecError> {
-    let mut out = Vec::new();
-    match poles {
-        NurbsPoleGrid::Polynomial { rows } => {
-            for (index, point) in rows.iter().flatten().enumerate() {
-                append_homogeneous_pole(&mut out, *point, None, length_scale, index)?;
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            for (index, pole) in rows.iter().flatten().enumerate() {
-                append_homogeneous_pole(
-                    &mut out,
-                    pole.point,
-                    Some(pole.weight.get()),
-                    length_scale,
-                    index,
-                )?;
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn unique_knots(knots: &[f64], entity: &str) -> Result<Vec<(f64, NonZeroU16)>, CodecError> {
-    let mut out: Vec<(f64, NonZeroU16)> = Vec::new();
-    for &knot in knots {
-        if let Some((previous, multiplicity)) = out.last_mut() {
-            if *previous == knot {
-                *multiplicity = multiplicity.checked_add(1).ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "SLDPRT NURBS carrier {entity} knot multiplicity exceeds the native u16 field"
-                    ))
-                })?;
-                continue;
-            }
-        }
-        out.push((knot, NonZeroU16::MIN));
-    }
-    Ok(out)
-}
-
-fn f64_array(
-    out: &mut Vec<u8>,
-    kind: u8,
-    attr: u32,
-    values: impl ExactSizeIterator<Item = f64>,
-    entity: &str,
-) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS carrier {entity} array length exceeds the native u32 field"
-        ))
-    })?;
-    tag(out, kind);
-    out.push(0x2b);
-    be32(out, count);
-    pointer(out, attr)?;
-    for value in values {
-        bef64(out, value);
-    }
-    Ok(())
-}
-
-fn u16_array(
-    out: &mut Vec<u8>,
-    attr: u32,
-    values: impl ExactSizeIterator<Item = u16>,
-    entity: &str,
-) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT NURBS carrier {entity} array length exceeds the native u32 field"
-        ))
-    })?;
-    tag(out, 0x7f);
-    out.push(0x2b);
-    be32(out, count);
-    pointer(out, attr)?;
-    for value in values {
-        be16(out, value);
-    }
-    Ok(())
-}
-
-pub(super) fn curve_values(
-    geometry: &CurveGeometry,
-    length_scale: f64,
-) -> Result<(u8, Vec<f64>), CodecError> {
-    let scaled = |value: f64| value * length_scale;
-    let result = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            (
-                0x1e,
-                vec![
-                    scaled(origin.x),
-                    scaled(origin.y),
-                    scaled(origin.z),
-                    direction.x,
-                    direction.y,
-                    direction.z,
-                ],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius().get();
-            let reference = *ref_direction;
-            (
-                0x1f,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    reference.x,
-                    reference.y,
-                    reference.z,
-                    scaled(radius),
-                ],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            (
-                0x20,
-                vec![
-                    scaled(center.x),
-                    scaled(center.y),
-                    scaled(center.z),
-                    axis.x,
-                    axis.y,
-                    axis.z,
-                    major_direction.x,
-                    major_direction.y,
-                    major_direction.z,
-                    scaled(major_radius),
-                    scaled(minor_radius),
-                ],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support parabola or hyperbola curves".into(),
-            ))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_)) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support parabola or hyperbola curves".into(),
-            ))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_)) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support degenerate curves".into(),
-            ))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support composite curves".into(),
-            ))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support NURBS curves".into(),
-            ))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support polyline curve carriers".into(),
-            ))
-        }
-        CurveGeometry::Procedural { .. }
-        | CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_)) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer does not support transformed curve carriers".into(),
-            ))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => {
-            return Err(CodecError::NotImplemented(
-                "semantic SLDPRT writer cannot regenerate an opaque curve".into(),
-            ))
-        }
-    };
-    Ok(result)
-}
-
-/// Reference direction the compact carrier record states for `geometry`.
-///
-/// A transformed carrier states the default direction and no basis is read.
-/// Both callers pass the same carrier to `surface_values`, which refuses every
-/// transformed surface, so a transformed carrier leaves the writer through
-/// `CodecError::NotImplemented` and the direction stated here reaches no
-/// record.
-pub(super) fn surface_reference(geometry: &SolvedSurfaceGeometry) -> cadmpeg_ir::math::Vector3 {
-    const DEFAULT_REFERENCE: cadmpeg_ir::math::Vector3 = cadmpeg_ir::math::Vector3 {
-        x: 1.0,
-        y: 0.0,
-        z: 0.0,
-    };
-    match geometry {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let u_axis = plane_surface.frame().reference().as_raw();
-            *u_axis
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            *ref_direction
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => DEFAULT_REFERENCE,
-    }
-}
-
-/// Orientation marker of a written compact surface.
-const SURFACE_MARKER: u8 = 0x2b;
-const SURFACE_REVERSED_MARKER: u8 = 0x2d;
-
-/// The orientation marker of a compact surface record (sldprt.md §7.1):
-/// `0x2d` reverses the natural normal of the stored carrier. A sphere of
-/// negative radius has its natural normal pointing at its centre, so its
-/// magnitude is written reversed. A torus of negative tube radius keeps its
-/// normal pointing out of the tube and needs no reversal.
-fn surface_marker(surface: &SolvedSurfaceGeometry) -> u8 {
-    let reversed =
-        matches!(surface, SolvedSurfaceGeometry::Sphere(sphere) if sphere.radius().get() < 0.0);
-    if reversed {
-        SURFACE_REVERSED_MARKER
-    } else {
-        SURFACE_MARKER
-    }
-}
-
-/// Orientation marker of a written compact curve whose stored edges run along
-/// its parameter.
-const CURVE_ALONG_EDGES_MARKER: u8 = 0x2b;
-
-/// Orientation marker of a written compact curve whose stored edges run against
-/// its parameter.
-const CURVE_AGAINST_EDGES_MARKER: u8 = 0x2d;
-
-fn compact(
-    out: &mut Vec<u8>,
-    kind: u8,
-    attr: u32,
-    marker: u8,
-    values: &[f64],
-) -> Result<(), CodecError> {
-    tag(out, kind);
-    pointer(out, attr)?;
-    be32(out, 0);
-    out.extend_from_slice(&[0; 10]);
-    out.push(marker);
-    for value in values {
-        bef64(out, *value);
-    }
-    Ok(())
-}
-fn parasolid_stream(body: &[u8], schema: &str) -> Result<Vec<u8>, CodecError> {
-    parasolid_stream_named(body, schema, "partition body")
-}
-
-pub(crate) fn parasolid_stream_named(
-    body: &[u8],
-    schema: &str,
-    description: &str,
-) -> Result<Vec<u8>, CodecError> {
-    let description = description.as_bytes();
-    let schema = schema.as_bytes();
-    let description_length = u16::try_from(description.len()).map_err(|_| {
-        CodecError::NotImplemented("Parasolid stream description exceeds 65535 bytes".into())
-    })?;
-    let schema_length = u8::try_from(schema.len()).map_err(|_| {
-        CodecError::NotImplemented("Parasolid stream schema name exceeds 255 bytes".into())
-    })?;
-    let mut out = b"PS\0\0".to_vec();
-    be16(&mut out, description_length);
-    out.extend_from_slice(description);
-    out.extend_from_slice(&[0, 0]);
-    out.push(schema_length);
-    out.extend_from_slice(schema);
-    out.extend_from_slice(body);
-    Ok(out)
-}
 pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u8>, CodecError> {
     use flate2::write::DeflateEncoder;
     let mut encoder = DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -5258,33 +3685,11 @@ pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u
     Ok(out)
 }
 
-fn tag(out: &mut Vec<u8>, kind: u8) {
-    out.extend_from_slice(&[0, kind]);
-}
-fn be16(out: &mut Vec<u8>, value: u16) {
-    out.extend_from_slice(&value.to_be_bytes());
-}
-fn be32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_be_bytes());
-}
-fn bef64(out: &mut Vec<u8>, value: f64) {
-    // CADIR JSON normalizes signed zero; write the same geometry either way.
-    let value = if value == 0.0 { 0.0 } else { value };
-    out.extend_from_slice(&value.to_be_bytes());
-}
-
 #[cfg(test)]
 mod nurbs_write_tests {
-    use super::{
-        pmi_local_sha256, pointer, take_attr, unique_knots, write_nurbs_surface,
-        PMI_LOCAL_DIGEST_ATTRIBUTE,
-    };
-    use cadmpeg_core::CodecError;
+    use super::{pmi_local_sha256, PMI_LOCAL_DIGEST_ATTRIBUTE};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::hash::digest::Sha256Digest;
-    use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::source_fidelity::CodecDigests;
 
     fn held(retained: bool, digests: &CodecDigests) -> super::reduce::HeldPmi<'_> {
@@ -5356,168 +3761,6 @@ mod nurbs_write_tests {
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert!(ir.model.pmi.is_empty());
     }
-
-    #[test]
-    fn writes_surface_degree_from_stored_descriptor() {
-        let surface = NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(9, vec![0.0; 20], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0; 4], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![Point3::new(0.0, 0.0, 0.0); 20]
-                    .chunks(2_usize)
-                    .map(<[_]>::to_vec)
-                    .collect(),
-                None,
-            ),
-            false,
-        )
-        .expect("valid high-degree surface");
-
-        let mut bytes = Vec::new();
-        write_nurbs_surface(
-            &mut bytes,
-            2,
-            &surface,
-            &mut 3,
-            0.001,
-            "test:surface#high-degree",
-        )
-        .expect("stored degree is representable");
-        let carrier = crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new())
-            .remove(&2)
-            .expect("surface carrier");
-        let Some(SolvedSurfaceGeometry::Nurbs(decoded)) = carrier.geometry.solved() else {
-            panic!("expected NURBS surface");
-        };
-        assert_eq!((decoded.u_degree(), decoded.v_degree()), (9, 1));
-        assert_eq!((decoded.u_count(), decoded.v_count()), (10, 2));
-    }
-
-    #[test]
-    fn writes_surface_shape_from_stored_counts() {
-        let surface = NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![0.0, 0.0, 0.25, 0.75, 1.0, 1.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![Point3::new(0.0, 0.0, 0.0); 12]
-                    .chunks(4_usize)
-                    .map(<[_]>::to_vec)
-                    .collect(),
-                None,
-            ),
-            false,
-        )
-        .expect("valid asymmetric surface");
-
-        let mut bytes = Vec::new();
-        write_nurbs_surface(
-            &mut bytes,
-            2,
-            &surface,
-            &mut 3,
-            0.001,
-            "test:surface#ambiguous-shape",
-        )
-        .expect("stored counts disambiguate the surface");
-        let carrier = crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new())
-            .remove(&2)
-            .expect("surface carrier");
-        let Some(SolvedSurfaceGeometry::Nurbs(decoded)) = carrier.geometry.solved() else {
-            panic!("expected NURBS surface");
-        };
-        assert_eq!(
-            (
-                decoded.u_count(),
-                decoded.v_count(),
-                decoded.u_degree(),
-                decoded.v_degree()
-            ),
-            (3, 4, 2, 1)
-        );
-    }
-
-    #[test]
-    fn writes_typed_reference_boundaries() {
-        for (value, expected) in [
-            (0x7ffe_u32, vec![0x7f, 0xfe]),
-            (0x7fff_u32, vec![0x7f, 0xff]),
-            (0x8000_u32, vec![0xff, 0xff, 0, 1]),
-            (36_225_u32, vec![0xf2, 0x7e, 0, 1]),
-            (65_535_u32, vec![0xff, 0xff, 0, 2]),
-            (32_768 * 32_767_u32, vec![0x80, 0x01, 0x7f, 0xff]),
-        ] {
-            let mut bytes = Vec::new();
-            pointer(&mut bytes, value).expect("reference is representable");
-            assert_eq!(bytes, expected, "encoded reference {value:#x}");
-        }
-
-        assert!(matches!(
-            pointer(&mut Vec::new(), cadmpeg_parasolid::pointer::MAX_VALUE + 1),
-            Err(CodecError::NotImplemented(message))
-                if message.contains("XT pointer range")
-        ));
-    }
-
-    #[test]
-    fn attribute_space_ends_at_the_xt_pointer_range() {
-        let mut next = 0x7fff;
-        assert_eq!(take_attr(&mut next).expect("one-word attr"), 0x7fff);
-        // 0x8000 through 33 023 have cells that begin `ff`.
-        assert_eq!(take_attr(&mut next).expect("two-word attr"), 33_024);
-        let mut next = 65_534;
-        assert_eq!(take_attr(&mut next).expect("two-word attr"), 65_534);
-        assert_eq!(take_attr(&mut next).expect("two-word attr"), 65_791);
-        for value in 0x8000..0x2_0000 {
-            let mut cell = Vec::new();
-            pointer(&mut cell, value).expect("representable");
-            assert_eq!(super::cell_begins_ff(value), cell[0] == 0xff, "{value}");
-        }
-        let mut next = cadmpeg_parasolid::pointer::MAX_VALUE;
-        assert_eq!(
-            take_attr(&mut next).expect("largest attr"),
-            cadmpeg_parasolid::pointer::MAX_VALUE
-        );
-        assert!(matches!(
-            take_attr(&mut next),
-            Err(CodecError::NotImplemented(message)) if message.contains("attribute space")
-        ));
-    }
-
-    #[test]
-    fn rejects_knot_multiplicity_overflow() {
-        let multiplicity_error = unique_knots(
-            &vec![0.0; usize::from(u16::MAX) + 1],
-            "test:curve#high-multiplicity",
-        )
-        .expect_err("expected error");
-
-        assert!(matches!(
-            multiplicity_error,
-            CodecError::NotImplemented(message)
-                if message.contains("test:curve#high-multiplicity")
-                    && message.contains("knot multiplicity")
-        ));
-    }
-}
-
-/// The two vertices that bound an edge. A `SolidWorks` edge record names both.
-fn edge_ends(
-    edge: &cadmpeg_ir::topology::Edge,
-) -> Result<&cadmpeg_ir::topology::EdgeEnds, CodecError> {
-    edge.ends.as_ref().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT writer does not encode edge {} with no vertex",
-            edge.id
-        ))
-    })
 }
 
 #[cfg(test)]
@@ -5539,44 +3782,6 @@ mod conversion_correction_tests {
         assert!(tessellation_f32(f64::NAN, "position").is_err());
         assert!(tessellation_f32(f64::INFINITY, "position").is_err());
     }
-}
-
-/// The regions of `body` where it states every region. The B-rep encoder
-/// writes no body that does not; the failure names it, and the body is left
-/// out (§3.4, Content the target cannot hold).
-fn complete_regions<'a>(
-    ir: &'a CadIr,
-    body: &cadmpeg_ir::topology::Body,
-) -> Result<Vec<&'a Region>, CodecError> {
-    ir.geometry
-        .complete_body_regions(&body.id)
-        .map(Iterator::collect)
-        .ok_or_else(|| {
-            CodecError::NotImplemented(format!(
-                "SLDPRT writes no body that does not state every region: {}",
-                body.id
-            ))
-        })
-}
-
-/// The shells of `region` where it states every shell, face, and loop.
-fn complete_shells<'a>(
-    ir: &CadIr,
-    region: &'a Region,
-) -> Result<&'a [cadmpeg_ir::ids::ShellId], CodecError> {
-    ir.geometry.complete_shells(region).ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "SLDPRT writes no region that does not state every shell or face: {}",
-            region.id
-        ))
-    })
-}
-
-/// The loops of `face` where it states every loop.
-fn face_boundary(face: &Face) -> Result<FaceBoundary<'_>, CodecError> {
-    face.loops.boundary().ok_or_else(|| {
-        CodecError::NotImplemented(format!("SLDPRT writes no partial face: {}", face.id))
-    })
 }
 
 #[cfg(test)]

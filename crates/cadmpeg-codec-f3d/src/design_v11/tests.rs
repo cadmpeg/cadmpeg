@@ -880,6 +880,7 @@ pub(super) fn parameter(
         display: None,
         dependencies: Vec::new(),
         role: None,
+        hole: None,
         comment: None,
         driven: None,
     }

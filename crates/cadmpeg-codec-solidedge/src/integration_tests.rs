@@ -521,9 +521,9 @@ fn construction_role_string_on_a_body_charges_a_construction_loss() {
 #[test]
 fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
     let entries = [
-        test_support::body_entry(0x0020_0803, 2, 7, "Body_A"),
-        test_support::body_entry(0x0020_0003, 2, 8, "Body_B"),
-        test_support::body_entry(0x0020_0003, 1, 1, "Block_1"),
+        test_support::body_entry(0x0030_0803, 2, 7, "Body_A"),
+        test_support::body_entry(0x0030_0003, 2, 8, "Body_B"),
+        test_support::body_entry(0x0030_0003, 1, 1, "Block_1"),
     ]
     .concat();
     let visible = |identifier: Option<f64>, entries: &[u8]| {
@@ -592,13 +592,55 @@ fn unreadable_partition_preserves_another_partition() {
 }
 
 #[test]
-fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists() {
     let mut partition = test_support::sphere_partition();
     let schema = partition
         .windows(13)
         .position(|window| window == b"SCH_999_13006")
         .unwrap();
     partition[schema + 8..schema + 13].copy_from_slice(b"12006");
+    let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_geometry_valid(result.ir());
+    let losses = &result.report().losses;
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()),
+        "{losses:?}"
+    );
+    let assumed: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code
+                == crate::loss::SolidEdgeLossCode::KernelSchemaFieldsAssumed
+                    .note("")
+                    .code
+        })
+        .collect();
+    let [assumed] = assumed.as_slice() else {
+        panic!("one loss states the assumed field lists: {losses:?}");
+    };
+    assert!(assumed.message.contains("12006"), "{}", assumed.message);
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let pinned = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("a pinned decode admits assumed field lists");
+    assert_eq!(pinned.ir().geometry.bodies.len(), 2);
+}
+
+#[test]
+fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+    let mut partition = test_support::sphere_partition();
+    let schema = partition
+        .windows(13)
+        .position(|window| window == b"SCH_999_13006")
+        .unwrap();
+    partition[schema + 8..schema + 13].copy_from_slice(b"14006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
     let result = SolidEdgeCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
@@ -1709,4 +1751,75 @@ fn full_decode_reports_a_folder_that_is_not_a_run_of_features() {
             1
         );
     }
+}
+
+#[test]
+fn full_decode_reports_each_unreadable_feature_when_none_decode() {
+    let objects = [test_support::Object {
+        id: 5,
+        form: 0,
+        flags: 0,
+        body: test_support::navigator_body([1, 2, 3], &[44, 45]),
+    }];
+    let (cluster, map) = test_support::cluster_and_map(&objects);
+    let result = decode(test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", test_support::type_table(&["Nav"], &[])),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert_eq!(
+        loss_codes(&result)
+            .iter()
+            .filter(|code| *code == "feature.storage-unread")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn only_folder_navigator_reports_no_feature() {
+    let result = decode(test_support::feature_document(&[
+        test_support::Feature::Other("CLSID_JMFeatureGroup"),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"
+            && loss.message.contains("state no feature")));
+}
+
+#[test]
+fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
+    for number in [5, 87, 106] {
+        let result = decode_partition(test_support::role_partition(
+            "MONIKER/BODY_ID_ATTRIB",
+            &format!("SE 7.0.0.1 Type{number}"),
+        ));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::BodyRoleAssumed
+        ));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "body.role-assumed"
+                && loss.message.contains(&number.to_string())));
+    }
+}
+
+#[test]
+fn empty_display_stream_reports_unread_state() {
+    let result = decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PartsLiteData", Vec::new()),
+    ]));
+    assert!(charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::BodyDisplayUnread
+    ));
 }

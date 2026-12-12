@@ -3879,7 +3879,12 @@ mod tests {
                 let root = cadmpeg_core::decode::View::over_retained(&bytes);
 
                 let scan = crate::decode::scan(ctx, root).unwrap();
-                let mut parsed = crate::native::substrate::ParsedStreams::parse(&scan).unwrap();
+                let xt_streams = crate::parasolid::xt_streams(&scan.streams);
+                let mut parsed = cadmpeg_parasolid::xt::graph::ParsedStreams::parse(
+                    &xt_streams,
+                    &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+                )
+                .unwrap();
                 let mut model = crate::native::model::NativeModel::extract(
                     ctx,
                     &scan.container,

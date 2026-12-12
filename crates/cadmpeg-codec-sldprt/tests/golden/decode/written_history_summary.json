@@ -24,7 +24,7 @@
     "geometry": {
       "bodies": [
         {
-          "id": "sldprt:brep:body#900@block@12",
+          "id": "sldprt:brep:body#0@block@12",
           "kind": "solid"
         }
       ],
@@ -91,8 +91,8 @@
             ]
           },
           "sense": "forward",
-          "shell": "sldprt:brep:shell#901@block@12",
-          "surface": "sldprt:brep:surf#10@block@12"
+          "shell": "sldprt:brep:shell#0@block@12",
+          "surface": "sldprt:brep:surf#0@block@12"
         }
       ],
       "loops": [
@@ -113,7 +113,7 @@
       "pcurves": [],
       "points": [
         {
-          "id": "sldprt:brep:point#60@block@12",
+          "id": "sldprt:brep:pt#0@block@12",
           "position": {
             "x": 0.0,
             "y": 0.0,
@@ -121,7 +121,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#61@block@12",
+          "id": "sldprt:brep:pt#1@block@12",
           "position": {
             "x": 1000.0,
             "y": 0.0,
@@ -129,7 +129,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#62@block@12",
+          "id": "sldprt:brep:pt#2@block@12",
           "position": {
             "x": 0.0,
             "y": 1000.0,
@@ -141,18 +141,18 @@
       "procedural_surfaces": [],
       "regions": [
         {
-          "body": "sldprt:brep:body#900@block@12",
-          "id": "sldprt:brep:region#902@block@12",
+          "body": "sldprt:brep:body#0@block@12",
+          "id": "sldprt:brep:region#0@block@12",
           "shells": [
-            "sldprt:brep:shell#901@block@12"
+            "sldprt:brep:shell#0@block@12"
           ]
         }
       ],
       "shells": [
         {
-          "id": "sldprt:brep:shell#901@block@12",
+          "id": "sldprt:brep:shell#0@block@12",
           "members": [],
-          "region": "sldprt:brep:region#902@block@12"
+          "region": "sldprt:brep:region#0@block@12"
         }
       ],
       "subds": [],
@@ -179,21 +179,21 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10@block@12"
+          "id": "sldprt:brep:surf#0@block@12"
         }
       ],
       "vertices": [
         {
           "id": "sldprt:brep:vertex#50@block@12",
-          "point": "sldprt:brep:point#60@block@12"
+          "point": "sldprt:brep:pt#0@block@12"
         },
         {
           "id": "sldprt:brep:vertex#51@block@12",
-          "point": "sldprt:brep:point#61@block@12"
+          "point": "sldprt:brep:pt#1@block@12"
         },
         {
           "id": "sldprt:brep:vertex#52@block@12",
-          "point": "sldprt:brep:point#62@block@12"
+          "point": "sldprt:brep:pt#2@block@12"
         }
       ]
     },
@@ -217,7 +217,7 @@
       "product_definitions": [
         {
           "bodies": [
-            "sldprt:brep:body#900@block@12"
+            "sldprt:brep:body#0@block@12"
           ],
           "bom_properties": {},
           "id": "sldprt:model:product-definition#root",
@@ -360,6 +360,30 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "body.resolution-unread",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "body sldprt:brep:body#0 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "topology.body-hierarchy-derived",
+            "kind": "topology_gauge_substituted",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "The body records do not link up with the faces; one body/region/shell hierarchy was derived, with the kind they state.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.dialect-unverified",
             "kind": "source_dialect_unverified",
             "namespace": "sldprt"
@@ -421,101 +445,119 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "sldprt:brep:surf#10@block@12": {
+        "sldprt:brep:body#0@block@12": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:brep:pt#0@block@12": {
           "fields": {
-            "geometry.value.u_axis": "derived"
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:pt#1@block@12": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:pt#2@block@12": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:region#0@block@12": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:brep:shell#0@block@12": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:brep:surf#0@block@12": {
+          "fields": {
+            "geometry": "derived"
           },
           "kind": "fields"
         }
       },
       "provenance": {
-        "sldprt:brep:body#900@block@12": {
-          "offset": 515,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_body"
-        },
         "sldprt:brep:coedge#30@block@12": {
-          "offset": 146,
+          "offset": 187,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
         "sldprt:brep:coedge#31@block@12": {
-          "offset": 169,
+          "offset": 210,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
         "sldprt:brep:coedge#32@block@12": {
-          "offset": 192,
+          "offset": 233,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
         "sldprt:brep:edge#40@block@12": {
-          "offset": 215,
+          "offset": 256,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
         "sldprt:brep:edge#41@block@12": {
-          "offset": 247,
+          "offset": 288,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
         "sldprt:brep:edge#42@block@12": {
-          "offset": 279,
+          "offset": 320,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
         "sldprt:brep:face#10@block@12": {
-          "offset": 91,
+          "offset": 132,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "FACE"
         },
         "sldprt:brep:loop#20@block@12": {
-          "offset": 130,
+          "offset": 171,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0f"
+          "tag": "LOOP"
         },
-        "sldprt:brep:point#60@block@12": {
-          "offset": 395,
+        "sldprt:brep:pt#0@block@12": {
+          "offset": 436,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "POINT"
         },
-        "sldprt:brep:point#61@block@12": {
-          "offset": 435,
+        "sldprt:brep:pt#1@block@12": {
+          "offset": 476,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "POINT"
         },
-        "sldprt:brep:point#62@block@12": {
-          "offset": 475,
+        "sldprt:brep:pt#2@block@12": {
+          "offset": 516,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "POINT"
         },
-        "sldprt:brep:region#902@block@12": {
-          "offset": 610,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_region"
-        },
-        "sldprt:brep:shell#901@block@12": {
-          "offset": 585,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_shell"
-        },
-        "sldprt:brep:surf#10@block@12": {
-          "offset": 0,
+        "sldprt:brep:surf#0@block@12": {
+          "offset": 41,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_surface"
         },
         "sldprt:brep:vertex#50@block@12": {
-          "offset": 311,
+          "offset": 352,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
         "sldprt:brep:vertex#51@block@12": {
-          "offset": 339,
+          "offset": 380,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
         "sldprt:brep:vertex#52@block@12": {
-          "offset": 367,
+          "offset": 408,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },

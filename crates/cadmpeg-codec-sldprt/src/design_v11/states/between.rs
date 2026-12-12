@@ -12,7 +12,7 @@ mod tests;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -32,9 +32,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
-use super::{admit_state, resolved_stateless, stateless, topology_ids, topology_len, Reach, Scope};
-use crate::brep::replay_solves::{lock, ReplaySolves};
+use super::{
+    admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
+    Scope,
+};
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
@@ -432,7 +435,7 @@ impl Held<'_> {
                 names,
                 bodies,
             } => HeldState {
-                records: Reach::new(ctx, geometry)?.state(ctx, bodies)?,
+                records: Reach::new(ctx, geometry)?.state(bodies),
                 names: (*names).clone(),
             },
             Self::Evaluation { records, names } => HeldState {
@@ -707,21 +710,34 @@ impl Reader<'_, '_> {
 }
 
 impl Reader<'_, '_> {
-    /// The feature after `feature` where it reads `state`, the active
-    /// configuration's, and a pick of it resolves there.
-    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Option<Resolved> {
+    /// The features after `feature` up to and including the first that is not
+    /// stateless (§5.4), each where it reads `state`, the active
+    /// configuration's, and a pick of it resolves there. A stateless feature
+    /// in between, a suppressed one among them, reads the same state.
+    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Vec<Resolved> {
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return None;
+            return Vec::new();
         }
-        let index = self.features.iter().position(|held| &held.id == feature)?;
-        let next = self.features.get(index.checked_add(1)?)?;
-        let (operation, derived) = resolved::resolved(&next.definition.operation, state)?;
-        Some(Resolved {
-            feature: next.id.clone(),
-            operation,
-            at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
-            derived,
-        })
+        let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for next in self.features.iter().skip(index).skip(1) {
+            if let Some((operation, derived)) =
+                resolved::resolved(&next.definition.operation, state)
+            {
+                found.push(Resolved {
+                    feature: next.id.clone(),
+                    operation,
+                    at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+                    derived,
+                });
+            }
+            if !super::stateless(next) {
+                break;
+            }
+        }
+        found
     }
 }
 
@@ -798,7 +814,7 @@ fn read_state(
         Ok(decoded) => decoded,
         Err(reason) => return Ok(Err(reason)),
     };
-    let records = Reach::new(ctx, &decoded.geometry)?.state(ctx, &decoded.bodies)?;
+    let records = take_state(ctx, decoded.geometry, &decoded.bodies)?;
     let names = names.state_entries(
         Persistent {
             faces: &decoded.faces,
@@ -930,6 +946,11 @@ impl Ahead<'_, '_, '_> {
             self.queue.signal.notify_all();
         }
     }
+}
+
+/// The value behind `mutex`, also after a thread panicked while it held it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A state written for a worker to read.

@@ -147,7 +147,7 @@ pub(super) struct Sources<'a, 'b> {
     pub(super) features: &'a HashMap<&'b str, FeatureId>,
     pub(super) objects: &'a [ObjectRecord],
     pub(super) properties_by_owner: &'a HashMap<&'b str, Vec<&'b PropertyRecord>>,
-    pub(super) entries: &'a [EntryRecord],
+    pub(super) entries: &'a [EntryRecord<'a>],
 }
 
 pub(super) fn read(

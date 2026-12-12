@@ -441,7 +441,14 @@ pub(crate) fn check_cmd(
     report_path: Option<&FileDestination>,
 ) -> CommandResult<()> {
     let result = (|| {
-        let loaded = loader::load_artifact(inputs, path, &args.options(), forced)?;
+        let loaded = loader::load_artifact_spooled(
+            inputs,
+            path,
+            &args.options(),
+            forced,
+            None,
+            loader::DigestReaders::None,
+        )?;
         let mut stdout = io::stdout();
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;

@@ -168,26 +168,197 @@ fn millimeter_part_emits_placements_of_a_single_prototype_uuid_group() {
 }
 
 #[test]
-fn part_without_length_expressions_withholds_its_placements() {
+fn part_without_length_expressions_emits_millimeter_placements_by_assumption() {
     let result = decode(two_placement_file(None, 2));
 
-    assert!(result.ir().model.occurrences.is_empty());
-    assert!(matches!(
-        result.ir().model.product_definitions.as_slice(),
-        [root] if root.is_root() && root.occurrences.is_empty()
-    ));
+    assert_eq!(component_occurrences(&result).len(), 2);
     assert_eq!(native_counts(&result), (2, 2));
-    assert!(has_loss(
-        &result,
-        NxLossCode::AssemblyPlacementFrameUnresolved
-    ));
+    assert!(has_loss(&result, NxLossCode::AssemblyPlacementUnitAssumed));
     assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementUnitFromExpressions
     ));
     assert!(!has_loss(
         &result,
+        NxLossCode::AssemblyPlacementFrameUnresolved
+    ));
+    assert!(has_loss(
+        &result,
         NxLossCode::AssemblyPlacementParentAssumed
+    ));
+}
+
+/// Placement frame with an identity rotation, a part reference, and the
+/// fourth-row weight atom.
+fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> Vec<u8> {
+    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    for (row, value) in translation.into_iter().enumerate() {
+        for column in 0..3 {
+            frame.push(u8::from(row == column));
+        }
+        if value == 0.0 {
+            frame.push(0);
+        } else {
+            frame.extend(placement_atom(value));
+        }
+    }
+    frame.extend([0, 0, 0]);
+    frame.extend(weight);
+    frame.extend([0x3f, 0xf0, reference, 0x41, 0xff]);
+    append_fastload_string(&mut frame, 3, " inherited");
+    append_fastload_string(&mut frame, 3, "host.GenuineInt.1.0.2.3");
+    frame
+}
+
+/// `EXTREFSTREAM` with one record of `O` entries: the owning part, then
+/// `children` in order.
+fn external_children(children: &[&str], restricting: &[usize]) -> Vec<u8> {
+    let mut strings = vec!["asm.prt", "O", "dir", "RM", "R"];
+    strings.extend(children);
+    let entry = |name: u32, code: u32| {
+        let mut bytes = vec![1];
+        for slot in [name, code, 2, 3] {
+            bytes.extend(slot.to_le_bytes());
+        }
+        bytes.extend([1, 2, 0xe0, 0, 0, 0, 7, 2, 0xc4, 0, 0, 1]);
+        bytes
+    };
+    let mut record = vec![1, 0, 0, 0];
+    let entries = children.len() + 1 + restricting.len();
+    record.extend(u16::try_from(entries + 1).unwrap().to_be_bytes());
+    record.extend(entry(0, 1));
+    for index in 0..children.len() {
+        record.extend(entry(u32::try_from(index + 5).unwrap(), 1));
+    }
+    for index in restricting {
+        record.extend(entry(u32::try_from(index + 5).unwrap(), 4));
+    }
+    record.push(1);
+
+    let mut stream = b"EXTREFSTREAM".to_vec();
+    stream.extend(3_u32.to_le_bytes());
+    stream.extend([0; 9]);
+    stream.extend(1_u32.to_le_bytes());
+    stream.extend(37_u32.to_le_bytes());
+    stream.extend(0_u32.to_le_bytes());
+    assert_eq!(stream.len(), 37);
+    stream.extend(record);
+    stream.push(1);
+    stream.extend(u32::try_from(strings.len()).unwrap().to_le_bytes());
+    for value in strings {
+        stream.extend(u16::try_from(value.len()).unwrap().to_le_bytes());
+        stream.extend(value.as_bytes());
+    }
+    stream
+}
+
+fn child_path<'a>(result: &'a DecodeResult, occurrence: &Occurrence) -> Option<&'a str> {
+    let definition = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id == occurrence.prototype)?;
+    match &definition.storage {
+        Storage::External(document) => document
+            .path
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        _ => None,
+    }
+}
+
+const INCH_PER_MILLIMETER: f64 = 1.0 / 25.4;
+
+#[test]
+fn ascending_part_references_select_the_ordered_children() {
+    let weight = placement_atom(INCH_PER_MILLIMETER);
+    let mut part = referenced_placement(6, [1.0, 2.0, 3.0], &[1]);
+    part.extend(referenced_placement(4, [1.0, 0.0, 0.0], &weight));
+    part.extend(referenced_placement(6, [5.0, 0.0, 0.0], &[1]));
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&["b.prt", "a.prt"], &[]),
+        ),
+    ]);
+    let result = decode(file);
+
+    let mut placed = component_occurrences(&result)
+        .into_iter()
+        .map(|occurrence| {
+            let rows = occurrence.transform.unwrap().affine_rows();
+            (
+                child_path(&result, occurrence),
+                rows[0][3],
+                occurrence.name.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    placed.sort_by(|left, right| left.1.total_cmp(&right.1));
+    assert_eq!(placed.len(), 3);
+    assert_eq!(placed[0].0, Some("a.prt"));
+    assert!((placed[0].1 - 1.0).abs() < 1e-12);
+    assert_eq!(placed[1].0, Some("a.prt"));
+    assert!((placed[2].1 - 25.4).abs() < 1e-9);
+    assert_eq!(placed[2].0, Some("b.prt"));
+    assert!(placed.iter().all(|(_, _, name)| name.is_none()));
+    assert!(has_loss(&result, NxLossCode::AssemblyPlacementUnitAssumed));
+    assert!(!has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementPrototypeOrderAssumed
+    ));
+    assert!(!has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementFrameUnresolved
+    ));
+}
+
+#[test]
+fn restricting_entries_select_children_with_an_order_assumption() {
+    let mut part = referenced_placement(2, [0.0, 0.0, 0.0], &[1]);
+    part.extend(referenced_placement(3, [7.0, 0.0, 0.0], &[1]));
+    let children = ["a.prt", "stale.prt", "b.prt"];
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&children, &[0, 2]),
+        ),
+    ]);
+    let result = decode(file);
+
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    for occurrence in occurrences {
+        let x = occurrence.transform.unwrap().affine_rows()[0][3];
+        let expected = if x < 1.0 { "a.prt" } else { "b.prt" };
+        assert_eq!(child_path(&result, occurrence), Some(expected));
+    }
+    assert!(has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementPrototypeOrderAssumed
+    ));
+}
+
+#[test]
+fn unequal_reference_and_child_counts_withhold_the_placements() {
+    let mut part = referenced_placement(2, [0.0, 0.0, 0.0], &[1]);
+    part.extend(referenced_placement(3, [7.0, 0.0, 0.0], &[1]));
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&["a.prt"], &[]),
+        ),
+    ]);
+    let result = decode(file);
+
+    assert!(result.ir().model.occurrences.is_empty());
+    assert!(has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementFrameUnresolved
     ));
 }
 
