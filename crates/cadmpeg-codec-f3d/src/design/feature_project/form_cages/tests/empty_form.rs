@@ -167,6 +167,30 @@ fn unregistered_unbound_serializer_frame() -> Vec<u8> {
     frame
 }
 
+/// Tracking group 226 of Form 220 whose owner reference stores the inline
+/// type `guid`, with member count `0` and a 52-byte tail.
+fn inline_owner_tracking_frame(guid: &str) -> Vec<u8> {
+    let mut frame = indexed_frame(b"429", 226, 128);
+    frame[21] = 1;
+    frame[22..30].copy_from_slice(&220u64.to_le_bytes());
+    frame[30..34].copy_from_slice(&u32::try_from(guid.len()).unwrap().to_le_bytes());
+    frame[34..70].copy_from_slice(guid.as_bytes());
+    frame.extend_from_slice(&indexed_frame(b"264", 226, 30));
+    frame
+}
+
+/// Body record 700 whose only reference run stores four null references.
+fn null_run_body_frame() -> Vec<u8> {
+    let mut frame = indexed_frame(b"274", 700, 11);
+    frame.extend(std::iter::repeat_n(0xa5, 23));
+    push_material_envelope(&mut frame, "PrismMaterial-018");
+    frame.extend_from_slice(&[0, 0, 0, 0]);
+    push_material_envelope(&mut frame, "PrismMaterial-018_physmat_aspects:Prism-256");
+    frame.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0x3f]);
+    frame.extend_from_slice(&indexed_frame(b"258", 700, 30));
+    frame
+}
+
 fn assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
     losses
         .iter()
@@ -201,7 +225,26 @@ fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
 fn a_form_that_also_references_its_result_owner_owns_no_cage() {
     let (construction, losses) = EmptyForm {
         references: vec![230, 226],
-        extra_types: vec![(RESULT_OWNER_TYPE, 3, vec![230])],
+        extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![230])],
+        ..EmptyForm::default()
+    }
+    .read();
+    assert!(construction.membership_is_complete());
+    assert_eq!(assumed(&losses), 1);
+}
+
+/// A Form serializer record closed by its paired header keeps the empty-Form
+/// reading (DR-325 Note).
+#[test]
+fn a_form_whose_serializer_has_a_paired_header_owns_no_cage() {
+    let (construction, losses) = EmptyForm {
+        first_serializer: Some(
+            [
+                form_serializer_frame(299, 296, FIRST_CAGE_UUID),
+                indexed_frame(b"258", 299, 15),
+            ]
+            .concat(),
+        ),
         ..EmptyForm::default()
     }
     .read();
@@ -410,7 +453,7 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             "a scope that references only its result owner",
             EmptyForm {
                 references: vec![230],
-                extra_types: vec![(RESULT_OWNER_TYPE, 3, vec![230])],
+                extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![230])],
                 ..base()
             },
         ),
@@ -419,9 +462,61 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             EmptyForm {
                 references: vec![230, 226],
                 extra_types: vec![
-                    (RESULT_OWNER_TYPE, 3, vec![230]),
+                    (RESULT_OWNER_TYPE, 2, vec![230]),
                     (CONTAINER_TYPE, 4, vec![230]),
                 ],
+                ..base()
+            },
+        ),
+        (
+            "a result owner of type version 3",
+            EmptyForm {
+                references: vec![230, 226],
+                extra_types: vec![(RESULT_OWNER_TYPE, 3, vec![230])],
+                ..base()
+            },
+        ),
+        (
+            "a result owner also registered at type version 3",
+            EmptyForm {
+                references: vec![230, 226],
+                extra_types: vec![
+                    (RESULT_OWNER_TYPE, 2, vec![230]),
+                    (RESULT_OWNER_TYPE, 3, vec![230]),
+                ],
+                ..base()
+            },
+        ),
+        (
+            "a Form serializer registration of version 1",
+            EmptyForm {
+                extra_types: vec![(SERIALIZER_TYPE, 1, vec![599])],
+                ..base()
+            },
+        ),
+        (
+            "a serializer record with a later header that is not its paired header",
+            EmptyForm {
+                extra: vec![
+                    indexed_frame(b"258", 299, 15),
+                    indexed_frame(b"258", 598, 15),
+                ],
+                ..base()
+            },
+        ),
+        (
+            "a tracking selection whose owner reference stores an inline type",
+            EmptyForm {
+                tracking: inline_owner_tracking_frame(CONTAINER_TYPE),
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![220])],
+                ..base()
+            },
+        ),
+        (
+            "a body record whose only reference run is null",
+            EmptyForm {
+                extra: vec![null_run_body_frame()],
+                bodies: vec![500, 300, 700],
                 ..base()
             },
         ),
