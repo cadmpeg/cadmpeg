@@ -274,7 +274,7 @@ static MEASURING: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn idle_threads() -> usize {
     cadmpeg_core::parallelism()
         .checked_sub(MEASURING.load(Ordering::Relaxed))
-        .unwrap_or(0)
+        .map_or(0, |n| n)
 }
 
 /// An evaluator call whose value depends only on what it evaluates and
