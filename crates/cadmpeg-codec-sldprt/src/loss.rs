@@ -674,6 +674,9 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
+    /// A Convert to Sheet Metal stays native, or holds operands the decoder
+    /// does not read.
+    DesignSheetConvertUnread,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -1140,6 +1143,7 @@ impl SldprtLossCode {
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
+            Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1503,6 +1507,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetConvertUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1624,6 +1629,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetConvertUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2252,6 +2258,7 @@ mod tests {
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
+                "design.sheet-convert-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",

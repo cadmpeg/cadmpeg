@@ -21,10 +21,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
-use super::{base_flange, edge_flange};
+use super::{base_flange, convert, edge_flange};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::base_flanges::BaseFlange;
+use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::template_dimensions;
 
@@ -34,6 +35,7 @@ pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
+    pub(super) conversions: &'a [Conversion],
 }
 
 /// What typing the base flanges states.
@@ -54,8 +56,11 @@ pub(super) fn project(
 ) -> Typed {
     let walls = base_flange::project(features, context, inputs);
     edge_flange::name(features, context, inputs.edge_flanges, inputs.base_flanges);
+    let converted = convert::project(features, context, inputs.conversions);
     let mut out = Typed::default();
     out.bound.extend(walls.bound);
+    out.bound.extend(converted.bound.iter().cloned());
+    out.notes.extend(convert::notes(&converted));
     out.notes.extend(base_flange::note(&walls.unprojected));
     out.notes
         .extend(base_flange::first_flag_note(&walls.first_flag_unread));
