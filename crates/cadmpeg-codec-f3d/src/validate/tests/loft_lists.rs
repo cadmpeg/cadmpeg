@@ -97,12 +97,23 @@ fn a_loft_section_that_names_an_unclosed_member_validates() {
     let new_body = DesignExtrudeOperation::NewBody;
     let profile = Some(DesignOperandRole::PROFILE);
     let findings = loft_findings_with_unclosed;
-    assert_eq!(findings(new_body, vec![99, 101, 103], profile, vec![104]), 0);
-    assert_eq!(findings(new_body, vec![99, 101, 103], profile, Vec::new()), 1);
+    assert_eq!(
+        findings(new_body, vec![99, 101, 103], profile, vec![104]),
+        0
+    );
+    assert_eq!(
+        findings(new_body, vec![99, 101, 103], profile, Vec::new()),
+        1
+    );
     assert_eq!(findings(new_body, vec![99, 103], profile, vec![104]), 1);
     assert_eq!(findings(new_body, vec![99, 99, 103], profile, vec![104]), 1);
     assert_eq!(
-        findings(new_body, vec![99, 101, 103], Some(DesignOperandRole::FACES), vec![104]),
+        findings(
+            new_body,
+            vec![99, 101, 103],
+            Some(DesignOperandRole::FACES),
+            vec![104]
+        ),
         1
     );
 }
@@ -114,7 +125,12 @@ fn a_boolean_loft_needs_a_body_group_beside_its_unclosed_sections() {
     assert_eq!(findings(join, vec![99, 101], None, vec![102]), 1);
     assert_eq!(findings(join, vec![99, 101], None, vec![102, 104]), 0);
     assert_eq!(
-        findings(join, vec![99, 103], Some(DesignOperandRole::BODIES_A), vec![104]),
+        findings(
+            join,
+            vec![99, 103],
+            Some(DesignOperandRole::BODIES_A),
+            vec![104]
+        ),
         0
     );
 }

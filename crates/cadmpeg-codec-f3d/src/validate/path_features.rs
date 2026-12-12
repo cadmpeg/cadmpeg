@@ -170,26 +170,35 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         .iter()
                         .filter(|group| group.role() == DesignOperandRole::PROFILE)
                 };
-                let frame_group = |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
-                    profile_record.is_some_and(|record| {
-                        group
-                            .members()
-                            .iter()
-                            .map(|member| member.value)
-                            .eq([record])
-                    })
-                };
-                let backed_group = |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
-                    !group.members().is_empty()
-                        && group.members().iter().map(|member| &member.value).all(|member| {
-                            native.design_entity_selection_operands.iter().any(|operand| {
-                                design_stream(&operand.id) == native_stream
-                                    && operand.scope_record_index == scope.record_index
-                                    && operand.group_record_index == group.record_index
-                                    && operand.record_index() == *member
-                            })
+                let frame_group =
+                    |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
+                        profile_record.is_some_and(|record| {
+                            group
+                                .members()
+                                .iter()
+                                .map(|member| member.value)
+                                .eq([record])
                         })
-                };
+                    };
+                let backed_group =
+                    |group: &&&records::topology::construction::DesignConstructionOperandGroup| {
+                        !group.members().is_empty()
+                            && group
+                                .members()
+                                .iter()
+                                .map(|member| &member.value)
+                                .all(|member| {
+                                    native
+                                        .design_entity_selection_operands
+                                        .iter()
+                                        .any(|operand| {
+                                            design_stream(&operand.id) == native_stream
+                                                && operand.scope_record_index == scope.record_index
+                                                && operand.group_record_index == group.record_index
+                                                && operand.record_index() == *member
+                                        })
+                                })
+                    };
                 let frame_count = profile_groups().filter(frame_group).count();
                 let backed_count = profile_groups()
                     .filter(|group| !frame_group(group))
