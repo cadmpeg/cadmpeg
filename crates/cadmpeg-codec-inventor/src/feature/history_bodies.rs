@@ -32,7 +32,7 @@ use crate::kernel::ActiveCarrier;
 /// Cap of history bodies per part. Each one materializes and decodes a whole
 /// history state.
 // resource-cap: MAX_HISTORY_BODIES = 4
-pub(crate) const MAX_HISTORY_BODIES: usize = 8;
+pub(crate) const MAX_HISTORY_BODIES: usize = 64;
 /// Cap of records materialized for all history bodies of a part.
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
@@ -57,6 +57,8 @@ pub(crate) enum Role {
     Base,
     /// The body is consumed by a Split feature, in the state before it.
     Split,
+    /// The sole body of a naming-bound feature state.
+    Result,
 }
 
 /// One body to extract.
@@ -204,7 +206,7 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
         };
         let ordinal = match role {
             Role::Split => state.state_before,
-            Role::Base => Some(after.ordinal),
+            Role::Base | Role::Result => Some(after.ordinal),
         };
         let Some(ordinal) = ordinal else {
             continue;
@@ -220,6 +222,40 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
         });
     }
     wants
+}
+
+fn result_requests(
+    records: &[FeatureHistoryState],
+    index: &super::history_states::StateIndex,
+    requested: &mut Vec<Want>,
+    outcome: &mut Outcome,
+) {
+    for (record, row) in records.iter().enumerate() {
+        if row.binding != Binding::Bound || row.body_key.is_some() {
+            continue;
+        }
+        let Some(after) = row.state_after else {
+            continue;
+        };
+        let Some(state) = usize::try_from(after.ordinal)
+            .ok()
+            .and_then(|ordinal| index.states.get(ordinal))
+        else {
+            continue;
+        };
+        let [key] = state.body_keys.as_slice() else {
+            continue;
+        };
+        requested.push(Want {
+            index: requested.len(),
+            record,
+            ordinal: after.ordinal,
+            state_id: after.state_id,
+            key: *key,
+            role: Role::Result,
+        });
+        outcome.requested += 1;
+    }
 }
 
 /// Gives up the requests of `wants` past the body cap.
@@ -245,7 +281,8 @@ pub(crate) fn build(
     nodes: &[super::node::Node],
 ) -> Result<Built, CodecError> {
     let mut built = Built::default();
-    let requested = wants(records, &mut built.outcome);
+    let mut requested = wants(records, &mut built.outcome);
+    result_requests(records, &closed.index, &mut requested, &mut built.outcome);
     let mut wants = bound(requested, &mut built, records)?;
     let Ok(header) = carrier.header.as_ref() else {
         built.outcome.undecoded += wants.len();

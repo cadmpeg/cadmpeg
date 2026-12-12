@@ -943,6 +943,8 @@ A horizontal, vertical, or fixed relation marker constrains its sole resolved re
 
 A recognized relation marker whose resolved operands do not satisfy the relation's typed arity and locus-kind invariants remains a native constraint with its ordered local identifiers and resolved native references.
 
+The constraint of a relation marker belongs to the sketch that the marker's feature binds, and it names only entities of that sketch. A linked marker can also resolve to an entity of another sketch, for example of the unbound marker sketch of the same feature. A typed relation that names such an entity remains a native constraint. A native constraint names only the resolved entities of its own sketch, and its operands keep each link.
+
 A parallel, perpendicular, tangent, equal, collinear, or concentric relation marker constrains its two distinct reverse-owner curves when every resolved forward entity is one of those curves or a relation-owned construction point. Otherwise it constrains its two distinct linked profile entities when every link identifies exactly one entity. The relation remains native when neither form resolves exactly two entities.
 
 A coincident relation marker constrains its distinct linked profile loci when every link identifies exactly one locus and at least two loci remain after deduplication. The relation remains native when a link identifies zero or multiple loci.
@@ -3354,6 +3356,17 @@ than 1e-3 mm off one axial line, the face keeps its two loops and receives no
 seam. The neutral topology joins the seam endpoints with one line edge,
 inserts two oppositely oriented radial coedges for that edge, and combines the
 two circular coedges and two seam coedges into one loop.
+
+Two such faces can share a circle, for example where one tube is split into
+coaxial faces. The vertex of that circle is then a vertex of the two faces,
+and the reference directions of the faces can be different. The faces take
+their seams in sequence. A face that shares a circle vertex with a face that
+has its seam is next. For that face, the shared vertex is a vertex that keeps
+its position, at the seam endpoint of the earlier face. A new sequence starts
+at the first face, in face order, that has a vertex that keeps its stored
+position, or else at the first face that remains. Thus a chain of such faces
+has its seams on one axial line, and each circle vertex is on the seam of each
+face that it bounds.
 
 ## 7. Geometry carriers
 

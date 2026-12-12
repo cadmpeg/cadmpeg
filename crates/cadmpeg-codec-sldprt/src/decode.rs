@@ -3232,6 +3232,7 @@ fn build_ir(
     } else {
         crate::design_v11::Projection::default()
     };
+    drop(solves);
     drop(stored_marks);
     if !geometry_only {
         pmi_losses.extend(crate::cam::losses(ctx, scan)?);
@@ -3367,6 +3368,7 @@ fn build_ir(
             &stored_partitions,
             &mut pmi_losses,
         )?;
+        drop_unstated_sketch_annotations(&ir, &read, &mut annotations);
         return Ok((ir, read, annotations, unknowns, retention, pmi_losses));
     }
     finish_design_projection(
@@ -3386,10 +3388,87 @@ fn build_ir(
         &stored_partitions,
         &mut pmi_losses,
     )?;
+    drop_unstated_sketch_annotations(&ir, &read, &mut annotations);
     pmi_losses.extend(plane_bindings.note(&read.sketches));
     // Sort arenas for the order-sensitive loss scans that follow.
     ir.finalize();
     Ok((ir, read, annotations, unknowns, retention, pmi_losses))
+}
+
+/// Remove the annotations of the sketch records that the design read made
+/// and that the design of `ir` does not state: a geometry decode and an
+/// assembly state none of them.
+fn drop_unstated_sketch_annotations(ir: &CadIr, read: &DesignRead, annotations: &mut Annotations) {
+    let design = &ir.design;
+    let stated = design
+        .sketches
+        .iter()
+        .map(|sketch| sketch.id.as_str())
+        .chain(
+            design
+                .sketch_entities
+                .iter()
+                .map(|entity| entity.id.as_str()),
+        )
+        .chain(
+            design
+                .sketch_constraints
+                .iter()
+                .map(|constraint| constraint.id.as_str()),
+        )
+        .chain(
+            design
+                .spatial_sketches
+                .iter()
+                .map(|sketch| sketch.id.as_str()),
+        )
+        .chain(
+            design
+                .spatial_sketch_entities
+                .iter()
+                .map(|entity| entity.id.as_str()),
+        )
+        .chain(
+            design
+                .spatial_sketch_constraints
+                .iter()
+                .map(|constraint| constraint.id.as_str()),
+        )
+        .collect::<HashSet<_>>();
+    let unstated = read
+        .sketches
+        .iter()
+        .map(|sketch| sketch.id.as_str())
+        .chain(
+            read.sketch_entities
+                .iter()
+                .map(|entity| entity.id().as_str()),
+        )
+        .chain(
+            read.sketch_constraints
+                .iter()
+                .map(|constraint| constraint.id.as_str()),
+        )
+        .chain(
+            read.spatial_sketches
+                .iter()
+                .map(|sketch| sketch.id.as_str()),
+        )
+        .chain(
+            read.spatial_sketch_entities
+                .iter()
+                .map(|entity| entity.id().as_str()),
+        )
+        .chain(
+            read.spatial_sketch_constraints
+                .iter()
+                .map(|constraint| constraint.id.as_str()),
+        )
+        .filter(|id| !stated.contains(id))
+        .collect::<HashSet<_>>();
+    if !unstated.is_empty() {
+        annotations.retain_entities(|owner| !unstated.contains(owner));
+    }
 }
 
 /// Build the design of a part with the rollback position its stored marks

@@ -6380,6 +6380,11 @@ fn boundary_segment_max_distance(point: Point2, segment: &ProfileBoundarySegment
     }
 }
 
+pub(super) fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
+    (start.v > point.v) != (end.v > point.v)
+        && point.u < start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v)
+}
+
 pub(super) fn point_in_polygon(point: Point2, vertices: &[Point2]) -> bool {
     let Some(&last) = vertices.last() else {
         return false;
@@ -6387,9 +6392,7 @@ pub(super) fn point_in_polygon(point: Point2, vertices: &[Point2]) -> bool {
     let mut inside = false;
     let mut start = last;
     for &end in vertices {
-        if (start.v > point.v) != (end.v > point.v)
-            && point.u < start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v)
-        {
+        if ray_crosses(point, start, end) {
             inside = !inside;
         }
         start = end;

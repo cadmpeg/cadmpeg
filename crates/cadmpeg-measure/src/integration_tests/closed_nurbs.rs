@@ -2,7 +2,7 @@
 
 use crate::reason::UnavailableReason;
 use crate::select::Selection;
-use crate::test_support::builders::{assert_measured, measure, Builder};
+use crate::test_support::builders::{assert_measured, measure, service_context, Builder};
 use crate::value::Quantity;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -42,6 +42,23 @@ fn a_nurbs_domain_with_two_poles_and_a_seam_encloses_its_volume() {
         body.volume().as_ref().expect("volume"),
         6.0 * 3.0_f64.sqrt(),
         27.0,
+    );
+}
+
+#[test]
+fn a_reversed_whole_nurbs_domain_with_pole_loops_has_a_body_conflict() {
+    let mut ir = bipyramid(0.0);
+    ir.geometry.faces[0].sense = Sense::Reversed;
+    let ctx = service_context();
+    let found = crate::findings(&ctx, &ir, crate::MeasureOptions::default()).expect("findings");
+    ctx.finish_session().expect("session");
+    let [finding] = found.as_slice() else {
+        panic!("one body conflict: {found:?}");
+    };
+    assert_eq!(finding.check, cadmpeg_ir::report::check::Check::Orientation);
+    assert_eq!(
+        finding.entity.as_deref(),
+        Some(ir.geometry.bodies[0].id.as_str())
     );
 }
 
