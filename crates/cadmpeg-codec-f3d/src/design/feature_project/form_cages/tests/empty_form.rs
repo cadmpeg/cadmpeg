@@ -140,14 +140,15 @@ fn second_claimant_serializer_frame(surface: u32, uuid: &str) -> Vec<u8> {
     frame
 }
 
-/// Cage list 2196 of Form 201 with cage object 8300, whose class-457 surface
-/// record 8303 names `owner` and surface 8304.
-fn foreign_cage_list_frames(owner: u32) -> Vec<u8> {
+/// Cage list 2196 of Form 201 with cage object 8300 under the slot marker
+/// `slot`, whose class-457 surface record 8303 stores `owner` under the marker
+/// `owner_marker` and surface 8304.
+fn foreign_cage_list_frames(owner: u32, slot: u8, owner_marker: u8) -> Vec<u8> {
     let mut list = indexed_frame(b"415", 2196, 99);
     list[21] = 1;
     list[22..30].copy_from_slice(&201u64.to_le_bytes());
     list[32..36].copy_from_slice(&1u32.to_le_bytes());
-    list[36] = 1;
+    list[36] = slot;
     list[37..45].copy_from_slice(&8300u64.to_le_bytes());
     list[47..99].fill(0xa5);
     let mut object = indexed_frame(b"301", 8300, 200);
@@ -159,7 +160,7 @@ fn foreign_cage_list_frames(owner: u32) -> Vec<u8> {
     let mut second_wrapper = indexed_frame(b"362", 8302, 29);
     second_wrapper[21..29].copy_from_slice(&8303u64.to_le_bytes());
     let mut carrier = indexed_frame(b"457", 8303, 665);
-    carrier[317] = 1;
+    carrier[317] = owner_marker;
     carrier[318..326].copy_from_slice(&u64::from(owner).to_le_bytes());
     carrier[339] = 1;
     carrier[340..348].copy_from_slice(&8304u64.to_le_bytes());
@@ -318,7 +319,7 @@ fn a_form_whose_result_owner_has_type_version_1_owns_no_cage() {
 fn a_cage_object_of_another_form_that_names_its_own_form_keeps_the_reading() {
     let (construction, losses) = EmptyForm {
         form_scopes: vec![form_scope(201, vec![207, 2196])],
-        extra: vec![foreign_cage_list_frames(201)],
+        extra: vec![foreign_cage_list_frames(201, 1, 1)],
         ..EmptyForm::default()
     }
     .read();
@@ -779,7 +780,23 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             "a cage object of another Form scope whose surface record names the scope",
             EmptyForm {
                 form_scopes: vec![form_scope(201, vec![207, 2196])],
-                extra: vec![foreign_cage_list_frames(220)],
+                extra: vec![foreign_cage_list_frames(220, 1, 1)],
+                ..base()
+            },
+        ),
+        (
+            "a cage object of another Form scope whose surface record owner is unreadable",
+            EmptyForm {
+                form_scopes: vec![form_scope(201, vec![207, 2196])],
+                extra: vec![foreign_cage_list_frames(201, 1, 0)],
+                ..base()
+            },
+        ),
+        (
+            "an unmarked cage slot in a cage list of another Form scope",
+            EmptyForm {
+                form_scopes: vec![form_scope(201, vec![207, 2196])],
+                extra: vec![foreign_cage_list_frames(201, 0, 1)],
                 ..base()
             },
         ),

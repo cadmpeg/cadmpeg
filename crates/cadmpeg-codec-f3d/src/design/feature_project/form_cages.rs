@@ -3131,16 +3131,21 @@ fn declares_no_tracking_member(
     Ok(tracked && result_owner)
 }
 
-/// Whether no cage object of a cage list of a Form scope in the stream joins a
-/// cage surface record whose owner reference names the scope.
+/// Whether each cage object of each cage list that the reference table of a
+/// Form scope in the stream names reaches a cage surface record whose owner
+/// reference names another scope.
 fn no_cage_object_names_scope(
     ctx: &DecodeContext<'_>,
     source: FormSource<'_>,
     types: &FormRecordTypes,
     form_scopes: &[&DesignParameterScope],
 ) -> Result<bool, CodecError> {
-    let scope = source.scope.record_index;
+    let scope = u64::from(source.scope.record_index);
+    let mut objects = HashSet::new();
     for other in form_scopes {
+        if let Some(limit) = ctx.resource_refusal() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
         let lists = form_cage_lists(
             ctx,
             source.bytes,
@@ -3152,11 +3157,17 @@ fn no_cage_object_names_scope(
                 .filter(|record| !types.selection_groups.contains_key(record)),
             other.record_index,
         )?;
-        for object in lists.iter().flat_map(|list| list.objects.iter().flatten()) {
-            let owner = u32::try_from(*object).ok().and_then(|object| {
+        for object in lists.iter().flat_map(|list| &list.objects) {
+            let Some(object) = *object else {
+                return Ok(false);
+            };
+            if !objects.insert(object) {
+                continue;
+            }
+            let owner = u32::try_from(object).ok().and_then(|object| {
                 form_cage_surface(source.bytes, source.records, object, &mut Vec::new())
             });
-            if owner.is_some_and(|(owner, _)| owner == u64::from(scope)) {
+            if owner.is_none_or(|(owner, _)| owner == scope) {
                 return Ok(false);
             }
         }
