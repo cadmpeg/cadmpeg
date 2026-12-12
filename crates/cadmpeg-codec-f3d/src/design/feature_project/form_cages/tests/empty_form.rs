@@ -26,6 +26,7 @@ struct EmptyForm {
     extra_types: Vec<(&'static str, u32, Vec<u32>)>,
     second_body: Option<Vec<u8>>,
     first_serializer: Option<Vec<u8>>,
+    wide_serializer: Option<u64>,
 }
 
 impl Default for EmptyForm {
@@ -45,6 +46,7 @@ impl Default for EmptyForm {
             extra_types: Vec::new(),
             second_body: None,
             first_serializer: None,
+            wide_serializer: None,
         }
     }
 }
@@ -83,7 +85,12 @@ impl EmptyForm {
                 .iter()
                 .map(|(guid, version, entities)| (*guid, *version, entities.as_slice())),
         );
-        let meta = form_meta(&types);
+        let mut meta = form_meta(&types);
+        if let Some(entity) = self.wide_serializer {
+            let mut row = meta.types[1].clone();
+            row.entities = crate::records::identity::ReferenceRun::unlocated(vec![entity]);
+            meta.types.push(row);
+        }
         body_construction_in(
             &bytes,
             &meta,
@@ -111,6 +118,14 @@ fn null_surface_serializer_frame(serializer: u32, uuid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"377", serializer, 21);
     push_lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
     frame.push(0);
+    frame.extend_from_slice(&indexed_frame(b"258", 598, 15));
+    frame
+}
+
+/// Registered serializer record 599 that names `surface` and the archive
+/// entry of `uuid`, closed by a frame of record 598.
+fn second_claimant_serializer_frame(surface: u32, uuid: &str) -> Vec<u8> {
+    let mut frame = form_serializer_frame(599, surface, uuid);
     frame.extend_from_slice(&indexed_frame(b"258", 598, 15));
     frame
 }
@@ -548,6 +563,31 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             "a cage surface reference of another owner with another inline type",
             EmptyForm {
                 second_body: Some(inline_surface_body_frame(SCENE_TYPE)),
+                ..base()
+            },
+        ),
+        (
+            "a Form serializer registration whose record index does not fit in a u32",
+            EmptyForm {
+                wide_serializer: Some(u64::from(u32::MAX) + 1),
+                ..base()
+            },
+        ),
+        (
+            "a second serializer that claims an owned entry through a surface that no body names",
+            EmptyForm {
+                extra: vec![second_claimant_serializer_frame(596, FIRST_CAGE_UUID)],
+                serializers: vec![299, 499, 599],
+                surfaces: vec![296, 496, 596],
+                ..base()
+            },
+        ),
+        (
+            "two serializers that give one body surface two archive cages",
+            EmptyForm {
+                extra: vec![second_claimant_serializer_frame(296, THIRD_CAGE_UUID)],
+                serializers: vec![299, 499, 599],
+                entries: vec![FIRST_CAGE_UUID, SECOND_CAGE_UUID, THIRD_CAGE_UUID],
                 ..base()
             },
         ),

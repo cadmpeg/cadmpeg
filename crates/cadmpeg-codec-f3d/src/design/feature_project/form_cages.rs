@@ -3117,9 +3117,10 @@ fn serializers_have_one_frame(
 }
 
 /// The cage entries of the Design asset folder, when the container has one
-/// and each of its cage entries is the archive entry of a registered, type-valid
-/// Form serializer record that names the registered cage surface in the only
-/// non-null reference run of a Form body record with another owner.
+/// and each of its cage entries is the archive entry of exactly one bound Form
+/// serializer frame, that frame is registered and type-valid and names the
+/// registered cage surface in the only non-null reference run of a Form body
+/// record with another owner, and no two cage entries name one surface.
 fn cage_entries_of_other_owners<'a>(
     scan: &'a ContainerScan,
     types: &FormRecordTypes,
@@ -3127,18 +3128,33 @@ fn cage_entries_of_other_owners<'a>(
     foreign_surfaces: &HashSet<u64>,
 ) -> Option<Vec<&'a str>> {
     let folder = scan.design_asset_folder()?;
-    let owned = serializers
-        .entries
-        .iter()
-        .filter(|(surface, _)| foreign_surfaces.contains(surface))
-        .flat_map(|(_, entries)| entries)
-        .filter(|serializer| serializer.valid && types.serializers.contains(&serializer.record))
-        .map(|serializer| format!("{folder}{}{}", crate::tsm::ENTRY_MARKER, serializer.name))
-        .collect::<HashSet<_>>();
+    let mut claims = HashMap::<String, Vec<(u64, &FormSerializer)>>::new();
+    for (&surface, entries) in &serializers.entries {
+        for serializer in entries {
+            claims
+                .entry(format!(
+                    "{folder}{}{}",
+                    crate::tsm::ENTRY_MARKER,
+                    serializer.name
+                ))
+                .or_default()
+                .push((surface, serializer));
+        }
+    }
+    let mut cage_surfaces = HashSet::new();
     scan.entries
         .iter()
         .filter(|entry| crate::tsm::is_cage_entry(folder, &entry.name))
-        .map(|entry| owned.contains(&entry.name).then_some(entry.name.as_str()))
+        .map(|entry| {
+            let [(surface, serializer)] = claims.get(&entry.name)?.as_slice() else {
+                return None;
+            };
+            (foreign_surfaces.contains(surface)
+                && serializer.valid
+                && types.serializers.contains(&serializer.record)
+                && cage_surfaces.insert(*surface))
+            .then_some(entry.name.as_str())
+        })
         .collect()
 }
 
