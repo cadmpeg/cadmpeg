@@ -230,28 +230,19 @@ pub(super) fn state(
 }
 
 /// The description that the admitted Level Function properties (Type 406
-/// Form 3) state for each level of `levels`. Of the properties that state
-/// different descriptions of one level, in Directory order, none is stated.
-fn level_functions<T>(
+/// Form 3) state for each level of `levels`. A level whose properties state
+/// different descriptions states none.
+pub(super) fn level_functions<T>(
     sources: &Sources<'_>,
     levels: &BTreeMap<i64, T>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<i64, String> {
-    let mut stated: BTreeMap<i64, (u32, String)> = BTreeMap::new();
-    let mut conflicts: BTreeMap<i64, Vec<u32>> = BTreeMap::new();
+    let mut properties: Vec<(&DirectoryEntry, String)> = Vec::new();
+    let mut candidates: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
     for (&sequence, entry) in sources.entries {
         if entry.entity_type != 406 || entry.form != 3 || !sources.admitted.contains(&sequence) {
             continue;
         }
-        let unread = |losses: &mut Vec<LossNote>, reason: String| {
-            losses.push(
-                IgesLossCode::LevelFunctionNotProjected
-                    .note(format!(
-                        "the level function of D{sequence} is not stated: {reason}"
-                    ))
-                    .with_provenance(entry.loss_provenance()),
-            );
-        };
         let Some(text) = sources
             .records
             .get(&sequence)
@@ -260,48 +251,86 @@ fn level_functions<T>(
         else {
             continue;
         };
-        let text = String::from_utf8_lossy(text);
-        let property_levels = entry_levels(entry, sources);
-        if property_levels.is_empty() {
-            unread(
-                losses,
-                "its Directory level names no decoded Definition Levels property".to_owned(),
-            );
-        }
-        for level in property_levels {
-            if !levels.contains_key(&level) {
-                unread(
-                    losses,
-                    format!("no stated body, face, or carrier lies on level {level}, so the level has no layer"),
-                );
-                continue;
+        let reason = if entry.level.is_none() {
+            Some("its Directory level is unreadable".to_owned())
+        } else {
+            let property_levels = entry_levels(entry, sources);
+            let (described, missing): (Vec<i64>, Vec<i64>) = property_levels
+                .iter()
+                .partition(|level| levels.contains_key(level));
+            for level in described {
+                candidates.entry(level).or_default().push(properties.len());
             }
-            match stated.get(&level) {
-                None => {
-                    stated.insert(level, (sequence, text.to_string()));
-                }
-                Some((_, first)) if *first == text => {}
-                Some(_) => conflicts.entry(level).or_default().push(sequence),
+            match missing.as_slice() {
+                _ if property_levels.is_empty() => Some(
+                    "its Directory level names no decoded Definition Levels property".to_owned(),
+                ),
+                [] => None,
+                [level] => Some(format!(
+                    "no stated body, face, or carrier lies on level {level}, so the level has no layer"
+                )),
+                missing => Some(format!(
+                    "no stated body, face, or carrier lies on {} of its levels, so those levels have no layer",
+                    missing.len()
+                )),
             }
+        };
+        if let Some(reason) = reason {
+            level_function_loss(losses, entry, &reason);
         }
+        properties.push((entry, String::from_utf8_lossy(text).into_owned()));
     }
-    for (level, later) in conflicts {
-        let Some((first, _)) = stated.remove(&level) else {
+    let mut descriptions = BTreeMap::new();
+    let mut conflicts: BTreeMap<usize, (i64, u32, usize)> = BTreeMap::new();
+    for (level, stated) in candidates {
+        let Some(&first) = stated.first() else {
             continue;
         };
-        let later = later
-            .iter()
-            .map(|sequence| format!("D{sequence}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(IgesLossCode::LevelFunctionNotProjected.note(format!(
-            "the layer of level {level} states no description: the level functions of D{first} and {later} state different descriptions"
-        )));
+        let text = |index: usize| properties[index].1.as_str();
+        let Some(&differing) = stated.iter().find(|&&index| text(index) != text(first)) else {
+            descriptions.insert(level, text(first).to_owned());
+            continue;
+        };
+        for &index in &stated {
+            let other = if text(index) == text(first) {
+                differing
+            } else {
+                first
+            };
+            conflicts
+                .entry(index)
+                .and_modify(|(_, _, count)| *count += 1)
+                .or_insert((level, properties[other].0.sequence, 1));
+        }
     }
-    stated
-        .into_iter()
-        .map(|(level, (_, text))| (level, text))
-        .collect()
+    for (index, (level, other, count)) in conflicts {
+        let further = match count {
+            1 => String::new(),
+            count => format!(", and on {} further level(s)", count - 1),
+        };
+        level_function_loss(
+            losses,
+            properties[index].0,
+            &format!(
+                "on level {level} its description differs from that of D{other}{further}, so \
+                 those layers state no description"
+            ),
+        );
+    }
+    descriptions
+}
+
+/// Charges the Level Function property `entry` for a description it does not
+/// state, for `reason`.
+fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reason: &str) {
+    losses.push(
+        IgesLossCode::LevelFunctionNotProjected
+            .note(format!(
+                "the level function of D{} is not stated: {reason}",
+                entry.sequence
+            ))
+            .with_provenance(entry.loss_provenance()),
+    );
 }
 
 /// Whether a carrier carries an IGES source association: one decoded from

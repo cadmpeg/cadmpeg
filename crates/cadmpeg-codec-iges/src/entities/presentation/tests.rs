@@ -1235,7 +1235,7 @@ fn a_layer_without_a_level_function_states_no_description() {
 }
 
 #[test]
-fn a_null_level_function_description_states_none() {
+fn a_zero_length_hollerith_description_refuses_the_property() {
     let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,0H;", 5)]));
     assert_eq!(layers, [layer("5", None)]);
     assert!(unread.is_empty(), "{unread:?}");
@@ -1254,6 +1254,15 @@ fn a_level_function_of_a_level_without_geometry_is_charged() {
     );
 }
 
+/// The message of the level-function loss of property D`sequence` whose
+/// description differs on level 5 from that of D`other`.
+fn differs(sequence: u32, other: u32) -> String {
+    format!(
+        "the level function of D{sequence} is not stated: on level 5 its description differs \
+         from that of D{other}, so those layers state no description"
+    )
+}
+
 #[test]
 fn level_functions_that_differ_on_one_level_state_no_description() {
     let (layers, unread) = level_functions(leveled_line_file(&[
@@ -1262,13 +1271,18 @@ fn level_functions_that_differ_on_one_level_state_no_description() {
         (3, "406,2,0,6HWASHER;", 5),
     ]));
     assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(
-        unread,
-        [
-            "the layer of level 5 states no description: the level functions of D3 and D5, D7 \
-          state different descriptions"
-        ]
-    );
+    assert_eq!(unread, [differs(3, 5), differs(5, 3), differs(7, 3)]);
+}
+
+#[test]
+fn a_level_function_that_agrees_with_the_first_names_the_first_that_differs() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,4HNUTS;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(unread, [differs(3, 7), differs(5, 7), differs(7, 3)]);
 }
 
 #[test]
@@ -1321,4 +1335,116 @@ fn a_level_function_description_byte_outside_ascii_refuses_the_property() {
     let (layers, unread) = level_functions(bytes);
     assert_eq!(layers, [layer("5", None)]);
     assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_level_function_on_several_levels_without_geometry_is_charged_once() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,2,7,9;", 0),
+        (3, "406,2,0,5HBOLTS;", -3),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        ["the level function of D5 is not stated: no stated body, face, or carrier lies on 2 of \
+          its levels, so those levels have no layer"]
+    );
+}
+
+/// A Type 406 Form 3 Directory entry at D3 with the level `level`.
+fn level_function_entry(level: Option<i64>) -> crate::directory::DirectoryEntry {
+    crate::directory::DirectoryEntry {
+        source_offset: 0,
+        source_length: Some(160),
+        sequence: 3,
+        entity_type: 406,
+        parameter_start: 1,
+        structure: 0,
+        line_font: Some(0),
+        level,
+        view: Some(0),
+        transform: 0,
+        label_display: Some(0),
+        status_padding_recovered: false,
+        status: crate::directory::SourceStatus::from_codes([0, 0, 2, 0]),
+        line_weight: Some(0),
+        color: Some(0),
+        parameter_line_count: 1,
+        form: 3,
+        reserved: [[b' '; 8]; 2],
+        label: [b' '; 8],
+        subscript: Some(0),
+    }
+}
+
+/// A Type 406 Form 3 record at D3 whose `FD` is `description`.
+fn level_function_record(description: &[u8]) -> crate::parameter::ParameterRecord {
+    use crate::parameter::{Token, TokenValue};
+    let token = |value| Token { value, span: 0..0 };
+    crate::parameter::ParameterRecord::from_test_tokens(
+        3,
+        1..2,
+        Vec::new(),
+        4,
+        vec![
+            token(TokenValue::Integer(406)),
+            token(TokenValue::Integer(2)),
+            token(TokenValue::Integer(0)),
+            token(TokenValue::String(description.to_vec().into())),
+        ],
+        Vec::new(),
+    )
+}
+
+/// The descriptions and loss messages that `level_functions` states for the
+/// Form 3 property of `entry` and `record` against a layer on level 5.
+fn described(
+    entry: &crate::directory::DirectoryEntry,
+    record: &crate::parameter::ParameterRecord,
+) -> (BTreeMap<i64, String>, Vec<String>) {
+    let entries = BTreeMap::from([(3, entry)]);
+    let records = BTreeMap::from([(3, record)]);
+    let decoded = std::collections::BTreeSet::new();
+    let admitted = std::collections::BTreeSet::from([3]);
+    let sequences = crate::entities::geometry::SourceSequences::default();
+    let sources = super::carriers::Sources {
+        entries: &entries,
+        records: &records,
+        decoded: &decoded,
+        admitted: &admitted,
+        sequences: &sequences,
+    };
+    let mut losses = Vec::new();
+    let descriptions =
+        super::carriers::level_functions(&sources, &BTreeMap::from([(5, 0_u8)]), &mut losses);
+    (
+        descriptions,
+        losses.into_iter().map(|loss| loss.message).collect(),
+    )
+}
+
+#[test]
+fn an_empty_level_function_description_states_none_and_charges_nothing() {
+    let (descriptions, unread) =
+        described(&level_function_entry(Some(7)), &level_function_record(b""));
+    assert!(descriptions.is_empty());
+    assert!(unread.is_empty(), "{unread:?}");
+    let (descriptions, _) = described(
+        &level_function_entry(Some(5)),
+        &level_function_record(b"BOLTS"),
+    );
+    assert_eq!(descriptions, BTreeMap::from([(5, "BOLTS".to_owned())]));
+}
+
+#[test]
+fn a_level_function_with_an_unreadable_level_is_charged() {
+    let (descriptions, unread) = described(
+        &level_function_entry(None),
+        &level_function_record(b"BOLTS"),
+    );
+    assert!(descriptions.is_empty());
+    assert_eq!(
+        unread,
+        ["the level function of D3 is not stated: its Directory level is unreadable"]
+    );
 }
