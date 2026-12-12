@@ -44,7 +44,7 @@ const CORNERS: [[f64; 2]; 4] = [[3.0, 2.0], [17.0, 6.0], [15.0, 18.0], [4.0, 13.
 /// patch inside the quadrilateral `CORNERS`. Its sides are straight lines
 /// with no pcurve, so each trim curve is derived, and none is a line in the
 /// patch parameters.
-fn graded_sheet() -> (CadIr, Vec<Point3>) {
+pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
     let mut ir = CadIr::empty();
     let pole = |x: f64, y: f64| Point3::new(x, y, 0.0);
     let surface = NurbsSurface::new(
