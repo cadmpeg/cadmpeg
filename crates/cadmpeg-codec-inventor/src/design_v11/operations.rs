@@ -360,11 +360,21 @@ fn bind_operands(
             }
         }
         (
-            Operation::Wall { .. } | Operation::AttachedPlate { .. },
+            Operation::Wall { .. }
+            | Operation::AttachedPlate { .. }
+            | Operation::WallWithUnreadAttachment { .. },
             FeatureOperation::SheetMetal(sheet),
         ) => {
             if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
                 set(thickness, binding(3));
+            }
+        }
+        (
+            Operation::Bend(_) | Operation::BendWithUnreadLine { .. },
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
+            if let SheetMetalKind::Bend { radius, .. } = &mut sheet.kind {
+                set(radius, binding(1));
             }
         }
         _ => {}

@@ -5,8 +5,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::NonzeroVector3;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;
@@ -17,6 +17,57 @@ use super::super::{selections, swept, Projected};
 
 pub(super) const NEUTRAL: &str =
     "the contour flange has a feature-local neutral factor outside its v11 contract";
+
+pub(super) fn native_options(
+    operation: &Operation,
+) -> Projected<cadmpeg_ir::design::options::NativeOptions> {
+    use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+    let attachment = match operation {
+        Operation::AttachedPlate { attachment, .. } => Some(attachment),
+        Operation::WallWithUnreadAttachment { selection, .. } => selection.as_ref(),
+        Operation::Bend(bend) => Some(&bend.attachment),
+        _ => None,
+    };
+    let mut options = NativeOptions::new();
+    if let Some(attachment) = attachment {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:attachment_edges"),
+            NativeOption::OrderedSelection(selections::edges(attachment)?),
+        );
+    }
+    if let Operation::Bend(bend) = operation {
+        for (key, value) in [
+            (
+                cadmpeg_ir::codec_name!("inventor:relief_width"),
+                bend.relief.width.get(),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:relief_depth"),
+                bend.relief.depth.get(),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:minimum_remnant"),
+                bend.relief.minimum_remnant.get(),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:seam_gap"),
+                bend.relief.seam_gap.get(),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:transition_radius"),
+                bend.transition.get(),
+            ),
+        ] {
+            options.insert(
+                key,
+                NativeOption::Length(Dimension::Literal(
+                    Length::new(value).ok_or("the bend control length is invalid")?,
+                )),
+            );
+        }
+    }
+    Ok(options)
+}
 
 pub(super) fn kind(
     operation: &Operation,
@@ -33,6 +84,17 @@ pub(super) fn kind(
             profile: selections::state_profile(Some(profile), sketches)?,
             thickness: Some(Dimension::Literal(*thickness)),
             side: Some(normal(*side)),
+            rule: None,
+        },
+        Operation::WallWithUnreadAttachment {
+            profile,
+            thickness,
+            side,
+            ..
+        } => sheet::SheetMetalKind::Wall {
+            profile: selections::state_profile(Some(profile), sketches)?,
+            thickness: Some(Dimension::Literal(*thickness)),
+            side: side.map(normal),
             rule: None,
         },
         Operation::AttachedPlate {
@@ -92,6 +154,10 @@ pub(super) fn kind(
                 transition_radius: Dimension::Literal(bend.transition),
             }
         }
+        Operation::BendWithUnreadLine {
+            native,
+            inside_radius,
+        } => unread_bend(native, *inside_radius)?,
         Operation::CornerSeam { .. } => sheet::SheetMetalKind::Native(
             cadmpeg_core::nonblank_literal!("inventor:SheetMetalCornerSeam"),
         ),
@@ -116,6 +182,22 @@ pub(super) fn kind(
     })
 }
 
+fn unread_bend(
+    native: &str,
+    inside_radius: cadmpeg_ir::scalar::NonNegativeLength,
+) -> Projected<sheet::SheetMetalKind> {
+    Ok(sheet::SheetMetalKind::Bend {
+        line: selections::native(native)?,
+        angle: None,
+        radius: Some(Dimension::Literal(inside_radius)),
+        radius_side: Some(sheet::RadiusSide::Inside),
+        flat_length: None,
+        zone: None,
+        line_face: None,
+        fixed_side: None,
+    })
+}
+
 fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::SheetMetalKind> {
     let Operation::Contour {
         profile,
@@ -124,6 +206,7 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         thickness,
         inside_radius,
         neutral,
+        attachment,
     } = operation
     else {
         return Err("the contour statement was given another operation");
@@ -131,6 +214,49 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
     if neutral.is_some() {
         return Err(NEUTRAL);
     }
+    let extent = if attachment.is_none() {
+        Some(contour_extent(profile, *direction, *distance, sketches)?)
+    } else {
+        None
+    };
+    let thickness = Some(Thickness::OneSide {
+        value: Some(Dimension::Literal(*thickness)),
+        side: Some(WallSide::Right),
+    });
+    Ok(sheet::SheetMetalKind::ContourFlange {
+        profile: selections::state_profile(Some(profile), sketches)?,
+        edges: attachment
+            .as_ref()
+            .map(|attachment| {
+                selections::grouped(
+                    attachment
+                        .selectors
+                        .iter()
+                        .map(|selector| selections::source_pick(*selector))
+                        .collect(),
+                    &attachment.native,
+                )
+            })
+            .transpose()?,
+        width: None,
+        extent,
+        thickness,
+        bend: sheet::BendSpec {
+            radius: Some(Dimension::Literal(*inside_radius)),
+            radius_side: Some(sheet::RadiusSide::Inside),
+            relief: None,
+        },
+        vertex_bends: Vec::new(),
+        rule: None,
+    })
+}
+
+fn contour_extent(
+    profile: &ProfileRead,
+    direction: UnitVector3,
+    distance: PositiveLength,
+    sketches: SketchData<'_>,
+) -> Projected<Span<Length>> {
     let sketch = match profile {
         ProfileRead::Entities { sketch, .. }
         | ProfileRead::Selection { sketch, .. }
@@ -146,7 +272,7 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         .and_then(|item| item.frame.as_ref())
         .ok_or("the contour sketch plane is unresolved")?
         .z_axis;
-    let travel = swept::direction(NonzeroVector3::from(*direction))?
+    let travel = swept::direction(NonzeroVector3::from(direction))?
         .resolved
         .ok_or("the contour direction is unresolved")?;
     let reversed = if travel == normal {
@@ -162,26 +288,9 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
     } else {
         (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
     };
-    let thickness = Some(Thickness::OneSide {
-        value: Some(Dimension::Literal(*thickness)),
-        side: Some(WallSide::Right),
-    });
-    Ok(sheet::SheetMetalKind::ContourFlange {
-        profile: selections::state_profile(Some(profile), sketches)?,
-        edges: None,
-        width: None,
-        extent: Some(Span::Between {
-            start: Box::new(start),
-            end: Box::new(end),
-        }),
-        thickness,
-        bend: sheet::BendSpec {
-            radius: Some(Dimension::Literal(*inside_radius)),
-            radius_side: Some(sheet::RadiusSide::Inside),
-            relief: None,
-        },
-        vertex_bends: Vec::new(),
-        rule: None,
+    Ok(Span::Between {
+        start: Box::new(start),
+        end: Box::new(end),
     })
 }
 

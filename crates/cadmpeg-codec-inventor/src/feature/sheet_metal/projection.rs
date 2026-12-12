@@ -256,7 +256,6 @@ fn attachment(
     })
 }
 
-/// Whether every selected attachment edge has stored input geometry.
 fn attachment_geometry(
     attachment: &EdgeRead,
     token: &str,
@@ -266,7 +265,7 @@ fn attachment_geometry(
     inputs.iter().all(|source| {
         let key = (token.to_owned(), *source);
         match attachment {
-            EdgeRead::Generated { .. } => inventory.edge_inputs.geometry.contains_key(&key),
+            EdgeRead::Generated { .. } => true,
             EdgeRead::Historical { .. } => inventory.edge_inputs.historical.contains_key(&key),
             EdgeRead::Native(_) => false,
         }
@@ -347,6 +346,131 @@ fn plate_result(
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     form_result(ctx, source, operands::PlateForm::of(source)?, false, index)
+}
+
+pub(in crate::feature) fn project_partial_plate(
+    ctx: &DecodeContext<'_>,
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+    inventory: &FeatureInventory,
+) -> Option<Result<FeatureResult, CodecError>> {
+    let token = source.identity.segment_token.as_str();
+    let control = plate_attachment(source, |reference| {
+        resolve_property(token, reference.index(), index)
+    })?;
+    let selection = match attachment(source, index, inventory) {
+        Ok(selection) => Some(selection),
+        Err(PlateError::Refused(_)) => None,
+        Err(PlateError::Codec(error)) => return Some(Err(error)),
+    };
+    let profile = partial_plate_profile(source, index)?;
+    let thickness = cadmpeg_ir::scalar::PositiveLength::try_from(crate::feature::length_parameter(
+        source, 3, index,
+    )?)
+    .ok()?;
+    let side = crate::feature::plate_side(source, index);
+    let result = match plate_result(ctx, source, index)? {
+        Ok(result) => result,
+        Err(error) => return Some(Err(error)),
+    };
+    if let Err(error) = ctx.charge_entities(1, "project Inventor face with unread attachment") {
+        return Some(Err(error));
+    }
+    index.note_operation(
+        &source.id(),
+        Operation::WallWithUnreadAttachment {
+            profile,
+            thickness,
+            side,
+            attachment: control.id(),
+            selection,
+        },
+    );
+    Some(Ok(result))
+}
+
+fn partial_plate_profile(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<ProfileRead> {
+    let token = source.identity.segment_token.as_str();
+    let selection = crate::feature::slot_property(source, 0, index)?;
+    let native = || ProfileRead::Native(selection.id());
+    let Some(ordinal) = index
+        .plate_sketches
+        .get(&(token, source.identity.record_ordinal))
+        .copied()
+    else {
+        return Some(native());
+    };
+    let Some(source_sketch) = index
+        .sketches
+        .get(&(token, ordinal))
+        .and_then(Option::as_ref)
+    else {
+        return Some(native());
+    };
+    Some(
+        index
+            .sketch_ids
+            .get(source_sketch.id().as_str())
+            .and_then(|id| index.sketches_by_id.get(id.as_str()))
+            .and_then(|sketch| index.profiles.whole_sketch(token, ordinal, sketch))
+            .unwrap_or_else(|| ProfileRead::Native(source_sketch.id())),
+    )
+}
+
+fn plate_attachment<'a>(
+    source: &PmDcFeature,
+    property: impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<&'a PmDcFeatureProperty> {
+    let slots = source.properties.references();
+    let form = operands::PlateForm::of(source)?;
+    if form == operands::PlateForm::Collection
+        && !matches!(
+            property(slots[16]).map(|property| &property.kind),
+            Some(PmDcFeaturePropertyKind::Enumeration {
+                family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value: 3,
+            })
+        )
+    {
+        return None;
+    }
+    let attachment = property(slots[4])?;
+    matches!(
+        operands::sheet(attachment),
+        Some(super::SheetMetalProperty::Attachment { .. })
+    )
+    .then_some(attachment)
+}
+
+pub(in crate::feature) fn project_bend_with_unread_line(
+    ctx: &DecodeContext<'_>,
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> Option<Result<FeatureResult, CodecError>> {
+    let form = match source.properties.references().len() {
+        9 => operands::PlateForm::Body,
+        11 => operands::PlateForm::Collection,
+        _ => return None,
+    };
+    let inside_radius = cadmpeg_ir::scalar::NonNegativeLength::new(
+        crate::feature::length_parameter(source, 1, index)?.get(),
+    )?;
+    let result = match form_result(ctx, source, form, true, index)? {
+        Ok(result) => result,
+        Err(error) => return Some(Err(error)),
+    };
+    if let Err(error) = ctx.charge_entities(1, "project Inventor bend with unread line") {
+        return Some(Err(error));
+    }
+    index.note_operation(
+        &source.id(),
+        Operation::BendWithUnreadLine {
+            native: source.id(),
+            inside_radius,
+        },
+    );
+    Some(Ok(result))
 }
 
 fn plate_values(

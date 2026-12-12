@@ -152,12 +152,13 @@ fn projected_features_each_report_their_retained_controls() {
         nodes: &nodes,
         operations: &operations,
     });
-    assert_eq!(losses.len(), 3);
+    assert_eq!(losses.len(), 4);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-attachment-controls-retained"));
     assert!(text.contains("feature.sheet-metal-bend-controls-retained"));
     assert!(text.contains("slot-10 Boolean"));
     assert!(text.contains("feature.sheet-metal-style-forms-native"));
+    assert!(text.contains("feature.sheet-metal-bend-line-unresolved"));
 }
 
 pub(in crate::feature::sheet_metal) fn label(
@@ -765,6 +766,175 @@ fn stored_edge(item: u32) -> historical::SelectedEdge {
         },
         faces: None,
     }
+}
+
+#[test]
+fn generated_attachment_does_not_require_a_stored_edge_sample() {
+    let fixture = Fixture::new();
+    let plate = attached(&fixture);
+    let Some(Operation::AttachedPlate { attachment, .. }) = plate.operation else {
+        panic!("attached plate");
+    };
+    let inventory = FeatureInventory::default();
+    assert!(attachment_geometry(
+        &attachment,
+        "fixture",
+        &[61],
+        &inventory
+    ));
+    assert!(!attachment_geometry(
+        &EdgeRead::Historical {
+            edges: Vec::new(),
+            native: "selection".to_owned(),
+        },
+        "fixture",
+        &[61],
+        &inventory,
+    ));
+    assert!(!attachment_geometry(
+        &EdgeRead::Native("selection".to_owned()),
+        "fixture",
+        &[61],
+        &inventory,
+    ));
+}
+
+#[test]
+fn partial_plate_forms_keep_their_attachment_controls() {
+    use crate::test_support::sheet_metal::{feature, reference};
+    for fixture in [Fixture::body(), Fixture::new()] {
+        let control = plate_attachment(&fixture.plate, |reference| fixture.property(reference))
+            .expect("plate attachment");
+        assert_eq!(control, fixture.property(reference(5)).expect("attachment"));
+    }
+    let mut fixture = Fixture::new();
+    let slots = [1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0];
+    let source = feature(100, &slots);
+    let attachment = plate_attachment(&source, |reference| fixture.property(reference))
+        .expect("face attachment");
+    assert_eq!(
+        attachment,
+        fixture
+            .property(crate::test_support::sheet_metal::reference(5))
+            .expect("attachment")
+    );
+    assert!(plate_attachment(&feature(100, &slots[..14]), |reference| {
+        fixture.property(reference)
+    })
+    .is_none());
+    let face = feature(100, &[1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14]);
+    assert!(plate_attachment(&face, |reference| fixture.property(reference)).is_some());
+    fixture.edit(14, |kind| {
+        *kind = PmDcFeaturePropertyKind::Enumeration {
+            family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
+            type_value: 5,
+            value: 2,
+        }
+    });
+    assert!(plate_attachment(&face, |reference| fixture.property(reference)).is_none());
+}
+
+#[test]
+fn a_partial_plate_keeps_its_profile_selection_without_a_sketch_association() {
+    let fixture = Fixture::new();
+    let index = crate::feature::tests::test_projection_index(
+        &fixture.properties,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    let profile = partial_plate_profile(&fixture.plate, &index).expect("profile selection");
+    assert!(matches!(profile, ProfileRead::Native(ref native)
+        if native == &fixture.property(crate::test_support::sheet_metal::reference(1))
+            .expect("profile selection").id()));
+}
+
+#[test]
+fn partial_wall_and_bend_report_the_unread_selections() {
+    let fixture = Fixture::new();
+    let mut plate = attached(&fixture);
+    plate.operation = Some(Operation::WallWithUnreadAttachment {
+        profile: ProfileRead::Native("profile".to_owned()),
+        thickness: fixture.values().thickness,
+        side: Some(fixture.values().side),
+        attachment: "attachment".to_owned(),
+        selection: None,
+    });
+    let mut bend = plate.clone();
+    bend.node.record = fixture.bend.id();
+    bend.operation = Some(Operation::BendWithUnreadLine {
+        native: fixture.bend.id(),
+        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(
+            fixture.values().inside_radius.get(),
+        )
+        .expect("radius"),
+    });
+    let features = [plate, bend];
+    let nodes = features.iter().map(node).collect::<Vec<_>>();
+    let operations = records(&features);
+    let losses = super::super::retained_control_losses(Nodes {
+        nodes: &nodes,
+        operations: &operations,
+    });
+    assert_eq!(losses.len(), 3);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalAttachmentUnresolved.kind()
+    );
+    assert_eq!(
+        losses[2].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalBendLineUnresolved.kind()
+    );
+    assert_eq!(
+        losses[1].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalProfileUnresolved.kind()
+    );
+}
+
+#[test]
+fn an_unmapped_wall_side_keeps_its_control_and_reports_a_loss() {
+    let mut fixture = Fixture::new();
+    let values = fixture.values();
+    let mut plate = attached(&fixture);
+    fixture.edit(3, |kind| {
+        *kind = PmDcFeaturePropertyKind::Enumeration {
+            family: crate::feature::PmDcFeatureEnumFamily::PlateSide,
+            type_value: 2,
+            value: 99,
+        };
+    });
+    let index = crate::feature::tests::test_projection_index(
+        &fixture.properties,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(crate::feature::plate_side(&fixture.plate, &index), None);
+    plate.operation = Some(Operation::WallWithUnreadAttachment {
+        profile: ProfileRead::Native("profile".to_owned()),
+        thickness: values.thickness,
+        side: None,
+        attachment: "attachment".to_owned(),
+        selection: None,
+    });
+    let features = [plate];
+    let nodes = features.iter().map(node).collect::<Vec<_>>();
+    let operations = records(&features);
+    let losses = super::super::retained_control_losses(Nodes {
+        nodes: &nodes,
+        operations: &operations,
+    });
+    assert_eq!(losses.len(), 3);
+    assert!(losses.iter().any(|loss| loss.code
+        == crate::loss::InventorLossCode::FeatureSheetMetalThicknessSideUnresolved.kind()));
 }
 
 #[test]

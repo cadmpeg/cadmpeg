@@ -146,6 +146,36 @@ fn attachment_edges_keep_wrapper_item_and_selector_order() {
 }
 
 #[test]
+fn an_attached_join_reads_the_contour_dimensions_and_selection() {
+    let mut fixture = attached();
+    fixture.edit(14, |kind| {
+        *kind = Kind::Enumeration {
+            family: EnumFamily::PartOperation,
+            type_value: 5,
+            value: 3,
+        }
+    });
+    fixture.corner = feature(300, &[8, 0, 52, 121, 1, 0, 13]);
+    let attachment = read(&fixture).expect("attachment");
+    let mut children = fixture.children();
+    children.attachment_edges = Some(&attachment);
+    let values = operands(
+        children,
+        Some(&fixture.style),
+        |reference| fixture.property(reference),
+        ContourFixture::length,
+        ContourFixture::direction,
+        ContourFixture::stored,
+        UnitVector3::Z_AXIS,
+    )
+    .expect("attached contour operands");
+    assert_eq!(values.distance.get(), 29.0);
+    assert_eq!(values.thickness.get(), 7.0);
+    assert_eq!(values.inside_radius.get(), 11.0);
+    assert_eq!(attachment.edges.len(), 4);
+}
+
+#[test]
 fn undecoded_attachment_keeps_the_reserved_slot_refusal() {
     for index in [121, 122, 123, 124] {
         let mut fixture = attached();

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod sheet_metal;
+
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -888,13 +890,15 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             losses[0].code,
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
-        assert!(matches!(
-            ir.design.features[0].definition.operation,
-            FeatureOperation::Unresolved {
-                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
-                ..
-            }
-        ));
+        if matches!(recorded, operation::Operation::Bend(_)) {
+            assert!(matches!(
+                ir.design.features[0].definition.operation,
+                FeatureOperation::Unresolved {
+                    family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                    ..
+                }
+            ));
+        }
         if matches!(recorded, operation::Operation::Corner { .. }) {
             let FeatureOperation::Unresolved { native_options, .. } =
                 &ir.design.features[0].definition.operation
@@ -1612,6 +1616,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
         neutral: None,
+        attachment: None,
     };
     (recorded, source)
 }

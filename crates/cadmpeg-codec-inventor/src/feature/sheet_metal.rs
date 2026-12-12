@@ -1104,6 +1104,29 @@ pub(crate) fn retained_control_losses(
     use crate::loss::InventorLossCode;
     nodes.stated().flat_map(|(node, operation)| {
         let (code, controls) = match operation {
+            Operation::WallWithUnreadAttachment { profile, side, .. } => {
+                let mut losses = vec![
+                    InventorLossCode::FeatureSheetMetalAttachmentUnresolved.note(format!(
+                        "Projected {} with its profile and thickness; the joining edge and attachment controls remain in native records.", node.id
+                    )),
+                ];
+                if matches!(profile, super::maps::ProfileRead::Native(_)) {
+                    losses.push(InventorLossCode::FeatureSheetMetalProfileUnresolved.note(format!(
+                        "Projected {} with a native reference to its profile selection or consumed sketch; the closed profile remains unresolved.", node.id
+                    )));
+                }
+                if side.is_none() {
+                    losses.push(InventorLossCode::FeatureSheetMetalThicknessSideUnresolved.note(format!(
+                        "Projected {} with its thickness; the thickness-side control has no mapped direction and remains in native records.", node.id
+                    )));
+                }
+                return losses;
+            }
+            Operation::BendWithUnreadLine { .. } => {
+                return vec![InventorLossCode::FeatureSheetMetalBendLineUnresolved.note(format!(
+                    "Projected {} with its inside radius; the developed line, angle, fixed side, relief, transition, and attachment controls remain in native records.", node.id
+                ))];
+            }
             Operation::AttachedPlate { .. } => (
                 InventorLossCode::FeatureSheetMetalAttachmentControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, plate scalar, relief Boolean, and transition Boolean",
@@ -1112,8 +1135,8 @@ pub(crate) fn retained_control_losses(
                 InventorLossCode::FeatureSheetMetalBendControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, bend scalar and state, slot-10 Boolean, relief Boolean, and transition Boolean",
             ),
-            Operation::Contour { .. } => {
-                return vec![
+            Operation::Contour { profile, attachment, .. } => {
+                let mut losses = vec![
                     InventorLossCode::FeatureSheetMetalContourControlsRetained.note(format!(
                         "Projected {} with the type-9 attachment modes, second attachment direction, attachment Booleans and state bytes, relief, transition, corner control, plate-side enumeration, and the bend and corner records retained in its native records; the neutral factor stays unresolved.",
                         node.id
@@ -1123,6 +1146,19 @@ pub(crate) fn retained_control_losses(
                         node.id
                     )),
                 ];
+                if attachment.is_some() {
+                    losses.push(
+                        InventorLossCode::FeatureSheetMetalContourPositionUnresolved.note(format!(
+                            "Projected {} with its selected input edges, profile, thickness, and inside radius; width, signed setback, and travel controls remain in native records.", node.id
+                        )),
+                    );
+                    if matches!(profile, super::maps::ProfileRead::Native(_)) {
+                        losses.push(InventorLossCode::FeatureSheetMetalProfileUnresolved.note(format!(
+                            "Projected {} with its native profile selection; the sketch-curve path remains unresolved.", node.id
+                        )));
+                    }
+                }
+                return losses;
             }
             Operation::Unfold { .. } => {
                 return vec![InventorLossCode::FeatureSheetMetalFoldControlsRetained.note(format!(
@@ -1152,6 +1188,9 @@ pub(crate) fn retained_control_losses(
         // A bend record reads the radius of its relief and transition only, so
         // both forms are the style's.
         if matches!(operation, Operation::Bend(_)) {
+            losses.push(InventorLossCode::FeatureSheetMetalBendLineUnresolved.note(format!(
+                "Projected {} with its inside radius; the developed line, angle, fixed side, relief, transition, and attachment controls remain in native records.", node.id
+            )));
             losses.push(InventorLossCode::FeatureSheetMetalStyleFormsNative.note(format!(
                 "Projected {} with relief or transition set to StyleDefault; the form definitions remain in the native document style.", node.id
             )));
