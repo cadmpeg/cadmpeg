@@ -431,6 +431,10 @@ A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
 
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
+
 ### 6.2 Extent kind and side
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
