@@ -1206,8 +1206,8 @@ impl<'ir> CanalChart<'ir> {
             Err(failure) if skipped(&failure) => {}
             Err(failure) => return Err(failure),
         }
-        // The start from the nearest spine parameter comes first, and runs
-        // before the spine grid is evaluated.
+        // The start at the nearest spine parameter runs before the spine
+        // grid is evaluated.
         let nearest = starts.first().map(|&(_, start)| start);
         if let Some(start) = nearest {
             if let Some(uv) = attempt(start)? {
@@ -1235,18 +1235,19 @@ impl<'ir> CanalChart<'ir> {
                 }
             }
         }
-        // The nearest start keeps its place among the closest starts, so
-        // that it takes one of their attempts.
-        let mut starts: Vec<(f64, bool, [f64; 2])> = starts
-            .into_iter()
-            .enumerate()
-            .map(|(position, (distance, start))| {
-                (distance, position == 0 && nearest.is_some(), start)
-            })
-            .collect();
-        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, attempted, start) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
-            if attempted {
+        if nearest.is_none() {
+            if let Some(&(_, start)) = starts.first() {
+                if let Some(uv) = attempt(start)? {
+                    return Ok(Some(uv));
+                }
+            }
+        }
+        // The first start keeps its place among the closest starts, so that
+        // it takes one of their attempts.
+        let mut starts: Vec<(usize, (f64, [f64; 2]))> = starts.into_iter().enumerate().collect();
+        starts.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        for (position, (_, start)) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
+            if position == 0 {
                 continue;
             }
             if let Some(uv) = attempt(start)? {
