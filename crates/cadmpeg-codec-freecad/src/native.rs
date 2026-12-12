@@ -2,6 +2,7 @@
 //! Versioned FCStd-native records.
 
 pub(crate) mod element_map;
+pub(crate) mod entry_read;
 pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
@@ -19,6 +20,53 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
+
+/// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
+/// records serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
+/// charges and refusals are those of serializing them in order. Each chunk is
+/// sorted stably by identity; a stable sort of the chunks joined in order
+/// gives the order a stable sort of all records gives. A refused record is
+/// reported at its ordinal among all `records`.
+///
+/// [`NativeNamespace::set_arena`]: cadmpeg_ir::native::NativeNamespace::set_arena
+/// [`DecodeContext::map_ordered`]: cadmpeg_core::decode::DecodeContext::map_ordered
+pub(crate) fn set_arena_forked<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+    chunk: usize,
+) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
+    use cadmpeg_ir::native::NativeConvertError;
+    let chunks = records.chunks(chunk).collect::<Vec<_>>();
+    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
+        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
+    });
+    let mut arena = Vec::with_capacity(records.len());
+    for (index, converted) in converted.into_iter().enumerate() {
+        let source = match converted {
+            Ok(converted) => {
+                arena.extend(converted);
+                continue;
+            }
+            Err(source @ NativeConvertError::Resource(CodecError::ResourceLimit(_))) => {
+                return Err(source)
+            }
+            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
+                NativeConvertError::WriteRecord {
+                    ordinal: index * chunk + ordinal,
+                    source,
+                }
+            }
+            Err(source) => source,
+        };
+        return Err(NativeConvertError::Arena {
+            arena: name.to_owned(),
+            source: Box::new(source),
+        });
+    }
+    namespace.set_arena_records(name, arena)
+}
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {
     format!(
@@ -3137,12 +3185,12 @@ pub(crate) enum PropertyFamily {
 /// One logical archive entry and its graph ownership.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "EntryRecordWire")]
-pub(crate) struct EntryRecord {
+pub(crate) struct EntryRecord<'a> {
     id: cadmpeg_ir::ids::Identity,
     name: ArchiveEntryName,
     pub(crate) role: cadmpeg_core::container::ContainerRole,
     referenced_by: EntryReferences,
-    data: NativeBytes,
+    data: NativeBytes<std::borrow::Cow<'a, [u8]>>,
     sha256: String,
 }
 
@@ -3185,14 +3233,15 @@ pub(crate) fn is_safe_entry_name(name: &str) -> bool {
             .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
-impl EntryRecord {
+impl<'a> EntryRecord<'a> {
     pub(crate) fn new(
         id: String,
         name: String,
         role: cadmpeg_core::container::ContainerRole,
         referenced_by: Vec<String>,
-        data: Vec<u8>,
+        data: impl Into<std::borrow::Cow<'a, [u8]>>,
     ) -> Result<Self, CodecError> {
+        let data = data.into();
         let id = cadmpeg_ir::ids::Identity::new(id).map_err(CodecError::malformed)?;
         let name = ArchiveEntryName::try_from(name).map_err(CodecError::malformed)?;
         let referenced_by =
@@ -3203,7 +3252,7 @@ impl EntryRecord {
             name,
             role,
             referenced_by,
-            data: data.into(),
+            data: NativeBytes::new(data),
             sha256,
         })
     }
@@ -3245,7 +3294,7 @@ impl EntryRecord {
     #[cfg(test)]
     pub(crate) fn replace_data(&mut self, bytes: Vec<u8>) {
         self.sha256 = sha256_hex(&bytes);
-        self.data = bytes.into();
+        self.data = NativeBytes::new(std::borrow::Cow::Owned(bytes));
     }
 }
 
@@ -3277,30 +3326,30 @@ struct EntryRecordWire {
 #[derive(Serialize)]
 struct EntryRecordOut<'a> {
     id: &'a str,
-    name: &'a str,
-    role: &'static str,
     byte_len: u64,
-    sha256: &'a str,
-    referenced_by: &'a [String],
     data: NativeBytes<&'a [u8]>,
+    name: &'a str,
+    referenced_by: &'a [String],
+    role: &'static str,
+    sha256: &'a str,
 }
 
-impl Serialize for EntryRecord {
+impl Serialize for EntryRecord<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         EntryRecordOut {
             id: self.id(),
-            name: self.name(),
-            role: self.role.as_str(),
             byte_len: self.byte_len(),
-            sha256: self.sha256(),
-            referenced_by: self.referenced_by(),
             data: NativeBytes::new(self.data()),
+            name: self.name(),
+            referenced_by: self.referenced_by(),
+            role: self.role.as_str(),
+            sha256: self.sha256(),
         }
         .serialize(serializer)
     }
 }
 
-impl TryFrom<EntryRecordWire> for EntryRecord {
+impl TryFrom<EntryRecordWire> for EntryRecord<'_> {
     type Error = String;
 
     fn try_from(wire: EntryRecordWire) -> Result<Self, Self::Error> {
@@ -3318,7 +3367,7 @@ impl TryFrom<EntryRecordWire> for EntryRecord {
             role: json::from_value(serde_json::Value::String(wire.role))
                 .map_err(|error| format!("entry role: {error}"))?,
             referenced_by,
-            data: wire.data,
+            data: NativeBytes::new(std::borrow::Cow::Owned(wire.data.into_inner())),
             sha256: wire.sha256,
         };
         Ok(record)

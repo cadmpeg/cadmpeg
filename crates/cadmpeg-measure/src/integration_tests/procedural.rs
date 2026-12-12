@@ -192,6 +192,27 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
 /// planes `z = 0` and `x = 0`: rails on both planes and quarter arcs about
 /// the spine `(BALL, y, BALL)` at its two ends.
 fn plane_fillet() -> CadIr {
+    fillet_on_floor(|builder| builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]))
+}
+
+/// [`plane_fillet`] with its floor the bilinear NURBS patch of `z = 0` over
+/// `[−BALL, 3·BALL] × [−BALL, LENGTH + BALL]`, whose foot points start from
+/// the patch's parameter grid.
+fn nurbs_floor_fillet() -> CadIr {
+    fillet_on_floor(|builder| {
+        let knots = vec![0.0, 0.0, 1.0, 1.0];
+        let row = |x: f64| vec![([x, -BALL, 0.0], 1.0), ([x, LENGTH + BALL, 0.0], 1.0)];
+        builder.nurbs(
+            (1, knots.clone()),
+            (1, knots),
+            &[row(-BALL), row(3.0 * BALL)],
+        )
+    })
+}
+
+/// The fillet of radius `BALL` along `+y` between the floor `floor` makes
+/// on `z = 0` and the wall `x = 0`.
+fn fillet_on_floor(floor: impl FnOnce(&mut Builder) -> SurfaceId) -> CadIr {
     let mut builder = Builder::new();
     let start_floor = builder.vertex([BALL, 0.0, 0.0]);
     let end_floor = builder.vertex([BALL, LENGTH, 0.0]);
@@ -209,7 +230,7 @@ fn plane_fillet() -> CadIr {
     let end_arc = builder.arc(arc_at(LENGTH), [0.0, PI / 2.0], &end_floor, &end_wall);
     let wall_rail = builder.line(&end_wall, &start_wall);
     let start_arc = builder.arc(arc_at(0.0), [0.0, PI / 2.0], &start_floor, &start_wall);
-    let floor = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let floor = floor(&mut builder);
     let wall = builder.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let surface = builder.plane([0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     builder.face(
@@ -281,6 +302,155 @@ fn a_rolling_ball_blend_between_perpendicular_planes_measures_a_quarter_cylinder
         assert!(lower[axis] <= [0.0, 0.0, 0.0][axis]);
         assert!(upper[axis] >= [BALL, LENGTH, BALL][axis]);
     }
+}
+
+#[test]
+fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
+    let ir = nurbs_floor_fillet();
+    let report = measure(&ir, &faces());
+    let expected = BALL * PI / 2.0 * LENGTH;
+    assert_measured(only_face(&report).measures().area(), expected, expected);
+}
+
+/// The canal chart of the only face of `ir`.
+fn only_canal<'ir>(
+    owners: &crate::owners::Owners<'ir>,
+) -> crate::canonical::surface::canal::CanalChart<'ir> {
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+
+    let face = &owners.ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(owners, surface, Placement::identity()).unwrap();
+    let Chart::Canal(canal) = carrier.chart().unwrap() else {
+        panic!("a canal chart");
+    };
+    (**canal).clone()
+}
+
+#[test]
+fn a_reused_foot_grid_charges_and_refuses_as_evaluating_it_again() {
+    use crate::budget::PassAllowance;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let ir = nurbs_floor_fillet();
+    let owners = Owners::new(&ir);
+    let canal = only_canal(&owners);
+    let ctx = crate::test_support::builders::service_context();
+    let centres = [
+        [0.5, 1.0, 4.0],
+        [3.0, 7.0, 2.0],
+        [-0.5, 12.0, 5.0],
+        [2.0, 19.0, 1.0],
+    ];
+    let points = centres.map(|[x, y, z]| Point3::new(x, y, z));
+    let recorder = PassAllowance::new(1 << 30);
+    let slice = recorder.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let mut boundaries = vec![0];
+    for point in points {
+        canal.evaluated_grid_start(&eval, 0, point).unwrap();
+        boundaries.push(recorder.used());
+    }
+    let total = recorder.used();
+    let stride = (total / 256).max(1);
+    let mut allowances: Vec<usize> = (0..=total + 1).step_by(stride).collect();
+    for boundary in boundaries {
+        allowances.extend(boundary.saturating_sub(1)..=boundary + 1);
+    }
+    for allowance in allowances {
+        let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
+        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+        let at = |work| Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work,
+        };
+        for point in points {
+            let expected = canal.evaluated_grid_start(&at(&fresh_slice), 0, point);
+            let got = canal.kept_grid_start(&at(&reused_slice), 0, point);
+            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
+            assert_eq!(
+                (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
+                (reused.used(), reused_slice.exhausted(), reused.exhausted()),
+                "{allowance}"
+            );
+        }
+    }
+    let key = (canal.blend, canal.placement);
+    let (fresh, kept) = (recorder.face_slice(), recorder.face_slice());
+    let at = |work| Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work,
+    };
+    canal
+        .evaluated_grid_start(&at(&fresh), 0, points[0])
+        .unwrap();
+    canal.kept_grid_start(&at(&kept), 0, points[0]).unwrap();
+    assert!(fresh.known_foot_grid(&ctx, key, 0).is_none());
+    assert!(kept.known_foot_grid(&ctx, key, 0).is_some());
+    ctx.finish_session().expect("session stays unrefused");
+}
+
+#[test]
+fn a_point_the_nearest_spine_start_inverts_takes_less_work_than_the_spine_grid() {
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let ir = nurbs_floor_fillet();
+    let owners = Owners::new(&ir);
+    let face = &ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let chart = carrier.chart().unwrap();
+    let Chart::Canal(canal) = &chart else {
+        panic!("a canal chart");
+    };
+    let ctx = crate::test_support::builders::service_context();
+    let run = |allowance: usize, measure: &dyn Fn(&Eval<'_, '_>)| {
+        let pass = PassAllowance::new(allowance);
+        let slice = pass.face_slice();
+        measure(&Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        });
+        (pass.used(), slice.exhausted())
+    };
+    for (t, s) in [(0.25, 0.3), (0.6, 0.8)] {
+        let point = std::cell::Cell::new(Point3::new(0.0, 0.0, 0.0));
+        run(1 << 30, &|eval| {
+            point.set(chart.partials(eval, t, s).unwrap().point);
+        });
+        let inverted = std::cell::Cell::new(None);
+        let invert = |eval: &Eval<'_, '_>| {
+            inverted.set(
+                canal
+                    .invert(eval, chart, point.get(), None, 1.0e-6)
+                    .unwrap(),
+            );
+        };
+        let (used, _) = run(1 << 30, &invert);
+        let uv = inverted.get().expect("an inverted point");
+        assert!(
+            (uv[0] - t).abs() < 1.0e-9 && (uv[1] - s).abs() < 1.0e-9,
+            "{uv:?}"
+        );
+        let (grid, _) = run(1 << 30, &|eval| canal.spine_grid_frames(eval).unwrap());
+        assert!(used < grid, "{used} {grid}");
+    }
+    ctx.finish_session().expect("session stays unrefused");
 }
 
 /// The fillet of radius `BALL` between the floor `z = 0` and the inside of

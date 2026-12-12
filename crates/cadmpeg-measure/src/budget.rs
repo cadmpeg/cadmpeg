@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::canonical::placement::Placement;
-use crate::canonical::surface::canal::CanalColumn;
+use crate::canonical::surface::canal::{CanalColumn, FootGrid};
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::{fast_map, FastMap};
@@ -310,12 +310,27 @@ pub(crate) struct ItemBudget<'pass> {
 }
 
 /// The canal columns an item slice keeps: each canal by its blend and body
-/// placement, and each column by its canal and the bits of its spine
-/// parameter.
+/// placement, each column by its canal and the bits of its spine parameter,
+/// and each support foot grid by its canal and support.
 #[derive(Default)]
 struct ReusedColumns {
     canals: Vec<(usize, Placement)>,
     columns: FastMap<(usize, u64), (CanalColumn, usize)>,
+    grids: FastMap<(usize, usize), (FootGrid, usize)>,
+}
+
+impl ReusedColumns {
+    /// The position of `canal`, added while fewer than
+    /// [`MAX_REUSED_CANALS`] are kept.
+    fn canal(&mut self, canal: (usize, Placement)) -> Option<usize> {
+        let known = self.canals.iter().position(|known| *known == canal);
+        known.or_else(|| {
+            (self.canals.len() < MAX_REUSED_CANALS).then(|| {
+                self.canals.push(canal);
+                self.canals.len() - 1
+            })
+        })
+    }
 }
 
 impl ItemBudget<'_> {
@@ -430,21 +445,44 @@ impl ItemBudget<'_> {
         units: usize,
     ) {
         let mut reused = self.columns.borrow_mut();
-        let known = reused
-            .canals
-            .iter()
-            .position(|known| *known == (blend, placement));
-        let canal = known.or_else(|| {
-            (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
-                reused.canals.push((blend, placement));
-                reused.canals.len() - 1
-            })
-        });
-        if let Some(canal) = canal {
+        if let Some(canal) = reused.canal((blend, placement)) {
             if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
                 reused.columns.clear();
             }
             reused.columns.insert((canal, t.to_bits()), (column, units));
+        }
+    }
+
+    /// The foot grid of support `support` of the canal of blend `blend`
+    /// under `placement` that this slice kept, charging the work it charged.
+    /// `None`, charging nothing, when the slice kept no such grid or cannot
+    /// pay that work: the grid is then evaluated again.
+    pub(crate) fn known_foot_grid(
+        &self,
+        ctx: &DecodeContext<'_>,
+        canal: (usize, Placement),
+        support: usize,
+    ) -> Option<FootGrid> {
+        let reused = self.columns.borrow();
+        let canal = reused.canals.iter().position(|known| *known == canal)?;
+        let (grid, units) = reused.grids.get(&(canal, support)).cloned()?;
+        drop(reused);
+        self.repay(ctx, units).then_some(grid)
+    }
+
+    /// Keep `grid`, the foot grid of support `support` of the canal of blend
+    /// `blend` under `placement`, whose evaluation charged `units` as
+    /// [`Self::charged`] records them.
+    pub(crate) fn keep_foot_grid(
+        &self,
+        canal: (usize, Placement),
+        support: usize,
+        grid: FootGrid,
+        units: usize,
+    ) {
+        let mut reused = self.columns.borrow_mut();
+        if let Some(canal) = reused.canal(canal) {
+            reused.grids.insert((canal, support), (grid, units));
         }
     }
 

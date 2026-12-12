@@ -293,12 +293,15 @@ fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     }
 }
 
-pub(crate) fn entry_records(
+/// The entry record of each readable archive entry, in archive order, each
+/// borrowing its inflated bytes. The records are built and their bytes
+/// digested on worker threads; each entry's retained bytes are charged in
+/// archive order before its record is taken.
+pub(crate) fn entry_records<'a>(
     ctx: &DecodeContext<'_>,
-    scan: &Scan<'_>,
+    scan: &Scan<'a>,
     properties: &[PropertyRecord],
-) -> Result<Vec<EntryRecord>, CodecError> {
-    let mut records = Vec::new();
+) -> Result<Vec<EntryRecord<'a>>, CodecError> {
     let references = {
         let mut references = HashMap::<&str, Vec<usize>>::new();
         for (index, property) in properties.iter().enumerate() {
@@ -310,39 +313,52 @@ pub(crate) fn entry_records(
                 }
             }
         }
-        Ok::<_, CodecError>(references)
-    }?;
+        references
+    };
+    let mut readable = Vec::new();
+    let mut stop = None;
     for entry in &scan.entries {
         let Some(bytes) = scan.data.get(&entry.name).map(|view| view.window()) else {
             if scan.unreadable_names.contains(&entry.name) {
                 // Stored source-only bytes have no expanded-byte coverage.
                 continue;
             }
-            return Err(CodecError::malformed(format_args!(
+            stop = Some(CodecError::malformed(format_args!(
                 "entry {} disappeared after scan",
                 entry.name
             )));
+            break;
         };
+        readable.push((entry, bytes));
+    }
+    let built = crate::parallel::ordered(&readable, |&(entry, bytes)| {
         let owners = references
             .get(entry.name.as_str())
             .map_or(&[][..], Vec::as_slice);
-        let mut referenced_by = Vec::new();
-        for &index in owners {
-            referenced_by.push(properties[index].id.clone());
-        }
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain FCStd entry",
-        )?;
-        records.push(EntryRecord::new(
+        let referenced_by = owners
+            .iter()
+            .map(|&index| properties[index].id.clone())
+            .collect();
+        EntryRecord::new(
             crate::native::native_id("entry", &entry.name),
             entry.name.clone(),
             entry.role,
             referenced_by,
-            bytes.to_vec(),
-        )?);
+            bytes,
+        )
+    });
+    let mut records = Vec::with_capacity(built.len());
+    for ((_, bytes), record) in readable.iter().zip(built) {
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(bytes.len()),
+            "retain FCStd entry",
+        )?;
+        records.push(record?);
     }
-    Ok(records)
+    match stop {
+        Some(error) => Err(error),
+        None => Ok(records),
+    }
 }
 
 pub(crate) fn source_attributes(
