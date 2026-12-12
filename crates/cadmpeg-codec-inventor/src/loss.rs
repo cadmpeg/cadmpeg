@@ -381,6 +381,8 @@ pub(crate) enum InventorLossCode {
     /// No design record states which feature produces or consumes a history
     /// body, or the identifier of its state.
     FeatureHistoryBodyUnnamed,
+    /// A naming-bound state has one body, read as the feature result.
+    FeatureResultBodyAssumed,
     /// The history state of a history body has no evaluation in the part's
     /// timeline.
     FeatureHistoryStateUnplaced,
@@ -631,6 +633,7 @@ impl InventorLossCode {
             Self::FeatureHistoryBodyNotClosed => "feature.history-body-not-closed",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUnlinked => "feature.history-body-unlinked",
+            Self::FeatureResultBodyAssumed => "feature.result-body-assumed",
             Self::FeatureHistoryBodyUnnamed => "feature.history-body-unnamed",
             Self::FeatureHistoryStateUnplaced => "feature.history-state-unplaced",
             Self::FeatureBaseSourceBounded => "feature.base-source-bounded",
@@ -818,6 +821,7 @@ impl InventorLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureBaseSourceBounded
             | Self::FeatureHistoryBodyUnlinked
+            | Self::FeatureResultBodyAssumed
             | Self::FeatureHistoryBodyUnnamed
             | Self::FeatureHistoryStateUnplaced
             | Self::SketchGraphOpen => LossTaxonomy::FeatureHistoryRetained,
@@ -1062,6 +1066,7 @@ mod tests {
                 "feature.history-body-bounded",
                 "feature.history-body-unlinked",
                 "feature.history-body-unnamed",
+                "feature.result-body-assumed",
                 "feature.history-state-unplaced",
                 "feature.base-source-bounded",
                 "drawing.native-only",

@@ -1281,20 +1281,24 @@ impl CodecBackend for FcstdCodec {
                 &state_ids,
                 &pick_witnesses,
             )?;
+            drop(state_ids);
+            let shape_entries = shape_payloads
+                .into_iter()
+                .map(|payload| payload.entry)
+                .collect::<Vec<_>>();
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
             }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
-            let stated = design::v11::states::record_ids(&ir.geometry)
-                .into_iter()
-                .collect::<HashSet<_>>();
+            let stated = design::v11::states::record_ids(&ir.geometry);
             element_map::bind_topology(
                 &mut element_maps,
                 topology_occurrences
                     .iter()
-                    .filter(|occurrence| stated.contains(&occurrence.topology_id)),
+                    .filter(|occurrence| stated.contains(occurrence.topology_id.as_str())),
             );
+            drop(topology_occurrences);
             for part in element_maps_given_up {
                 scan.losses
                     .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
@@ -1351,7 +1355,7 @@ impl CodecBackend for FcstdCodec {
                 &entry_records,
                 &graph.properties,
                 &gui_graph,
-                &shape_payloads,
+                &shape_entries,
                 string_tables.as_slice(),
                 &element_maps,
             )?;

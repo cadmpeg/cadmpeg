@@ -2025,7 +2025,14 @@ fn decode_container<'a>(
                 &mut state_unknowns,
                 losses,
             )?;
-            crate::design_v11::omissions::charge(ir, reads, &results, &joined, losses);
+            crate::design_v11::omissions::charge(
+                ir,
+                reads,
+                &results,
+                &joined,
+                &held_bodies,
+                losses,
+            );
             Ok(())
         })?;
     }

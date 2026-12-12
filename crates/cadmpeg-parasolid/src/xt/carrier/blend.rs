@@ -93,6 +93,26 @@ pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
     if depth >= 32 {
         return Ok(None);
     }
+    direct_surface_point_or(index, surface, u, v, geometry_budget, || {
+        blend_surface_point_inner_with_index_and_budget(
+            index,
+            surface,
+            u,
+            v,
+            depth + 1,
+            geometry_budget,
+        )
+    })
+}
+
+pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimit>>(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    missing: impl FnOnce() -> Result<Option<Point3>, E>,
+) -> Result<Option<Point3>, E> {
     // A non-finite point is returned as the evaluation reached it; only an
     // evaluation with no value falls back to the blend construction.
     match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
@@ -102,15 +122,8 @@ pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
         Ok(point) => Ok(Some(point.get())),
         Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
         Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
-            index,
-            surface,
-            u,
-            v,
-            depth + 1,
-            geometry_budget,
-        ),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(EvaluationFailure::NoValue) => missing(),
     }
 }
 

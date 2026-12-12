@@ -16,7 +16,6 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::brep::ShapePayloadRecord;
 use crate::gui;
 use crate::native::element_map::ElementMapRecord;
 use crate::native::{
@@ -732,14 +731,14 @@ pub(crate) fn logical_ledger(
     entries: &[EntryRecord],
     properties: &[PropertyRecord],
     gui: &gui::Graph,
-    shape_payloads: &[ShapePayloadRecord],
+    shape_entries: &[String],
     string_tables: &[StringTableRecord],
     element_maps: &[ElementMapRecord],
 ) -> Result<Vec<LogicalSpan>, CodecError> {
-    let mut typed_entries = HashSet::new();
-    for payload in shape_payloads {
-        typed_entries.insert(payload.entry.as_str());
-    }
+    let mut typed_entries = shape_entries
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     for name in string_tables
         .iter()
         .filter_map(|table| table.source_entry.as_deref())

@@ -2677,33 +2677,12 @@ impl<'a> F3dDecodeSession<'a> {
             let sketches = &self.sketches;
             let native = &self.native;
             let unknowns = &self.unknowns;
-            let brep_name = &geometry.primary_model_brep_name;
-            let brep_records = &geometry.annotation_records;
-            let ann_handle = scope.spawn(move || {
-                populate_annotations(
-                    ir,
-                    sketches,
-                    scan,
-                    native,
-                    Some((brep_name, brep_records)),
-                    unknowns,
-                )
-            });
+            let records = geometry.annotation_records.as_slice();
+            let annotate =
+                move || populate_annotations(ir, sketches, scan, native, Some(records), unknowns);
+            let ann_handle = scope.spawn(annotate);
             let store_res = self.native.store(ctx, &mut f3d_namespace);
-            let annotations_res = match ann_handle.join() {
-                Ok(res) => res,
-                Err(_) => populate_annotations(
-                    &self.ir,
-                    &self.sketches,
-                    scan,
-                    &self.native,
-                    Some((
-                        &geometry.primary_model_brep_name,
-                        &geometry.annotation_records,
-                    )),
-                    &self.unknowns,
-                ),
-            };
+            let annotations_res = ann_handle.join().unwrap_or_else(|_| annotate());
             (store_res, annotations_res)
         });
         *self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")) = f3d_namespace;
@@ -4286,7 +4265,7 @@ fn populate_annotations(
     sketches: &crate::design::sketches::Sketches,
     scan: &ContainerScan,
     native: &F3dNative,
-    brep: Option<(&str, &[cadmpeg_asm::brep::annotations::AnnotationRecord])>,
+    brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
     unknowns: &[UnknownRecord],
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
@@ -4302,17 +4281,20 @@ fn populate_annotations(
             (name.as_str().to_owned(), StreamHandle::new(name))
         })
         .collect::<HashMap<_, _>>();
-    if let Some((stream_name, records)) = brep {
-        let stream = annotation_stream(stream_name)?;
-        for record in records {
-            annotations.note(
-                &record.id,
-                &stream,
-                record.offset,
-                Some(record.tag.as_str()),
-            );
-            for field in &record.derived_fields {
-                annotations.derived(&record.id, field)?;
+    if let Some(records) = brep {
+        // Offsets are local to each ZIP entry, even after the graphs merge.
+        for run in records.chunk_by(|left, right| left.stream == right.stream) {
+            let stream = annotation_stream(&run[0].stream)?;
+            for record in run {
+                annotations.note(
+                    &record.id,
+                    &stream,
+                    record.offset,
+                    Some(record.tag.as_str()),
+                );
+                for field in &record.derived_fields {
+                    annotations.derived(&record.id, field)?;
+                }
             }
         }
     }

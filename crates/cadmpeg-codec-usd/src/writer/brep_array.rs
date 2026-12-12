@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes a body's B-rep as a `BrepArray` prim (spec §17).
 
-use std::collections::BTreeMap;
-
-use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
@@ -25,21 +22,9 @@ pub(super) struct BrepPrim {
 /// The `BrepArray` prim name of a body written with fallback prims.
 pub(super) const PRIM_NAME: &str = "Brep";
 
-/// Most faces that [`Writer::mesh_ahead`] meshes at once.
-const AHEAD_FACES: usize = 512;
-
 /// The largest distance between two trim curves of a loop that join, as a
 /// fraction of the larger side of the parameter domain of the face surface.
 const TRIM_JOIN: f64 = 1e-9;
-
-/// The bodies whose B-rep export faces the tessellator meshed ahead.
-#[derive(Default)]
-pub(super) struct Ahead<'ir> {
-    /// The face count of each body not yet exported.
-    bodies: BTreeMap<&'ir BodyId, usize>,
-    /// The faces of the bodies exported since the faces were meshed.
-    taken: usize,
-}
 
 /// Whether the trim curves of each loop of `brep`, a NURBS form with a trim
 /// curve for each oriented edge, join end to start within [`TRIM_JOIN`].
@@ -134,7 +119,6 @@ impl Writer<'_> {
     /// edge of the body has no NURBS form, and the tessellation of each face
     /// meshed on the way.
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
-        self.mesh_ahead(body);
         let display = self.mesh_options(body);
         self.tessellator
             .set_options(super::brep::pcurve_options(&self.index, display));
@@ -153,42 +137,25 @@ impl Writer<'_> {
         (self.packed(body, exported), meshes)
     }
 
-    /// Meshes on worker threads, before `body` is exported, the faces its
-    /// B-rep export meshes and those of the bodies after it in arena
-    /// order, unless an earlier call meshed those of `body`. The bodies
-    /// after it hold up to twice the faces exported from the previous
-    /// call's bodies, and at most [`AHEAD_FACES`], so that bodies exported
-    /// out of arena order waste little work. The faces of each body that
-    /// its fallback mesh meshes besides those, on carriers other than
-    /// NURBS surfaces, are meshed in the same call under the display
-    /// limits.
-    fn mesh_ahead(&mut self, body: &Body) {
-        if let Some(faces) = self.ahead.bodies.remove(&body.id) {
-            self.ahead.taken += faces;
-            return;
-        }
-        let Some(start) = self
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .position(|next| next.id == body.id)
-        else {
-            return;
-        };
-        let target = (2 * self.ahead.taken).min(AHEAD_FACES);
-        let mut bodies = BTreeMap::new();
+    /// Prepares a prefix of the bodies the writer will visit next. Returns
+    /// the number of whole bodies covered, including those with no mesh.
+    /// Finish the body that reaches either target. Counting fallback faces
+    /// separately keeps planar faces from crowding out B-rep work.
+    pub(super) fn mesh_ahead(&mut self, bodies: &[&Body], target: usize) -> usize {
         let mut batches = Vec::new();
-        let mut total = 0;
-        for next in &self.ir.geometry.bodies[start..] {
-            if total > 0 && total >= target {
-                break;
-            }
+        let mut export_faces = 0;
+        let mut fallback_faces = 0;
+        let mut count = 0;
+        for next in bodies {
             let meshed = records::export_meshed(self.ir, &self.index, next);
             let faces: Vec<_> = meshed.iter().map(|(face, _)| *face).collect();
             let fallback = self.fallback_meshed(next, &faces);
-            total += faces.len();
-            bodies.insert(&next.id, faces.len());
+            count += 1;
+            if faces.is_empty() && fallback.is_empty() {
+                continue;
+            }
+            export_faces += faces.len();
+            fallback_faces += fallback.len();
             let used = |use_: records::DerivedUse| -> Vec<_> {
                 meshed
                     .iter()
@@ -201,14 +168,16 @@ impl Writer<'_> {
             batches.push((used(records::DerivedUse::Trim), pcurves));
             batches.push((used(records::DerivedUse::Guide), display));
             batches.push((fallback, display));
+            if export_faces >= target || fallback_faces >= target {
+                break;
+            }
         }
-        let taken = bodies.remove(&body.id).unwrap_or_default();
-        self.ahead = Ahead { bodies, taken };
         let batches: Vec<_> = batches
             .iter()
             .map(|(faces, options)| (faces.as_slice(), *options))
             .collect();
         self.tessellator.mesh_ahead(&batches);
+        count
     }
 
     /// Whether the trim curves of each loop of the NURBS form of `exported`

@@ -943,6 +943,8 @@ A horizontal, vertical, or fixed relation marker constrains its sole resolved re
 
 A recognized relation marker whose resolved operands do not satisfy the relation's typed arity and locus-kind invariants remains a native constraint with its ordered local identifiers and resolved native references.
 
+The constraint of a relation marker belongs to the sketch that the marker's feature binds, and it names only entities of that sketch. A linked marker can also resolve to an entity of another sketch, for example of the unbound marker sketch of the same feature. A typed relation that names such an entity remains a native constraint. A native constraint names only the resolved entities of its own sketch, and its operands keep each link.
+
 A parallel, perpendicular, tangent, equal, collinear, or concentric relation marker constrains its two distinct reverse-owner curves when every resolved forward entity is one of those curves or a relation-owned construction point. Otherwise it constrains its two distinct linked profile entities when every link identifies exactly one entity. The relation remains native when neither form resolves exactly two entities.
 
 A coincident relation marker constrains its distinct linked profile loci when every link identifies exactly one locus and at least two loci remain after deduplication. The relation remains native when a link identifies zero or multiple loci.
@@ -1372,7 +1374,7 @@ Feature-input geometry-handle coordinates and the nested Parasolid profile diffe
 
 A point-point dimension is a full line-length dimension when one point operand directly owns one bounded profile line, the other point operand is the sole linked operand of a `Distance` relation marker, one stored coordinate delta is half the dimension value, and the owned line length equals the dimension value. The neutral dimension constrains the two endpoints of the owned line.
 
-When profile anchors do not determine the transform, planar sketch placement supplies it. When the sketch lies on the frame of its support plane, the two feature-input coordinate fields are the local sketch coordinates along that frame's `u` axis and `normal × u` axis from its origin on these frames: a frame whose normal is oblique to the model axes; a frame with normal `+X` and u-axis `-Z` whose origin `(x,0,0)` lies on the `X` axis, as the Right frame and its offset planes have, where the pair `(a,b)` is the point `(x,b,-a)`; a frame with normal `-X` and u-axis `+Z` whose origin `(x,0,0)` lies on the `X` axis, where the pair is `(x,b,a)`; a frame with normal `+Y` and u-axis `-X` whose origin `(0,y,0)` lies on the `Y` axis, where the pair is `(-a,y,b)`; and a translate of the Top frame along `Y` to a nonzero `y`, with u-axis `+X`, where the pair is `(a,y,-b)`. Section 3.3 gives the same local reading on the Top frame itself for a profile that a principal-plane component record places. On the Front frame the local coordinates equal the model coordinates `(x,y)`. The model-component reading of the two fields takes them as the model-coordinate components along the two model axes other than the normal's, in ascending axis order; subtracting the sketch origin and projecting the resulting model-space vector onto the sketch `u` axis and `normal × u` axis yields the local sketch coordinate, and on an axis-parallel frame it reduces to a signed axis permutation and translation. Which of the two readings holds on the other frames whose normal is parallel to a model axis, and on a sketch frame computed from other geometry, is open item DI-80.
+When profile anchors do not determine the transform, planar sketch placement supplies it. When the sketch lies on the frame of its support plane, the two feature-input coordinate fields are the local sketch coordinates along that frame's `u` axis and `normal × u` axis from its origin on these frames: a frame whose normal is oblique to the model axes; a frame with normal `+X` and u-axis `-Z` whose origin `(x,0,0)` lies on the `X` axis, as the Right frame and its offset planes have, where the pair `(a,b)` is the point `(x,b,-a)`; a frame with normal `-X` and u-axis `+Z` whose origin `(x,0,0)` lies on the `X` axis, where the pair is `(x,b,a)`; a frame with normal `+Y` and u-axis `-X` whose origin `(0,y,0)` lies on the `Y` axis, where the pair is `(-a,y,b)`; and a translate of the Top frame along `Y` to a nonzero `y`, with u-axis `+X`, where the pair is `(a,y,-b)`. On a frame with normal `+X` and u-axis `+Z` whose origin `(x,0,0)` lies on the `X` axis, the pair is the local sketch coordinate of the Right frame, the frame turned half a turn about its normal: the pair `(a,b)` is the point `(x,b,-a)`. Section 3.3 gives the same local reading on the Top frame itself for a profile that a principal-plane component record places. On the Front frame the local coordinates equal the model coordinates `(x,y)`. The model-component reading of the two fields takes them as the model-coordinate components along the two model axes other than the normal's, in ascending axis order; subtracting the sketch origin and projecting the resulting model-space vector onto the sketch `u` axis and `normal × u` axis yields the local sketch coordinate, and on an axis-parallel frame it reduces to a signed axis permutation and translation. Which of the two readings holds on the other frames whose normal is parallel to a model axis, and on a sketch frame computed from other geometry, is open item DI-80.
 
 Multiple valid signed-axis transforms bind a marker when every transform maps that marker to the same normalized profile locus set. A transform-dependent marker remains unresolved.
 
@@ -3354,6 +3356,17 @@ than 1e-3 mm off one axial line, the face keeps its two loops and receives no
 seam. The neutral topology joins the seam endpoints with one line edge,
 inserts two oppositely oriented radial coedges for that edge, and combines the
 two circular coedges and two seam coedges into one loop.
+
+Two such faces can share a circle, for example where one tube is split into
+coaxial faces. The vertex of that circle is then a vertex of the two faces,
+and the reference directions of the faces can be different. The faces take
+their seams in sequence. A face that shares a circle vertex with a face that
+has its seam is next. For that face, the shared vertex is a vertex that keeps
+its position, at the seam endpoint of the earlier face. A new sequence starts
+at the first face, in face order, that has a vertex that keeps its stored
+position, or else at the first face that remains. Thus a chain of such faces
+has its seams on one axial line, and each circle vertex is on the seam of each
+face that it bounds.
 
 ## 7. Geometry carriers
 

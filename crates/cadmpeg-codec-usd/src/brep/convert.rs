@@ -14,6 +14,8 @@ use super::{
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
+mod torus_band;
+
 /// The largest angle one rational quadratic arc segment spans.
 // resource-cap: MAX_ARC_SEGMENT = N
 const MAX_ARC_SEGMENT: f64 = std::f64::consts::FRAC_PI_2;
@@ -705,6 +707,8 @@ fn face_box(
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
+    let (band, turns) = torus_band::tube_band(brep, face, surface, converted, tolerance, turns)?;
+    let from_pcurves = |axis: usize| band.filter(|_| axis == 1).or_else(|| from_pcurves(axis));
     let parameter_box = match surface.kind {
         SurfaceKind::Plane => [
             projected(x_axis).ok_or_else(missing)?,

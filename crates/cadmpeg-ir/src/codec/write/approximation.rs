@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use crate::eval::{
     admission::EvaluationAdmission, decode::pcurve_uv, exact_blend_cap_point,
@@ -19,8 +20,9 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
-use crate::index::{ModelIndex, StandardIndex};
+use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::topology::Face;
 use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, Forked, ResourceLimit, WorkBudget};
@@ -226,6 +228,7 @@ impl AheadPools {
         &self,
         ir: &CadIr,
         index: &ModelIndex<'_>,
+        faces: &SurfaceFaces<'_>,
         context: &DecodeContext<'_>,
         (item, surface): (usize, &str),
     ) -> Option<AheadFit> {
@@ -248,7 +251,7 @@ impl AheadPools {
         };
         let mut budget = start;
         let fit = crate::eval::with_section_memo(|| {
-            fit_surface(ir, index, &evaluation, &mut budget, surface)
+            fit_surface(ir, index, faces, &evaluation, &mut budget, surface)
         });
         evaluation.settle(0);
         let poles = start.poles - budget.poles;
@@ -273,6 +276,24 @@ impl AheadPools {
     }
 }
 
+struct SurfaceFaces<'a> {
+    faces: &'a [Face],
+    by_surface: OnceLock<HashMap<&'a SurfaceId, Vec<&'a Face>, FastBuildHasher>>,
+}
+
+impl SurfaceFaces<'_> {
+    fn get(&self, surface: &SurfaceId) -> &[&Face] {
+        let by_surface = self.by_surface.get_or_init(|| {
+            let mut groups = HashMap::<_, Vec<_>, FastBuildHasher>::default();
+            for face in self.faces {
+                groups.entry(&face.surface).or_default().push(face);
+            }
+            groups
+        });
+        by_surface.get(surface).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Lazily sampled carriers and the export-wide sampling budget.
 ///
 /// Helix curves and helix surfaces are not sampled here: the writer fits
@@ -282,6 +303,7 @@ impl AheadPools {
 pub struct Approximator<'a> {
     ir: &'a CadIr,
     index: Option<ModelIndex<'a>>,
+    faces: SurfaceFaces<'a>,
     evaluation: FitEvaluation<'a>,
     budget: FitBudget,
     curves: HashMap<String, Option<SolvedCurveGeometry>>,
@@ -300,6 +322,10 @@ impl<'a> Approximator<'a> {
         Self {
             ir,
             index: None,
+            faces: SurfaceFaces {
+                faces: &ir.geometry.faces,
+                by_surface: OnceLock::new(),
+            },
             evaluation: FitEvaluation {
                 context,
                 work: WorkBudget::new(MAX_EVALUATION_WORK),
@@ -371,7 +397,7 @@ impl<'a> Approximator<'a> {
                     .get_or_insert_with(|| ModelIndex::new_model_only(ir));
                 let (evaluation, budget) = (&self.evaluation, &mut self.budget);
                 crate::eval::with_section_memo(|| {
-                    fit_surface(ir, index, evaluation, budget, surface)
+                    fit_surface(ir, index, &self.faces, evaluation, budget, surface)
                 })
             }
         };
@@ -419,7 +445,7 @@ impl<'a> Approximator<'a> {
             .evaluation
             .context
             .fork_each(workers, &items, |context, &item| {
-                Some(pools.fit(ir, index, context, item))
+                Some(pools.fit(ir, index, &self.faces, context, item))
             });
         for (surface, forked) in surfaces.into_iter().zip(forks) {
             self.ahead.insert(surface.to_owned(), forked);
@@ -453,6 +479,7 @@ impl<'a> Approximator<'a> {
 fn fit_surface(
     ir: &CadIr,
     index: &ModelIndex<'_>,
+    faces: &SurfaceFaces<'_>,
     evaluation: &FitEvaluation<'_>,
     budget: &mut FitBudget,
     surface: &str,
@@ -487,13 +514,14 @@ fn fit_surface(
             [SEED_PATCHES; 2],
         ),
         definition => {
-            let by_spine = || spine_blend_face_domain(ir, index, owner, definition, evaluation);
+            let faces = faces.get(owner);
+            let by_spine = || spine_blend_face_domain(ir, index, faces, definition, evaluation);
             // Pcurves of closed rails can start past the seam of a closed spine, and a band
             // that stops short of its seam has no surface for the two rails to bound.
-            let ranges = if has_closed_rail(ir, index, owner) {
-                by_spine().or_else(|| face_domain(ir, index, owner))
+            let ranges = if has_closed_rail(index, faces) {
+                by_spine().or_else(|| face_domain(index, faces))
             } else {
-                face_domain(ir, index, owner).or_else(by_spine)
+                face_domain(index, faces).or_else(by_spine)
             };
             (ranges?, [SEED_PATCHES; 2])
         }
@@ -513,7 +541,7 @@ fn fit_surface(
     if !trims_meet_vertices(
         ir,
         index,
-        owner,
+        faces.get(owner),
         ranges,
         tolerance,
         evaluation,
@@ -1071,13 +1099,13 @@ fn keep_refusal<T, R>(
     }
 }
 
-/// Whether every trim endpoint of the faces on `surface` lies in the sampled
+/// Whether every trim endpoint of these faces lies in the sampled
 /// domain and maps onto one of its edge vertices. A pcurve the evaluator
 /// cannot place at an endpoint, of any kind, fails the check.
 fn trims_meet_vertices(
     ir: &CadIr,
     index: &ModelIndex<'_>,
-    surface: &SurfaceId,
+    faces: &[&Face],
     ranges: [[f64; 2]; 2],
     residual: f64,
     evaluation: &FitEvaluation<'_>,
@@ -1100,12 +1128,7 @@ fn trims_meet_vertices(
                 .map_or(0.0, crate::scalar::PositiveLength::get),
         ))
     };
-    for face in ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| &face.surface == surface)
-    {
+    for face in faces {
         let Some(boundary) = face.loops.boundary() else {
             return false;
         };
@@ -1174,15 +1197,10 @@ fn trims_meet_vertices(
     true
 }
 
-/// The bounding box of the trim pcurves of the faces on `surface`.
-fn face_domain(ir: &CadIr, index: &ModelIndex<'_>, surface: &SurfaceId) -> Option<[[f64; 2]; 2]> {
+/// The bounding box of the faces' trim pcurves.
+fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]> {
     let mut bounds: Option<[[f64; 2]; 2]> = None;
-    for face in ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| &face.surface == surface)
-    {
+    for face in faces {
         for loop_id in face.loops.boundary()? {
             let loop_ = index.loops(loop_id.as_str(), StandardIndex)?;
             for coedge_id in loop_.coedges() {
@@ -1397,11 +1415,9 @@ fn blend_has_free_form_support(
         })
 }
 
-fn has_closed_rail(ir: &CadIr, index: &ModelIndex<'_>, surface: &SurfaceId) -> bool {
-    ir.geometry
-        .faces
+fn has_closed_rail(index: &ModelIndex<'_>, faces: &[&Face]) -> bool {
+    faces
         .iter()
-        .filter(|face| &face.surface == surface)
         .flat_map(|face| face.loops.stated())
         .filter_map(|loop_id| index.loops(loop_id.as_str(), StandardIndex))
         .flat_map(crate::topology::Loop::coedges)
@@ -1414,7 +1430,7 @@ fn has_closed_rail(ir: &CadIr, index: &ModelIndex<'_>, surface: &SurfaceId) -> b
 fn spine_blend_face_domain(
     ir: &CadIr,
     index: &ModelIndex<'_>,
-    surface: &SurfaceId,
+    faces: &[&Face],
     definition: &ProceduralSurfaceDefinition,
     evaluation: &FitEvaluation<'_>,
 ) -> Option<[[f64; 2]; 2]> {
@@ -1426,12 +1442,7 @@ fn spine_blend_face_domain(
     }
     let mut points = Vec::new();
     let mut whole_spine = false;
-    for face in ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| &face.surface == surface)
-    {
+    for face in faces {
         for loop_id in face.loops.boundary()? {
             let loop_ = index.loops(loop_id.as_str(), StandardIndex)?;
             for coedge_id in loop_.coedges() {

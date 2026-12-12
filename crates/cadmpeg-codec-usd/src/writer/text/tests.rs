@@ -201,3 +201,36 @@ fn with_no_prim_left_out_the_text_stays() {
     assert!(cut.needing.is_empty());
     assert!(cut.links.is_empty());
 }
+
+#[test]
+fn numeric_chunks_keep_line_breaks_separators_and_order() {
+    let count = super::FORMAT_WINDOW * super::VALUES_PER_CHUNK;
+    let items: Vec<_> = (0..=count).collect();
+    let texts: Vec<_> = items.iter().map(usize::to_string).collect();
+    for end in [count, count + 1] {
+        let mut expected = Emitter::default();
+        let mut actual = Emitter::default();
+        expected.array("int[] indices", &texts[..end], " (");
+        actual.values("int[] indices", &items[..end], " (", |line, index| {
+            super::push_formatted(line, format_args!("{index}"));
+        });
+        assert_eq!(actual.finish().text, expected.finish().text);
+    }
+}
+
+#[test]
+fn a_point_past_range_in_a_later_chunk_removes_its_prim() {
+    let mut points = vec![[0.0; 3]; super::FORMAT_WINDOW * super::VALUES_PER_CHUNK];
+    points[super::VALUES_PER_CHUNK][2] = f64::MAX;
+    let mut emitter = Emitter::default();
+    emitter.name_next("Mesh");
+    emitter.line("def Mesh \"Mesh\"");
+    emitter.open();
+    emitter.values("point3f[] points", &points, "", |line, point| {
+        super::push_point32(line, &point);
+    });
+    emitter.close();
+    let finished = emitter.finish();
+    assert!(finished.text.is_empty());
+    assert_eq!(finished.prims, ["/Mesh"]);
+}
