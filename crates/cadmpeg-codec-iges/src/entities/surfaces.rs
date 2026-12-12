@@ -1086,8 +1086,9 @@ fn homogeneous_curve_boundary_matches(
     Ok(Some(true))
 }
 
-pub(super) fn surface_boundary_is_closed(
+pub(crate) fn surface_boundary_is_closed(
     ctx: &DecodeContext<'_>,
+    admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     fixed_axis: SurfaceParameterAxis,
     fixed_range: [f64; 2],
@@ -1095,12 +1096,12 @@ pub(super) fn surface_boundary_is_closed(
     resolution: f64,
 ) -> Result<Option<bool>, CodecError> {
     let Some(first) =
-        cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed_range[0])?
+        cadmpeg_ir::eval::nurbs_surface_isocurve(admission, surface, fixed_axis, fixed_range[0])?
     else {
         return Ok(None);
     };
     let Some(second) =
-        cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed_range[1])?
+        cadmpeg_ir::eval::nurbs_surface_isocurve(admission, surface, fixed_axis, fixed_range[1])?
     else {
         return Ok(None);
     };
@@ -3112,6 +3113,7 @@ pub(super) fn project(
         ] {
             let Some(actual) = surface_boundary_is_closed(
                 ctx,
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
                 &surface,
                 fixed_axis,
                 fixed_range,

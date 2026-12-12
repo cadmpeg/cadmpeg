@@ -6,7 +6,7 @@ use super::{
     deltas_events_for_stream, ParasolidDeltasEvents, ParasolidDeltasPartitionPrefix,
     ParasolidDeltasRecord, ParasolidDeltasResidualSpan, ParasolidDeltasTransmitHeader,
 };
-use crate::parasolid::{classify, ParasolidSubtype, StreamBody};
+use crate::parasolid::{classify, StreamBody};
 use crate::RETAINED_PARASOLID_STREAM_ID_PREFIX;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeRecord};
@@ -14,6 +14,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_parasolid::records::deltas::{DeltasEnd, DeltasRecords};
+use cadmpeg_parasolid::xt::XtKind;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -88,7 +89,7 @@ pub(in crate::native) fn verify(
             if matches!(
                 classify(bytes),
                 StreamBody::Parasolid {
-                    subtype: ParasolidSubtype::Deltas,
+                    subtype: XtKind::Deltas,
                     ..
                 }
             ) {

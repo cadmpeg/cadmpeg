@@ -57,13 +57,24 @@ fn unresolved(result: &DecodeResult, family: OperationFamily) -> bool {
     operation(result) == &FeatureOperation::unresolved(family)
 }
 
-/// Whether the feature stays untyped and names its sketch natively.
+/// Whether the feature names its sketch. A feature that does not read keeps
+/// its family; an `Unresolved` and a `Native` operation both state their
+/// sketches as whole-sketch selections.
 fn names_profile(result: &DecodeResult) -> bool {
-    matches!(
-        operation(result),
-        FeatureOperation::Native { native_options, .. }
-            if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
-    )
+    let (FeatureOperation::Unresolved {
+        native_options: options,
+        ..
+    }
+    | FeatureOperation::Native {
+        native_options: options,
+        ..
+    }) = operation(result)
+    else {
+        return false;
+    };
+    options
+        .keys()
+        .any(|key| key.as_str() == "solidedge:profile")
 }
 
 fn props(kind: u32, diameter: f64) -> HoleProps {

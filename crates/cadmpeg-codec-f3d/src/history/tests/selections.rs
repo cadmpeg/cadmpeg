@@ -252,6 +252,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         primary_identity_offset: 0,
         secondary: None,
         historical_face_candidates: Vec::new(),
+        placement_face_slot: None,
         next_record_index: 104,
         next_byte_offset: 0,
     };
@@ -272,6 +273,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             offset: 0,
         }],
         face_selection: Some(face_selection),
+        plane_selection: None,
         locations: Vec::new(),
     };
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(

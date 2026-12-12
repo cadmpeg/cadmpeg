@@ -4486,6 +4486,12 @@ reciprocal unique join have no owner. They remain section definitions and
 retain their complete bounded body. Replay order does not define feature
 identity.
 
+A section definition, labelled or replayed, that the joins above leave without
+an owner and whose placement record states a sketch-plane identifier is owned
+by the feature whose `dtm_id_tab` datum table lists that identifier. When no
+feature's table lists it, or the tables of more than one feature list it, the
+definition keeps no owner.
+
 An unowned instantiated saved section joins the unique unclaimed feature whose
 nonempty class-200 source-entity identifier set exactly equals the section's
 uniquely keyed `ent_tab.ext_id` set, provided that feature selects exactly one
@@ -4582,6 +4588,19 @@ An agreed `edgs_affected` identifier selects the B-rep edge with the same
 When that global edge is absent, the unique `crv_array` topology row with the
 same identifier selects the feature-local edge in the regenerated result of
 the row's `feat_id` feature.
+A roster can hold edges that the transferred body has beside edges that it does
+not have. Each member then selects the feature-local edge of its unique
+`crv_array` topology row, present in the body or not, and the roster is one
+generated edge selection. The selection requires that every identifier occurs
+once in the roster and in the topology rows, that each row's `feat_id` is a
+model feature, and that the rows of that feature list the identifier. Without
+that proof, a roster whose identifiers occur once and that has at least one edge
+in the body is a partial edge selection: it keeps its source order, names each
+member through its unique topology row when that row's `feat_id` feature
+precedes the selecting feature, whether or not the body holds the edge, and
+leaves each other member as a native pick of its identifier. A roster that has a
+repeated identifier, or no edge in the body, stays a native selection. A
+member with no topology row has no join to a model edge.
 The bodies containing those selected edges are the feature's modified outputs.
 In the legacy ASCII feature graph, the unique Sld_Features root owns direct
 first_feat_ptr and next_feat_ptr feature nodes. A feature node has one scalar
@@ -4630,6 +4649,19 @@ of §9.1. `dim_type` `3` is a radius and `21` is an angle in degrees. The
 feature-level dimensions. A dimension element with `dim_type` 3 and `feat_id`
 equal to a round feature id states a design radius of that round. The legacy
 constant-radius rule applies to the set of these elements.
+`dim_type` `9` is the distance of a chamfer. A chamfer feature whose
+`dim_array` elements are exactly one element with `dim_type` 9, a positive
+`value`, and that feature's `feat_id` states one chamfer distance in that
+`value`. Whether that distance is the setback depends on the chamfer's
+dimension scheme, which the decoder does not read (DE-40). The decoder reads
+the single distance as the setback on both faces and charges
+`feature.chamfer-distance-assumed`. A chamfer with another `dim_type` among its
+elements, with more than one element, or with a non-positive or unreadable
+`value` states no distance the decoder reads. The distance `value` is in the
+model length unit, like the round radius, and scales to millimetres with the
+rest of the feature's lengths. The generated cone measurement of an
+equal-distance chamfer takes precedence over this dimension; the decoder does
+not compare the two.
 The complete visible crv_array rows whose feat_id equals the round feature id
 are its result-edge identities only when every crv_id is unique. An absent or
 ambiguous row set does not select edges.
@@ -5191,6 +5223,13 @@ The section-location frame also admits a compact identity rotation with a
 zero origin. Its axes are the model X, Y, and Z axes. This interpretation
 belongs to the section-location field; it does not select an interpretation
 of a placement record or another frame owner.
+The section-location frame also admits a compact rotation body (§3.4) whose
+columns form any right-handed signed basis. Column zero is the section x axis,
+column one is the section y axis, and column two is the section normal; a
+left-handed basis states no frame. The twelve-slot local system of this frame
+is the x axis, the y axis, the normal, and the origin. The body
+`0f 18 e6 0f 18 10 18 e6` is the x axis `[1, 0, 0]`, the y axis `[0, 0, -1]`,
+the normal `[0, 1, 0]`, and the origin `[0, 0, 0]`.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
@@ -5201,10 +5240,11 @@ complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
 section-location frame is absent or incomplete. A zero-length local
-z axis does not define a plane. Perpendicular nonzero local-x and local-z axes
-also define the section's in-plane reference equation through the stored
-origin. This complete local frame supplies section orientation when the
-section's referenced plane entities do not reduce to one orientation plane.
+z axis does not define a plane. Three stored right-handed orthonormal axes and
+a finite origin define the complete section-to-model frame. This frame takes
+precedence over plane-reference reconstruction and already includes placement
+flips. A rank-two local system supplies an in-plane reference equation through
+its origin when its local-x and local-z axes are nonzero and perpendicular.
 
 A class-923 feature with exactly one owned plane row defines that datum plane
 when the row's neutral carrier has a resolved model-space origin, normal, and
@@ -5705,6 +5745,24 @@ coordinates and fixes the model-space profile placement.
 
 Parallel plane references and set flip fields do not use this transform case.
 
+### Shell operations
+
+Root feature-definition class `928` selects a shell operation. The feature's
+unique owned dimension of kind `209` stores the positive wall thickness in
+the principal model length unit. The `geoms_affected` surface identifiers
+select the removed faces. Each surface joins its generating feature through
+its surface row and that feature's result-surface roster. Repeated or
+unresolved identifiers retain the native selection. A missing, repeated,
+non-positive, or unread wall dimension leaves thickness unread.
+
+A shell class-210 result surface can link directly to its preceding surface.
+When every such link joins unique planar surfaces with opposite face senses,
+the carrier frame and stored face sense define each preceding outward
+normal. The signed separation along these outward normals gives the wall
+side: negative selects inside and positive selects outside. All magnitudes
+agree with the wall dimension. A missing, conflicting, or nonplanar link
+leaves direction unread.
+
 ## 7. DEPDB layout
 
 `Sld_Xsections.xsec_geom.crv_array` rows store one-sided section contours with six-reference `[0, P, 0, N, S, 0]` tails. They do not encode final-solid loops or trim topology. Reconstruct the final B-rep by evaluating the profile and its `protextrude` or `protrevolve` operation. Embedded `1f 9d 10` streams use Unix-compress LZW with header flag `10` and block mode `0`; they contain display, XML, color, and shader data.
@@ -5946,6 +6004,19 @@ A positional reference-plane selection requires exactly one complete
 surface-reference row with the selected `plane_id`. Rows from another
 model-item namespace do not participate in that selection. A duplicate or
 missing eligible row leaves the reference-derived section placement unresolved.
+
+An owner-less positional section definition can instead begin its placement
+record `07 NONAME 00`; the flip, null prefix, sketch-plane, plane-flip, and
+reference-row fields that follow have the layout above. Such a definition
+stores its section-location frame without the `local_sys` label: an `f7` class
+reference, the compact rotation body of the labelled field, and `e1 e3 e1 e3`.
+The frame is read only when exactly one class reference followed by a body that
+decodes completely as a compact rotation with an origin lies between the
+`NONAME` header and the close, and it is read as the labelled section-location
+frame. A bounded positional definition beginning `e3 S2D<digits> 00` also admits
+this unique complete frame when the placement header is absent. The search
+then starts at the definition boundary. A labelled section-location frame
+supplies the section location in preference to the unlabelled form.
 
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional
@@ -7265,3 +7336,16 @@ stated count that the input breaks and that the decoder reads past:
 
 `assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
 field in a `NeuAsmSld` section. It carries no strict floor.
+
+### Flat sheet wall form
+
+A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
+flat sheet wall. All current rows for the feature must agree on this class
+and form. The owner-bound section supplies the wall profile through the same
+unique definition and section-transform join used by section sweeps.
+The unique owner-bound `dim_array` dimension of type `9` stores the signed
+wall thickness. Its absolute value is the thickness in model length units.
+Repeated thickness dimensions must agree in signed value. An unread, zero,
+or conflicting value leaves thickness unread. Other owners and dimension
+types do not supply wall thickness. The signed value is retained separately
+from the positive IR thickness. The material side remains unread (DE-46).

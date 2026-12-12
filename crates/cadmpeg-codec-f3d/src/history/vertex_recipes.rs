@@ -13,12 +13,18 @@ use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
 /// Resolve persistent vertex recipes in the last history-bearing feature state
-/// that precedes their owning construction in authored timeline order.
+/// that precedes their owning construction in authored timeline order, and
+/// the losses of the three-point constructions withheld for want of a checked
+/// resolution.
 pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+    const NO_VERTEX: &str =
+        "a vertex operand selects no unique common vertex in the preceding history state";
+    let mut losses = Vec::new();
+    let held = crate::history_records::HeldTopologies::new(histories);
     let mut topology_queries = TopologyQueryCache::default();
     let source_ordinals =
         crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
@@ -78,7 +84,7 @@ pub(crate) fn bind_vertex_recipe_history(
             let Some((history, state)) = unique_history_state(histories, state_id) else {
                 continue;
             };
-            let Some(topology) = history.topology(state) else {
+            let Some(topology) = held.topology(history, state) else {
                 continue;
             };
             let Some((vertex, position)) =
@@ -100,44 +106,58 @@ pub(crate) fn bind_vertex_recipe_history(
     }) {
         let transform = scope.work_plane_transform();
         let state_id = input_states.get(&scope.id).copied();
+        // A construction that the frame does not name is kept only on a checked resolution.
+        let checked_only = scope.work_plane_reference().is_none();
         let Some(construction) = scope.work_plane_construction_mut() else {
             continue;
         };
         construction.clear_resolution();
-        let Some(state_id) = state_id else {
-            continue;
-        };
-        let Some((history, state)) = unique_history_state(histories, state_id) else {
-            continue;
-        };
-        let Some(topology) = history.topology(state) else {
-            continue;
-        };
-        let [first, second, third] = construction.inputs();
-        let (Some(first), Some(second), Some(third)) = (
-            vertex_recipe_candidate(first, topology, &mut topology_queries),
-            vertex_recipe_candidate(second, topology, &mut topology_queries),
-            vertex_recipe_candidate(third, topology, &mut topology_queries),
-        ) else {
-            continue;
-        };
-        let candidates = [first, second, third];
-        if !three_point_plane_matches(
-            transform.map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
-            [first.1, second.1, third.1],
-        ) {
-            continue;
+        let resolution = (|| {
+            let state_id = state_id.ok_or("no authored feature before it has a history state")?;
+            let (history, state) = unique_history_state(histories, state_id)
+                .ok_or("no history holds its preceding history state once")?;
+            let topology = held
+                .topology(history, state)
+                .ok_or("its preceding history state holds no topology")?;
+            let [first, second, third] = construction.inputs();
+            let candidates = [
+                vertex_recipe_candidate(first, topology, &mut topology_queries).ok_or(NO_VERTEX)?,
+                vertex_recipe_candidate(second, topology, &mut topology_queries)
+                    .ok_or(NO_VERTEX)?,
+                vertex_recipe_candidate(third, topology, &mut topology_queries).ok_or(NO_VERTEX)?,
+            ];
+            if !three_point_plane_matches(
+                transform.map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
+                candidates.map(|(_, position)| position),
+            ) {
+                return Err("its three vertices are not distinct non-collinear vertices on the solved placement plane with a parallel normal");
+            }
+            let [Some(first), Some(second), Some(third)] = candidates.map(|(vertex, _)| {
+                crate::records::feature::work_geometry::DesignVertexResolution::new(
+                    state_id, vertex,
+                )
+            }) else {
+                return Err("a selected vertex has a negative slot");
+            };
+            Ok([first, second, third])
+        })();
+        match resolution {
+            Ok(resolution) => construction
+                .try_set_resolution(resolution)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            Err(reason) if checked_only => {
+                if let Some(frame) = scope.work_plane_frame_mut() {
+                    frame.work_plane_construction = None;
+                }
+                losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+                    "WorkPlane {} withholds the three-point construction of its placement because {reason}; it states its solved frame.",
+                    scope.id
+                )));
+            }
+            Err(_) => {}
         }
-        let [Some(first), Some(second), Some(third)] = candidates.map(|(vertex, _)| {
-            crate::records::feature::work_geometry::DesignVertexResolution::new(state_id, vertex)
-        }) else {
-            continue;
-        };
-        construction
-            .try_set_resolution([first, second, third])
-            .map_err(cadmpeg_core::CodecError::malformed)?;
     }
-    Ok(())
+    Ok(losses)
 }
 
 /// Resolve edge-treatment corner recipes in their bound feature-input state.
@@ -147,6 +167,7 @@ pub(crate) fn bind_edge_treatment_vertex_history(
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let held = crate::history_records::HeldTopologies::new(histories);
     let mut topology_queries = TopologyQueryCache::default();
     let mut recipe_topologies = RecipeTopologyCache::default();
     for operand in operands {
@@ -177,7 +198,7 @@ pub(crate) fn bind_edge_treatment_vertex_history(
         ) else {
             continue;
         };
-        let Some(topology) = history.topology(previous) else {
+        let Some(topology) = held.topology(history, previous) else {
             continue;
         };
         for reference in &mut operand.recipe.recipe_references {

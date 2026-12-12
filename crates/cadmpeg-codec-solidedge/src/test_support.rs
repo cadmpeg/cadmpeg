@@ -667,10 +667,10 @@ pub(crate) enum Member2d {
     Constraint,
     /// The identifier `0xFFFFFFFF`, which names no object.
     None,
-    /// A hole position by x and y.
-    Hole([f64; 2]),
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
+    /// A hole position by x and y.
+    Hole([f64; 2]),
 }
 
 /// The frame of a synthetic profile: origin, normal `A` and x axis `B`.
@@ -1358,8 +1358,6 @@ pub(crate) fn role_partition_with_identifier(
     bytes
 }
 
-/// A `PartsLiteData` body entry (`solidedge.md` §7.2) with the given flag
-/// A `PartsLiteData` body entry (`solidedge.md` §9.2) with the given flag
 /// A `PartsLiteData` body entry (`solidedge.md` §10.2) with the given flag
 /// A `PartsLiteData` body entry (`solidedge.md` §11.2) with the given flag
 /// word, entry kind, body identifier and feature name.

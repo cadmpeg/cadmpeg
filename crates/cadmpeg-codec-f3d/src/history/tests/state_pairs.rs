@@ -739,7 +739,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
         vec![
             (
                 history.states()[0].clone(),
-                history.topology(&history.states()[0]).cloned(),
+                history.topology(&history.states()[0]).as_deref().cloned(),
                 history.entity_versions(&history.states()[0]),
             ),
             (
