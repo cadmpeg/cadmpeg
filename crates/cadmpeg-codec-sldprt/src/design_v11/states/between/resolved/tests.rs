@@ -6,6 +6,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::FieldName;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, HeldState, StateBase, StateContent, StateDelta,
 };
@@ -298,7 +299,7 @@ fn after(feature: &Feature) -> Evaluated {
 
 /// What the state after the first of `features` resolves, as the evaluation
 /// of a site whose latest state has the base `base` and the status `status`.
-fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Option<Resolved> {
+fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<Resolved> {
     let records = HashMap::new();
     let persistent = Persistent {
         faces: &[],
@@ -332,13 +333,15 @@ fn the_feature_after_a_state_of_the_active_configuration_resolves_in_it() {
         feature("c", dome(&[3])),
     ];
     let current = EvaluationStatus::Current;
-    let found = read(&features, StateBase::Empty, current).unwrap();
+    let found = read(&features, StateBase::Empty, current);
+    assert_eq!(found.len(), 1);
+    let found = &found[0];
     assert_eq!(found.feature, features[1].id);
     assert_eq!(found.at, after(&features[0]));
-    assert!(read(&features[..1], StateBase::Empty, current).is_none());
-    assert!(read(&features, StateBase::Empty, EvaluationStatus::Stale).is_none());
+    assert!(read(&features[..1], StateBase::Empty, current).is_empty());
+    assert!(read(&features, StateBase::Empty, EvaluationStatus::Stale).is_empty());
     let other = EvaluationId::mint("sldprt:model:evaluation#other").unwrap();
-    assert!(read(&features, StateBase::Evaluation(other), current).is_none());
+    assert!(read(&features, StateBase::Evaluation(other), current).is_empty());
 }
 
 #[test]
@@ -354,10 +357,34 @@ fn the_first_feature_after_a_state_that_is_not_stateless_resolves_in_it() {
         sketch("t"),
         feature("b", dome(&[2])),
     ];
-    let found = read(&features, StateBase::Empty, EvaluationStatus::Current).unwrap();
+    let found = read(&features, StateBase::Empty, EvaluationStatus::Current);
+    assert_eq!(found.len(), 1);
+    let found = &found[0];
     assert_eq!(found.feature, features[3].id);
     assert_eq!(found.at, after(&features[0]));
-    assert!(read(&features[..3], StateBase::Empty, EvaluationStatus::Current).is_none());
+    assert!(read(&features[..3], StateBase::Empty, EvaluationStatus::Current).is_empty());
+}
+
+/// A suppressed feature is stateless (§5.4): it reads the state its
+/// predecessor leaves, and so does the first feature after it that is not
+/// stateless.
+#[test]
+fn a_suppressed_feature_and_the_feature_after_it_resolve_in_the_same_state() {
+    let mut suppressed = feature("s", dome(&[2]));
+    suppressed.suppressed = Some(Dimension::Literal(true));
+    let features = [
+        feature("a", dome(&[1])),
+        suppressed,
+        feature("b", dome(&[3])),
+        feature("c", dome(&[4])),
+    ];
+    let found = read(&features, StateBase::Empty, EvaluationStatus::Current);
+    let resolved = found
+        .iter()
+        .map(|found| found.feature.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(resolved, [features[1].id.clone(), features[2].id.clone()]);
+    assert!(found.iter().all(|found| found.at == after(&features[0])));
 }
 
 #[test]
