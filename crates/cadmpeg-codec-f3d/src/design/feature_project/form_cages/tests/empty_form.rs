@@ -378,7 +378,7 @@ fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
 #[test]
 fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
     let base = EmptyForm::default;
-    let cases = [
+    let cases = vec![
         (
             "tracking selection declares a member",
             EmptyForm {
@@ -758,6 +758,14 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             "a scope with no result owner",
             EmptyForm {
                 references: vec![226],
+                ..base()
+            },
+        ),
+        (
+            "a record of another type in place of the result owner",
+            EmptyForm {
+                references: vec![228, 226],
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![228])],
                 ..base()
             },
         ),
