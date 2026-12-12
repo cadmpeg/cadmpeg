@@ -28,6 +28,16 @@ native CAD or CADIR -> load + decode/parse -> CadIr
 
 CADIR JSON loads through `CadIr::read`, accepting exact `ir_version` `"11"`, applying defined repairs, and reporting losses.
 
+## Parametric compilation model
+
+cadmpeg compiles parametric CAD design history from proprietary source files into editable native target files through `CadIr` version 11. Five design constraints govern this pipeline.
+
+1. **Kernel-free compiler architecture.** cadmpeg embeds no solid-modeling B-rep kernel and never automates or instruments vendor CAD applications. Decoders extract feature trees, sketches, constraints, expressions, configurations, and persistent topological references into `CadIr`. Target writers translate those construction programs into the target format's native design language. The target CAD engine builds new B-rep geometry and resolves attachments when it reopens and rebuilds the file.
+2. **Symbolic references and stored historical states.** Target writers map source persistent references into symbolic selections in the target format. When lowering needs geometric context from an intermediate step, the writer queries decoded historical states in `design.evaluations`. It does not run a B-rep kernel to recreate intermediate bodies.
+3. **Behavioral preservation contract.** Matching initial static geometry is necessary, but it does not prove a parametric conversion. Converted files are verified against live edits: parameter changes, feature suppressions, pattern-count changes, and cache-free reopens. When a referenced entity vanishes, the converted file must fail on rebuild instead of attaching a downstream feature to another face or edge.
+4. **Standalone runtime with an external test oracle.** cadmpeg runs standalone with no runtime dependency on SolidCraft or any other CAD application. During development and testing, `scripts/verify-solidcraft-cli.py` invokes `solidcraft-cli` as an external verification oracle to test rebuilds, edits, and cache-free reopens on generated `.sc` files.
+5. **Honest dependency-aware fallback.** When a source feature or topological reference cannot lower natively, the writer must never bake the entire model silently into static geometry. Dependency-aware fallback freezes only the required boundary, such as an explicit imported B-rep step. The export report names the feature that triggered the cut and every upstream relationship that was severed.
+
 ## Source recovery
 
 Default decoding recovers every readable region of a file. Format conformance defects in descriptive metadata (absent, reordered, or invalid author, date, or producer strings) emit diagnostics and preserve raw bytes without fabricating replacements.
@@ -67,9 +77,9 @@ Decoders return `DecodeReport` (`DecodeTransfer` tagged as `container`, `geometr
 
 Encoders return `ExportReport` (format ID, `target`, entity census, losses, notes, and `write_path`):
 
-- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES).
-- `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD).
-- `synthesized`: generated from neutral IR (F3D, SLDPRT, IGES, CADIR, STEP, Rhino, USD).
+- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft).
+- `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD, SolidCraft).
+- `synthesized`: generated from neutral IR (F3D, SLDPRT, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
 
 Replaying or patching retained records marked `untyped` charges `export:source.carried` (Info), plus `export:source.unchecked` (Warning) on patched writes.
 
@@ -123,6 +133,7 @@ Replaying or patching retained records marked `untyped` charges `export:source.c
 | `cadmpeg-codec-rhino` | Rhino `.3dm` decode and versioned source-less writing (archives 50 through 80). |
 | `cadmpeg-codec-sat` | Bare ASM/ACIS `.sat`/`.smt`/`.smb`/`.sab` stream decode. |
 | `cadmpeg-codec-sldprt` | SolidWorks `.sldprt`/`.sldasm` decode, replay, in-place patching, and bounded synthesis. |
+| `cadmpeg-codec-solidcraft` | SolidCraft `.sc`/`.solidcraft` decode, verbatim replay, parameter patching, and source-less parametric synthesis. |
 | `cadmpeg-codec-solidedge` | Solid Edge `.par`/`.psm`/`.asm` compound and Parasolid decode. |
 | `cadmpeg-codec-step` | STEP Part 21 (AP203/AP214/AP242) decode and semantic writing. |
 | `cadmpeg-codec-usd` | OpenUSD USDA/USDC/USDZ decode, composition, physics, materials, and writing. |

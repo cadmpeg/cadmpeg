@@ -3,6 +3,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::text::grammar::STORED;
+use crate::text::syntax::{Number, Packing, Value};
+
 /// Spaces per nesting level.
 const INDENT: usize = 4;
 /// Magnitudes at or above this, and below [`SMALLEST_PLAIN`], use exponent
@@ -54,6 +57,8 @@ pub(super) struct Finished {
     pub(super) values: Vec<String>,
     /// The points written that binary32 rounds, in the prims written.
     pub(super) rounded: usize,
+    /// The values held beside the text ([`Emitter::holding`]).
+    pub(super) stored: Vec<Value>,
 }
 
 /// A text buffer with a nesting depth and the names of the open prims.
@@ -78,13 +83,26 @@ pub(super) struct Emitter {
     /// left out.
     skipping: bool,
     left_out: Finished,
+    /// The array values held beside the text, when the emitter holds them.
+    stored: Option<Vec<Value>>,
 }
 
 impl Emitter {
+    /// An emitter that holds the value of each numeric array beside the
+    /// text and writes [`STORED`] and its index in its place, for
+    /// [`crate::text::grammar::parse_written_layer`] to read.
+    pub(crate) fn holding() -> Self {
+        Self {
+            stored: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
         Finished {
             text: self.text,
+            stored: self.stored.unwrap_or_default(),
             ..self.left_out
         }
     }
@@ -235,15 +253,25 @@ impl Emitter {
         self.line(&format!("]{tail}"));
     }
 
-    /// Writes numeric items as [`Self::array`] writes their texts. Each
-    /// `item` appends one number or tuple, without a line break.
+    /// Writes numeric items as [`Self::array`] writes their texts, each as
+    /// `format` writes it. A holding emitter holds the numbers of the items
+    /// instead where each item states its numbers.
     pub(crate) fn values<T: Copy + Sync>(
         &mut self,
         head: &str,
         items: &[T],
         tail: &str,
-        item: impl Fn(&mut String, T) + Sync,
+        format: &impl Format<T>,
     ) {
+        if let Some(stored) = &mut self.stored {
+            if let Some(value) = packed(items, format) {
+                let line = format!("{head} = {STORED}{}{tail}", stored.len());
+                stored.push(value);
+                self.line(&line);
+                return;
+            }
+        }
+        let item = |line: &mut String, value: T| format.text(line, value);
         let joined = |line: &mut String, chunk: &[T]| {
             for (at, value) in chunk.iter().enumerate() {
                 if at > 0 {
@@ -306,6 +334,162 @@ impl Emitter {
         }
         self.outdent();
         self.line(&format!("]{tail}"));
+    }
+}
+
+/// The packed numbers of `items` as `format` states them, or `None` for no
+/// item or an item that states no number.
+fn packed<T: Copy>(items: &[T], format: &impl Format<T>) -> Option<Value> {
+    if items.is_empty() {
+        return None;
+    }
+    let mut numbers = Packing::default();
+    for item in items {
+        if !format.numbers(*item, &mut numbers) {
+            return None;
+        }
+    }
+    let width = numbers.len() / items.len();
+    Some(Value::Packed(numbers.finish(width)))
+}
+
+/// How [`Emitter::values`] writes one array item: its text, one number or
+/// tuple, and the numbers that text reads as.
+pub(crate) trait Format<T>: Sync {
+    /// Appends the text of `value`, without a line break.
+    fn text(&self, out: &mut String, value: T);
+
+    /// Pushes the numbers the text of `value` reads as, or returns `false`
+    /// when the text holds a value that is not a finite number in range.
+    fn numbers(&self, value: T, out: &mut Packing) -> bool;
+}
+
+/// Integers in decimal digits, and tuples of them.
+pub(crate) struct Integers;
+
+impl Format<u32> for Integers {
+    fn text(&self, out: &mut String, value: u32) {
+        push_formatted(out, format_args!("{value}"));
+    }
+
+    fn numbers(&self, value: u32, out: &mut Packing) -> bool {
+        out.push(Number {
+            float: f64::from(value),
+            integer: Some(i128::from(value)),
+        });
+        true
+    }
+}
+
+impl<const N: usize> Format<[u32; N]> for Integers {
+    fn text(&self, out: &mut String, value: [u32; N]) {
+        out.push('(');
+        for (at, value) in value.into_iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            self.text(out, value);
+        }
+        out.push(')');
+    }
+
+    fn numbers(&self, value: [u32; N], out: &mut Packing) -> bool {
+        value.into_iter().all(|value| self.numbers(value, out))
+    }
+}
+
+/// One integer for every item.
+pub(crate) struct Constant(pub(crate) u32);
+
+impl<T> Format<T> for Constant {
+    fn text(&self, out: &mut String, _: T) {
+        Integers.text(out, self.0);
+    }
+
+    fn numbers(&self, _: T, out: &mut Packing) -> bool {
+        Integers.numbers(self.0, out)
+    }
+}
+
+/// Binary64 values as [`push_real`] writes them, a negative zero as zero,
+/// and tuples of them.
+pub(crate) struct Reals;
+
+impl Format<f64> for Reals {
+    fn text(&self, out: &mut String, value: f64) {
+        push_real(out, unsigned_zero(value));
+    }
+
+    fn numbers(&self, value: f64, out: &mut Packing) -> bool {
+        let value = unsigned_zero(value);
+        value.is_finite() && {
+            out.push(literal(value, value.abs()));
+            true
+        }
+    }
+}
+
+impl<const N: usize> Format<[f64; N]> for Reals {
+    fn text(&self, out: &mut String, value: [f64; N]) {
+        push_tuple(out, &value.map(unsigned_zero));
+    }
+
+    fn numbers(&self, value: [f64; N], out: &mut Packing) -> bool {
+        value.into_iter().all(|value| self.numbers(value, out))
+    }
+}
+
+/// Tuples of values rounded to binary32, a value past the binary32 range
+/// written as the marker the field holds.
+pub(crate) struct Binary32(&'static str);
+
+/// Points of a prim's geometry: a point past the binary32 range leaves the
+/// prim out ([`point32`]).
+pub(crate) const POINTS: Binary32 = Binary32(PAST_RANGE_POINT);
+
+/// `float` tuples: a value past the binary32 range leaves the attribute out
+/// ([`floats`]).
+pub(crate) const FLOATS: Binary32 = Binary32(PAST_RANGE_VALUE);
+
+impl<const N: usize> Format<[f64; N]> for Binary32 {
+    fn text(&self, out: &mut String, value: [f64; N]) {
+        push_binary32_tuple(out, &value, self.0);
+    }
+
+    /// Each component is the binary32 value [`round_f32`] gives, which the
+    /// shortest text of that value reads as under a `float` type.
+    ///
+    /// [`round_f32`]: crate::text::value::round_f32
+    fn numbers(&self, value: [f64; N], out: &mut Packing) -> bool {
+        value.into_iter().all(|value| {
+            let rounded = crate::text::value::round_f32(value);
+            rounded.is_finite() && {
+                out.push(literal(f64::from(rounded), f64::from(rounded.abs())));
+                true
+            }
+        })
+    }
+}
+
+/// `value` with a negative zero written as zero.
+fn unsigned_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
+    }
+}
+
+/// The number literal that the text of the finite `value` of `magnitude`
+/// reads as: digits only, so an exact integer, where the value is integral
+/// and written without an exponent.
+fn literal(value: f64, magnitude: f64) -> Number {
+    let plain = magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude);
+    Number {
+        float: value,
+        integer: (plain && value.fract() == 0.0)
+            .then(|| cadmpeg_core::convert::truncate_f64_to_i128(value))
+            .flatten(),
     }
 }
 
