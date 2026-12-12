@@ -108,7 +108,7 @@ pub(crate) fn scan<'a>(
     phase(F3zPhase::Scan, || crate::container::scan(ctx, root))
 }
 
-pub(super) fn phase<T>(
+pub(crate) fn phase<T>(
     phase: F3zPhase,
     work: impl FnOnce() -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {

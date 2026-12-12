@@ -39,7 +39,7 @@ A saved `.cadir.json` stores neutral layers (`geometry`, `model`, `design`, and 
 - NX `TEXT` operations map to `Curve` features with `text.content` and `text.font` (`unstated: members`).
 - `kind` on design parameters is optional; untyped parameters keep raw source numbers and source expression text.
 - `document_local_sha256` and `*_local_sha256` source attributes move to the decode sidecar.
-- A decoded Fusion document keeps the state headers of each ASM history in `native.f3d.asm_histories` and `asm_delta_states` and leaves `asm_bulletin_boards`, `asm_entity_changes`, and `asm_history_records` empty. The retained source image holds those records. A document that supplies the three arenas keeps them. The Fusion writer reads the records from the source image when it synthesizes a design. Without a source image, it omits the history and reports `export/native.records-omitted`.
+- For Fusion, read ASM state headers and transitions from `native.f3d.asm_histories` and `asm_delta_states`. Keep the matching fidelity sidecar to recover the raw history from `source_image`. Decodes leave `asm_bulletin_boards`, `asm_entity_changes`, and `asm_history_records` empty and omit their per-row provenance. The Fusion writer can synthesize a single history from complete, explicitly supplied rows. With only the headers and no source image, it omits the history and reports `export/native.records-omitted`.
 - `native_ref` must match `format:scope:kind#key` and resolve to a native record in the document. Geometry, appearance, physics, and process records omit `native_ref` (use record IDs, `source_object`, and sidecar provenance). `source_entity_id` on appearance bindings keeps the source's own object key.
 
 ### Writing back from edited `.cadir.json`
