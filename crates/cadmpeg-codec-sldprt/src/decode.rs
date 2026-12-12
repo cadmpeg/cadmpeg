@@ -1194,7 +1194,7 @@ fn local_body_streams<'a>(
 
 /// The plain streams that hold imported-feature bodies in every
 /// configuration, each with its own site key (spec §3.3).
-fn all_local_body_streams<'a>(
+pub(crate) fn all_local_body_streams<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Vec<(String, ActiveParasolidSite<'a>)> {
     let mut streams = Vec::new();

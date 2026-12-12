@@ -243,6 +243,7 @@ pub(crate) enum SldprtLossCode {
     FeatureSplitSurfacePrefixConflict,
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
+    FeatureImportedOptionsUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -929,6 +930,7 @@ impl SldprtLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1314,6 +1316,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1784,6 +1787,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2072,6 +2076,7 @@ mod tests {
                 "feature.split-surface-prefix-conflict",
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
+                "feature.imported-options-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",

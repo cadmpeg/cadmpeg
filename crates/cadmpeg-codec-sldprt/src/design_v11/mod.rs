@@ -20,6 +20,7 @@ mod configurations;
 mod driven;
 mod edge_flange;
 mod equations;
+mod imported;
 mod names;
 mod native_values;
 mod operation;
@@ -745,6 +746,9 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
+    if let Some(scan) = scan {
+        imported::project(&mut features, histories, scan, &bodies, losses);
+    }
     native_values::project(
         &mut features,
         &parameters,
