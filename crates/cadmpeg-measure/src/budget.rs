@@ -272,7 +272,9 @@ static MEASURING: AtomicUsize = AtomicUsize::new(0);
 
 /// The worker threads of this call that no item measurement uses.
 pub(crate) fn idle_threads() -> usize {
-    cadmpeg_core::parallelism().saturating_sub(MEASURING.load(Ordering::Relaxed))
+    cadmpeg_core::parallelism()
+        .checked_sub(MEASURING.load(Ordering::Relaxed))
+        .unwrap_or(0)
 }
 
 /// An evaluator call whose value depends only on what it evaluates and

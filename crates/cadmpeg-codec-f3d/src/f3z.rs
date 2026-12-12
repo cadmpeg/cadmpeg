@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, Product};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -67,7 +67,12 @@ pub(crate) fn decode<'a>(
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
     let session = F3zSession::open_scanned(ctx, scan.fork())?;
-    compose(ctx, &session, &mut std::collections::BTreeMap::new())
+    let mut members = if ctx.container_only() {
+        std::collections::BTreeMap::new()
+    } else {
+        session.decode_reachable_members()
+    };
+    compose(ctx, &session, &mut members)
 }
 
 fn compose(
@@ -88,7 +93,7 @@ fn compose(
         mut scene_sources,
         joints,
         walk,
-    ) = session.take_member(ctx, &model_root, members)?;
+    ) = session.take_member(ctx, &model_root, members, false)?;
     let source = ir
         .source
         .take()
@@ -336,24 +341,26 @@ fn finalize_result(
             },
         )
     };
-    let walked = root.map(|(session, root)| {
-        session.archive.with_charged_member_scan(
-            ctx,
-            &session.scan,
-            &session.model_root,
-            |local, scan| {
-                Ok(project(
-                    local,
-                    Some(&crate::design_v11::Walk {
-                        scan,
-                        scope_histories: &root.scope_histories,
-                        history_owners: &root.history_owners,
-                        fidelity: &source_fidelity,
-                    }),
-                ))
-            },
-        )
-    });
+    let walked = root
+        .filter(|_| depth == DecodeDepth::Design)
+        .map(|(session, root)| {
+            session.archive.with_charged_member_scan(
+                ctx,
+                &session.scan,
+                &session.model_root,
+                |local, scan| {
+                    Ok(project(
+                        local,
+                        Some(&crate::design_v11::Walk {
+                            scan,
+                            scope_histories: &root.scope_histories,
+                            history_owners: &root.history_owners,
+                            fidelity: &source_fidelity,
+                        }),
+                    ))
+                },
+            )
+        });
     match walked {
         Some(Ok(projection)) => projection?,
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),

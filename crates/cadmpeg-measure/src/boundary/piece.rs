@@ -129,6 +129,7 @@ pub(crate) struct Piece<'ir> {
 }
 
 /// Unshifted samples a piece keeps.
+// resource-cap: MAX_KEPT_SAMPLES = N
 const MAX_KEPT_SAMPLES: usize = 512;
 
 impl Clone for Piece<'_> {

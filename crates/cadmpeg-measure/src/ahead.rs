@@ -352,7 +352,10 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, '_, N> {
                 }
             }
         }
-        let workers = Schedule::now().idle.min(nodes.len().saturating_sub(1));
+        let Some(ahead) = nodes.len().checked_sub(1) else {
+            return;
+        };
+        let workers = Schedule::now().idle.min(ahead);
         if workers == 0 {
             return;
         }
