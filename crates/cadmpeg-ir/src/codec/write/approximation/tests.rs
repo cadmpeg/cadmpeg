@@ -898,7 +898,7 @@ fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
     assert!(expected.iter().all(Option::is_some));
 
     let mut ahead = Approximator::new(&ir, &context);
-    ahead.fit_curves_ahead(&curves, &[]);
+    ahead.fit_curves_ahead_with_workers(&curves, &[], 2);
     for curve in curves {
         assert!(ahead.exact_ahead[curve]
             .value

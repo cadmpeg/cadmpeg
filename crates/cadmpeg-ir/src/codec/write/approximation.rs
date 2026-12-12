@@ -523,6 +523,14 @@ impl<'a> Approximator<'a> {
     /// threads, so that [`Self::exact_intersection`] and [`Self::curve`] can take each fit
     /// instead of running it. A fit is taken only as [`Self::fit_ahead`] states.
     pub fn fit_curves_ahead(&mut self, exact: &[&str], sampled: &[&str]) {
+        self.fit_curves_ahead_with_workers(
+            exact,
+            sampled,
+            cadmpeg_core::parallelism::parallelism(),
+        );
+    }
+
+    fn fit_curves_ahead_with_workers(&mut self, exact: &[&str], sampled: &[&str], workers: usize) {
         let ir = self.ir;
         let index = &*self
             .index
@@ -561,7 +569,6 @@ impl<'a> Approximator<'a> {
             self.budget,
         );
         let items: Vec<(usize, CurveRequest<'_>)> = requests.iter().copied().enumerate().collect();
-        let workers = cadmpeg_core::parallelism::parallelism();
         let edges = &self.edges;
         let forks =
             self.evaluation
