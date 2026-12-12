@@ -232,6 +232,43 @@ fn equal_endpoint_indices_make_a_full_circle() {
 }
 
 #[test]
+fn a_flagged_sketch_admits_construction_line_circle_and_arc_records() {
+    let mut sample = sample();
+    let flag = sample.points[0] - SKETCH_HEADER_LEN + size_of::<u32>();
+    sample.payload[flag..flag + 2].copy_from_slice(&1u16.to_le_bytes());
+    for offset in [sample.line, sample.arc, sample.circle] {
+        sample.payload[offset + SELECTOR..offset + SELECTOR + 2]
+            .copy_from_slice(&12u16.to_le_bytes());
+        sample.payload[offset + STATE..offset + STATE + 2].copy_from_slice(&0u16.to_le_bytes());
+        let profile = offset + CURRENT_FIELDS + size_of::<[u16; 2]>();
+        sample.payload[profile..profile + size_of::<u32>()].fill(0);
+        let read = read(&sample.payload, offset, &millimetres)
+            .expect("listed curve")
+            .expect("planar construction geometry");
+        assert_eq!(read.construction, Some(true));
+        assert!(read.outside_profile);
+    }
+    assert_eq!(
+        geometry(&sample, sample.line),
+        expected(SketchGeometryDefinition::Line {
+            start: Point2::new(10.0, 0.0),
+            end: Point2::new(0.0, 10.0),
+        })
+    );
+    let (center, radius, start, end) = arc_parts(geometry(&sample, sample.arc));
+    assert_eq!(center, Point2::new(0.0, 0.0));
+    assert!((radius - 10.0).abs() < EPS_TEST);
+    assert!(start.abs() < EPS_TEST);
+    assert!((end - FRAC_PI_2).abs() < EPS_TEST);
+    let circle = geometry(&sample, sample.circle).expect("circle");
+    let SketchGeometryDefinition::Circle { center, radius } = circle.definition() else {
+        panic!("circle geometry");
+    };
+    assert_eq!(center.get(), Point2::new(0.0, 0.0));
+    assert!((radius.get() - 10.0).abs() < EPS_TEST);
+}
+
+#[test]
 fn a_header_whose_count_covers_a_curve_record_frames_no_sketch() {
     let mut payload = vec![0; 7];
     header(&mut payload, 2);
@@ -318,6 +355,28 @@ fn a_curve_whose_selector_has_bit_zero_set_stays_unresolved() {
     assert_eq!(geometry(&sample, sample.line), None);
     assert_eq!(geometry(&sample, sample.circle), None);
     assert!(geometry(&sample, sample.arc).is_some());
+}
+
+#[test]
+fn unresolved_handles_name_the_record_failure() {
+    let mut sample = sample();
+    let lists = SketchRecordLists::new(&sample.payload);
+    assert_eq!(
+        unresolved_handle_reason(&sample.payload, &lists, 0),
+        "sketch-curve-record-not-listed"
+    );
+    sample.payload[sample.line + SELECTOR] = 5;
+    assert_eq!(
+        unresolved_handle_reason(&sample.payload, &lists, sample.line),
+        "curve-index-selector-bit-0-unresolved"
+    );
+    sample.payload[sample.line + SELECTOR] = 4;
+    sample.payload[sample.line + CURRENT_FIELDS..sample.line + CURRENT_FIELDS + 2]
+        .copy_from_slice(&99u16.to_le_bytes());
+    assert_eq!(
+        unresolved_handle_reason(&sample.payload, &lists, sample.line),
+        "point-record-index-out-of-range"
+    );
 }
 
 /// Write `value` as a little-endian u32 at `at`.
