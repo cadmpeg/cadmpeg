@@ -301,6 +301,12 @@ pub(crate) enum InventorLossCode {
     FeatureCompositeOperandsNative,
     /// Coil construction controls retain unresolved polarity.
     FeatureCoilOperandsNative,
+    /// Coil axis direction uses the slot-3 reversal reading.
+    FeatureCoilAxisAssumed,
+    /// Coil end angular pairs use the transition-then-flat reading.
+    FeatureCoilEndSpansAssumed,
+    /// Neutral helical sweeps omit Coil flat end conditions.
+    FeatureCoilEndsDropped,
     /// A typed loft retains native sections and unresolved construction controls.
     FeatureLoftDefinitionPartial,
     /// Parameter records have a unit or expression graph that is not closed.
@@ -594,6 +600,9 @@ impl InventorLossCode {
             Self::FeatureDerivedTaggingNative => "feature.derived-tagging-native",
             Self::FeatureTaggingNative => "feature.tagging-native",
             Self::FeatureCompositeOperandsNative => "feature.composite-operands-native",
+            Self::FeatureCoilEndSpansAssumed => "feature.coil-end-spans-assumed",
+            Self::FeatureCoilAxisAssumed => "feature.coil-axis-assumed",
+            Self::FeatureCoilEndsDropped => "feature.coil-ends-dropped",
             Self::FeatureCoilOperandsNative => "feature.coil-operands-native",
             Self::FeatureLoftDefinitionPartial => "feature.loft-definition-partial",
             Self::ParameterGraphOpen => "parameter.graph-open",
@@ -807,6 +816,9 @@ impl InventorLossCode {
             | Self::FeatureBaseResultStateNative
             | Self::FeatureDerivedTaggingNative
             | Self::FeatureCompositeOperandsNative
+            | Self::FeatureCoilEndSpansAssumed
+            | Self::FeatureCoilAxisAssumed
+            | Self::FeatureCoilEndsDropped
             | Self::FeatureCoilOperandsNative
             | Self::FeatureLoftDefinitionPartial
             | Self::FeatureTaggingNative
@@ -1025,6 +1037,9 @@ mod tests {
                 "feature.tagging-native",
                 "feature.composite-operands-native",
                 "feature.coil-operands-native",
+                "feature.coil-axis-assumed",
+                "feature.coil-end-spans-assumed",
+                "feature.coil-ends-dropped",
                 "feature.loft-definition-partial",
                 "parameter.graph-open",
                 "parameter.expression-bounded",

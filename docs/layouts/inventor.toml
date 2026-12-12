@@ -6817,6 +6817,38 @@ type = "u32"
 source = "spec"
 anchor = "`discriminator:u32`"
 
+[[record]]
+name = "pm_dc_coil_extent_body"
+kind = "byte"
+section = "13"
+anchor = "The Coil extent selector has type"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/coil.rs"
+note = "Offsets start after the versioned content header."
+
+[[record.field]]
+name = "type_value"
+offset = 0
+type = "i16"
+source = "spec"
+anchor = "`type_value:i16 = 3`"
+value = 3
+
+[[record.field]]
+name = "value"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "`value:u16`"
+
+[[record.field]]
+name = "terminal"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`terminal:u32 = 0`"
+value = 0
+
 
 [[record]]
 name = "shell_operands"

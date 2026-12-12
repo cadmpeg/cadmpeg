@@ -344,13 +344,13 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** A face identity for the stored termination surface requires its selector and the input-body revision of the selected face. A parametric termination surface requires the record that identifies its face; its class parameters do not. Other surface controls require their selection, frame, and polarity roles.
 
-### DE-13. Coil construction operands
+### DE-48. Coil direction and end-condition spans
 
-**Question.** Which property operands define the Coil type, handedness, axial travel, taper, and start and end conditions?
+**Question.** What are the axis-direction Boolean polarity and the individual roles of each end-condition angular span? How can the neutral operation state flat ends?
 
-**Known.** Section 13 identifies the Coil feature-label class and its generic feature owner. The ordered property vector retains references to operation, boundary-patch, work-axis, Boolean, numeric-parameter, dimension-list, and result-collection records through their existing grammars. Coil remains a native history operation with `feature.coil-operands-native`.
+**Known.** The type-2 Coil property vector has 20 slots. Slot 3 is a Boolean axis-direction control. Slot 4 states rotation sense. Slot 5 selects the helix law. Slots 10 and 13 enable flat start and end conditions. Slots 11 and 12 are start angular spans; slots 14 and 15 are end angular spans. The decoder reads slot 3 as axis reversal and charges `feature.coil-axis-assumed`. It reads the first angular span of each pair as transition and the second as flat span, and charges `feature.coil-end-spans-assumed` for flat ends. The neutral HelicalSweep states the helix law and has native options for the end-condition values. It has no neutral flat-end fields. The decoder charges `feature.coil-ends-dropped` when either flat condition is enabled.
 
-**Need.** A part saved with a Coil feature and its consumed profile sketch, work axis, and stored bodies before and after the feature. Save controlled variants that change one control at a time: construction type (pitch and revolution, revolution and height, pitch and height, or spiral), each driving parameter, taper, handedness, axis direction, each start and end condition, and operation (new body, join, or cut). Compare the ordered property references and their target records to assign the slot-5 selector grammar, the active and inactive numeric parameters, parameter units and dependencies, and the Boolean roles and polarities. Compare the sketch participants, boundary-patch members, work-axis controls, and result-collection members with the body revisions to establish the profile, axis, input-body, and result-body joins.
+**Need.** Save a Coil with reversed axis direction. Save separate flat-start and flat-end changes with unequal transition and flat angles. Compare the Boolean and angular parameters. Define neutral end conditions and their relation to the driven turns and height.
 
 ### DE-14. Base-unit type `705efe5d424e6e12692a3eb419b88a89`
 

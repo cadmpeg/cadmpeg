@@ -315,6 +315,55 @@ fn bind_operands(
     }
 
     match (recorded, operation) {
+        (Operation::Coil { .. }, FeatureOperation::HelicalSweep(coil)) => {
+            use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixTaper, SpiralLaw};
+            match &mut coil.helix.shape {
+                HelixShape::Helix { law, taper } => {
+                    match law {
+                        Some(HelixLaw::PitchTurns { pitch, turns }) => {
+                            set(pitch, binding(6));
+                            set(turns, binding(8));
+                        }
+                        Some(HelixLaw::HeightTurns { height, turns }) => {
+                            set(height, binding(7));
+                            set(turns, binding(8));
+                        }
+                        Some(HelixLaw::PitchHeight { pitch, height }) => {
+                            set(pitch, binding(6));
+                            set(height, binding(7));
+                        }
+                        Some(HelixLaw::Native(_)) | None => {}
+                    }
+                    if let Some(HelixTaper::Angle(angle)) = taper {
+                        if let Some(id) = binding(9) {
+                            *angle = Dimension::Parameter(id);
+                        }
+                    }
+                }
+                HelixShape::Spiral {
+                    law: Some(SpiralLaw::PitchTurns { pitch, turns }),
+                } => {
+                    set(pitch, binding(6));
+                    set(turns, binding(8));
+                }
+                _ => {}
+            }
+            for (key, slot) in [
+                (
+                    cadmpeg_ir::codec_name!("inventor:start_transition_angle"),
+                    11,
+                ),
+                (cadmpeg_ir::codec_name!("inventor:start_flat_angle"), 12),
+                (cadmpeg_ir::codec_name!("inventor:end_transition_angle"), 14),
+                (cadmpeg_ir::codec_name!("inventor:end_flat_angle"), 15),
+            ] {
+                if let (Some(cadmpeg_ir::design::options::NativeOption::Angle(angle)), Some(id)) =
+                    (coil.native_options.get_mut(&key), binding(slot))
+                {
+                    *angle = Dimension::Parameter(id);
+                }
+            }
+        }
         (Operation::Hole(_), FeatureOperation::Hole(hole)) => {
             if let Some(Limit::Amount(amount)) = &mut hole.extent {
                 if let Some(id) = binding(2) {

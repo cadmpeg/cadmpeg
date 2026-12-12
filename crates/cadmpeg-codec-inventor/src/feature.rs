@@ -1180,6 +1180,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
         BOOLEAN_TYPE => Some(parse_boolean),
+        coil::EXTENT_TYPE => Some(coil::parse_extent),
         BOUNDARY_PATCH_TYPE => Some(parse_boundary_patch),
         SELECTION_LIST_TYPE => Some(parse_selection_list),
         hole::CENTERS_TYPE => Some(parse_hole_centers),
@@ -2095,6 +2096,7 @@ pub(crate) enum FeatureFamily {
     Sweep,
     Loft,
     SurfaceLoft,
+    Coil,
     Revolve,
     Motion,
     Combine,
@@ -2119,6 +2121,7 @@ impl FeatureFamily {
             Self::Sweep => &[loft_sweep::slots::SWEEP_CLASS],
             Self::Loft => &[loft_sweep::slots::LOFT_CLASS],
             Self::SurfaceLoft => &[loft_sweep::slots::SURFACE_LOFT_CLASS],
+            Self::Coil => &[coil::CLASS_ID],
             Self::Revolve => &[REVOLVE_CLASS_ID],
             Self::Motion => &[
                 motion::MOVE_CLASS_ID,
@@ -2159,6 +2162,7 @@ impl FeatureFamily {
             Self::Sweep => 15,
             Self::Loft => 13,
             Self::SurfaceLoft => 6,
+            Self::Coil => 19,
             Self::Revolve => 17,
             Self::Motion if source.properties.references().len() == 13 => 8,
             Self::Motion => 0,
@@ -2183,6 +2187,7 @@ impl FeatureFamily {
             Self::Sweep,
             Self::Loft,
             Self::SurfaceLoft,
+            Self::Coil,
             Self::Revolve,
             Self::Motion,
             Self::Combine,
@@ -2648,6 +2653,9 @@ pub(crate) fn project(
                                 &mut loft_losses,
                             )
                         }
+                    }
+                    FeatureFamily::Coil => {
+                        coil::project(ctx, feature, label, &index, &mut revolve_losses)
                     }
                     FeatureFamily::Revolve => {
                         project_revolve(ctx, feature, label, &index, &mut revolve_losses)
@@ -3194,6 +3202,7 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
             FeatureFamily::Sweep => "Sweep".into(),
             FeatureFamily::Loft => "Loft".into(),
             FeatureFamily::SurfaceLoft => "LoftSurface".into(),
+            FeatureFamily::Coil => "Coil".into(),
             FeatureFamily::Revolve => "Revolve".into(),
             FeatureFamily::Motion => NATIVE_CLASSES
                 .iter()
