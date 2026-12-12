@@ -1033,3 +1033,41 @@ fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
         assert_eq!(read(2, bytes - 1), Err(refusal));
     });
 }
+
+#[test]
+fn equal_brep_offsets_refer_to_their_own_archive_entries() {
+    use crate::test_support::body_map_fixture::{f3d_with_model_breps, ModelBlob};
+
+    let smbh = synthetic_geometry_smbh();
+    let first = "BREP.a.smbh";
+    let second = "BREP.z%20.smbh";
+    for names in [[first, second], [second, first]] {
+        let archive = f3d_with_model_breps(&names.map(|basename| ModelBlob {
+            basename,
+            smbh: &smbh,
+            selector: 42,
+        }));
+        let decoded = F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .unwrap();
+        let bodies = &decoded.ir().geometry.bodies;
+        assert_eq!(bodies.len(), 2);
+        assert!(bodies[0].id.as_str().contains("/a.smbh/"));
+        assert!(bodies[1].id.as_str().contains("/z%20.smbh/"));
+        let provenance = &decoded.source_fidelity().annotations.provenance;
+        let a = &provenance[bodies[0].id.as_str()];
+        let z = &provenance[bodies[1].id.as_str()];
+        assert!(a.offset.is_some());
+        assert_eq!(a.offset, z.offset);
+        assert_eq!(a.tag.as_deref(), Some("body"));
+        assert_eq!(a.tag, z.tag);
+        assert_eq!(
+            a.stream(),
+            "f3d:FusionAssetName[Active]/Breps.BlobParts/BREP.a.smbh"
+        );
+        assert_eq!(
+            z.stream(),
+            "f3d:FusionAssetName[Active]/Breps.BlobParts/BREP.z%2520.smbh"
+        );
+    }
+}
