@@ -327,10 +327,9 @@ fn a_written_face_binding_is_no_loss() {
     assert_eq!(unwritten_face_bindings(&report), None, "{text}");
 }
 
-/// With no `BrepArray` and a mesh from the document, no prim carries the
-/// six face bindings of the box.
+/// With no `BrepArray`, the generated mesh carries the face bindings.
 #[test]
-fn a_face_binding_with_no_prim_is_a_loss() {
+fn a_generated_mesh_carries_face_bindings() {
     let r#box = decode(&fixture("brep_array_box.usda"));
     let (_, report) = encode_with(
         r#box.ir(),
@@ -339,8 +338,7 @@ fn a_face_binding_with_no_prim_is_a_loss() {
             ..SceneOptions::DEFAULT
         },
     );
-    let message = unwritten_face_bindings(&report).expect("a face-binding loss");
-    assert!(message.starts_with("6 "), "{message}");
+    assert_eq!(unwritten_face_bindings(&report), None);
 }
 
 #[test]
@@ -365,7 +363,7 @@ fn without_materialx_a_material_has_its_preview_surface_only() {
 }
 
 #[test]
-fn without_the_exact_brep_a_body_is_its_meshes() {
+fn without_the_exact_brep_a_body_is_its_patches() {
     let r#box = decode(&fixture("brep_array_box.usda"));
     let (text, report) = encode_with(
         r#box.ir(),
@@ -375,11 +373,11 @@ fn without_the_exact_brep_a_body_is_its_meshes() {
         },
     );
     assert!(!text.contains("BrepArray"), "{text}");
-    assert!(text.contains("def Mesh"), "{text}");
+    assert!(text.contains("def NurbsPatch"), "{text}");
     assert!(report
         .losses
         .iter()
-        .any(|loss| loss.code == crate::loss::UsdLossCode::ExportTopologyTessellated.kind()));
+        .any(|loss| loss.code == crate::loss::UsdLossCode::ExportDisplayMeshNotWritten.kind()));
 }
 
 /// A Y-up stage in centimetres: the points are in centimetres, and the

@@ -1850,12 +1850,13 @@ fn prepare_write(
     }
     let withheld = withheld_body_meshes(ir);
     let mut unbound = Vec::new();
-    for mesh in ir
-        .model
-        .tessellations
-        .iter()
-        .filter(|mesh| !withheld.contains(mesh.id.as_str()))
-    {
+    for mesh in ir.model.tessellations.iter().filter(|mesh| {
+        !withheld.contains(mesh.id.as_str())
+            && !matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+            )
+    }) {
         let built = check_mesh(mesh).and_then(|admission| {
             let payload = mesh_payload(&MeshRows::of(mesh, &admission.channels), archive_version)?;
             Ok((

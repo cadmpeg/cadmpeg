@@ -848,6 +848,18 @@ impl<'a> Builder<'a> {
         let drawings = drawing::Plan::of(self.ir, self.schema);
         let placements = self.emit_pmi(context, &drawings);
         self.emit_drawings(drawings, &placements, context);
+        for mesh in &self.ir.model.tessellations {
+            if let cadmpeg_ir::tessellation::Meshed::Presentation { presentation } = &mesh.of {
+                if !self.pmi_step_refs.contains_key(presentation.as_str())
+                    || !self.tessellation_step_refs.contains_key(mesh.id.as_str())
+                {
+                    self.loss(
+                        StepLossCode::TessellationPmiUnwritable,
+                        format!("PMI mesh '{}' was not written as an annotation", mesh.id),
+                    );
+                }
+            }
+        }
         self.emit_layers();
         self.emit_layer_visibility();
         self.emit_validation_properties(context);
@@ -3512,7 +3524,11 @@ impl<'a> Builder<'a> {
             self.mesh_step_refs
                 .entry(mesh.id.to_string())
                 .or_insert(item);
-            if !self.drawn.meshes.contains(mesh.id.as_str()) {
+            if !matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+            ) && !self.drawn.meshes.contains(mesh.id.as_str())
+            {
                 representation_items.push(item);
             }
         }

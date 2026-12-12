@@ -610,9 +610,6 @@ impl<'ir> Writer<'ir> {
         body: &Body,
         exported: &[&'ir cadmpeg_ir::ids::FaceId],
     ) -> Vec<&'ir cadmpeg_ir::ids::FaceId> {
-        if !self.tessellations(&body.id).is_empty() {
-            return Vec::new();
-        }
         let exported: std::collections::HashSet<_> = exported.iter().copied().collect();
         self.body_faces(body)
             .into_iter()
