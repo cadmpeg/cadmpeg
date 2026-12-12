@@ -13,6 +13,8 @@ use crate::records::feature::scope::{
 use crate::records::identity::ReferenceRun;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
+mod offset_work_plane;
+
 /// A quarter turn about z at (1, -2, 3) cm.
 const ROWS: [[f64; 4]; 4] = [
     [0.0, -1.0, 0.0, 1.0],
