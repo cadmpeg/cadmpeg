@@ -59,6 +59,8 @@ pub(crate) enum AlibreLossCode {
     HistoryConstraintUnmapped,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
+    HistorySpatialGeometryUnmapped,
+    HistorySpatialConstraintUnmapped,
     /// A driving dimension holds annotation geometry that the history does not map.
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
@@ -67,6 +69,8 @@ pub(crate) enum AlibreLossCode {
     HistoryFaceSelectionUnresolved,
     /// A loft holds settings after its section list that the history does not map.
     HistoryLoftSettingsUnmapped,
+    /// Chamfer side and control fields remain native.
+    HistoryChamferSettingsUnmapped,
     /// A sweep holds attributes, or a path condition, that the history does not map.
     HistorySweepSettingsUnmapped,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
@@ -149,6 +153,8 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceStreamsUndecoded => "source.streams-undecoded",
+            Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
+            Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
             Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
@@ -156,6 +162,7 @@ impl AlibreLossCode {
             Self::HistoryEdgeSelectionUnresolved => "history.edge-selection-unresolved",
             Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
+            Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
             Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
             Self::HistoryVariableFilletDirectionAssumed => {
@@ -210,10 +217,13 @@ impl AlibreLossCode {
             | Self::SourceStreamsUndecoded
             | Self::HistoryOperationUnmapped
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
             | Self::HistoryFaceSelectionUnresolved
+            | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
@@ -271,10 +281,13 @@ impl AlibreLossCode {
             }
             Self::HistoryOperationUnmapped
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
             | Self::HistoryFaceSelectionUnresolved
+            | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
@@ -351,10 +364,13 @@ mod tests {
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
                 "history.sketch-geometry-unmapped",
+                "history.spatial-sketch-geometry-unmapped",
+                "history.spatial-sketch-constraint-unmapped",
                 "history.dimension-annotation-unmapped",
                 "history.edge-selection-unresolved",
                 "history.face-selection-unresolved",
                 "history.loft-settings-unmapped",
+                "history.chamfer-settings-unmapped",
                 "history.sweep-settings-unmapped",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",

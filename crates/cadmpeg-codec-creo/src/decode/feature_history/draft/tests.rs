@@ -682,6 +682,81 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
 }
 
 #[test]
+fn shell_removed_faces_use_the_affected_surface_producer() {
+    use crate::decode::feature_history::selections::feature_face_selection;
+    use crate::feature::rows::{FeatureRow, FeatureRowBody};
+    let mut scan = thicken_scan();
+    for (payload, generated) in [
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x01\x0b".as_slice(),
+            true,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x02\x0b\x0b".as_slice(),
+            false,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x01\x63".as_slice(),
+            false,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x01\x80\xc9".as_slice(),
+            false,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x00".as_slice(),
+            false,
+        ),
+    ] {
+        let row = FeatureRow {
+            feature_id: 17,
+            root_schema_class: Some(SchemaClass::Shell),
+            stream_offset: 0,
+            body: FeatureRowBody::try_from(payload.to_vec()).expect("synthetic row"),
+            body_offset: 0,
+            offset: 0,
+        };
+        scan.features.affected_ids = crate::feature::rows::affected_ids(&[row], &[]);
+        let faces = feature_face_selection(&scan, 17).expect("selection");
+        if generated {
+            assert!(matches!(faces, Operand::Generated { entities, .. }
+                if entities == vec![(cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#3").expect("id"), 11)]));
+        } else {
+            assert!(matches!(faces, Operand::Native(_)));
+        }
+    }
+    scan.features.affected_ids.clear();
+    assert_eq!(
+        feature_face_selection(&scan, 17).expect("selection"),
+        Operand::Unread
+    );
+}
+
+#[test]
+fn shell_schema_preserves_wall_dimension_when_direction_is_unread() {
+    let prototype = b"\xe3\xe0\x01type\x00\x08\xe0\x01dim_type\x00\x80\xd1\xe0\x01feat_id\x00\x11\xe0\x01attr_arr\x00\xf8\x00\xe0\x00dim_dat_ptr\x00\xe3\xe0\x02value\x00\x2f\x04\x00";
+    let (bytes, _) =
+        crate::test_support::dim_array(b"", &[crate::test_support::DimSlot::Prototype(prototype)]);
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.dimensions = crate::feature::dimensions::dimensions(&bytes);
+    let operation = crate::decode::with_service_context(|ctx| {
+        schema_operation(
+            ctx,
+            &scan,
+            &CadIr::empty(),
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            17,
+            Some(SchemaClass::Shell),
+            "Shell",
+        )
+    })
+    .expect("shell operation");
+    assert!(matches!(operation, Operation::Shell {
+        removed: Operand::Unread, thickness: Some(value), side: None,
+    } if value.get() == 2.5));
+}
+
+#[test]
 fn chamfer_cone_measurement_takes_precedence_over_the_stated_distance() {
     let length = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive");
     let (distance, from_dimension) = chamfer_setback(Some(length(2.0)), || Some(length(3.0)));

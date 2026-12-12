@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -325,6 +326,7 @@ struct DesignProjectionGaps {
     native_sketch_relations: usize,
     native_equal_ellipses: usize,
     withheld_equal_ellipse_groups: usize,
+    one_operand_offset_frames: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -486,6 +488,27 @@ fn design_projection_gaps(
                 })
         })
         .count();
+    let one_operand_frames = native
+        .design_dimension_annotation_frames
+        .iter()
+        .filter(|frame| {
+            matches!(frame.operands(), [operand] if operand.geometry_record_index.is_some())
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let one_operand_offset_frames = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Offset { .. }
+            ) && constraint
+                .native_ref
+                .as_deref()
+                .is_some_and(|native_ref| one_operand_frames.contains(native_ref))
+        })
+        .count();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -576,6 +599,7 @@ fn design_projection_gaps(
         native_sketch_relations,
         native_equal_ellipses,
         withheld_equal_ellipse_groups,
+        one_operand_offset_frames,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -1200,6 +1224,14 @@ fn report_design_projection_gaps(
         format_args!(
             "{} dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
             gaps.withheld_equal_ellipse_groups
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchOffsetOneOperandAssumed,
+        gaps.one_operand_offset_frames,
+        format_args!(
+            "{} offset dimension(s) come from a `Linear Dimension*` annotation frame with one curve operand and no null locus, read as the single-source offset form.",
+            gaps.one_operand_offset_frames
         ),
     )?;
     push(
@@ -2158,20 +2190,6 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
         let act = crate::act::decode(scan)?;
-        let unresolved_links = act
-            .component_links
-            .iter()
-            .filter(|link| link.references.tracked_entity != 3)
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -2317,6 +2335,39 @@ impl<'a> F3dDecodeSession<'a> {
             external,
         );
         self.report.losses.extend(external_losses);
+        let has_assembly = self.ir.model.product_definitions.len() > 1
+            || self.ir.model.occurrences.len() > 1
+            || !prereqs.design_component_occurrences.is_empty()
+            || self.native.act_component_links.len() > 1
+            || local_components
+                .values()
+                .map(|components| components.roots.len())
+                .sum::<usize>()
+                > 1;
+        let unresolved_links = self
+            .native
+            .act_component_links
+            .iter()
+            .filter(|link| {
+                !act_roles::resolved(
+                    link.stream(),
+                    link.references.tracked_entity,
+                    &local_components,
+                    &prereqs.design_component_occurrences,
+                    has_assembly,
+                )
+            })
+            .count();
+        if unresolved_links != 0 {
+            push_loss_vec(
+                &mut self.report.losses,
+                F3dLossCode::ActComponentLinkUnresolved,
+                format_args!(
+                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
+                ),
+            );
+        }
+
         crate::xref::api_export::state_file_identity(
             &mut self.ir.model,
             prereqs.xref_table(),

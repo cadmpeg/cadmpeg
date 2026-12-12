@@ -99,7 +99,7 @@ The y axis of a placement is the cross product of the z axis and the x axis. A `
 
 ### 4.2 States and operations
 
-`DESIGNPARTSTATECONTEXT` attribute 0 lists the `DESIGNSTATE` entities in feature order, and attribute 1 references the last state. A `DESIGNSTATE` holds nine attributes: the name (0), the index (1), the operation entity (2), a logical (3), and attributes 4 to 8, whose meaning ALB-06 records as unknown. The decoder reads the name (0), the index (1), and the operation (2). The index is 0 for the states of the origin, the principal axes, the principal planes, and sketches. A state of a modeling feature or a user datum holds its 1-based position among such states. The decoder checks the index against that rule, counting the states of modeling features and user datums in list order, and reports `alibre/history.state-index-mismatch` for each state that disagrees. The feature order is the order of the state list in every case; the index does not reorder it.
+`DESIGNPARTSTATECONTEXT` attribute 0 lists the `DESIGNSTATE` entities in feature order, and attribute 1 references the last state. A `DESIGNSTATE` holds nine attributes: the name (0), the index (1), the operation entity (2), a logical (3), and attributes 4 to 8, whose meaning ALB-06 records as unknown. The decoder reads the name (0), the index (1), and the operation (2). The index is 0 for the states of the origin, the principal axes, the principal planes, and planar sketches. A state of a modeling feature or a user datum holds its 1-based position among such states. The decoder checks the index against that rule, counting the states of modeling features and user datums in list order, and reports `alibre/history.state-index-mismatch` for each state that disagrees. The feature order is the order of the state list in every case; the index does not reorder it.
 
 | Operation entity | Attributes |
 |---|---|
@@ -110,11 +110,14 @@ The y axis of a placement is the cross product of the z axis and the x axis. A `
 | `EXTRUDESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `BLINDENDCONDITION`. |
 | `REVOLVESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `OPERATIONTARGETPROXY` of a `DESIGNPRIMARYAXIS`; 7: `AXIS1_PLACEMENT` of the revolution axis; 8: `BLINDANGLEENDCONDITION`. |
 | `FILLETOPERATION` | 1: list of `OPERATIONTARGETPROXY`; 2: radius `DOUBLEPARAMETER`, or `$` for a variable fillet; 3: for a variable fillet, a list of one `DOUBLEPARAMETER`, the radius at the start of the edge; 4: for a variable fillet, a list of one `DOUBLEPARAMETER`, the radius at the end of the edge; 5 and 6: two logicals, `.F.` in every specimen. A constant fillet has `$` at attributes 3 and 4. |
+| `CHAMFERDDOPERATION` | 1: list of edge `OPERATIONTARGETPROXY`; 2: first distance `DOUBLEPARAMETER`; 3: second distance `DOUBLEPARAMETER` or null; 4: angle `ANGLEPARAMETER` or null; 5 and 6: logical controls; 7: integer control. |
 | `HOLEOPERATION` | 2: `DESIGNSKETCH` whose point primitives are the hole centres; 3: `SIMPLEHOLE`. |
 | `LOFTOPERATION` | 2: ordered list of the `DESIGNSKETCH` entities of the sections. |
 | `SWEEPSKETCHOPERATION` | 2: `DESIGNSKETCH` of the profile; 3: list of the `DESIGNSKETCH` entities of the path. |
 
 `SWEEPSKETCHOPERATION` has the attributes `(dimensions, 0, profile, (path), $, $, $, .F., 2, condition, .F.)` in P10a and P10b. The two specimens differ only in the radius of the profile circle, and the sweep record is the same in both. The profile and the path are the only attributes that the records show to name a sketch. Attribute 9 references a `SWEEPENTIREPATHCONDITION` record with no attribute. The meaning of the integers 0 and 2 and the logicals, and of the condition record, is not known (ALB-02).
+
+An extrusion, revolution, loft, or sweep preceded only by datum and sketch states creates a new body. When a state before it does not read (`alibre/history.state-unread`), the decoder states no Boolean for it. A chamfer with no second distance or angle uses equal distances. A second distance gives two setbacks. An angle gives a distance-angle chamfer. The chamfer retains all operation attributes as native options and reports `alibre/history.chamfer-settings-unmapped` for its unresolved side and controls.
 
 `OFFSETPLANEPRODUCER` holds an `OPERATIONTARGETPROXY` of the base plane (0) and the offset `DOUBLEPARAMETER` (1). The plane of an associated plane lies at the offset along the normal of the base plane. `OPERATIONTARGETPROXY` attribute 1 references the target: a `DESIGNPRIMARYPLANE`, a `DESIGNASSOCIATEDPLANE`, a `DESIGNPRIMARYAXIS`, or a `TOPOLOGYSIGNATURE`.
 
@@ -140,6 +143,14 @@ The reference entities of a primitive are:
 | 6 | `REFERENCEAXISUV` of a line, `REFERENCEPOINTUV` of an end point of that line | The point is an end point of the line. |
 | 2 | `REFERENCECIRCLEUV`, `REFERENCEPOINTUV` of its centre | The point is the centre of the circle. |
 | 4 | sketch axis, `REFERENCEAXISUV` of a line | The line is parallel to the sketch axis. |
+
+A constraint entity other than `CONSTRAINTPAIRUV` charges `alibre/history.sketch-constraint-unmapped`. The sketch and the operations that use it remain readable.
+
+#### 4.3.1 Spatial sketches
+
+A spatial sketch state has a position in the modeling feature index sequence (§4.2). `DEFINESKETCHXYZOPERATION` attribute 1 references `DESIGNSKETCHXYZ`. The design sketch holds its name at attribute 0 and a `SKETCHXYZ` at attribute 1. `SKETCHXYZ` holds its ordered `FIGUREPRIMITIVEXYZ` list at attribute 1 and a `CONSTRAINTCONTEXTXYZ` at attribute 4. A figure primitive holds its `REFERENCEPOINTXYZ` list at attribute 1 and its geometry at attribute 2. `REFERENCEPOINTXYZ` attribute 2 references a three-coordinate `CARTESIAN_POINT`.
+
+`LINEXYZ` holds its start `CARTESIAN_POINT` at attribute 1 and its `VECTOR` at attribute 2. The vector holds its `DIRECTION` at attribute 1 and its length at attribute 2. The end is the start plus the direction times the length. Coordinates and lengths are in centimetres. Spatial sketch coordinates use the definition frame. The decoder projects the lines and reference points into a spatial sketch in millimetres. The owning feature carries the state name; the native option `alibre:sketch-name` preserves the design-sketch name. Other geometry records charge `alibre/history.spatial-sketch-geometry-unmapped` with their record class. The constraint context holds its constraint list at attribute 0; each constraint charges `alibre/history.spatial-sketch-constraint-unmapped` with its record class.
 
 ### 4.4 Parameters
 

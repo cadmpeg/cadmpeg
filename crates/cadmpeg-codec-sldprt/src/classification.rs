@@ -264,6 +264,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moRib_c" => NativeClassKind::Operation(FeatureClass::Rib),
         "moShell_c" => NativeClassKind::Operation(FeatureClass::Shell),
         "moDraft_c" => NativeClassKind::Operation(FeatureClass::Draft),
+        "moEmboss_c" => NativeClassKind::Operation(FeatureClass::Wrap),
         "moOffsetRefSurface_c" => NativeClassKind::Operation(FeatureClass::OffsetSurface),
         "moSewRefSurface_c" => NativeClassKind::Operation(FeatureClass::KnitSurface),
         "moFillRefSurface_c" => NativeClassKind::Operation(FeatureClass::FilledSurface),

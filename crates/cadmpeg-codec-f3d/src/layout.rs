@@ -5990,6 +5990,22 @@ pub(crate) mod thread_compact_hole_owners_prefix {
     pub(crate) const FORM_TOKEN: usize = 38;
 }
 
+/// Byte offsets for the `marked_thread_hole_companion_flags` record.
+///
+/// Spec §3.1. Record length 3 B.
+///
+/// ```text
+/// Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62.
+/// ```
+pub(crate) mod marked_thread_hole_companion_flags {
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `suppression_flag` (`u8`). Spec §3.1.
+    pub(crate) const SUPPRESSION_FLAG: usize = 1;
+    /// Stated value of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+}
+
 /// Byte offsets for the `thread_hole_companion_tail` record.
 ///
 /// Spec §3.1. Record length 88 B.
@@ -14700,12 +14716,16 @@ pub(crate) mod assembly_ownerless_as_built_scope {
     pub(crate) const REFERENCE_COUNT: usize = 163;
 }
 
-/// Byte offsets for the `joint_origin_direct_carrier_399` record.
+/// Byte offsets for the `joint_origin_direct_carrier_v16` record.
 ///
-/// Spec §3.1. Record length 399 B.
-pub(crate) mod joint_origin_direct_carrier_399 {
+/// Spec §3.1. Record length 388 B.
+///
+/// ```text
+/// The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+/// ```
+pub(crate) mod joint_origin_direct_carrier_v16 {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 399;
+    pub(crate) const LEN: usize = 388;
     /// Offset of `prefix_marker` (`u8`). Spec §3.1.
     pub(crate) const PREFIX_MARKER: usize = 48;
     /// Offset of `construction_reference` (`bytes[11]`). Spec §3.1.
@@ -14715,20 +14735,12 @@ pub(crate) mod joint_origin_direct_carrier_399 {
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
     pub(crate) const MATRIX: usize = 69;
+    /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INPUT_COUNT: usize = 285;
+    /// Offset of `first_input_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FIRST_INPUT_REFERENCE: usize = 289;
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
-    pub(crate) const SCOPE_BACKLINK: usize = 388;
-}
-
-/// Byte offsets for the `joint_origin_direct_carrier_421` record.
-///
-/// Spec §3.1. Record length 421 B.
-pub(crate) mod joint_origin_direct_carrier_421 {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 421;
-    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
-    pub(crate) const MATRIX: usize = 69;
-    /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
-    pub(crate) const SCOPE_BACKLINK: usize = 410;
+    pub(crate) const SCOPE_BACKLINK: usize = 377;
 }
 
 /// Byte offsets for the `assembly_version_four_guid_scope` record.

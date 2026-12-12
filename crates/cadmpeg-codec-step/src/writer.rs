@@ -6,10 +6,11 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::rc::Rc;
 
 use cadmpeg_ir::index::FastBuildHasher;
+use hashbrown::HashTable;
 
 use crate::options::StepSchema;
 
@@ -62,8 +63,8 @@ pub(crate) struct Emitter {
     /// The record [`Self::write_for`] names for the instances emitted next.
     record: Option<Rc<str>>,
     counts: BTreeMap<&'static str, usize>,
-    /// Leaf instances keyed by encoded type and parameters.
-    interned: HashMap<String, Ref, FastBuildHasher>,
+    /// Hash and instance name for each interned leaf.
+    interned: HashTable<(u64, Ref)>,
     /// The buffer an [`Self::emit_interned`] key is written into.
     key: String,
     /// The index in `lines` of each instance that holds a non-finite number,
@@ -88,7 +89,7 @@ impl Emitter {
             records: Vec::new(),
             record: None,
             counts: BTreeMap::new(),
-            interned: HashMap::default(),
+            interned: HashTable::new(),
             key: String::new(),
             non_finite: Vec::new(),
             discarded: Vec::new(),
@@ -175,7 +176,17 @@ impl Emitter {
     /// keyword as the key.
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
         let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(type_, format!("#{id} = {type_}({params});"))
+        let mut integer = itoa::Buffer::new();
+        let id = integer.format(id);
+        let mut line = String::with_capacity(id.len() + type_.len() + params.len() + 7);
+        line.push('#');
+        line.push_str(id);
+        line.push_str(" = ");
+        line.push_str(type_);
+        line.push('(');
+        line.push_str(params);
+        line.push_str(");");
+        self.push(type_, line)
     }
 
     /// Append a preformatted entity or complex-instance body.
@@ -183,7 +194,15 @@ impl Emitter {
     /// `tally` supplies its entity-count key.
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {
         let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(tally, format!("#{id} = {body};"))
+        let mut integer = itoa::Buffer::new();
+        let id = integer.format(id);
+        let mut line = String::with_capacity(id.len() + body.len() + 5);
+        line.push('#');
+        line.push_str(id);
+        line.push_str(" = ");
+        line.push_str(body);
+        line.push(';');
+        self.push(tally, line)
     }
 
     /// Emit a value-like leaf or reuse an identical encoded instance. A leaf
@@ -195,11 +214,32 @@ impl Emitter {
         let mut key = std::mem::take(&mut self.key);
         key.clear();
         push_intern_key(&mut key, type_, params);
-        let r = match self.interned.get(key.as_str()) {
-            Some(&r) => r,
+        let hash = FastBuildHasher::default().hash_one(key.as_str());
+        let r = match self.interned.find(hash, |&(_, reference)| {
+            let Some(index) = usize::try_from(reference.0)
+                .ok()
+                .and_then(|id| id.checked_sub(1))
+            else {
+                return false;
+            };
+            self.lines
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|(line, tally)| {
+                    *tally == type_
+                        && line
+                            .split_once(" = ")
+                            .and_then(|(_, body)| body.strip_prefix(type_))
+                            .and_then(|body| body.strip_prefix('('))
+                            .and_then(|body| body.strip_suffix(");"))
+                            == Some(params)
+                })
+        }) {
+            Some(&(_, r)) => r,
             None => {
                 let r = self.emit(type_, params);
-                self.interned.insert(key.clone(), r);
+                self.interned
+                    .insert_unique(hash, (hash, r), |entry| entry.0);
                 r
             }
         };
@@ -240,14 +280,16 @@ impl Emitter {
             .map(|parameters| {
                 let mut key = String::new();
                 push_intern_key(&mut key, tally, parameters);
-                key
+                FastBuildHasher::default().hash_one(key.as_str())
             })
-            .filter(|key| self.interned.get(key.as_str()) == Some(&reference));
-        if let Some(key) = interned {
+            .filter(|&hash| self.interned.find(hash, |&(_, r)| r == reference).is_some());
+        if let Some(hash) = interned {
             if index + 1 < self.lines.len() {
                 return Some(self.emit_raw(tally, &named));
             }
-            self.interned.remove(&key);
+            if let Ok(entry) = self.interned.find_entry(hash, |&(_, r)| r == reference) {
+                entry.remove();
+            }
         }
         let id = reference.0;
         self.lines[index] = Some((format!("#{id} = {named};"), tally));

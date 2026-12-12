@@ -30,11 +30,19 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-02. Feature families without a decoded record
 
-**Question.** Which entities and attributes store a pattern, mirror, chamfer, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
+**Question.** Which entities and attributes store a pattern, mirror, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
 
-**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
 
 **Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
+
+### ALB-14. Chamfer side and controls
+
+**Question.** What do the chamfer side and control fields select?
+
+**Known.** `CHAMFERDDOPERATION` stores the first distance at attribute 2, an optional second distance at 3, and an optional angle at 4. Attributes 5 and 6 are logicals and attribute 7 is an integer. The decoder keeps these fields as native options with `history.chamfer-settings-unmapped`.
+
+**Need.** Save a two-distance chamfer with its reference side reversed, then change each propagation control separately. Compare attributes 5 to 7 and the selected faces.
 
 ### ALB-06. Logicals and integers of the operation entities
 
@@ -59,6 +67,14 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
 
 **Need.** A loft with tangent end conditions and a changed section count, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
+
+### ALB-13. Spatial sketch curves and constraints
+
+**Question.** Which records store spatial sketch arcs and splines, and which kinds of spatial constraint exist?
+
+**Known.** `DEFINESKETCHXYZOPERATION` attribute 1 references `DESIGNSKETCHXYZ`, whose attribute 1 references `SKETCHXYZ`. The sketch lists `FIGUREPRIMITIVEXYZ` records at attribute 1 and its `CONSTRAINTCONTEXTXYZ` at attribute 4. A primitive references geometry at attribute 2 and reference points at attribute 1. `LINEXYZ` holds a three-coordinate start point and a vector. `CONSTRAINTCONTEXTXYZ` lists `CONSTRAINTPAIRXYZ` records at attribute 0. The decoder retains lines and reference points; other geometry and each constraint carry a loss with the record class.
+
+**Need.** A spatial sketch with one arc, one spline, and one constraint of each kind, saved after each addition; compare the new geometry and constraint records.
 
 ### ALB-03. Other streams
 

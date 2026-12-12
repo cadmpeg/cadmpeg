@@ -366,11 +366,10 @@ fn body_record(slice: View<'_>) -> Result<brep::Saved, CodecError> {
     }
     let saved: brep::Saved = cadmpeg_core::serde_erase::json::from_value(value::read(slice)?)
         .map_err(|error| CodecError::malformed(format_args!("body slice record: {error}")))?;
-    if saved.solid.version != brep::SCHEMA {
+    if !brep::SCHEMAS.contains(&saved.solid.version) {
         return Err(CodecError::malformed(format_args!(
-            "B-rep schema {} is not schema {}",
-            saved.solid.version,
-            brep::SCHEMA
+            "unsupported B-rep schema {}",
+            saved.solid.version
         )));
     }
     Ok(saved)
@@ -576,6 +575,30 @@ mod tests {
     use super::*;
     use crate::package::DOCUMENT_MEMBER;
     use crate::test_support::{box_document, container};
+
+    #[test]
+    fn saved_bodies_use_schema_four_and_five() {
+        for (bytes, version) in [
+            (crate::test_support::CACHED_DESIGN, 4),
+            (
+                include_bytes!("../tests/fixtures/cli-saved.sc").as_slice(),
+                5,
+            ),
+        ] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+            let package = Package::open(&ctx, root).unwrap();
+            let manifest = package.member(&ctx, MANIFEST_MEMBER).unwrap();
+            let manifest: Value =
+                cadmpeg_core::serde_erase::json::from_slice(manifest.window()).unwrap();
+            let length = usize::try_from(manifest["slices"][0][1].as_u64().unwrap()).unwrap();
+            let payload = package.member(&ctx, PAYLOAD_MEMBER).unwrap();
+            let saved = body_record(payload.child(0, length).unwrap()).unwrap();
+            assert_eq!(saved.solid.version, version);
+            ctx.finish_session().unwrap();
+        }
+    }
 
     fn mesh_slice() -> Vec<u8> {
         let header = serde_json::to_vec(&json!({

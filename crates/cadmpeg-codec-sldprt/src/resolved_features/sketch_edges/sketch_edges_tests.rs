@@ -100,7 +100,7 @@ fn projected_sketch_nurbs_edge_projects() {
         &curves,
         frame,
         Some([0.0, 1.0]),
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .expect("the NURBS edge projects");
     assert!(start_aligned);
@@ -123,7 +123,7 @@ fn projected_sketch_nurbs_edge_projects() {
         &curves,
         frame,
         Some([1.0, 0.0]),
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .expect("the NURBS edge projects against swapped vertices");
     assert!(!start_aligned);
@@ -179,7 +179,7 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
         &curves,
         frame,
         None,
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .expect("an unusable carrier still projects");
     assert!(start_aligned);
@@ -382,7 +382,7 @@ fn sketch_projection_projects_opaque_curve() {
         &curves,
         frame,
         None,
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .is_some());
 }
@@ -502,7 +502,7 @@ fn a_one_vertex_edge_keeps_its_whole_carrier_when_its_range_does_not_clamp() {
         &curves,
         frame,
         Some([5.0, 6.0]),
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .expect("the closed edge projects");
     let crate::design_read::sketches::SketchGeometryDefinition::Nurbs { curve } =
@@ -568,7 +568,7 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
         &curves,
         frame,
         None,
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .expect("the arc projects");
     let crate::design_read::sketches::SketchGeometryDefinition::Arc {
@@ -665,7 +665,7 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
         &curves,
         frame,
         Some(range),
-        &mut crate::lane_refusal::LaneRefusals::new(),
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
     .expect("the cubic edge projects");
     assert!(start_aligned);
@@ -677,4 +677,212 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     let poles = curve.control_points();
     assert!((poles[0].get().u - 0.75).abs() < EPS_PARAMETER_E9);
     assert!((poles[poles.len() - 1].get().u - 2.25).abs() < EPS_PARAMETER_E9);
+}
+
+/// One planar edge between `start` and `end` on `geometry`, with its stored
+/// range and tolerance, projected onto the XY plane.
+fn project_planar_edge(
+    geometry: &cadmpeg_ir::geometry::CurveGeometry,
+    [start, end]: [cadmpeg_ir::math::Point3; 2],
+    param_range: Option<[f64; 2]>,
+    tolerance: Option<f64>,
+) -> Option<crate::design_read::sketches::SketchGeometry> {
+    use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    let curve_id = CurveId::mint("test:model:curve#planar").expect("curve id");
+    let start_vertex = VertexId::mint("test:model:vertex#start").expect("vertex id");
+    let end_vertex = VertexId::mint("test:model:vertex#end").expect("vertex id");
+    let start_point = PointId::mint("test:model:point#start").expect("point id");
+    let end_point = PointId::mint("test:model:point#end").expect("point id");
+    let edge = Edge {
+        id: EdgeId::mint("test:model:edge#planar").expect("edge id"),
+        carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
+        ends: Some(cadmpeg_ir::topology::EdgeEnds {
+            start: start_vertex.clone(),
+            end: end_vertex.clone(),
+        }),
+        tolerance: tolerance
+            .map(|value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive")),
+    };
+    let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
+    let points = HashMap::from([(&start_point, start), (&end_point, end)]);
+    let curves = HashMap::from([(&curve_id, geometry)]);
+    let frame = super::SketchPlaneFrame {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        u_axis: Vector3::new(1.0, 0.0, 0.0),
+        v_axis: Vector3::new(0.0, 1.0, 0.0),
+    };
+    super::project_edge(
+        &edge,
+        &vertices,
+        &points,
+        &curves,
+        frame,
+        None,
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
+    )
+    .map(|(geometry, _)| geometry)
+}
+
+#[test]
+fn a_tolerant_ellipse_edge_is_bounded_at_its_vertices() {
+    use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let ellipse = EllipseCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+        1.0,
+    )
+    .expect("valid ellipse");
+    // The stored range starts at 0, but the start vertex lies at parameter
+    // 1e-4, within the edge tolerance of the range end.
+    let start_parameter: f64 = 1.0e-4;
+    let end_parameter = std::f64::consts::FRAC_PI_2;
+    let vertex = |t: f64| Point3::new(2.0 * t.cos(), t.sin(), 0.0);
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
+        [vertex(start_parameter), vertex(end_parameter)],
+        Some([0.0, end_parameter]),
+        Some(1.0e-3),
+    )
+    .expect("the ellipse edge projects");
+    let crate::design_read::sketches::SketchGeometryDefinition::Ellipse {
+        bounds: Some([start, end]),
+        ..
+    } = geometry.definition()
+    else {
+        panic!("the edge is a bounded ellipse");
+    };
+    assert!((start.get() - start_parameter).abs() < 1.0e-12);
+    assert!((end.get() - end_parameter).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_tolerant_arc_edge_ends_at_its_end_vertex() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("valid circle");
+    let end_parameter: f64 = std::f64::consts::FRAC_PI_2 - 1.0e-4;
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(end_parameter.cos(), end_parameter.sin(), 0.0),
+        ],
+        Some([0.0, std::f64::consts::FRAC_PI_2]),
+        Some(1.0e-3),
+    )
+    .expect("the arc edge projects");
+    let crate::design_read::sketches::SketchGeometryDefinition::Arc { end_angle, .. } =
+        geometry.definition()
+    else {
+        panic!("the edge is an arc");
+    };
+    assert!((end_angle.get() - end_parameter).abs() < 1.0e-12);
+}
+
+#[test]
+fn an_edge_stating_a_tolerance_finer_than_the_projection_projects() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let line = LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+        .expect("valid line");
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
+        Some([0.0, 3.0]),
+        Some(6.0e-15),
+    )
+    .expect("the line edge projects");
+    assert!(matches!(
+        geometry.definition(),
+        crate::design_read::sketches::SketchGeometryDefinition::Line { .. }
+    ));
+}
+
+#[test]
+fn a_ring_edge_circle_takes_the_shared_point_on_its_curve() {
+    use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    let sketch = SketchId::mint("synthetic:test:id#ring-sketch").unwrap();
+    let entity = |id: &str, definition, refs: [&str; 2]| {
+        SketchEntity::new(
+            SketchEntityId::mint(id).unwrap(),
+            sketch.clone(),
+            SketchGeometry::try_from(definition).unwrap(),
+        )
+        .with_endpoint_refs(refs.map(str::to_owned).into())
+    };
+    let arc = |start: f64, end: f64| SketchGeometryDefinition::Arc {
+        center: Point2::new(0.0, 0.0),
+        radius: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
+        start_angle: cadmpeg_ir::scalar::Angle::new(start).unwrap(),
+        end_angle: cadmpeg_ir::scalar::Angle::new(end).unwrap(),
+    };
+    let entities = [
+        entity("synthetic:test:id#first", arc(0.0, 1.0), ["p0", "p1"]),
+        entity("synthetic:test:id#second", arc(1.0, 2.0), ["p1", "p2"]),
+        entity(
+            "synthetic:test:id#ring",
+            SketchGeometryDefinition::Circle {
+                center: Point2::new(5.0 * 1.0_f64.cos() + 1.0, 5.0 * 1.0_f64.sin()),
+                radius: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+            },
+            ["p1", "p1"],
+        ),
+    ];
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let mut constraints = Vec::new();
+    let mut losses = Vec::new();
+    super::project_endpoint_constraints(
+        super::EndpointConstraintSource {
+            sketch: &sketch,
+            entities: &entities,
+            block_offset: 0,
+            stream_ordinal: 0,
+            face_ordinal: 0,
+        },
+        &mut annotations,
+        &mut constraints,
+        &mut losses,
+    )
+    .expect("project endpoint constraints");
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 2);
+    let SketchConstraintDefinitionInput::CoincidentLoci { loci } = constraints[0].definition.kind()
+    else {
+        panic!("the shared endpoint is a coincidence");
+    };
+    assert_eq!(
+        loci,
+        &[
+            SketchLocus::End(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
+            SketchLocus::Start(SketchEntityId::mint("synthetic:test:id#second").unwrap()),
+        ]
+    );
+    assert_eq!(
+        constraints[1].definition.kind(),
+        &SketchConstraintDefinitionInput::PointOnObject {
+            point: SketchLocus::End(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
+            entity: SketchEntityId::mint("synthetic:test:id#ring").unwrap(),
+        }
+    );
 }
