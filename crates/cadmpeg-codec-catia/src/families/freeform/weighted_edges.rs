@@ -2404,6 +2404,7 @@ mod tests {
             tolerance: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: ShellId::mint("catia:test:shell#0").expect("shid"),
             surface: surface_id.clone(),

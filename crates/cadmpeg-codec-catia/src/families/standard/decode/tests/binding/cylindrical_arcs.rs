@@ -94,6 +94,7 @@ fn emit_strip(tilt: f64, [first_strip, second_strip]: [bool; 2]) -> CadIr {
             source_object: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: standard_id("face", format_args!("{i}"), FaceId::mint).expect("face ID"),
             shell: ShellId::mint("catia:test:shell#strip").expect("shell ID"),
             surface: id,

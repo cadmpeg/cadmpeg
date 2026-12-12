@@ -189,6 +189,15 @@ pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Fi
             add(coedge.edge.as_str(), ());
         }
     });
+    let face_edges = BorrowedIdentities::build(|add| {
+        for face in &ir.geometry.faces {
+            for wire in &face.non_boundary_wires {
+                for use_ in &wire.edges {
+                    add(use_.edge.as_str(), ());
+                }
+            }
+        }
+    });
     let edge_vertices = BorrowedIdentities::build(|add| {
         for edge in &ir.geometry.edges {
             for vertex in edge.vertices() {
@@ -249,6 +258,7 @@ pub(in crate::validate) fn check_wire_topology(ir: &CadIr, findings: &mut Vec<Fi
     }
     for edge in &ir.geometry.edges {
         if !coedge_edges.contains(edge.id.as_str())
+            && !face_edges.contains(edge.id.as_str())
             && wire_owners.match_count(edge.id.as_str()) != 1
         {
             record_finding(
@@ -684,6 +694,26 @@ pub(in crate::validate) fn check_shell_connectivity(
             .map(|loop_| loop_.face.as_str())
     };
     let mut incidences = BorrowedIdentities::new();
+    for face in &ir.geometry.faces {
+        for wire in &face.non_boundary_wires {
+            for use_ in &wire.edges {
+                insert_incidence(
+                    &mut incidences,
+                    face.id.as_str(),
+                    Incidence::Edge(use_.edge.as_str()),
+                );
+                if let Some(edge) = index.edges(use_.edge.as_str(), StandardIndex) {
+                    for vertex in edge.vertices() {
+                        insert_incidence(
+                            &mut incidences,
+                            face.id.as_str(),
+                            Incidence::Vertex(vertex.as_str()),
+                        );
+                    }
+                }
+            }
+        }
+    }
     for coedge in &ir.geometry.coedges {
         let Some(face) = loop_faces(coedge.owner_loop.as_str()) else {
             continue;

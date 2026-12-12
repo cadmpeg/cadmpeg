@@ -2317,6 +2317,7 @@
               "alibre:brep:entity#20"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#21"
@@ -2329,6 +2330,7 @@
               "alibre:brep:entity#31"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#32"
@@ -2341,6 +2343,7 @@
               "alibre:brep:entity#51"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#52"
@@ -2353,6 +2356,7 @@
               "alibre:brep:entity#8"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2365,6 +2369,7 @@
               "alibre:brep:entity#80"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#81"
@@ -2377,6 +2382,7 @@
               "alibre:brep:entity#13"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2389,6 +2395,7 @@
               "alibre:brep:entity#42"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#113"
@@ -2401,6 +2408,7 @@
               "alibre:brep:entity#65"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#117"
@@ -2889,7 +2897,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -7066,7 +7074,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "74945efcc6c090a56a0f4bddaaa972cb0e584652236c3156aca194c230cabadf",
+    "content_digest": "c0d3cbb29ff75d46f5a7fd3d64b5e84ebc0f629033d2d8516662ac11525ccfef",
     "decode_digest": "b514c15b07ebc77eb7d3affd8836d31e98f2c17ed136dff727e008a479022248",
     "file_digests": {},
     "retained_records": {},

@@ -782,6 +782,7 @@
               "alibre:m0@brep:entity#19"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#20"
@@ -794,6 +795,7 @@
               "alibre:m0@brep:entity#30"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#31"
@@ -806,6 +808,7 @@
               "alibre:m0@brep:entity#42"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#51"
@@ -818,6 +821,7 @@
               "alibre:m0@brep:entity#7"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#8"
@@ -830,6 +834,7 @@
               "alibre:m0@brep:entity#78"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#79"
@@ -842,6 +847,7 @@
               "alibre:m0@brep:entity#12"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#13"
@@ -1200,7 +1206,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -4303,7 +4309,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "1dc2d694354df9c1f03ee1b804f1401535cbd7bfa432cffa29b936fd255d65a9",
+    "content_digest": "28a9102cf139c68556dcdf862d0b0dceec1898bc8515dac3cb219b8f8d24f66b",
     "decode_digest": "79cb6f6d63223fb86d2152f222840474c6316082d8419aef02d6048a426d764a",
     "file_digests": {},
     "retained_records": {},

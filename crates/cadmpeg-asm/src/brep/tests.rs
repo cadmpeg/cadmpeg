@@ -1619,6 +1619,7 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         )],
         shells: vec![Shell::new(shell_id.clone(), region_id)],
         faces: vec![Face {
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: shell_id,
             surface: SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),

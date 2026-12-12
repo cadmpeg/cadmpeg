@@ -17855,6 +17855,13 @@
           "description": "Boundary loops. Classification lives here so a loop cannot disagree\nwith face membership.",
           "$ref": "#/$defs/FaceLoops"
         },
+        "non_boundary_wires": {
+          "description": "Ordered face-owned non-boundary wire uses.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FaceWireUse"
+          }
+        },
         "name": {
           "description": "Optional display name.",
           "type": "string"
@@ -17874,7 +17881,47 @@
         "shell",
         "surface",
         "sense",
-        "loops"
+        "loops",
+        "non_boundary_wires"
+      ]
+    },
+    "FaceEdgeUse": {
+      "description": "A placed edge's non-boundary incidence on a face.",
+      "type": "object",
+      "properties": {
+        "edge": {
+          "description": "Placed edge carrier.",
+          "$ref": "#/$defs/EdgeId"
+        },
+        "role": {
+          "description": "Effective face incidence.",
+          "$ref": "#/$defs/NonBoundaryRole"
+        },
+        "orientation": {
+          "description": "Edge orientation within the wire.",
+          "$ref": "#/$defs/UseOrientation"
+        },
+        "source_order": {
+          "description": "Zero-based edge position in the source wire.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pcurves": {
+          "description": "Ordered parameter-space uses on the owning face surface.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PcurveUse"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "edge",
+        "role",
+        "orientation",
+        "source_order",
+        "pcurves"
       ]
     },
     "FaceId": {
@@ -18083,6 +18130,39 @@
       "additionalProperties": false,
       "required": [
         "faces"
+      ]
+    },
+    "FaceWireUse": {
+      "description": "One wire traversal containing non-boundary edge uses.",
+      "type": "object",
+      "properties": {
+        "source_order": {
+          "description": "Zero-based wire position in the source face.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "orientation": {
+          "description": "Orientation of the containing wire use.",
+          "$ref": "#/$defs/UseOrientation"
+        },
+        "boundary_loop": {
+          "description": "Boundary loop of a mixed wire.",
+          "$ref": "#/$defs/LoopId"
+        },
+        "edges": {
+          "description": "Non-boundary uses in source order, including repeated uses.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FaceEdgeUse"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_order",
+        "orientation",
+        "edges"
       ]
     },
     "Feature": {
@@ -25246,7 +25326,7 @@
     },
     "IrVersion": {
       "type": "string",
-      "const": "11"
+      "const": "12"
     },
     "JetCut": {
       "description": "How a jet operation cuts.",
@@ -33901,6 +33981,21 @@
     "NonBlankString": {
       "type": "string",
       "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
+    },
+    "NonBoundaryRole": {
+      "description": "Role of an edge use outside the boundary.",
+      "oneOf": [
+        {
+          "description": "Incidence inside the face.",
+          "type": "string",
+          "const": "internal"
+        },
+        {
+          "description": "Incidence outside the face.",
+          "type": "string",
+          "const": "external"
+        }
+      ]
     },
     "NonNegativeLength": {
       "description": "A nonnegative finite length in canonical millimeters.",
@@ -67493,6 +67588,31 @@
           "description": "The +Z axis points up.",
           "type": "string",
           "const": "z"
+        }
+      ]
+    },
+    "UseOrientation": {
+      "description": "Orientation of a topological use.",
+      "oneOf": [
+        {
+          "description": "Use follows the carrier.",
+          "type": "string",
+          "const": "forward"
+        },
+        {
+          "description": "Use opposes the carrier.",
+          "type": "string",
+          "const": "reversed"
+        },
+        {
+          "description": "Use lies inside its owner.",
+          "type": "string",
+          "const": "internal"
+        },
+        {
+          "description": "Use lies outside its owner.",
+          "type": "string",
+          "const": "external"
         }
       ]
     },

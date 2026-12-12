@@ -1317,7 +1317,8 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     native.geometry.faces.push(
         json::from_value(cadmpeg_core::json!({
             "id": "creo:visibgeom:face#1", "shell": "creo:visibgeom:shell#6", "surface": "creo:visibgeom:surface#1",
-            "sense": "forward", "loops": {"kind": "unspecified", "loops": ["creo:visibgeom:loop#1"]}
+            "sense": "forward", "loops": {"kind": "unspecified", "loops": ["creo:visibgeom:loop#1"]},
+            "non_boundary_wires": []
         }))
         .expect("native face"),
     );

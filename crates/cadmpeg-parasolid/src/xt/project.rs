@@ -2212,6 +2212,7 @@ pub(crate) fn emit_topology(
             loops
         };
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: pending.id,
             shell: pending.shell,
             surface: pending.surface,

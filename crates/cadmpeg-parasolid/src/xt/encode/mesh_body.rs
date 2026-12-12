@@ -187,6 +187,7 @@ pub fn mesh_bodies(ir: &CadIr) -> Result<MeshBodies<'_>, CodecError> {
             source_object: None,
         });
         owned.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: shell_id.clone(),
             surface: surface_id,

@@ -152,6 +152,7 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
             procedural_curves: ir.geometry.procedural_curves.len(),
         };
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: ShellId::mint("nx:s1:shell#0").expect("identity grammar"),
             surface: completed_surface.clone(),

@@ -169,7 +169,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -324,9 +324,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "d33de37584821c95bacf1e155c5bf57fdb8d8f166264e743ab746dbdfc6d78db"
+      "solidcraft_document_local_sha256": "60ee458afe07c664fe42fc7bb4c943736fa5eb0e37498857d9883edddc2b600a"
     },
-    "content_digest": "e351fab244ae58b0f0d9a1b38b24805615ddc73c1493a57c6cf85fe10edff8db",
+    "content_digest": "987f8cd05be37d5a7ea08bbefec44eb2f48acd7120a9bbc0d1959248b301ef9a",
     "decode_digest": "691078d130d5dc6a0dc26d317326fa817a536805dc4f1eb9c3f245f6797243a1",
     "file_digests": {},
     "retained_records": {

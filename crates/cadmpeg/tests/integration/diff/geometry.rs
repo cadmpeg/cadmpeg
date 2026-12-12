@@ -568,6 +568,7 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: id!(FaceId, "face", face_index),
             shell: id!(ShellId, "shell", 0_usize),
             surface,

@@ -294,6 +294,7 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
             },
         ],
         faces: vec![Face {
+            non_boundary_wires: Vec::new(),
             id: face.clone(),
             shell: ShellId::mint(id("shell", 1)).unwrap(),
             surface,

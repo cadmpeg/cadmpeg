@@ -237,6 +237,44 @@ pub(super) fn check_references_with<'ir>(
         {
             ref_error(findings, f.id.as_str(), "surface", f.surface.as_str());
         }
+        for wire in &f.non_boundary_wires {
+            if let Some(lp) = &wire.boundary_loop {
+                if !f.loops.stated().any(|id| id == lp) {
+                    ref_error(
+                        findings,
+                        f.id.as_str(),
+                        "mixed wire boundary loop",
+                        lp.as_str(),
+                    );
+                }
+            }
+            for use_ in &wire.edges {
+                if ids
+                    .edges(use_.edge.as_str(), crate::index::StandardIndex)
+                    .is_none()
+                {
+                    ref_error(
+                        findings,
+                        f.id.as_str(),
+                        "non-boundary edge",
+                        use_.edge.as_str(),
+                    );
+                }
+                for pcurve in &use_.pcurves {
+                    if ids
+                        .pcurves(pcurve.pcurve.as_str(), crate::index::StandardIndex)
+                        .is_none()
+                    {
+                        ref_error(
+                            findings,
+                            f.id.as_str(),
+                            "non-boundary pcurve",
+                            pcurve.pcurve.as_str(),
+                        );
+                    }
+                }
+            }
+        }
         for lp in f.loops.stated() {
             if ids
                 .loops(lp.as_str(), crate::index::StandardIndex)

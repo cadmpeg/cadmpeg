@@ -3178,6 +3178,7 @@ mod tests {
             ),
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_cyl_id,
             shell: shell_id.clone(),
             surface: cyl_id,
@@ -3188,6 +3189,7 @@ mod tests {
             tolerance: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_cap_id,
             shell: shell_id,
             surface: cap_id,

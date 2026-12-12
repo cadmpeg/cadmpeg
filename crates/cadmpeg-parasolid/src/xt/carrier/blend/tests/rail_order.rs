@@ -137,6 +137,7 @@ fn blend_between_planes(spine_direction: Vector3) -> CadIr {
         ),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: id!(FaceId, "face"),
         shell: id!(ShellId, "shell"),
         surface: id!(SurfaceId, "blend"),

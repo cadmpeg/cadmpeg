@@ -225,6 +225,7 @@
             "kind": "classified",
             "outer": "step:data:loop#25-face-29"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "step:data:shell#30",
           "surface": "step:data:surface#37"
@@ -400,7 +401,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

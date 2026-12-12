@@ -38,6 +38,7 @@
             "kind": "partial_unspecified",
             "loops": []
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "sldprt:brep:shell#0",
           "surface": "sldprt:brep:surf#0"
@@ -94,7 +95,7 @@
       ],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

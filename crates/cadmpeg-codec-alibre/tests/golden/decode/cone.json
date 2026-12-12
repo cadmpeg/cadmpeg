@@ -1095,6 +1095,7 @@
               "alibre:brep:entity#28"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#20"
@@ -1108,6 +1109,7 @@
               "alibre:brep:entity#14"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#8"
@@ -1121,6 +1123,7 @@
               "alibre:brep:entity#21"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#13"
@@ -1333,7 +1336,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -2579,7 +2582,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3599e23480ca5297405c617ef674fc6b275b7f4b346c43507ff99e28ec9a8782",
+    "content_digest": "4510ca67c4e4afbe2eeb5562ad039d4e925c67087b0f0215d4d5044b4b653471",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

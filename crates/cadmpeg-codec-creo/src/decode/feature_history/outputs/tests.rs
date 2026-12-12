@@ -218,6 +218,7 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         RegionId::mint("creo:generated:region#10".to_string()).expect("identity grammar"),
     ));
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint("creo:generated:face#7".to_string()).expect("identity grammar"),
         shell: ShellId::mint("creo:generated:shell#10".to_string()).expect("identity grammar"),
         surface: SurfaceId::mint("creo:visibgeom:surface#7".to_string()).expect("identity grammar"),
@@ -316,6 +317,7 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face_id.clone(),
         shell: shell_id.clone(),
         surface: SurfaceId::mint("test:model:entity#creo:test:surface".to_string())
@@ -367,6 +369,7 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
 
     let mut duplicate_face = ir.clone();
     duplicate_face.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face_id.clone(),
         shell: ShellId::mint("test:model:entity#creo:ambiguous:shell".to_string())
             .expect("identity grammar"),

@@ -55,6 +55,7 @@ fn torus_loop() -> ProjectedBrep {
         )),
     });
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint(key("shell", "torus")).unwrap(),
         surface,

@@ -366,6 +366,7 @@
             "kind": "classified",
             "outer": "catia:standard:loop#0:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "catia:standard:shell#0-0",
           "surface": "catia:standard:surf#0"
@@ -377,6 +378,7 @@
             "kind": "classified",
             "outer": "catia:standard:loop#1:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "catia:standard:shell#0-0",
           "surface": "catia:standard:surf#1"
@@ -388,6 +390,7 @@
             "kind": "classified",
             "outer": "catia:standard:loop#2:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "catia:standard:shell#0-0",
           "surface": "catia:standard:surf#2"
@@ -399,6 +402,7 @@
             "kind": "classified",
             "outer": "catia:standard:loop#3:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "catia:standard:shell#0-0",
           "surface": "catia:standard:surf#3"
@@ -717,7 +721,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [
         {

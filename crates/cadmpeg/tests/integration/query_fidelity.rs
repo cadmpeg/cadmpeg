@@ -11,14 +11,14 @@ use crate::binary_support::cadmpeg;
 use crate::query_support::write;
 
 const CADIR_DOC: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "geometry": {"faces": [{"id": "f1"}, {"id": "f2"}], "edges": []},
   "model": {"features": []},
   "native": {"fcstd": {"objects": [1, 2, 3]}}
 }"#;
 
 const FIDELITY_SIDECAR: &str = r#"{
-  "ir_version": "11",
+  "ir_version": "12",
   "ir_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   "report": {"identity": {"kind": "unclassified", "format": "f3d"},
              "transfer": {"kind": "design", "geometry_transferred": true},

@@ -314,6 +314,7 @@ fn wire_members_classify_a_body_as_wire_or_general() {
             .push(Region::new(region.clone(), body, vec![shell.clone()]));
         for face in faces {
             ir.geometry.faces.push(cadmpeg_ir::topology::Face {
+                non_boundary_wires: Vec::new(),
                 id: FaceId::try_from(face).expect("identity"),
                 shell: shell.clone(),
                 surface: "t:s0:surface#0".try_into().expect("identity"),
