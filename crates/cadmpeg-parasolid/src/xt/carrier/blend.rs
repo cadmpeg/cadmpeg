@@ -1177,13 +1177,19 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Certificates<K, V> {
         }
     }
 
+    /// Whether a store of `capacity` still holds the entry of insertion
+    /// `seq` after `inserted` insertions.
+    fn holds(capacity: u64, seq: u64, inserted: u64) -> bool {
+        seq.checked_add(capacity)
+            .is_none_or(|last_held| last_held >= inserted)
+    }
+
     /// The entry matching `key` that the store holds after `inserted`
     /// insertions.
     fn find(&self, inserted: u64, key: impl Fn(&K) -> bool) -> Option<&Certificate<K, V>> {
-        let oldest = inserted.saturating_sub(self.capacity);
         self.entries
             .iter()
-            .find(|entry| entry.seq >= oldest && key(&entry.key))
+            .find(|entry| Self::holds(self.capacity, entry.seq, inserted) && key(&entry.key))
     }
 
     fn get(
@@ -1209,11 +1215,11 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Certificates<K, V> {
         if base.is_some() {
             self.steps.push(Step::Write(key.clone(), value.clone()));
         }
-        let oldest = self.inserted.saturating_sub(self.capacity);
+        let (capacity, inserted) = (self.capacity, self.inserted);
         if let Some(entry) = self
             .entries
             .iter_mut()
-            .find(|entry| entry.seq >= oldest && entry.key == key)
+            .find(|entry| Self::holds(capacity, entry.seq, inserted) && entry.key == key)
         {
             entry.value = value;
             entry.stamp = stamp;
@@ -1248,9 +1254,10 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Certificates<K, V> {
         let mut fork_entries = std::collections::HashMap::<&K, (u64, u64)>::new();
         for step in &fork.steps {
             let (Step::Lookup(key, _) | Step::Write(key, _)) = step;
-            let oldest = inserted.saturating_sub(self.capacity);
             let found = match fork_entries.get(key) {
-                Some(&(seq, stamp)) => (seq >= oldest).then_some((seq, stamp)),
+                Some(&(seq, stamp)) => {
+                    Self::holds(self.capacity, seq, inserted).then_some((seq, stamp))
+                }
                 None => self
                     .find(inserted, |candidate| candidate == key)
                     .map(|entry| (entry.seq, entry.stamp)),
