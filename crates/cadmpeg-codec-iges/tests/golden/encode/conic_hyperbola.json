@@ -43,6 +43,7 @@
             "namespace": "export"
           }
         },
+        "count": 1,
         "message": "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1",
         "severity": "warning"
       },
@@ -55,6 +56,7 @@
             "namespace": "export"
           }
         },
+        "count": 1,
         "message": "the IGES write omits 1 native record(s) of `iges` arena `display_attributes` whose entity has no neutral geometry for the semantic writer to encode: iges:presentation:display-attributes#D1",
         "severity": "warning"
       },
@@ -67,6 +69,7 @@
             "namespace": "export"
           }
         },
+        "count": 1,
         "message": "the IGES write omits 1 native record(s) of `iges` arena `entities` whose entity has no neutral geometry for the semantic writer to encode: iges:entity:directory#1",
         "severity": "warning"
       },
@@ -79,7 +82,8 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 1 native record(s) of `iges` arena `product_occurrence_expansion` which the bounded semantic writer does not regenerate: iges:product:occurrence-expansion#state",
+        "count": 1,
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `product_occurrence_expansion` which the bounded semantic writer does not regenerate",
         "severity": "warning"
       }
     ],

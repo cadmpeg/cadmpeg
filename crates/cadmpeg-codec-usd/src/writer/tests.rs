@@ -683,7 +683,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         omitted,
         [
             "the USD write omits 2 native record(s) of `sat` arena `entities` which the USD \
-             writer does not write: sat:test:entity#0, sat:test:entity#1"
+             writer does not write"
         ],
         "{:?}",
         report.losses

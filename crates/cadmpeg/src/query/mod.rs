@@ -405,6 +405,8 @@ struct LossProbe {
     severity: Option<String>,
     #[serde(default)]
     message: Option<String>,
+    #[serde(default)]
+    count: Option<u64>,
 }
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
@@ -1346,24 +1348,30 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         let payload = rows
             .iter()
             .map(|loss| {
-                cadmpeg_core::json!({
+                let mut row = cadmpeg_core::json!({
                     "code": loss.code.as_ref().map(LossCodeProbe::display),
                     "severity": loss.severity,
                     "message": loss.message,
-                })
+                });
+                if let Some(count) = loss.count {
+                    row["count"] = count.into();
+                }
+                row
             })
             .collect();
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
-        println!("severity\tcode\tmessage");
+        println!("severity\tcode\tcount\tmessage");
         for loss in rows {
             println!(
-                "{}\t{}\t{}",
+                "{}\t{}\t{}\t{}",
                 opt(loss.severity.as_ref()),
                 loss.code
                     .as_ref()
                     .map(|code| cell(&code.display()))
                     .unwrap_or_default(),
+                loss.count
+                    .map_or_else(String::new, |count| count.to_string()),
                 opt(loss.message.as_ref()),
             );
         }
