@@ -120,6 +120,26 @@ fn resource(limit: impl std::fmt::Debug) -> Refusal {
     ))
 }
 
+/// The parameters of `point` on `geometry` from the closed form of its
+/// analytic basis. A placement evaluates its basis at the same parameters,
+/// and a proper rigid placement keeps distances, so the basis point nearest
+/// the image of `point` under the inverse placement is the image of the
+/// placed point nearest `point`. Another placement gives none.
+fn placed_parameters(geometry: &SolvedSurfaceGeometry, point: Point3) -> Option<Uv> {
+    match geometry {
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            if !placed.transform().is_proper_rigid() {
+                return None;
+            }
+            let inverse = placed.transform().try_inverse_affine().ok()?;
+            placed_parameters(placed.basis(), inverse.apply_point(point)?.get())
+        }
+        other => {
+            analytic_surface_parameters_solved(other, point).map(|uv| [uv.get().u, uv.get().v])
+        }
+    }
+}
+
 /// The solved form of a carrier, looking through placements.
 fn basis(geometry: &SolvedSurfaceGeometry) -> &SolvedSurfaceGeometry {
     match geometry {
@@ -398,9 +418,18 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(length(derivative) <= self.size * SINGULAR_RATIO)
     }
 
+    /// Whether the carrier point at `uv` lies within `MISS_RATIO` of the
+    /// size of `point`.
+    fn lands_on(&self, uv: Uv, point: Point3) -> Result<bool, Refusal> {
+        Ok(self
+            .point(uv)?
+            .is_some_and(|on| distance(on, point) <= MISS_RATIO * self.size))
+    }
+
     /// The parameters of the surface point nearest `point`, from the closed
     /// form of an analytic carrier, the NURBS projection, or a projection
-    /// that starts at `seed`.
+    /// that starts at `seed`. The closed form of a placed carrier stands only
+    /// where the carrier's own point at its parameters lands on `point`.
     pub(crate) fn invert(&self, point: Point3, seed: Option<Uv>) -> Result<Option<Uv>, Refusal> {
         // A projection that starts on a pole cannot leave it.
         let seed = match seed {
@@ -409,9 +438,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         };
         let found = match self.solved {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => self.invert_nurbs(nurbs, point, seed)?,
-            Some(solved) => {
-                analytic_surface_parameters_solved(solved, point).map(|uv| [uv.get().u, uv.get().v])
+            Some(solved @ SolvedSurfaceGeometry::Transformed(_)) => {
+                match placed_parameters(solved, point) {
+                    Some(uv) if self.lands_on(uv, point)? => Some(uv),
+                    _ => None,
+                }
             }
+            Some(solved) => placed_parameters(solved, point),
             None => None,
         };
         match (found, seed) {

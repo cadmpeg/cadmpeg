@@ -93,26 +93,23 @@ fn order<'a>(
             }
         }
     }
-    let mut edges = marked_edges.clone();
+    let mut picked_edges = HashSet::new();
     for (picked, feature) in picks {
         let (Some(&source), Some(&consumer)) = (index.get(picked), index.get(feature)) else {
             continue;
         };
         if source != consumer {
-            edges.insert((source, consumer));
+            picked_edges.insert((source, consumer));
         }
     }
+    let edges = marked_edges.union(&picked_edges).copied().collect();
     let order = sorted(&edges, &serialized).or_else(|| {
-        if marked_edges.is_empty() {
-            return None;
-        }
-        let picked = edges.difference(&marked_edges).copied().collect();
-        let preferred = sorted(&picked, &serialized).unwrap_or_else(|| serialized.clone());
+        let preferred = sorted(&marked_edges, &serialized)?;
         let mut priority = vec![0; preferred.len()];
         for (rank, index) in preferred.into_iter().enumerate() {
             priority[index] = rank;
         }
-        sorted(&marked_edges, &priority)
+        sorted(&picked_edges, &priority)
     })?;
     let moved = order.iter().enumerate().any(|(at, &index)| at != index);
     moved.then_some(order)

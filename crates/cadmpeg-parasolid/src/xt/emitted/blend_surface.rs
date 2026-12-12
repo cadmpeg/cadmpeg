@@ -53,6 +53,9 @@ const TANGENT_STEP: f64 = 1.0e-6;
 const RING_GAP_SHARE: f64 = 0.125;
 /// Share of the projected stretch by which each end of it is widened.
 const EXTENT_MARGIN: f64 = 0.05;
+/// Share of the stretch within which a spine knot merges with a patch break
+/// beside it, so that no patch spans a stretch whose end sections coincide.
+const BREAK_MERGE_SHARE: f64 = 1.0e-6;
 /// Spine-parameter fractions at which a patch interpolates its sections.
 const NODE_FRACTIONS: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 /// Spine-parameter fractions at which a patch is measured between its nodes.
@@ -836,7 +839,20 @@ impl Solver<'_, '_> {
             }
         }
         breaks.sort_by(f64::total_cmp);
-        breaks.dedup();
+        let merge = (extent[1] - extent[0]) * BREAK_MERGE_SHARE;
+        let mut kept: Vec<f64> = Vec::with_capacity(breaks.len());
+        for parameter in breaks {
+            let apart = kept.last().is_none_or(|last| parameter - last > merge);
+            if parameter == extent[1] {
+                if !apart {
+                    kept.pop();
+                }
+                kept.push(parameter);
+            } else if apart {
+                kept.push(parameter);
+            }
+        }
+        let breaks = kept;
         let pieces = SEED_PATCHES.div_ceil(breaks.len() - 1).max(1);
         let mut ranges = Vec::new();
         for pair in breaks.windows(2) {
