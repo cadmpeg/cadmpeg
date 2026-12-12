@@ -283,6 +283,7 @@ fn a_literal_zero_parameter_keeps_its_link_and_no_wall_finish_note() {
         0.0,
     )
     .stated();
+    assert!(stated.complete());
     assert_eq!(finish_note(&stated), None);
     let FeatureOperation::Rib(rib) = &stated.operation else {
         panic!("expected a rib")
@@ -321,6 +322,66 @@ fn a_parameter_that_is_not_the_literal_zero_stays_in_the_wall_finish_note() {
         let note_text = finish_note(&unset).expect("the wall finish note");
         assert!(note_text.contains(note), "{note_text}");
     }
+}
+
+/// The note of the operands that the operation leaves unstated.
+fn unstated_note(stated: &crate::design_v11::body::tests::Stated) -> Option<&str> {
+    let code = F3dLossCode::FeatureDesignOperandOmitted.kind();
+    stated
+        .losses
+        .iter()
+        .find(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+}
+
+#[test]
+fn a_draft_or_root_fillet_that_is_not_zero_is_unstated() {
+    let unset = |document: Document, role, quantity, record| {
+        placed(document, role, quantity, record, 0.0).stated()
+    };
+    for (stated, operand, other) in [
+        (
+            finished(Some(0.05), Some(0.0)).stated(),
+            "the draft",
+            "the root fillet",
+        ),
+        (
+            finished(Some(0.0), Some(0.1)).stated(),
+            "the root fillet",
+            "the draft",
+        ),
+        (
+            finished(Some(0.0), Some(-0.1)).stated(),
+            "the root fillet",
+            "the draft",
+        ),
+        (
+            unset(
+                finished(Some(0.0), Some(0.0)),
+                "DraftAngle",
+                Quantity::ANGLE,
+                121,
+            ),
+            "the draft",
+            "the root fillet",
+        ),
+        (
+            unset(
+                finished(Some(0.0), Some(0.0)),
+                "FilletRadius",
+                Quantity::LENGTH,
+                122,
+            ),
+            "the root fillet",
+            "the draft",
+        ),
+    ] {
+        let note = unstated_note(&stated).expect("the unstated note");
+        assert!(note.contains(operand), "{note}");
+        assert!(!note.contains(other), "{note}");
+    }
+    let zero = finished(Some(0.0), Some(0.0)).stated();
+    assert_eq!(unstated_note(&zero), None);
 }
 
 #[test]

@@ -122,15 +122,17 @@ fn owned<T>(
 
 /// The draft angle and the root fillet radius. A zero value is the wall finish
 /// that `draft: None` and `root_fillet: None` state, so the native options keep
-/// only its parameter; they keep every other value. The neutral rib states no
-/// root fillet, so a nonzero radius is unstated.
+/// only its parameter. The native options keep every other value, and the
+/// draft or the root fillet stays unstated.
 fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
     let mut kept = Vec::new();
     let draft = stored.draft_owner.value;
+    let mut draft_zero = false;
     match owned(source, draft, "DraftAngle", Quantity::ANGLE, Angle::new) {
         Some(angle) => {
             let zero = states_zero(source, draft, Quantity::ANGLE, &angle);
+            draft_zero = zero;
             if !zero {
                 kept.push(format!("the draft angle of owner record {draft}"));
             }
@@ -144,9 +146,11 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
         None => source.unstated("the draft angle"),
     }
     let fillet = stored.fillet_owner.value;
+    let mut fillet_zero = false;
     match owned(source, fillet, "FilletRadius", Quantity::LENGTH, length) {
         Some(radius) => {
             let zero = states_zero(source, fillet, Quantity::LENGTH, &radius);
+            fillet_zero = zero;
             if !zero {
                 kept.push(format!("the root fillet radius of owner record {fillet}"));
             }
@@ -159,11 +163,10 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
         }
         None => source.unstated("the root fillet radius"),
     }
-    if source
-        .read
-        .scalar_owner(source.scope, fillet)
-        .is_some_and(|owner| owner.evaluated_value().get() > 0.0)
-    {
+    if !draft_zero {
+        source.unstated("the draft");
+    }
+    if !fillet_zero {
         source.unstated("the root fillet");
     }
     if !kept.is_empty() {
