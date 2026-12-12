@@ -2520,13 +2520,13 @@ pub fn nurbs_pcurve_contains_point(
             return None;
         }
         let middle = start.midpoint(end);
-        // Standard admission has no session or work slice, and the pcurve
-        // differential does not nest, so this evaluation is never refused.
+        // Standard admission has no session or work slice. The midpoint
+        // evaluation does not nest, so it cannot incur a refusal.
         let scratch = decode::Scratch::new(admission::EvaluationAdmission::Standard);
         let curve_uv = FiniteReal::new(middle)
             .ok_or(EvaluationFailure::NoValue)
             .and_then(|middle| {
-                nurbs_pcurve_differential_with(
+                nurbs_pcurve_point_with(
                     &scratch,
                     degree,
                     knots,
@@ -2535,7 +2535,6 @@ pub fn nurbs_pcurve_contains_point(
                     weights,
                     middle,
                 )
-                .map(|differential| differential.point)
             })
             .ok()
             .map(Point2::from)?;
