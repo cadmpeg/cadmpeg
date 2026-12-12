@@ -10,13 +10,15 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
 use crate::brep::attrib::NativeIdentity;
-use crate::brep::graph::{decode_records_with_solves, Brep, DroppedRecord};
-use crate::brep::replay_solves::ReplaySolves;
+use crate::brep::site::Brep;
+use crate::brep::xt_host::decode_records_with_solves;
 use crate::container::Section;
 use crate::loss::SldprtLossCode;
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 /// The records of one stored state.
 pub(crate) struct DecodedState {
@@ -60,35 +62,31 @@ pub(crate) fn decode_state(
         Err(error) => return Ok(Err(error.to_string())),
     };
     if let Some(site) = qualifier {
-        brep.qualify_ids(site)?;
+        brep.qualify_ids(ctx, site)?;
     }
     super::bind_opaque_geometry(&mut brep, &section.native_id());
-    state_records(brep)
+    Ok(state_records(brep))
 }
 
-fn state_records(mut brep: Brep) -> Result<Result<DecodedState, String>, CodecError> {
+fn state_records(mut brep: Brep) -> Result<DecodedState, String> {
     if brep.bodies.is_empty()
-        && (!brep.dropped.is_empty()
+        && (!brep.given_up.is_empty()
             || brep.losses.iter().any(|loss| {
                 loss.code == SldprtLossCode::GeometryMeshBodyNotTransferred.kind()
                     || loss.code == SldprtLossCode::TopologyOwnershipWithheld.kind()
             }))
     {
-        return Ok(Err("the state has no readable body".to_owned()));
+        return Err("the state has no readable body".to_owned());
     }
-    for record in &mut brep.dropped {
-        if let DroppedRecord::GivenUp { at, .. } = record {
-            *at = None;
-        }
-    }
-    let mut losses = brep.take_losses()?;
+    let mut losses = brep.take_losses();
+    losses.extend(brep.given_up.iter().map(GivenUpPart::loss));
     super::append_topology_record_losses(&brep.stats, &mut losses);
     for loss in &mut losses {
         loss.provenance = None;
     }
     let mut annotations = std::mem::take(&mut brep.annotations);
     annotations.retain_provenance(|_| false);
-    Ok(Ok(DecodedState {
+    Ok(DecodedState {
         bodies: brep.bodies.iter().map(|body| body.id.clone()).collect(),
         faces: std::mem::take(&mut brep.native_face_identities),
         body_identities: std::mem::take(&mut brep.native_body_identities),
@@ -111,7 +109,7 @@ fn state_records(mut brep: Brep) -> Result<Result<DecodedState, String>, CodecEr
             pcurves: brep.pcurves,
             ..Topology::default()
         },
-    }))
+    })
 }
 
 #[cfg(test)]

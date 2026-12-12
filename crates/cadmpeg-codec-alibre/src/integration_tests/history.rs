@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleShape};
+use cadmpeg_ir::design::ops::dressup::{Along, FilletSet, FilletSize, HoleShape, StationAt};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{SectionForm, SweepSection};
@@ -25,7 +25,8 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::Severity;
 
 use super::{
-    decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P10A, P10B, SMP_BOX,
+    decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P04D, P04E, P10A,
+    P10B, SMP_BOX,
 };
 use crate::loss::AlibreLossCode;
 
@@ -310,6 +311,76 @@ pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a Fac
             (EntityRef::Face(face), Some(entry)) if entry == name => Some(face),
             _ => None,
         })
+}
+
+/// The station fractions and radii of the variable fillet `VarFillet3`.
+fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
+    let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+        panic!("fillet");
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("one edge set");
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("variable radius");
+    };
+    assert!(stations.law.is_none());
+    assert!(stations.chain_start.is_none());
+    stations
+        .points
+        .iter()
+        .map(|station| {
+            let StationAt::Parameter {
+                along: Along::Chain {},
+                fraction: Some(Dimension::Literal(fraction)),
+            } = &station.at
+            else {
+                panic!("a fraction of the chain");
+            };
+            let Some(Dimension::Parameter(radius)) = &station.value else {
+                panic!("a station radius bound to a parameter");
+            };
+            (fraction.get(), parameter(ir, radius))
+        })
+        .collect()
+}
+
+#[test]
+fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
+    for (name, bytes, start, end) in [("P04d", P04D, 1.0, 3.0), ("P04e", P04E, 3.0, 1.0)] {
+        let result = decode(bytes);
+        let ir = result.ir();
+        assert_eq!(
+            names(ir),
+            expected_names(&["Sketch1", "Extrude2", "VarFillet3"]),
+            "{name}"
+        );
+        assert!(
+            has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
+            "{name}"
+        );
+        let stations = variable_fillet_stations(ir);
+        let [(first_at, first), (last_at, last)] = stations.as_slice() else {
+            panic!("{name}: two stations");
+        };
+        close(*first_at, 0.0);
+        close(*last_at, 1.0);
+        close(*first, start);
+        close(*last, end);
+        let kinds: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect();
+        assert!(
+            !kinds.contains(&AlibreLossCode::HistoryOperationUnmapped.kind()),
+            "{name}"
+        );
+    }
 }
 
 fn dimension_length(dimension: &Dimension<cadmpeg_ir::scalar::PositiveLength>) -> Dimension<f64> {
@@ -883,6 +954,7 @@ mod synthetic {
                     "F1",
                     Operation::Fillet {
                         radius: 1,
+                        end_radius: None,
                         edge_signatures: vec!["#1".to_owned(), "#2".to_owned()],
                     },
                 ),
@@ -1149,5 +1221,100 @@ mod synthetic {
         };
         assert_eq!(note.severity, Severity::Warning);
         assert!(note.message.contains("H1"), "{}", note.message);
+    }
+    #[test]
+    fn spatial_sketch_records_project_in_three_dimensions() {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
+        let text = b"HEADER; FILE_SCHEMA(('ALIBRE_SCHEMA')); ENDSEC; DATA;
+#1=DESIGNPARTSTATECONTEXT((#2),#2);
+#2=DESIGNSTATE('spatial',1,#3,.T.,$,$,$,$,$);
+#3=DEFINESKETCHXYZOPERATION((),#4);
+#4=DESIGNSKETCHXYZ('path',#5,0);
+#5=SKETCHXYZ('',(#6),(),(),#7);
+#6=FIGUREPRIMITIVEXYZ((),(#8,#9),#10,$,0,$,.F.);
+#7=CONSTRAINTCONTEXTXYZ((),());
+#8=REFERENCEPOINTXYZ(.F.,#7,#11,());
+#9=REFERENCEPOINTXYZ(.F.,#7,#12,());
+#10=LINEXYZ($,#11,#13);
+#11=CARTESIAN_POINT($,(1.,2.,3.));
+#12=CARTESIAN_POINT($,(1.,2.,7.));
+#13=VECTOR($,#14,4.);
+#14=DIRECTION($,(0.,0.,1.)); ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        assert!(history.losses.is_empty());
+        let (ir, losses) = project_of(&history);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == AlibreLossCode::HistoryPresentationUnmapped.kind()));
+        assert_eq!(ir.design.spatial_sketches.len(), 1);
+        assert!(ir.design.spatial_sketches[0].name.is_none());
+        assert!(ir.design.spatial_sketches[0]
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("alibre:sketch-name")));
+        assert!(matches!(
+            ir.design.features[0].definition.operation,
+            FeatureOperation::SpatialSketch(_)
+        ));
+        assert_eq!(ir.design.spatial_sketch_entities.len(), 3);
+        let EntityDefinition::Free(SpatialCurve::Bounded(line)) =
+            &ir.design.spatial_sketch_entities[0].definition
+        else {
+            panic!("line");
+        };
+        assert_eq!(line.range.unwrap().endpoints(), [0.0, 40.0]);
+        let cadmpeg_ir::geometry::InlineCurve::Line(carrier) = &line.carrier else {
+            panic!("line carrier");
+        };
+        assert_eq!(
+            carrier.origin().get(),
+            cadmpeg_ir::math::Point3 {
+                x: 10.0,
+                y: 20.0,
+                z: 30.0
+            }
+        );
+        for (entity, expected_z) in ir.design.spatial_sketch_entities[1..]
+            .iter()
+            .zip([30.0, 70.0])
+        {
+            let EntityDefinition::Free(SpatialCurve::Point(at)) = &entity.definition else {
+                panic!("point");
+            };
+            assert_eq!(
+                at.get(),
+                cadmpeg_ir::math::Point3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: expected_z
+                }
+            );
+        }
+        let unknown = String::from_utf8(text.to_vec())
+            .unwrap()
+            .replace("LINEXYZ", "UNKNOWNXYZ")
+            .replace(
+                "CONSTRAINTCONTEXTXYZ((),())",
+                "CONSTRAINTCONTEXTXYZ((#15),())",
+            )
+            .replace(
+                "#14=DIRECTION($,(0.,0.,1.));",
+                "#14=DIRECTION($,(0.,0.,1.)); #15=CONSTRAINTPAIRXYZ((),#7,99);",
+            );
+        let part = crate::part21::parse(&ctx, unknown.as_bytes()).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        assert!(history.losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySpatialGeometryUnmapped.kind()
+            && loss.message.contains("UNKNOWNXYZ")));
+        assert!(history.losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySpatialConstraintUnmapped.kind()
+            && loss.message.contains("CONSTRAINTPAIRXYZ")));
+        assert!(!history
+            .losses
+            .iter()
+            .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
     }
 }

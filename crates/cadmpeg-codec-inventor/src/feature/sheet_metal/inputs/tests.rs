@@ -82,7 +82,6 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         (
             bend.record.clone(),
             Operation::Bend(Box::new(Bend {
-                native: fixture.bend.id(),
                 plate: plate.id.clone(),
                 attachment: selection,
                 inside_radius: values.inside_radius,

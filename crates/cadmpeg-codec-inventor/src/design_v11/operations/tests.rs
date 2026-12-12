@@ -872,7 +872,6 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             bend: feature_id("inventor:design:feature#bend"),
         },
         operation::Operation::Bend(Box::new(operands::Bend {
-            native: "inventor:pmdc:feature#bend".to_owned(),
             plate: feature_id("inventor:design:feature#plate"),
             attachment: edges(SELECTION),
             inside_radius: positive(2.0),
@@ -892,33 +891,6 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
         if matches!(recorded, operation::Operation::Bend(_)) {
-            let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
-            else {
-                panic!("sheet metal bend");
-            };
-            assert!(matches!(
-                sheet.kind,
-                SheetMetalKind::Bend {
-                    radius: Some(_),
-                    angle: None,
-                    ..
-                }
-            ));
-            for (key, value) in [
-                (cadmpeg_ir::codec_name!("inventor:relief_width"), 1.0),
-                (cadmpeg_ir::codec_name!("inventor:relief_depth"), 3.0),
-                (cadmpeg_ir::codec_name!("inventor:minimum_remnant"), 0.5),
-                (cadmpeg_ir::codec_name!("inventor:seam_gap"), 0.25),
-                (cadmpeg_ir::codec_name!("inventor:transition_radius"), 1.0),
-            ] {
-                assert_eq!(
-                    sheet.native_options.get(&key),
-                    Some(&cadmpeg_ir::design::options::NativeOption::Length(
-                        Dimension::Literal(length(value))
-                    ))
-                );
-            }
-        } else {
             assert!(matches!(
                 ir.design.features[0].definition.operation,
                 FeatureOperation::Unresolved {

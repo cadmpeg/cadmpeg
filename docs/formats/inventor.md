@@ -1303,6 +1303,27 @@ The version-19 component ends after `terminal`. In segment major versions 23, 25
 
 ### 13.5 Attached plates and bend properties
 
+A Corner Seam feature has a 20-slot property list. Its native sheet-metal form retains the source kind and the selected edges. The Corner Seam slots are:
+
+| Slot | Operand |
+| ---: | --- |
+| 0 | Seam and gap-measure enumeration, type 8 |
+| 1 | Reverse overlap Boolean |
+| 2 | Thickness parameter |
+| 3 | Gap length parameter |
+| 4 | Auxiliary length parameter |
+| 5 | Edge collection |
+| 12 | Relief size length parameter |
+| 13 | Relief shape enumeration |
+| 18 | Overlap ratio parameter |
+| 19 | Result body collection |
+
+The slot-0 enumeration combines seam option and gap measurement. Its readings are no overlap with maximum gap, no overlap with face/edge distance, and overlap. Slot 1 reverses the overlap side. Slot 18 stores the overlap ratio as a scalar parameter. Slot 13 selects round, square, tear, trim to bend, linear weld, or arc weld relief. Slot 12 stores the relief size independently of the selected shape.
+
+The native sheet-metal options retain seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
+
+The flange corner control below configures a child corner. A separate Corner Seam stores its controls in its own property slots.
+
 The 17-property attached-plate form has these slots:
 
 | Slot | Operand |
@@ -1621,6 +1642,12 @@ The body selection names one body. The stationary face item selects one face. Th
 
 In the projected form, slot 3 is Boolean true, the fold list is empty, and the fold enumeration is `(5, 1)`. The Unfold keeps the slot-1 face item as its stationary face and the slot-2 face collection as its bend faces. The Refold has no source Unfold.
 
+Feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0` identifies a sheet-metal Cut with 20 or 34 property slots. Slot 0 references the part-operation enumeration `(5, 2)`. Slot 6 references an extent enumeration of type 11 before segment major version 22 and type 12 from version 22. The feature label has one sketch participant.
+
+The 20-property Cut has a boundary patch in slot 1, a direction in slot 2, parameters in slots 4 and 5, Booleans in slots 3, 7, 16, and 18, feature dimensions in slot 15, and a result object collection in slot 19. Slot 4 references the distance parameter. Slot 5 references the taper parameter. Extent value 1 selects distance and value 5 selects through-all. Slot 16 is the cut-across-bends Boolean. A cut across bends terminates through all material. Slot 18 is the cut-normal-to-flat Boolean.
+
+The 34-property Cut has slots 0 through 7 and slot 15 in the roles of the 20-property Cut. Slot 26 is its result object collection. Slots 31 and 33 are Booleans. Slots 8 through 14, 16 through 25, 27 through 30, and 32 are null. The decoder reads a 34-property Cut only when these slots are null; otherwise the Cut stays native with `feature.extrusion-operands-native`. Slot 23 is null, so the 34-property Cut does not store the extrusion's copy of the slot-1 boundary patch. The decoder reads slot 31 as the cut-across-bends Boolean and slot 33 as the cut-normal-to-flat Boolean, in the order of slots 16 and 18, and charges the Cut layout assumption.
+
 ### 13.6 Rectangular patterns
 
 Feature-label class `dac27a76d2110d2e60002aab01f31bb0` identifies a rectangular pattern. In feature mode, the participant list of the pattern record gives the seed feature records in seed order. Each seed is a distinct feature or pattern-feature record in the same segment and precedes the pattern in the same model history.
@@ -1793,7 +1820,23 @@ upper f64
 lower f64
 ```
 
-A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. A thread, counterbore, or countersink note is a hole note of open item DE-15.
+A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. Counterbore and countersink notes are hole notes of open item DE-15.
+
+In a thread hole note, two counted UTF-16LE texts precede the first run of four hole parameters, and the thread fields follow it:
+
+```text
+size counted UTF-16LE
+designation counted UTF-16LE
+hole parameters reference[4]   264d8790d011f8d10008cabc0663dc09
+bytes[3]
+tap_drill counted UTF-16LE
+class counted UTF-16LE
+byte u8
+value u32
+text counted UTF-16LE
+```
+
+Its text shows `<THDCD>`. Open item DE-15 gives the reading of its diameter.
 
 A leader annotation has owner type `a7d4b06f6d472bf657d38bab5ce59050`. Its feature label selects that owner.
 

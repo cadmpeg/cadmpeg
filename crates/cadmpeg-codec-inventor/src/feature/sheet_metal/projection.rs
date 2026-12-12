@@ -522,7 +522,6 @@ fn bend_record<'a>(
     };
     operands::bend(plate_source, bend_source, property).then(|| {
         Operation::Bend(Box::new(Bend {
-            native: bend_source.id(),
             plate: id.clone(),
             attachment: attachment.clone(),
             inside_radius: values.inside_radius,

@@ -943,7 +943,6 @@ fn attachment_features(_ctx: &DecodeContext<'_>) -> [Feature; 3] {
     let bend = make(
         &fixture.bend,
         Operation::Bend(Box::new(Bend {
-            native: fixture.bend.id(),
             plate: plate.node.id.clone(),
             attachment: attachment(),
             inside_radius: values.inside_radius,
