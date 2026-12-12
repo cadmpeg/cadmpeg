@@ -1234,3 +1234,89 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
         );
     }
 }
+
+/// The names of the faces of `ir`, sorted.
+fn face_names(ir: &CadIr) -> Vec<String> {
+    let mut names = ir
+        .geometry
+        .faces
+        .iter()
+        .filter_map(|face| face.name.clone())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[test]
+fn synthesized_solid_round_trips_a_face_name() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some("BORE FACE".into());
+    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
+        .expect("synthesis");
+    assert!(!generated.losses.iter().any(|loss| {
+        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
+    }));
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    assert_eq!(face_names(round_trip.ir()), ["BORE FACE"]);
+}
+
+#[test]
+fn a_face_name_that_no_name_property_encodes_is_charged() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some("TAB\tFACE".into());
+    let face = ir.geometry.faces[0].id.as_str().to_owned();
+    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
+        .expect("synthesis");
+    let charged = generated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind())
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        charged,
+        [format!(
+            "IGES face name \"TAB\\tFACE\" cannot be encoded as a Type 406 Form 15 name: {face}"
+        )]
+    );
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    assert!(face_names(round_trip.ir()).is_empty());
+}
+
+#[test]
+fn unnamed_faces_write_the_same_bytes_as_before_face_names() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let ir = decoded.ir().clone();
+    assert!(face_names(&ir).is_empty());
+    let first = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    let mut named_then_cleared = ir.clone();
+    named_then_cleared.geometry.faces[0].name = Some("X".into());
+    named_then_cleared.geometry.faces[0].name = None;
+    let second = crate::writer::tests::synthesize(&named_then_cleared, IgesVersion::V5_3)
+        .expect("synthesis");
+    assert_eq!(first.bytes, second.bytes);
+    assert!(!first.losses.iter().any(|loss| {
+        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
+    }));
+}
