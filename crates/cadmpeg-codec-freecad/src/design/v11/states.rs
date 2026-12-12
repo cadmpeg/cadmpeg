@@ -1761,8 +1761,9 @@ fn couple<'a>(
     let mut count = labels.len() + 2;
     drop(place);
     drop(labels);
+    let mut signatures = HashMap::<(usize, Vec<usize>), usize>::with_capacity(count);
     loop {
-        let mut signatures = HashMap::<(usize, Vec<usize>), usize>::new();
+        signatures.clear();
         let refined = colors
             .iter()
             .zip(&successors)
@@ -1779,7 +1780,8 @@ fn couple<'a>(
         count = signatures.len();
     }
 
-    let mut classes = vec![VecDeque::new(); count];
+    let mut classes = vec![VecDeque::new(); signatures.len()];
+    drop(signatures);
     for index in (0..nodes.len()).filter(|&index| !nodes[index].3) {
         classes[colors[index]].push_back(index);
     }
