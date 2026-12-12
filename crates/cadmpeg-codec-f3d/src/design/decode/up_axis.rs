@@ -251,7 +251,9 @@ fn read_registered_stream(
         AssetSettingsRegistration::Record(record) if record != RECORD_INDEX => {
             Some(match read_stream_record(bytes, record) {
                 None | Some(UpAxisRead::RecordUnreadable) => match read_stream(bytes) {
-                    Some(UpAxisRead::Stated(axis)) => UpAxisRead::RecordZeroAssumed { axis, record },
+                    Some(UpAxisRead::Stated(axis)) => {
+                        UpAxisRead::RecordZeroAssumed { axis, record }
+                    }
                     Some(read @ UpAxisRead::Unrecognized { .. }) => read,
                     _ => UpAxisRead::RegisteredRecordUnreadable { record },
                 },

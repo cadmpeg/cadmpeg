@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::up_axis::UpAxis;
 
-use super::{
-    apply, read_registered_stream, read_stream, UpAxisRead, Y_UP_PAIR, Z_UP_PAIR,
-};
+use super::{apply, read_registered_stream, read_stream, UpAxisRead, Y_UP_PAIR, Z_UP_PAIR};
 use crate::design::decode::meta::AssetSettingsRegistration;
 use crate::layout::base_feature_asset_settings as settings;
 
@@ -245,7 +243,10 @@ fn registered_record_zero_and_no_registration_keep_the_record_zero_rule() {
         vec![0u8; 600],
         later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR),
     ] {
-        for registration in [AssetSettingsRegistration::Record(0), AssetSettingsRegistration::Unregistered] {
+        for registration in [
+            AssetSettingsRegistration::Record(0),
+            AssetSettingsRegistration::Unregistered,
+        ] {
             assert_eq!(
                 read_registered_stream(&bytes, registration),
                 read_stream(&bytes)
@@ -321,11 +322,17 @@ fn registered_archive(bulk: &[u8], entities: Option<&[u64]>) -> Vec<u8> {
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat", stored)
-        .unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
+        stored,
+    )
+    .unwrap();
     zip.write_all(bulk).unwrap();
-    zip.start_file("FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat", stored)
-        .unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
+        stored,
+    )
+    .unwrap();
     zip.write_all(&meta).unwrap();
     zip.finish().unwrap().into_inner()
 }

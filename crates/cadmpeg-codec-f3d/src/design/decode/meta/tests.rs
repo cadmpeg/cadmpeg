@@ -1488,7 +1488,13 @@ fn only_one_row_with_one_record_registers_the_settings_record() {
         types: rows
             .into_iter()
             .map(|ids| {
-                crate::design::test_support::design_type(super::ASSET_SETTINGS_TYPE_GUID, None, 18, "CommonData", ids)
+                crate::design::test_support::design_type(
+                    super::ASSET_SETTINGS_TYPE_GUID,
+                    None,
+                    18,
+                    "CommonData",
+                    ids,
+                )
             })
             .collect(),
         records: Vec::new(),
@@ -1525,5 +1531,8 @@ fn only_one_row_with_one_record_registers_the_settings_record() {
         records: Vec::new(),
         secondary_records: Vec::new(),
     };
-    assert_eq!(super::registered_asset_settings(&lower), super::AssetSettingsRegistration::Record(4));
+    assert_eq!(
+        super::registered_asset_settings(&lower),
+        super::AssetSettingsRegistration::Record(4)
+    );
 }

@@ -575,10 +575,11 @@ pub(crate) fn asset_settings_registration(
 pub(crate) fn registered_asset_settings(
     meta: &crate::metastream::MetaStream,
 ) -> AssetSettingsRegistration {
-    let mut rows = meta
-        .types
-        .iter()
-        .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID));
+    let mut rows = meta.types.iter().filter(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
+    });
     match (rows.next(), rows.next()) {
         (Some(row), None) => row
             .entities
