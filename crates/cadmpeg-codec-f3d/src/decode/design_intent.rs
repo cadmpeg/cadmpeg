@@ -475,11 +475,11 @@ impl Histories {
 /// Separate the two largest streams. If one outweighs all the others,
 /// prefer to start the second run there so a retry can keep the prefix.
 fn history_split(lengths: impl Iterator<Item = u64>) -> usize {
-    let mut total = 0_u64;
+    let mut total = 0_u128;
     let mut largest = (0, 0);
     let mut second = (0, 0);
     for (index, size) in lengths.enumerate() {
-        total = total.saturating_add(size);
+        total += u128::from(size);
         let stream = (size, index);
         if stream > largest {
             second = largest;
@@ -489,7 +489,7 @@ fn history_split(lengths: impl Iterator<Item = u64>) -> usize {
         }
     }
     let (size, index) = largest;
-    if size <= total / 2 && second.1 > index {
+    if u128::from(size) <= total / 2 && second.1 > index {
         index + 1
     } else {
         index.max(1)
@@ -558,6 +558,7 @@ mod tests {
         assert_eq!(split(&[7, 1]), 1);
         assert_eq!(split(&[1, 7]), 1);
         assert_eq!(split(&[4, 4, 4]), 2);
+        assert_eq!(split(&[1, u64::MAX, u64::MAX - 1]), 2);
     }
 
     #[test]
