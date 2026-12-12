@@ -1267,6 +1267,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &edge_groups,
         &design.design_edge_operands,
         &design.design_edge_identity_operands,
+        &fillet_bindings.equal_radius_blend_groups,
+        &mut losses,
     );
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     let producers = crate::design::stored_results::read(
