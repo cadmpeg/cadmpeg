@@ -1851,7 +1851,13 @@ impl<'r> Reader<'r, '_> {
                 let forks = self.ctx.fork_each_with(
                     options,
                     &indices[start..end],
-                    |&index| u64_from_index(histories[index].blob.bytes.len()),
+                    |&index| {
+                        // Each reader holds both an archive and a working topology.
+                        // Allow extra space for the head so several medium histories
+                        // cannot fill the entire window with archive bytes alone.
+                        let bytes = u64_from_index(histories[index].blob.bytes.len());
+                        bytes.saturating_add(bytes.min(8 * 1024 * 1024))
+                    },
                     |ctx, &index| {
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
