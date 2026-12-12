@@ -2,6 +2,7 @@
 //! Versioned FCStd-native records.
 
 pub(crate) mod element_map;
+pub(crate) mod entry_read;
 pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
@@ -19,6 +20,53 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
+
+/// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
+/// records serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
+/// charges and refusals are those of serializing them in order. Each chunk is
+/// sorted stably by identity; a stable sort of the chunks joined in order
+/// gives the order a stable sort of all records gives. A refused record is
+/// reported at its ordinal among all `records`.
+///
+/// [`NativeNamespace::set_arena`]: cadmpeg_ir::native::NativeNamespace::set_arena
+/// [`DecodeContext::map_ordered`]: cadmpeg_core::decode::DecodeContext::map_ordered
+pub(crate) fn set_arena_forked<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+    chunk: usize,
+) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
+    use cadmpeg_ir::native::NativeConvertError;
+    let chunks = records.chunks(chunk).collect::<Vec<_>>();
+    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
+        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
+    });
+    let mut arena = Vec::with_capacity(records.len());
+    for (index, converted) in converted.into_iter().enumerate() {
+        let source = match converted {
+            Ok(converted) => {
+                arena.extend(converted);
+                continue;
+            }
+            Err(source @ NativeConvertError::Resource(CodecError::ResourceLimit(_))) => {
+                return Err(source)
+            }
+            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
+                NativeConvertError::WriteRecord {
+                    ordinal: index * chunk + ordinal,
+                    source,
+                }
+            }
+            Err(source) => source,
+        };
+        return Err(NativeConvertError::Arena {
+            arena: name.to_owned(),
+            source: Box::new(source),
+        });
+    }
+    namespace.set_arena_records(name, arena)
+}
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {
     format!(
@@ -3277,24 +3325,24 @@ struct EntryRecordWire {
 #[derive(Serialize)]
 struct EntryRecordOut<'a> {
     id: &'a str,
-    name: &'a str,
-    role: &'static str,
     byte_len: u64,
-    sha256: &'a str,
-    referenced_by: &'a [String],
     data: NativeBytes<&'a [u8]>,
+    name: &'a str,
+    referenced_by: &'a [String],
+    role: &'static str,
+    sha256: &'a str,
 }
 
 impl Serialize for EntryRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         EntryRecordOut {
             id: self.id(),
-            name: self.name(),
-            role: self.role.as_str(),
             byte_len: self.byte_len(),
-            sha256: self.sha256(),
-            referenced_by: self.referenced_by(),
             data: NativeBytes::new(self.data()),
+            name: self.name(),
+            referenced_by: self.referenced_by(),
+            role: self.role.as_str(),
+            sha256: self.sha256(),
         }
         .serialize(serializer)
     }
