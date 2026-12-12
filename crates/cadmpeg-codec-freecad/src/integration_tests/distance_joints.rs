@@ -330,14 +330,13 @@ fn an_element_of_another_document_stays_native() {
     ));
 }
 
-#[test]
-fn a_driven_distance_that_stays_native_is_its_parameter() {
+fn driven_distance() -> Vec<u8> {
     let archive = distance_joint(
         "<XLink file=\"Other.FCStd\" name=\"Part\" sub=\"Face1\"/>",
         &link("PinOccurrence", "Face2"),
         3.0,
     );
-    let archive = rewrite_entry(&archive, "Document.xml", |data| {
+    rewrite_entry(&archive, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
         let start = text
             .find("<Object name=\"RevoluteJoint\">")
@@ -357,8 +356,12 @@ fn a_driven_distance_that_stays_native_is_its_parameter() {
             &text[close..]
         )
         .into_bytes()
-    });
-    let decoded = decode_archive(archive);
+    })
+}
+
+#[test]
+fn a_driven_distance_that_stays_native_is_its_parameter() {
+    let decoded = decode_archive(driven_distance());
     assert_eq!(
         decoded.joint.kind,
         JointKind::Distance {
@@ -383,4 +386,114 @@ fn a_driven_distance_that_stays_native_is_its_parameter() {
         &decoded,
         FreecadLossCode::FeatureJointValueUnbound
     ));
+}
+
+#[test]
+fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+    use cadmpeg_ir::codec::write::target::TargetRequest;
+    use cadmpeg_ir::design::parameter::ParameterOwner;
+    use cadmpeg_ir::CadIr;
+
+    let history = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/design_history.FCStd");
+    let assembly = driven_distance();
+    let usd = |ir: &CadIr| {
+        let plan = cadmpeg_codec_usd::UsdCodec
+            .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        bytes
+    };
+    let joints = |ir: &CadIr| {
+        ir.design
+            .features
+            .iter()
+            .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let joint_parameters = |ir: &CadIr| {
+        let joints = joints(ir);
+        ir.design
+            .parameters
+            .iter()
+            .filter(|parameter| {
+                matches!(&parameter.owner,
+            Some(ParameterOwner::Feature(owner)) if joints.iter().any(|joint| &joint.id == owner))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    for (bytes, states) in [(history.as_slice(), true), (assembly.as_slice(), false)] {
+        let decode = |demand| {
+            FcstdCodec
+                .decode(
+                    &mut Cursor::new(bytes),
+                    &DecodeOptions {
+                        demand,
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap()
+        };
+        let all = DecodeDemand::everything();
+        let full = decode(all);
+        let original = full.ir();
+        assert!(original.omitted().is_empty());
+        assert_eq!(!original.design.evaluations.is_empty(), states);
+        if !states {
+            assert!(!joints(original).is_empty());
+            assert!(!joint_parameters(original).is_empty());
+        }
+        let expected = usd(original);
+        let no_history = all.without(Product::ModelingHistory);
+        for demand in [
+            all.without(Product::StoredStates),
+            no_history,
+            no_history.with_native(NativeDemand::None),
+            all.with_native(NativeDemand::None),
+        ] {
+            let result = decode(demand);
+            let ir = result.ir();
+            let validation =
+                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, result.source_fidelity())
+                    .unwrap();
+            assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
+            assert_eq!(ir.geometry, original.geometry);
+            assert_eq!(ir.model, original.model);
+            assert_eq!(joints(ir), joints(original));
+            assert_eq!(joint_parameters(ir), joint_parameters(original));
+            assert_eq!(
+                ir.omitted().contains(Product::StoredStates),
+                states && !demand.wants(Product::StoredStates)
+            );
+            assert_eq!(
+                ir.omitted().contains(Product::ModelingHistory),
+                !demand.wants(Product::ModelingHistory)
+            );
+            if !demand.wants(Product::StoredStates) {
+                assert!(ir.design.evaluations.is_empty());
+            }
+            if !demand.wants(Product::ModelingHistory) {
+                assert!(ir.design.sketches.is_empty());
+            }
+            if !demand.wants_native("fcstd") {
+                let arenas = ir.native.namespace("fcstd").unwrap().arenas();
+                assert!(!arenas.contains_key("entries"));
+                assert!(!arenas.contains_key("logical_ledger"));
+            }
+            if demand.wants(Product::StoredStates) {
+                assert_eq!(result.report().losses, full.report().losses);
+            }
+            for loss in &result.report().losses {
+                assert!(
+                    loss.code.local_code() == "demand.not-delivered"
+                        || full.report().losses.contains(loss),
+                    "{demand:?} {loss:?}"
+                );
+            }
+            assert!(usd(ir) == expected, "{demand:?}");
+        }
+    }
 }
