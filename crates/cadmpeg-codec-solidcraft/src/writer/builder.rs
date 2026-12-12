@@ -2818,5 +2818,6 @@ mod tests {
     }
 
     mod native_unlock;
+    mod profile_correctness;
     mod split_face_pattern;
 }
