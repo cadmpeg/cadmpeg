@@ -126,31 +126,28 @@ fn an_edge_reference_below_10000_can_end_with_four_zero_bytes() {
     }
 }
 
+/// A reference whose last counted hop is null writes no trailer: it ends after its hops, and the
+/// zero bytes after them belong to the next object.
+fn ends_after_its_hops(bytes: &[u8], ver: Option<u32>, trailer: usize) {
+    let (value, end) = read(bytes, ver).expect("the reference reads");
+    assert_eq!(value.get("guid"), &V::None);
+    assert_eq!(end, bytes.len() - AFTER.len() - trailer);
+}
+
 #[test]
-fn an_edge_reference_from_10000_on_needs_eight_zero_bytes() {
+fn an_edge_reference_from_10000_on_with_a_null_last_hop_ends_before_four_zero_bytes() {
     let bytes = reference("moEdgeRef_c", 2, 4);
     for ver in [Some(10000), Some(11000), None] {
-        assert!(matches!(
-            read(&bytes, ver),
-            Err(Stop::Bad(message)) if message == "trailer zeros"
-        ));
+        ends_after_its_hops(&bytes, ver, 4);
     }
 }
 
 #[test]
-fn a_reference_with_fewer_than_four_zero_bytes_stops_in_any_file() {
-    let bytes = reference("moEdgeRef_c", 2, 3);
-    assert!(matches!(
-        read(&bytes, Some(9000)),
-        Err(Stop::Bad(message)) if message == "trailer zeros"
-    ));
+fn a_reference_with_a_null_last_hop_ends_before_fewer_than_four_zero_bytes() {
+    ends_after_its_hops(&reference("moEdgeRef_c", 2, 3), Some(9000), 3);
 }
 
 #[test]
-fn a_face_reference_below_10000_keeps_the_eight_zero_byte_trailer() {
-    let bytes = reference("moFaceRef_c", 2, 4);
-    assert!(matches!(
-        read(&bytes, Some(9000)),
-        Err(Stop::Bad(message)) if message == "trailer zeros"
-    ));
+fn a_face_reference_below_10000_with_a_null_last_hop_ends_before_four_zero_bytes() {
+    ends_after_its_hops(&reference("moFaceRef_c", 2, 4), Some(9000), 4);
 }

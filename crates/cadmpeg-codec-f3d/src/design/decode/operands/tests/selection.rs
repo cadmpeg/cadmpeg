@@ -1475,6 +1475,7 @@ fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     };
     assert!(!super::super::entity_selections::entity_selection_matches_curve(&point, &curve));
     assert!(super::super::entity_selections::entity_selection_matches_curve(&pair, &curve));

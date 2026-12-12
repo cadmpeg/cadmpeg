@@ -427,6 +427,10 @@ An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
 
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
+
 ### 6.2 Extent kind and side
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
@@ -469,7 +473,6 @@ A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of
 the object it dimensions at offset `p`, then a `u32` type code. The `u32` at
 `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in
 the 459-byte and 466-byte layouts and 144 in the 455-byte layout.
-The early dimension form has `p` = 116. Its object length is 395 or 402 bytes.
 
 ### 7.2 Holes
 
@@ -577,7 +580,6 @@ A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores the
 `CLSID_JMTopologyProxy` of the open face 124 bytes after the end of its
 function name.
 
-
 ## 8. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
@@ -617,7 +619,11 @@ The decoder gives up a primary partition (CADIR §3.3) whose stream does not
 open, whose text header or binary signature is absent, or whose node framing
 does not read, with `record.unreadable`. It gives up a partition whose header
 names a schema version that it does not read, or whose projected topology does
-not validate, with `record.undecoded`.
+not validate, with `record.undecoded`. A direct schema token whose schema has
+no established field lists frames with the field lists that open item "Field
+lists of a direct schema without established lists" in
+[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
+charges `kernel.schema-fields-assumed`.
 
 ## 10. Geometry
 
@@ -628,7 +634,7 @@ schema named in the binary header. Kernel model-space lengths are in metres.
 Direction vectors are dimensionless. A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
-tolerances follow [`parasolid.md`](parasolid.md) §4 over
+tolerances follow [`parasolid.md`](parasolid.md) §8 over
 the bodies of every primary partition.
 
 A REGION node has a `type` character, `S` for a solid region or `V` for a

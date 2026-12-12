@@ -9,7 +9,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{extent_document, Member2d, ProfileFrame, Slot, Slots};
 use crate::SolidEdgeCodec;
@@ -113,8 +114,26 @@ fn one_sided(extrude: &Extrude) -> &Limit<cadmpeg_ir::scalar::Length> {
     }
 }
 
-fn is_op(extrude: &Extrude, op: BooleanOp) -> bool {
-    extrude.output.boolean == Some(Boolean::Apply { op, targets: None })
+fn is_cut(extrude: &Extrude) -> bool {
+    matches!(
+        &extrude.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(selection)),
+        }) if selection.picks == Picks::Unread
+    )
+}
+
+fn design_errors(result: &DecodeResult) -> Vec<String> {
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| finding.message)
+        .collect()
 }
 
 #[test]
@@ -123,10 +142,20 @@ fn finite_extrusion_runs_along_the_normal() {
     let extrude = extrude_of(&result);
     assert!(!reversed(extrude));
     assert!((mm(one_sided(extrude)) - 10.0).abs() <= EPS_VALUE);
-    assert!(is_op(extrude, BooleanOp::Join));
+    assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
     let found = codes(&result);
     assert!(!found.contains(&"feature.operands-pending".to_owned()));
     assert!(!found.contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn decoded_extrusions_and_revolutions_pass_design_validation() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 13.0, 2.0, Slot::Dim(0.01));
+        assert_eq!(design_errors(&result), Vec::<String>::new(), "{function}");
+    }
+    let result = revolution(2.0, Slot::Dim(TAU), [0.0; 3]);
+    assert_eq!(design_errors(&result), Vec::<String>::new());
 }
 
 #[test]
@@ -164,7 +193,7 @@ fn through_all_cutout_cuts_through_all() {
     let result = extrusion(CUTOUT, 16.0, 2.0, Slot::Empty);
     let extrude = extrude_of(&result);
     assert_eq!(*one_sided(extrude), Limit::ThroughAll);
-    assert!(is_op(extrude, BooleanOp::Cut));
+    assert!(is_cut(extrude));
 }
 
 #[test]
@@ -194,7 +223,7 @@ fn finite_cutout_against_the_normal() {
     let extrude = extrude_of(&result);
     assert!(reversed(extrude));
     assert!((mm(one_sided(extrude)) - 4.0).abs() <= EPS_VALUE);
-    assert!(is_op(extrude, BooleanOp::Cut));
+    assert!(is_cut(extrude));
 }
 
 fn revolution(side: f64, angle: Slot, axis_point: [f64; 3]) -> DecodeResult {
@@ -296,7 +325,7 @@ fn profile_on_the_axis_stays_unresolved() {
     let result = revolution(2.0, Slot::Dim(FRAC_PI_2), [0.01, 0.0, 0.0]);
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
@@ -307,7 +336,7 @@ fn unknown_extent_kind_stays_unresolved_with_a_loss() {
     let result = extrusion(EXTRUDE, 99.0, 2.0, Slot::Dim(0.01));
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     let notes: Vec<_> = result
@@ -326,7 +355,7 @@ fn unresolved_depth_slot_stays_unresolved() {
     let result = extrusion(EXTRUDE, 13.0, 2.0, Slot::Empty);
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
@@ -372,4 +401,27 @@ fn circle_crossing_the_axis_stays_unresolved() {
     let circle = [Member2d::Circle([0.009, 0.0, 0.01])];
     let result = revolution_of(&circle, 2.0, Slot::Dim(FRAC_PI_2), [0.0; 3]);
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn only_the_first_listed_feature_creates_a_body() {
+    use crate::features::{Kind, Listed};
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: None,
+    };
+    let listed = [
+        entry(1, Kind::Other("CLSID_JMRefPlane".to_owned())),
+        entry(2, Kind::Function(Some(EXTRUDE.to_owned()))),
+        entry(3, Kind::Function(Some(EXTRUDE.to_owned()))),
+    ];
+    assert_eq!(super::first_feature(&listed), Some(2));
+    assert_eq!(super::first_feature(&listed[..1]), None);
+}
+
+#[test]
+fn a_first_cutout_keeps_its_cut() {
+    let result = extrusion(CUTOUT, 13.0, 2.0, Slot::Dim(0.01));
+    assert!(is_cut(extrude_of(&result)));
 }

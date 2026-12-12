@@ -2113,11 +2113,24 @@ pub(crate) fn parse_payloads(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
+    Ok(parse_payloads_where(ctx, properties, entries, |_| true)?.0)
+}
+
+/// [`parse_payloads`] for the exact-shape properties `parse` selects. Returns
+/// the payloads, and the properties with a side entry that `parse` passes
+/// over.
+pub(crate) fn parse_payloads_where<'p>(
+    ctx: &DecodeContext<'_>,
+    properties: &'p [PropertyRecord],
+    entries: &[EntryRecord],
+    parse: impl Fn(&PropertyRecord) -> bool,
+) -> Result<(Vec<ShapePayloadRecord>, Vec<&'p PropertyRecord>), CodecError> {
     let mut entries_by_name = BTreeMap::new();
     for entry in entries {
         entries_by_name.insert(entry.name(), entry);
     }
     let mut payloads = Vec::new();
+    let mut passed = Vec::new();
     for property in properties
         .iter()
         .filter(|property| property.type_name == "Part::PropertyPartShape")
@@ -2130,6 +2143,10 @@ pub(crate) fn parse_payloads(
                 "missing exact-shape entry {name}"
             )));
         };
+        if !parse(property) {
+            passed.push(property);
+            continue;
+        }
         let payload = if entry.data().is_empty() {
             ShapePayload::Empty
         } else if name
@@ -2149,7 +2166,7 @@ pub(crate) fn parse_payloads(
             payload,
         });
     }
-    Ok(payloads)
+    Ok((payloads, passed))
 }
 
 pub(crate) fn direct_shape_entry(

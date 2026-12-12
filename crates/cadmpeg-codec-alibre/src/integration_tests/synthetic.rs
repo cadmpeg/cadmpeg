@@ -41,6 +41,10 @@ enum Profile {
 
 /// One inclusion of a synthetic assembly. Lengths are centimetres.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent fixture toggles model separate inclusion attributes"
+)]
 struct Inc {
     path: String,
     guid: String,
@@ -61,6 +65,8 @@ struct Inc {
     /// Attribute 9; `None` writes null.
     occurrence_guid: bool,
     anchored: bool,
+    /// Attribute 10: a flexible subassembly.
+    flexible: bool,
 }
 
 impl Inc {
@@ -79,6 +85,7 @@ impl Inc {
             profile: Profile::Empty,
             occurrence_guid: true,
             anchored: false,
+            flexible: false,
         }
     }
 }
@@ -133,6 +140,9 @@ struct Synth {
     datums: Datums,
     /// The constraints, listed at attribute 21 of the assembly.
     mates: Vec<Mating>,
+    /// The inclusion numbers that attribute 27 of the first configuration
+    /// lists as flexible; `None` writes a configuration without it.
+    flexible_listed: Option<Vec<usize>>,
 }
 
 /// The origin datums of a synthetic assembly.
@@ -161,6 +171,7 @@ impl Synth {
             units: Some("cm".to_owned()),
             datums: Datums::Origin,
             mates: Vec::new(),
+            flexible_listed: None,
         }
     }
 
@@ -194,9 +205,25 @@ impl Synth {
             } else {
                 String::new()
             };
+            // Attributes 11 to 26 are null, then the flexible list.
+            let tail = match &self.flexible_listed {
+                Some(listed) => {
+                    let listed = if at == 0 {
+                        listed
+                            .iter()
+                            .map(|index| format!("#{}", reserved[*index]))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    } else {
+                        String::new()
+                    };
+                    format!("{},({listed})", ",$".repeat(16))
+                }
+                None => String::new(),
+            };
             writeln!(
                 out,
-                "#{}=DESIGNASSEMBLYCONFIGURATION('{}',{},0,2,3326,1,-1,-1,({suppressed}),(),());",
+                "#{}=DESIGNASSEMBLYCONFIGURATION('{}',{},0,2,3326,1,-1,-1,({suppressed}),(),(){tail});",
                 config_ids[at],
                 config.name,
                 config.position.unwrap_or(u32::try_from(at).unwrap())
@@ -284,9 +311,10 @@ impl Synth {
             };
             let tail = ",$".repeat(inc.extra);
             let anchored = if inc.anchored { "T" } else { "F" };
+            let flexible = if inc.flexible { "T" } else { "F" };
             writeln!(
                 out,
-                "#{}=DESIGNINCLUSION((),({}),'{}',#{reference},$,{operator},$,.{anchored}.,$,{guid},.F.,#{profile},0,$,'{}'{tail});",
+                "#{}=DESIGNINCLUSION((),({}),'{}',#{reference},$,{operator},$,.{anchored}.,$,{guid},.{flexible}.,#{profile},0,$,'{}'{tail});",
                 reserved[at],
                 members.join(","),
                 inc.path,
@@ -601,6 +629,45 @@ fn a_hidden_nested_member_is_reported_once_for_all_inclusions() {
     let losses = losses_of(&result, AlibreLossCode::AssemblyNestedStateUnread);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].starts_with("2 inclusion(s) hide 2 component(s)"));
+}
+
+#[test]
+fn a_flexible_flag_is_stated_on_the_occurrence_and_checked_against_the_list() {
+    let mut flexible = Inc::new("a/asm_box", BOX_GUID);
+    flexible.flexible = true;
+    let mut synth = Synth::new(vec![flexible, Inc::new("a/asm_box", BOX_GUID)]);
+    synth.flexible_listed = Some(vec![0]);
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, "synthetic flexible");
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one design scope");
+    };
+    let state = |name: &str| scope.occurrences[&named(result.ir(), name).id].flexible;
+    assert_eq!(state("asm_box<1>"), Some(true));
+    assert_eq!(state("asm_box<2>"), None);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyRecordUnreadable),
+        0
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyInclusionUnmapped),
+        0
+    );
+
+    // A list that names another inclusion than the flags is reported, and the
+    // flag decides.
+    synth.flexible_listed = Some(vec![1]);
+    let result = decode_synth(&synth, &Beside::parts());
+    let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains("attribute 27"), "{}", losses[0]);
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one design scope");
+    };
+    assert_eq!(
+        scope.occurrences[&named(result.ir(), "asm_box<1>").id].flexible,
+        Some(true)
+    );
 }
 
 #[test]

@@ -225,6 +225,9 @@ pub(crate) enum StepLossCode {
     UnknownSurfaceFaceOmitted,
     /// Geometry carriers were not written.
     GeometryCarrierNotWritten,
+    /// Construction-only carriers were not written; the geometry written for
+    /// the shape does not depend on them.
+    GeometryConstructionCarrierNotWritten,
     /// Coedge pcurve carriers use unwritable geometry or surface references.
     PcurveCarrierUnwritable,
     /// Pcurves on helix surfaces written as fitted B-spline surfaces, whose
@@ -451,6 +454,9 @@ pub(crate) enum StepLossCode {
     /// A shape aspect has no part in the direction that its relationships state,
     /// so it takes those of the other direction.
     PmiAspectDirectionAssumed,
+    /// A datum feature with no item of its own takes the items of the datum
+    /// that it establishes.
+    PmiDatumFeatureItemsAssumed,
     /// A geometric tolerance relationship does not join two segments of one kind.
     PmiToleranceRelationshipUnmapped,
     /// A leader curve's points cannot be stated in the presentation's plane.
@@ -595,6 +601,9 @@ impl StepLossCode {
             Self::CurvelessEdgeOmitted => "geometry.curveless-edge-omitted",
             Self::UnknownSurfaceFaceOmitted => "geometry.unknown-surface-face-omitted",
             Self::GeometryCarrierNotWritten => "geometry.carrier-not-written",
+            Self::GeometryConstructionCarrierNotWritten => {
+                "geometry.construction-carrier-not-written"
+            }
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
@@ -699,6 +708,7 @@ impl StepLossCode {
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
+            Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
             Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
             Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
             Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
@@ -777,6 +787,7 @@ impl StepLossCode {
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::OccurrencePlacementInferred => Severity::Info,
             _ => Severity::Warning,
         }
@@ -854,6 +865,7 @@ impl StepLossCode {
             | Self::PmiLengthUnitUnresolved
             | Self::PmiAngleUnitUnresolved
             | Self::GeometryCarrierNotWritten
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::HelixFitFailed
             | Self::InstancePrototypeBodiesOmitted
             | Self::ProceduralDefinitionNotWritten => LossTaxonomy::GeometryNotTransferred,
@@ -968,6 +980,7 @@ impl StepLossCode {
             | Self::CalloutTextApart
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
+            | Self::PmiDatumFeatureItemsAssumed
             | Self::PmiToleranceRelationshipUnmapped
             | Self::PmiLeaderPathUnplaced
             | Self::PmiValueFormatDisagreed
@@ -1137,6 +1150,7 @@ mod tests {
                 "geometry.curveless-edge-omitted",
                 "geometry.unknown-surface-face-omitted",
                 "geometry.carrier-not-written",
+                "geometry.construction-carrier-not-written",
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "assembly.occurrence-omitted-no-parent-product",
@@ -1235,6 +1249,7 @@ mod tests {
                 "pmi.callout-text-apart",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
+                "pmi.datum-feature-items-assumed",
                 "pmi.tolerance-relationship-unmapped",
                 "pmi.leader-path-unplaced",
                 "pmi.value-format-disagreed",

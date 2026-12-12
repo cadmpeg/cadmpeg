@@ -1670,5 +1670,7 @@ pub(crate) enum AsmTransitionError {
     Allocation,
 }
 
-pub(crate) use chain::{AsmStateSnapshot, CachedRecordArchive, MaterializedTopologies};
+pub(crate) use chain::{
+    AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
+};
 mod chain;

@@ -17,7 +17,9 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
+};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
@@ -191,13 +193,18 @@ pub(crate) fn measure_slot(
     }
 }
 
-/// A sweep boolean: a protrusion joins, a cutout cuts.
+/// A sweep boolean: a protrusion joins, a cutout cuts. The document does
+/// not name the bodies the boolean applies to, so its targets are unread.
 fn output(cut: bool) -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::Apply {
             op: if cut { BooleanOp::Cut } else { BooleanOp::Join },
-            targets: None,
+            targets: Some(Targets::Selected(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            })),
         }),
     }
 }
@@ -528,6 +535,33 @@ fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
 /// State the extent of each extrude and revolve feature whose profile is a
 /// stated sketch. A feature that does not read keeps its unresolved operation
 /// and adds `feature.extent-unread`.
+/// The object of the first listed feature that can make or change a body:
+/// a function or a pattern group. Sketches, planes and folders precede it.
+fn first_feature(listed: &[Listed]) -> Option<u32> {
+    listed
+        .iter()
+        .find(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .map(|entry| entry.object)
+}
+
+/// A protrusion that no feature precedes creates the part's first body.
+fn create_body(operation: &mut FeatureOperation) {
+    let output = match operation {
+        FeatureOperation::Extrude(extrude) => &mut extrude.output,
+        FeatureOperation::Revolve(revolve) => &mut revolve.output,
+        _ => return,
+    };
+    if matches!(
+        output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        })
+    ) {
+        output.boolean = Some(Boolean::NewBody);
+    }
+}
+
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -535,7 +569,9 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let first = first_feature(listed);
     for entry in listed {
+        let base = first == Some(entry.object);
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
         };
@@ -560,7 +596,10 @@ pub(crate) fn project(
             Shape::Revolve => revolve(cluster, types, &object, end, &profile),
         };
         match read {
-            Ok(operation) => {
+            Ok(mut operation) => {
+                if base {
+                    create_body(&mut operation);
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
                 }

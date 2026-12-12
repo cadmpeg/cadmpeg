@@ -15,6 +15,7 @@ Run `python3 scripts/check-source-policy.py` to check the working tree (exit `0`
 - **Visibility reach:** module-level `fn`, `const`, and `static` items may not declare wider visibility (such as `pub(crate)`) than their enclosing module exposes.
 - **Wire mirror docs:** every field and variant of a serde conversion mirror (`try_from`, `from`, `into`, including `#[serde(flatten)]` chains) in `cadmpeg-ir`, `cadmpeg-core`, and `cadmpeg-asm` must carry a doc comment so generated JSON Schemas include property descriptions.
 - **`measurement_dependency` and `measurement_use`:** production dependencies on `cadmpeg-measure` are permitted only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (where `cadmpeg_measure` may appear only under `crates/cadmpeg-codec-f3d/src/writer/`). Other crates list it under `[dev-dependencies]` only.
+- **`codec_dependency`:** no format codec lists another format codec in `[dependencies]`, `[build-dependencies]`, or a `[target.*]` dependency table. Shared behavior belongs in a shared crate. The rule follows `package` renames; `[dev-dependencies]` stay outside it.
 - **Python test discovery:** `scripts/test_*.py` files may not define test classes or `test_` functions at or below `if __name__ == "__main__":`.
 - **`json_second_deserializer` and `json_second_serializer`:** typed JSON reads use `serde_json::from_str` or `cadmpeg_core::serde_erase::json::{from_value, from_slice}` (`serde_json::from_value`, `from_slice`, and `Deserializer::from_slice` are rejected outside `JSON_READ_EXEMPT_FILES`). JSON writes use `cadmpeg_core::json!` and `cadmpeg_core::serde_erase::json::to_value` (`serde_json::json!` and `to_value` are rejected outside `cadmpeg-derive`).
 
@@ -60,4 +61,4 @@ Stale comments (with no matching call or discard on the next line) fail. Fuzz wr
 
 ## Scope and limits
 
-Source-pattern rules scan production Rust under `crates/**/src`, excluding test/golden/integration/bench paths and `cfg(test)` blocks (comments and string literals are masked). Placement rules scan `crates/**/*.rs`; `measurement_dependency` scans `crates/*/Cargo.toml`. Because the checker inspects syntax without type resolution, compiler lints, runtime validation, and tests remain necessary alongside it.
+Source-pattern rules scan production Rust under `crates/**/src`, excluding test/golden/integration/bench paths and `cfg(test)` blocks (comments and string literals are masked). Placement rules scan `crates/**/*.rs`; `measurement_dependency` and `codec_dependency` scan `crates/*/Cargo.toml`. Because the checker inspects syntax without type resolution, compiler lints, runtime validation, and tests remain necessary alongside it.
