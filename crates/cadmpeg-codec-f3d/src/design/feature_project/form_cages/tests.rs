@@ -1090,7 +1090,7 @@ fn body_construction_in(
     cages: &[cadmpeg_ir::SubdSurface],
     entries: &[&str],
     ordinary: Option<&FormMembership>,
-    form_scopes: &[u32],
+    form_scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1142,7 +1142,7 @@ fn body_construction_in(
                 (
                     &types,
                     &serializers,
-                    &form_scopes.iter().copied().map(u64::from).collect(),
+                    &form_scopes.iter().collect::<Vec<_>>(),
                 ),
                 (&mut facts, &mut groups),
                 ordinary.cloned(),

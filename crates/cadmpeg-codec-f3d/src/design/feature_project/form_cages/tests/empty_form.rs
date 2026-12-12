@@ -27,7 +27,8 @@ struct EmptyForm {
     second_body: Option<Vec<u8>>,
     first_serializer: Option<Vec<u8>>,
     wide_serializer: Option<u64>,
-    form_scopes: Vec<u32>,
+    form_scopes: Vec<crate::records::feature::scope::DesignParameterScope>,
+    result_owner_versions: Vec<u32>,
 }
 
 impl Default for EmptyForm {
@@ -40,7 +41,7 @@ impl Default for EmptyForm {
             bodies: vec![500, 300],
             serializers: vec![299, 499],
             selection_groups: vec![226],
-            references: vec![226],
+            references: vec![230, 226],
             entries: vec![FIRST_CAGE_UUID, SECOND_CAGE_UUID],
             ordinary: None,
             surfaces: vec![296, 496],
@@ -48,7 +49,8 @@ impl Default for EmptyForm {
             second_body: None,
             first_serializer: None,
             wide_serializer: None,
-            form_scopes: vec![201],
+            form_scopes: vec![form_scope(201, vec![207])],
+            result_owner_versions: vec![2],
         }
     }
 }
@@ -82,6 +84,11 @@ impl EmptyForm {
             (CONTAINER_TYPE, 4, &[22][..]),
             (SCENE_TYPE, 1, &[301, 501][..]),
         ];
+        types.extend(
+            self.result_owner_versions
+                .iter()
+                .map(|version| (RESULT_OWNER_TYPE, *version, &[230][..])),
+        );
         types.extend(
             self.extra_types
                 .iter()
@@ -131,6 +138,41 @@ fn second_claimant_serializer_frame(surface: u32, uuid: &str) -> Vec<u8> {
     let mut frame = form_serializer_frame(599, surface, uuid);
     frame.extend_from_slice(&indexed_frame(b"258", 598, 15));
     frame
+}
+
+/// Cage list 2196 of Form 201 with cage object 8300, whose class-457 surface
+/// record 8303 names `owner` and surface 8304.
+fn foreign_cage_list_frames(owner: u32) -> Vec<u8> {
+    let mut list = indexed_frame(b"415", 2196, 99);
+    list[21] = 1;
+    list[22..30].copy_from_slice(&201u64.to_le_bytes());
+    list[32..36].copy_from_slice(&1u32.to_le_bytes());
+    list[36] = 1;
+    list[37..45].copy_from_slice(&8300u64.to_le_bytes());
+    list[47..99].fill(0xa5);
+    let mut object = indexed_frame(b"301", 8300, 200);
+    object[189] = 1;
+    object[190..198].copy_from_slice(&8301u64.to_le_bytes());
+    let mut first_wrapper = indexed_frame(b"373", 8301, 33);
+    first_wrapper[21] = 1;
+    first_wrapper[22..30].copy_from_slice(&8302u64.to_le_bytes());
+    let mut second_wrapper = indexed_frame(b"362", 8302, 29);
+    second_wrapper[21..29].copy_from_slice(&8303u64.to_le_bytes());
+    let mut carrier = indexed_frame(b"457", 8303, 665);
+    carrier[317] = 1;
+    carrier[318..326].copy_from_slice(&u64::from(owner).to_le_bytes());
+    carrier[339] = 1;
+    carrier[340..348].copy_from_slice(&8304u64.to_le_bytes());
+    [
+        list,
+        indexed_frame(b"258", 2196, 15),
+        object,
+        first_wrapper,
+        second_wrapper,
+        carrier,
+        indexed_frame(b"264", 8303, 15),
+    ]
+    .concat()
 }
 
 /// Body record 500 whose only reference run stores a null owner reference.
@@ -257,13 +299,26 @@ fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
     assert_eq!(assumed(&losses), 1);
 }
 
-/// A Form scope that also references its registered result owner keeps the
-/// empty-Form reading (DR-325 Note).
+/// A Form scope whose result owner has type version 1 keeps the empty-Form
+/// reading (DR-325 Note).
 #[test]
-fn a_form_that_also_references_its_result_owner_owns_no_cage() {
+fn a_form_whose_result_owner_has_type_version_1_owns_no_cage() {
     let (construction, losses) = EmptyForm {
-        references: vec![230, 226],
-        extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![230])],
+        result_owner_versions: vec![1],
+        ..EmptyForm::default()
+    }
+    .read();
+    assert!(construction.membership_is_complete());
+    assert_eq!(assumed(&losses), 1);
+}
+
+/// A cage object of Form 201 whose surface record names Form 201 keeps the
+/// empty-Form reading of Form 220 (DR-325 Note).
+#[test]
+fn a_cage_object_of_another_form_that_names_its_own_form_keeps_the_reading() {
+    let (construction, losses) = EmptyForm {
+        form_scopes: vec![form_scope(201, vec![207, 2196])],
+        extra: vec![foreign_cage_list_frames(201)],
         ..EmptyForm::default()
     }
     .read();
@@ -309,8 +364,11 @@ fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
         ),
     ];
     assert_eq!(
-        super::super::form_scope_records(&form_scope(220, vec![226]), &scopes),
-        std::collections::HashSet::from([201])
+        super::super::stream_form_scopes(&form_scope(220, vec![226]), &scopes)
+            .iter()
+            .map(|scope| scope.record_index)
+            .collect::<Vec<_>>(),
+        [201]
     );
 }
 
@@ -344,7 +402,7 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
         (
             "a referenced record that is not a Form selection group",
             EmptyForm {
-                references: vec![226, 22],
+                references: vec![230, 226, 22],
                 ..base()
             },
         ),
@@ -353,7 +411,7 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             EmptyForm {
                 extra: vec![indexed_frame(b"429", 227, 15)],
                 selection_groups: vec![226, 227],
-                references: vec![226, 227],
+                references: vec![230, 226, 227],
                 ..base()
             },
         ),
@@ -396,7 +454,7 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
         (
             "a record that the scope references has no registration",
             EmptyForm {
-                references: vec![226, 228],
+                references: vec![230, 226, 228],
                 ..base()
             },
         ),
@@ -515,37 +573,27 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             "a scope that references only its result owner",
             EmptyForm {
                 references: vec![230],
-                extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![230])],
                 ..base()
             },
         ),
         (
             "a referenced result owner registered under two types",
             EmptyForm {
-                references: vec![230, 226],
-                extra_types: vec![
-                    (RESULT_OWNER_TYPE, 2, vec![230]),
-                    (CONTAINER_TYPE, 4, vec![230]),
-                ],
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![230])],
                 ..base()
             },
         ),
         (
             "a result owner of type version 3",
             EmptyForm {
-                references: vec![230, 226],
-                extra_types: vec![(RESULT_OWNER_TYPE, 3, vec![230])],
+                result_owner_versions: vec![3],
                 ..base()
             },
         ),
         (
             "a result owner also registered at type version 3",
             EmptyForm {
-                references: vec![230, 226],
-                extra_types: vec![
-                    (RESULT_OWNER_TYPE, 2, vec![230]),
-                    (RESULT_OWNER_TYPE, 3, vec![230]),
-                ],
+                result_owner_versions: vec![2, 3],
                 ..base()
             },
         ),
@@ -700,8 +748,46 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
         (
             "two Form result owners",
             EmptyForm {
-                references: vec![226, 230, 231],
-                extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![230, 231])],
+                references: vec![230, 226, 231],
+                extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![231])],
+                ..base()
+            },
+        ),
+        (
+            "a scope with no result owner",
+            EmptyForm {
+                references: vec![226],
+                ..base()
+            },
+        ),
+        (
+            "a body owner Form scope registered under two types",
+            EmptyForm {
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![201]), (SCENE_TYPE, 1, vec![201])],
+                ..base()
+            },
+        ),
+        (
+            "a body record of another owner whose cage surface is not registered",
+            EmptyForm {
+                extra: vec![form_body_frame(700, 23, [201, 22, 697, 701], None)],
+                bodies: vec![500, 300, 700],
+                ..base()
+            },
+        ),
+        (
+            "a cage object of another Form scope whose surface record names the scope",
+            EmptyForm {
+                form_scopes: vec![form_scope(201, vec![207, 2196])],
+                extra: vec![foreign_cage_list_frames(220)],
+                ..base()
+            },
+        ),
+        (
+            "two serializers of one body surface that claim one archive entry",
+            EmptyForm {
+                extra: vec![second_claimant_serializer_frame(296, FIRST_CAGE_UUID)],
+                serializers: vec![299, 499, 599],
                 ..base()
             },
         ),

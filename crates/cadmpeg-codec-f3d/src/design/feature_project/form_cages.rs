@@ -2741,25 +2741,24 @@ fn collect_membership(
         ctx,
         scan,
         source,
-        (&types, &serializers, &form_scope_records(scope, scopes)),
+        (&types, &serializers, &stream_form_scopes(scope, scopes)),
         (facts, groups),
         ordinary,
         losses,
     )
 }
 
-/// The record indices of the Form scopes in the stream of `scope`.
-fn form_scope_records(
+/// The Form scopes in the stream of `scope`.
+fn stream_form_scopes<'a>(
     scope: &DesignParameterScope,
-    scopes: &[DesignParameterScope],
-) -> HashSet<u64> {
+    scopes: &'a [DesignParameterScope],
+) -> Vec<&'a DesignParameterScope> {
     scopes
         .iter()
         .filter(|other| {
             other.kind() == crate::records::feature::scope::DesignFeatureKind::Form
                 && native_stream(&other.id) == native_stream(&scope.id)
         })
-        .map(|other| u64::from(other.record_index))
         .collect()
 }
 
@@ -2767,7 +2766,11 @@ fn body_membership(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     source: FormSource<'_>,
-    admission: (&FormRecordTypes, &FormCageSerializers, &HashSet<u64>),
+    admission: (
+        &FormRecordTypes,
+        &FormCageSerializers,
+        &[&DesignParameterScope],
+    ),
     state: (&mut FormFacts, &mut ReferenceGroups),
     ordinary: Option<FormMembership>,
     losses: &mut Vec<LossNote>,
@@ -2834,7 +2837,9 @@ fn body_membership(
                         .as_ref()
                         .and_then(FormReference::local)
                         .is_some_and(|(owner, inline)| {
-                            form_scopes.contains(&owner)
+                            form_scopes
+                                .iter()
+                                .any(|other| u64::from(other.record_index) == owner)
                                 && types.reference_matches(owner, None, inline)
                         });
                     if !foreign_owner
@@ -2846,19 +2851,19 @@ fn body_membership(
                     {
                         foreign_proven = false;
                     }
-                    if let Some((surface, inline)) =
-                        run.references[2].as_ref().and_then(FormReference::local)
-                    {
-                        if types.surfaces.contains(&surface)
-                            && types.reference_matches(
-                                surface,
-                                Some(FORM_SURFACE_TYPE_GUID),
-                                inline,
-                            )
-                            && !foreign_surfaces.insert(surface)
-                        {
-                            foreign_proven = false;
-                        }
+                    let surface = run.references[2]
+                        .as_ref()
+                        .and_then(FormReference::local)
+                        .filter(|&(surface, inline)| {
+                            types.surfaces.contains(&surface)
+                                && types.reference_matches(
+                                    surface,
+                                    Some(FORM_SURFACE_TYPE_GUID),
+                                    inline,
+                                )
+                        });
+                    if !surface.is_some_and(|(surface, _)| foreign_surfaces.insert(surface)) {
+                        foreign_proven = false;
                     }
                 } else {
                     foreign_proven = false;
@@ -3035,6 +3040,7 @@ fn body_membership(
             && !types.unsupported_serializers
             && serializers_have_one_frame(types, serializers, source.records)
             && declares_no_tracking_member(ctx, source, types)?
+            && no_cage_object_names_scope(ctx, source, types, form_scopes)?
         {
             cage_entries_of_other_owners(scan, types, serializers, &foreign_surfaces)
                 .filter(|cages| !cages.is_empty())
@@ -3079,8 +3085,8 @@ fn body_membership(
 }
 
 /// Whether the scope references one or more version-0 Form selection groups
-/// and no more than one other record, a Form result owner of type version 1
-/// or 2, and each group has an untyped owner reference that names the scope and
+/// and one other record, a Form result owner of type version 1 or 2, and each
+/// group has an untyped owner reference that names the scope and
 /// a framed member run that declares zero members.
 fn declares_no_tracking_member(
     ctx: &DecodeContext<'_>,
@@ -3122,7 +3128,40 @@ fn declares_no_tracking_member(
         }
         tracked = true;
     }
-    Ok(tracked)
+    Ok(tracked && result_owner)
+}
+
+/// Whether no cage object of a cage list of a Form scope in the stream joins a
+/// cage surface record whose owner reference names the scope.
+fn no_cage_object_names_scope(
+    ctx: &DecodeContext<'_>,
+    source: FormSource<'_>,
+    types: &FormRecordTypes,
+    form_scopes: &[&DesignParameterScope],
+) -> Result<bool, CodecError> {
+    let scope = source.scope.record_index;
+    for other in form_scopes {
+        let lists = form_cage_lists(
+            ctx,
+            source.bytes,
+            source.records,
+            other
+                .reference_members()
+                .values()
+                .copied()
+                .filter(|record| !types.selection_groups.contains_key(record)),
+            other.record_index,
+        )?;
+        for object in lists.iter().flat_map(|list| list.objects.iter().flatten()) {
+            let owner = u32::try_from(*object).ok().and_then(|object| {
+                form_cage_surface(source.bytes, source.records, object, &mut Vec::new())
+            });
+            if owner.is_some_and(|(owner, _)| owner == u64::from(scope)) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Whether each registered Form serializer record has a frame that names a
@@ -3196,8 +3235,7 @@ fn cage_entries_of_other_owners<'a>(
             let [(surface, serializer)] = claims.get(&entry.name)?.as_slice() else {
                 return None;
             };
-            (foreign_surfaces.contains(surface)
-                && serializer.valid
+            (serializer.valid
                 && types.serializers.contains(&serializer.record)
                 && cage_surfaces.insert(*surface))
             .then_some(entry.name.as_str())

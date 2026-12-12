@@ -1633,16 +1633,17 @@ The first closing reference run identifies a direct contained child by its local
 **Note.** The decoder applies the Form body-record cage join of the specification to a Form scope that no Form body record names. It reads the scope as owning no cage, with assumed certainty, and charges `feature.form-empty-membership-assumed` when all of these conditions are true:
 
 1. Each Form body record has a supported registration and a reference run that is not null. No Form body record names the scope. Each non-null reference run of a Form body record has a local owner reference.
-2. Each Form body record of another owner has one type registration and one non-null reference run. Its owner is a Form scope of the same stream, and the owner reference has no inline type that contradicts the registration of the owner. No two of these body records name the same registered cage surface.
+2. Each Form body record of another owner has one type registration and one non-null reference run. Its owner is a Form scope of the same stream with no more than one type registration, and the owner reference has no inline type that contradicts that registration. The run names a registered cage surface with no contradicting inline type. No two of these body records name the same surface.
 3. The scope has no cage list and no more than one type registration.
 4. Each Form serializer registration has type version 0 and a record index that fits in a u32.
-5. Each Form serializer frame that the decoder recognises by its class tag and its `TSpline.*.tsm` entry name is well formed and names a local record. Its record has no indexed header other than its primary header and the paired header that immediately follows it. Each registered Form serializer record has such a frame.
-6. Each recognised Form serializer frame names the registered cage surface in the reference run of a Form body record of another owner.
-7. The scope references one or more Form selection groups and no more than one other record. Each selection group is registered only under the Form selection-group type, at type version 0. The other record is registered only under the Form result-owner type `493A89BA-E146-498D-9033-2783FE727AF4`, at type version 1 or 2.
+5. Each Form serializer frame with a `TSpline.*.tsm` entry name that the decoder reads, through the registration of its record or through its class tag, is well formed and names a local record. Its record has no indexed header other than its primary header and the paired header that immediately follows it. Each registered Form serializer record has such a frame.
+6. Each Form serializer frame of condition 5 names the registered cage surface in the reference run of a Form body record of another owner.
+7. The scope references one or more Form selection groups and one other record. Each selection group is registered only under the Form selection-group type, at type version 0. The other record is registered only under the Form result-owner type `493A89BA-E146-498D-9033-2783FE727AF4`, at type version 1 or 2.
 8. Each of these selection groups has one indexed frame. The frame stores ten zero bytes, an owner reference that has no inline type and names the scope, and a member run that declares zero members and leaves a 52- or 53-byte frame tail.
-9. The container has a Design asset folder with one or more `.tsm` entries under its `TSplines.BlobParts/` folder. Each of these entries is the archive entry of exactly one recognised Form serializer frame. That frame is valid and registered, and it names a registered cage surface, with no contradicting inline type, in the reference run of a Form body record of another owner. No two of these entries name the same surface.
+9. The container has a Design asset folder with one or more `.tsm` entries under its `TSplines.BlobParts/` folder. Each of these entries is the archive entry of exactly one Form serializer frame of condition 5. That frame is valid and registered, and it names a registered cage surface, with no contradicting inline type, in the reference run of a Form body record of another owner. No two of these entries name the same surface.
+10. No cage object of a cage list of a Form scope in the same stream reaches a class-457 cage surface record whose owner reference names the scope.
 
-A Form scope that fails a condition keeps the membership that the other cage rules give. With no cage list, its cage cardinality stays unknown and the decoder reports `feature.form-membership-unresolved`.
+A Form scope that fails a condition keeps the membership that the other cage rules give.
 
 ### TS-06. Radial deleted-slot indices and nondefault sweep
 
