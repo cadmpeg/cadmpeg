@@ -129,12 +129,11 @@ pub(crate) fn write_step_outcome(
     }
     b.drop_non_finite();
     b.note_written();
-    let outcome = b.finish_outcome();
-    let lines = b.emitter.into_lines();
+    let (outcome, emitter) = b.finish();
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    for line in &lines {
+    for line in emitter.into_lines() {
         writeln!(w, "{line}")?;
     }
     writeln!(w, "ENDSEC;")?;
@@ -6462,15 +6461,16 @@ impl<'a> Builder<'a> {
             ));
     }
 
-    fn finish_outcome(&self) -> StepWriteOutcome {
-        StepWriteOutcome {
+    fn finish(self) -> (StepWriteOutcome, Emitter) {
+        let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
                 basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
             },
-            losses: self.losses.clone(),
+            losses: self.losses,
             notes: Vec::new(),
-        }
+        };
+        (outcome, self.emitter)
     }
 }
 
