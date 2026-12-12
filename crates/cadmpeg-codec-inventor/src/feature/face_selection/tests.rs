@@ -830,6 +830,8 @@ fn retarget(feature: &mut Feature, _tag: &str, operation: Operation) {
 }
 fn shell(native: String) -> Operation {
     Operation::Shell {
+        direction: None,
+        overrides: Vec::new(),
         removed: FaceRead::Native(native),
         thickness: cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("thickness"),
     }

@@ -2,6 +2,8 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use std::cell::Cell;
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -9,9 +11,11 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::placement::Placement;
+use super::surface::canal::CanalColumn;
 use super::surface::{Chart, Partials};
 use crate::context::Eval;
 use crate::failure::Measure;
+use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
 
 /// The highest degree a column evaluates with stack basis buffers.
 // resource-cap: MAX_COLUMN_DEGREE = N
@@ -27,6 +31,7 @@ pub(crate) struct Column<'a, 'ir> {
     at: f64,
     along_u: bool,
     isoline: Option<Isoline<'a>>,
+    canal: Option<CanalColumn>,
 }
 
 /// A NURBS isoline in homogeneous form, with its `u`-partial.
@@ -41,12 +46,38 @@ struct Isoline<'a> {
     across: Vec<[f64; 4]>,
     /// Whether the isoline runs along `u`.
     along_u: bool,
-    /// Whether the source surface carries non-unit pole weights.
-    rational: bool,
+    kind: ControlKind,
     twice_across: Option<Vec<[f64; 4]>>,
     offset_distance: Option<f64>,
     periodic: bool,
     placement: Placement,
+    last_span: Cell<Option<usize>>,
+}
+
+/// How the contracted controls are evaluated and whether their point sum is bounded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlKind {
+    Rational,
+    PolynomialBounded,
+    PolynomialUnbounded,
+}
+
+impl ControlKind {
+    fn new(rational: bool, degree: usize, controls: &[[f64; 4]]) -> Self {
+        if rational {
+            Self::Rational
+        } else if degree <= 3
+            && controls.iter().all(|control| {
+                control[..3]
+                    .iter()
+                    .all(|value| value.abs() <= f64::MAX / 16.0)
+            })
+        {
+            Self::PolynomialBounded
+        } else {
+            Self::PolynomialUnbounded
+        }
+    }
 }
 
 impl<'a, 'ir> Column<'a, 'ir> {
@@ -65,11 +96,16 @@ impl<'a, 'ir> Column<'a, 'ir> {
             }
             _ => None,
         };
+        let canal = match chart {
+            Chart::Canal(canal) => Some(canal.column(eval, u)?),
+            _ => None,
+        };
         Ok(Self {
             chart,
             at: u,
             along_u: false,
             isoline,
+            canal,
         })
     }
 
@@ -86,13 +122,28 @@ impl<'a, 'ir> Column<'a, 'ir> {
             at: v,
             along_u: true,
             isoline,
+            canal: None,
         })
     }
 
     /// The point and first partials at `(u, s)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
+        self.sample::<true>(eval, s)
+    }
+
+    /// The unnormalized surface normal at `(u, s)`.
+    pub(crate) fn normal(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Vector3> {
+        let partials = self.sample::<false>(eval, s)?;
+        Ok(partials.du.cross(partials.dv))
+    }
+
+    // With POINT false, only the returned derivatives are meaningful.
+    fn sample<const POINT: bool>(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
+        if let (Some(column), Chart::Canal(canal)) = (&self.canal, self.chart) {
+            return Ok(column.partials(canal, s));
+        }
         if let Some(isoline) = &self.isoline {
-            if let Some(partials) = isoline.partials(eval, s)? {
+            if let Some(partials) = isoline.partials::<POINT>(eval, s)? {
                 return Ok(partials);
             }
         }
@@ -101,6 +152,21 @@ impl<'a, 'ir> Column<'a, 'ir> {
         } else {
             self.chart.partials(eval, self.at, s)
         }
+    }
+}
+
+/// `value` in `[low, high]`, read at the nearer end when it lies outside by
+/// no more than the domain roundoff; `None` farther out.
+fn in_domain(value: f64, [low, high]: [f64; 2]) -> Option<f64> {
+    let slack = DOMAIN_ROUNDOFF_RELATIVE * (high - low).abs().max(1.0);
+    if (low..=high).contains(&value) {
+        Some(value)
+    } else if value < low && low - value <= slack {
+        Some(low)
+    } else if value > high && value - high <= slack {
+        Some(high)
+    } else {
+        None
     }
 }
 
@@ -118,9 +184,9 @@ impl<'a> Isoline<'a> {
         } else {
             u
         };
-        if !(u0..=u1).contains(&u) {
+        let Some(u) = in_domain(u, [u0, u1]) else {
             return Ok(None);
-        }
+        };
         let (Ok(u_degree), Ok(v_degree)) = (
             usize::try_from(surface.u_degree()),
             usize::try_from(surface.v_degree()),
@@ -229,6 +295,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         }
+        let kind = ControlKind::new(rational, v_degree, &controls);
         Ok(Some(Self {
             knots: surface.v_knots().as_slice(),
             degree: v_degree,
@@ -236,11 +303,12 @@ impl<'a> Isoline<'a> {
             controls,
             across,
             along_u: false,
-            rational,
+            kind,
             twice_across,
             offset_distance,
             periodic: surface.v_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
@@ -330,6 +398,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         }
+        let kind = ControlKind::new(rational, u_degree, &controls);
         Ok(Some(Self {
             knots: surface.u_knots().as_slice(),
             degree: u_degree,
@@ -337,28 +406,45 @@ impl<'a> Isoline<'a> {
             controls,
             across,
             along_u: true,
-            rational,
+            kind,
             twice_across: None,
             offset_distance: None,
             periodic: surface.u_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
     /// The point and first partials at `s`, or `None` outside the domain or
     /// where the isoline has no finite value.
-    fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Option<Partials>> {
+    fn partials<const POINT: bool>(
+        &self,
+        eval: &Eval<'_, '_>,
+        s: f64,
+    ) -> Measure<Option<Partials>> {
         let [v0, v1] = self.domain;
         let s = if self.periodic && !(v0..=v1).contains(&s) {
             v0 + (s - v0).rem_euclid(v1 - v0)
         } else {
             s
         };
-        if !(v0..=v1).contains(&s) {
+        let Some(s) = in_domain(s, [v0, v1]) else {
             return Ok(None);
-        }
-        let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
-            return Ok(None);
+        };
+        let cached = self.last_span.get().filter(|&i| {
+            self.knots
+                .get(i)
+                .zip(self.knots.get(i + 1))
+                .is_some_and(|(&low, &high)| low <= s && s < high)
+        });
+        let span = if let Some(span) = cached {
+            span
+        } else {
+            let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
+                return Ok(None);
+            };
+            self.last_span.set(Some(span));
+            span
         };
         if self.twice_across.is_none() && self.degree <= 3 {
             let mut values = [0.0; 4];
@@ -367,7 +453,12 @@ impl<'a> Isoline<'a> {
                 return Ok(None);
             }
             eval.charge((self.degree + 1) * (self.degree + 2))?;
-            if !self.rational {
+            if self.kind != ControlKind::Rational {
+                // Four basis terms, each at most two in magnitude, cannot
+                // overflow a sum of controls bounded by MAX/16.
+                let need_point = POINT
+                    || self.kind != ControlKind::PolynomialBounded
+                    || values[..=self.degree].iter().any(|value| value.abs() > 2.0);
                 let mut point = [0.0; 3];
                 let mut along = [0.0; 3];
                 let mut across = [0.0; 3];
@@ -377,9 +468,11 @@ impl<'a> Isoline<'a> {
                     let partial = self.across[base + r];
                     let val = values[r];
                     let slp = slopes[r];
-                    point[0] += val * control[0];
-                    point[1] += val * control[1];
-                    point[2] += val * control[2];
+                    if need_point {
+                        point[0] += val * control[0];
+                        point[1] += val * control[1];
+                        point[2] += val * control[2];
+                    }
                     along[0] += slp * control[0];
                     along[1] += slp * control[1];
                     along[2] += slp * control[2];
@@ -399,7 +492,7 @@ impl<'a> Isoline<'a> {
                     return Ok(None);
                 }
                 return Ok(Some(Partials {
-                    point: self.placement.point(at),
+                    point: if POINT { self.placement.point(at) } else { at },
                     du: self.placement.vector(du),
                     dv: self.placement.vector(dv),
                 }));
@@ -440,7 +533,7 @@ impl<'a> Isoline<'a> {
                 return Ok(None);
             }
             return Ok(Some(Partials {
-                point: self.placement.point(at),
+                point: if POINT { self.placement.point(at) } else { at },
                 du: self.placement.vector(du),
                 dv: self.placement.vector(dv),
             }));
@@ -567,7 +660,7 @@ impl<'a> Isoline<'a> {
             return Ok(None);
         }
         Ok(Some(Partials {
-            point: self.placement.point(at),
+            point: if POINT { self.placement.point(at) } else { at },
             du: self.placement.vector(du),
             dv: self.placement.vector(dv),
         }))
@@ -610,9 +703,9 @@ pub(crate) fn nurbs_surface_partials_fast(
     } else {
         v
     };
-    if !(u0..=u1).contains(&u) || !(v0..=v1).contains(&v) {
+    let (Some(u), Some(v)) = (in_domain(u, [u0, u1]), in_domain(v, [v0, v1])) else {
         return Ok(None);
-    }
+    };
     let (Ok(u_degree), Ok(v_degree)) = (
         usize::try_from(surface.u_degree()),
         usize::try_from(surface.v_degree()),
@@ -895,6 +988,8 @@ fn basis_sized<const N: usize>(
     }
     let mut left = [0.0; N];
     let mut right = [0.0; N];
+    // The final construction row uses the same quotients as the slopes.
+    let mut last_ratios = [0.0; N];
     // `table[j][r]` for `r <= j` holds knot differences; above it, basis
     // values of each degree.
     let mut table = [[0.0; N]; N];
@@ -910,18 +1005,14 @@ fn basis_sized<const N: usize>(
             } else {
                 table[r][j - 1] / table[j][r]
             };
+            if j == p {
+                last_ratios[r] = ratio;
+            }
             table[r][j] = saved + right[r + 1] * ratio;
             saved = left[j - r] * ratio;
         }
         table[j][j] = saved;
     }
-    let quotient = |numerator: f64, denominator: f64| {
-        if denominator == 0.0 {
-            0.0
-        } else {
-            numerator / denominator
-        }
-    };
     let Some(scale) = f64_from_index(p) else {
         return false;
     };
@@ -930,16 +1021,8 @@ fn basis_sized<const N: usize>(
         slopes[r] = if p == 0 {
             0.0
         } else {
-            let rising = if r >= 1 {
-                quotient(table[r - 1][p - 1], table[p][r - 1])
-            } else {
-                0.0
-            };
-            let falling = if r < p {
-                quotient(table[r][p - 1], table[p][r])
-            } else {
-                0.0
-            };
+            let rising = if r >= 1 { last_ratios[r - 1] } else { 0.0 };
+            let falling = if r < p { last_ratios[r] } else { 0.0 };
             scale * (rising - falling)
         };
         if !(values[r].is_finite() && slopes[r].is_finite()) {
@@ -995,6 +1078,44 @@ mod tests {
     use crate::context::Eval;
     use crate::test_support::builders::{service_context, Builder};
 
+    #[test]
+    fn bezier_basis_values_and_slopes() {
+        let mut values = [0.0; 4];
+        let mut slopes = [0.0; 4];
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            2,
+            2,
+            0.25,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[0.5625, 0.375, 0.0625]);
+        assert_eq!(&slopes[..3], &[-1.5, 1.0, 0.5]);
+
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            3,
+            3,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(values, [0.125, 0.375, 0.375, 0.125]);
+        assert_eq!(slopes, [-0.75, -0.75, 0.75, 0.75]);
+
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            2,
+            4,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[1.0, 0.0, 0.0]);
+        assert_eq!(&slopes[..3], &[-4.0, 4.0, 0.0]);
+    }
+
     /// A rational patch of degree two by three with an interior knot in each
     /// direction, sampled at its domain ends, its knots and between them.
     #[test]
@@ -1040,8 +1161,32 @@ mod tests {
             for u in [0.0, 0.17, 0.4, 0.83, 1.0] {
                 let column = Column::new(&eval, &chart, u).unwrap();
                 assert!(column.isoline.is_some());
-                for s in [0.0, 0.31, 0.6, 0.94, 1.0] {
+                for s in [0.0, 0.31, 0.6, 0.94, 0.9, 0.6, 0.59, 0.31, 1.0] {
+                    let before = slice.remaining();
                     let fast = column.partials(&eval, s).unwrap();
+                    let used = before - slice.remaining();
+                    column.isoline.as_ref().unwrap().last_span.set(None);
+                    let before = slice.remaining();
+                    let fresh = column.partials(&eval, s).unwrap();
+                    assert_eq!(used, before - slice.remaining());
+                    for (a, b) in [
+                        (fast.point.x, fresh.point.x),
+                        (fast.point.y, fresh.point.y),
+                        (fast.point.z, fresh.point.z),
+                        (fast.du.x, fresh.du.x),
+                        (fast.du.y, fresh.du.y),
+                        (fast.du.z, fresh.du.z),
+                        (fast.dv.x, fresh.dv.x),
+                        (fast.dv.y, fresh.dv.y),
+                        (fast.dv.z, fresh.dv.z),
+                    ] {
+                        assert_eq!(a.to_bits(), b.to_bits(), "{u} {s}");
+                    }
+                    let normal = column.normal(&eval, s).unwrap();
+                    let expected_normal = fast.du.cross(fast.dv);
+                    assert_eq!(normal.x.to_bits(), expected_normal.x.to_bits());
+                    assert_eq!(normal.y.to_bits(), expected_normal.y.to_bits());
+                    assert_eq!(normal.z.to_bits(), expected_normal.z.to_bits());
                     let exact = match distance {
                         None => chart.partials(&eval, u, s).unwrap(),
                         Some(distance) => {
@@ -1068,5 +1213,87 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn normal_matches_full_polynomial_partials_in_both_directions() {
+        let mut builder = Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        let x = f64::from(i);
+                        let y = f64::from(j);
+                        ([x, y, (x + y).sin()], 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = builder.nurbs(
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        builder.face(&patch, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("a NURBS surface")
+        };
+        let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+        let ctx = service_context();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        for fixed in [0.0, 0.35, 1.0] {
+            for column in [
+                Column::new(&eval, &chart, fixed).unwrap(),
+                Column::across(&eval, &chart, fixed).unwrap(),
+            ] {
+                for s in [0.0, 0.47, 1.0] {
+                    let full = column.partials(&eval, s).unwrap();
+                    let expected = full.du.cross(full.dv);
+                    let actual = column.normal(&eval, s).unwrap();
+                    assert_eq!(
+                        [actual.x.to_bits(), actual.y.to_bits(), actual.z.to_bits()],
+                        [
+                            expected.x.to_bits(),
+                            expected.y.to_bits(),
+                            expected.z.to_bits()
+                        ]
+                    );
+                }
+            }
+        }
+    }
+
+    /// A parameter past a domain end by roundoff reads at that end; one
+    /// farther out has no value.
+    #[test]
+    fn a_parameter_past_the_domain_by_roundoff_reads_at_the_end() {
+        use super::in_domain;
+        use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
+
+        let domain = [0.25, 0.75];
+        assert_eq!(in_domain(0.5, domain), Some(0.5));
+        assert_eq!(
+            in_domain(0.25 - 0.5 * DOMAIN_ROUNDOFF_RELATIVE, domain),
+            Some(0.25)
+        );
+        assert_eq!(
+            in_domain(0.75 + 0.5 * DOMAIN_ROUNDOFF_RELATIVE, domain),
+            Some(0.75)
+        );
+        assert_eq!(
+            in_domain(0.75 + 2.0 * DOMAIN_ROUNDOFF_RELATIVE, domain),
+            None
+        );
+        assert_eq!(in_domain(0.25 - 1.0e-6, domain), None);
     }
 }

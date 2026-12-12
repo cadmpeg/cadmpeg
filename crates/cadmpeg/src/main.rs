@@ -31,6 +31,20 @@ use crate::application::transcoder::{
     ConversionDestinations, DestinationPolicy, LossyFloor, LossyScope, StrictnessFlags,
 };
 
+/// glibc's allocator serves worker threads from arenas apart from the main
+/// thread's, reuses memory freed in an arena only for allocations in that
+/// arena, and returns it to the system only from the arena's top. A command
+/// whose decode, tessellation or checks run on worker threads keeps that
+/// memory resident after the workers finish. jemalloc returns pages freed in
+/// any of its arenas to the system within seconds.
+///
+/// jemalloc fixes its page size when it is built and refuses to start under
+/// a larger one, and some aarch64 Linux kernels use 16 or 64 KiB pages, so
+/// only x86-64, whose pages are 4 KiB, uses it.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cadmpeg",
@@ -121,25 +135,26 @@ enum LimitProfile {
 impl DecodeArgs {
     /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
-        self.options_at(cadmpeg_core::decode::DecodeDepth::Design)
+        self.options_for(cadmpeg_core::decode::DecodeDemand::everything())
     }
 
-    /// Options for a decode at `depth`, or a container-only one on request.
-    fn options_at(&self, depth: cadmpeg_core::decode::DecodeDepth) -> cadmpeg_ir::DecodeOptions {
-        let depth = if self.container_only {
-            cadmpeg_core::decode::DecodeDepth::Container
+    /// Options for a decode that reads `demand`, or a container-only one on
+    /// request.
+    fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
+        let demand = if self.container_only {
+            cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
         } else {
-            depth
+            demand
         };
-        self.policy.options_at(depth)
+        self.policy.options_for(demand)
     }
 }
 
 impl DecodePolicyArgs {
-    /// Options for a decode at `depth`.
-    fn options_at(&self, depth: cadmpeg_core::decode::DecodeDepth) -> cadmpeg_ir::DecodeOptions {
+    /// Options for a decode that reads `demand`.
+    fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
         cadmpeg_ir::DecodeOptions {
-            depth,
+            demand,
             policy: cadmpeg_core::decode::DecodePolicy {
                 limits: self.limits.limits(self.max_input_bytes),
             },
@@ -637,7 +652,9 @@ fn main() -> ExitCode {
                 },
                 report: report.0.as_ref(),
                 forced: input_args.input_format,
-                options: decode.options_at(cadmpeg_core::decode::DecodeDepth::Geometry),
+                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
+                    cadmpeg_core::decode::DecodeDepth::Geometry,
+                )),
                 profile: decode.limits.work_profile(),
                 reject_empty,
             },

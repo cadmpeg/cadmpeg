@@ -99,8 +99,7 @@ pub(crate) enum UsdLossCode {
     NurbsBoundaryNotTransferred,
     /// A NURBS range outside the knot domain was not transferred.
     NurbsRangeNotTransferred,
-    /// Display color or opacity with a non-constant interpolation was not
-    /// transferred.
+    /// A display color or opacity could not be mapped to the mesh.
     DisplayColorNotTransferred,
     /// A material that is not a constant `UsdPreviewSurface` was not
     /// transferred, or a texture connection of one was not transferred.

@@ -2,6 +2,7 @@
 //! Validate Design dimension recipes, locus pairs and groups, and their frames.
 
 use super::{design_stream, push_constant_finding, Ctx};
+use crate::design::decode::dimension_frames::{annotation_can_follow_parameter, CompanionBounds};
 use crate::{design, records};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -222,6 +223,33 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
     let scopes_by_index = &ctx.scopes_by_index;
     let entities_by_suffix = &ctx.entities_by_suffix;
     let sketch_geometry_indices = &ctx.sketch_geometry_indices;
+    let stored_records: HashSet<_> = native
+        .design_record_headers
+        .iter()
+        .map(|header| (design_stream(&header.id), header.record_index))
+        .collect();
+    let bounds = CompanionBounds::new(
+        native.design_parameters.iter(),
+        &native.design_parameter_owners,
+        &native.design_parameter_scopes,
+        &native.design_record_headers,
+    );
+    let parameter_intervals: Vec<_> = native
+        .design_parameters
+        .iter()
+        .filter(|parameter| {
+            annotation_can_follow_parameter(
+                parameter,
+                &native.design_parameter_owners,
+                &stored_records,
+            )
+        })
+        .filter_map(|parameter| {
+            let stream = design_stream(&parameter.id);
+            let (start, end) = bounds.after_record(stream, parameter.byte_offset())?;
+            Some((stream, u64_from_index(start), u64_from_index(end)))
+        })
+        .collect();
     let mut annotation_frame_indices = HashSet::new();
     for frame in &native.design_dimension_annotation_frames {
         let native_stream = design_stream(&frame.id);
@@ -245,16 +273,22 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
                                 })
                         })
                 }),
-            None => governing_owner.is_some_and(|owner| {
-                scopes_by_index
-                    .get(&(native_stream, owner.scope_record_index()))
-                    .is_some_and(|scope| frame.byte_offset() >= scope.byte_offset())
-                    && parameters_by_index
-                        .get(&(native_stream, owner.parameter_record_index()))
-                        .is_some_and(|parameter| {
-                            frame.paired_byte_offset() < parameter.byte_offset()
-                        })
-            }),
+            None => {
+                governing_owner.is_some_and(|owner| {
+                    scopes_by_index
+                        .get(&(native_stream, owner.scope_record_index()))
+                        .is_some_and(|scope| frame.byte_offset() >= scope.byte_offset())
+                        && parameters_by_index
+                            .get(&(native_stream, owner.parameter_record_index()))
+                            .is_some_and(|parameter| {
+                                frame.paired_byte_offset() < parameter.byte_offset()
+                            })
+                }) || parameter_intervals.iter().any(|&(stream, start, end)| {
+                    stream == native_stream
+                        && frame.byte_offset() >= start
+                        && frame.paired_byte_offset() < end
+                })
+            }
         };
         let governing_link_valid = governing_owner.is_some_and(|owner| {
             owner.companion_record_index() == frame.governing_companion_record_index
@@ -593,3 +627,6 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

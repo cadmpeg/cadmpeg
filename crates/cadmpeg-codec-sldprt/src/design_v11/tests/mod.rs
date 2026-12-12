@@ -466,24 +466,12 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
 /// The triangle body whose face carries the `FACE_ID_2001` list `face` and
 /// whose body carries the `ATOM_ID_2001` list `[body]`.
 fn identified_triangle(face: &[u32], body: u32) -> Vec<u8> {
-    use crate::test_support::parasolid::int_list_attribute;
+    use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
 
-    let mut bytes = triangle_body();
-    bytes.extend(int_list_attribute(
-        "FACE_ID_2001",
-        &[9, 9, 1, 1],
-        1100,
-        10,
-        face,
-    ));
-    bytes.extend(int_list_attribute(
-        "ATOM_ID_2001",
-        &[9, 1],
-        1110,
-        900,
-        &[body],
-    ));
-    bytes
+    let mut nodes = triangle_nodes();
+    int_list_attribute(&mut nodes, "FACE_ID_2001", &[9, 9, 1, 1], 1100, 10, face);
+    int_list_attribute(&mut nodes, "ATOM_ID_2001", &[9, 1], 1110, 900, &[body]);
+    nodes.stream_body()
 }
 
 fn native_name(values: &[i64]) -> NativeName {
@@ -1205,7 +1193,7 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             &crate::resolved_features::datums::Datums::default(),
-            Hops::read(lanes, None, no_ids(), active),
+            Hops::read(lanes, None, no_ids(), active, &mut Vec::new()),
             objects,
             ir.tolerances.angular.get(),
         ),
@@ -1382,6 +1370,13 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
     );
+    assert!(typed.sketch_notes.iter().any(|note| {
+        note.code == SldprtLossCode::DesignSketchEntityNative.kind()
+            && note.message.contains("sldprt:sketch-text")
+            && note
+                .message
+                .contains("stored geometry has no resolved planar curve")
+    }));
     let text = typed
         .sketches
         .entities

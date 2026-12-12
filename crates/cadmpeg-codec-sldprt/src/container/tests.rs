@@ -283,6 +283,28 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
         Confidence::High
     );
 
+    let paths = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(super::compound_paths_identify_solidworks(&paths(&[
+        "Contents",
+        "Contents/Config-0",
+        "Header2",
+        "_MO_VERSION_7000",
+        "_MO_VERSION_7000/History",
+    ])));
+    assert!(!super::compound_paths_identify_solidworks(&paths(&[
+        "Header2",
+        "_MO_VERSION_",
+    ])));
+    assert!(!super::compound_paths_identify_solidworks(&paths(&[
+        "Contents/Header2",
+        "_MO_VERSION_7000",
+    ])));
+
     let generic_compound_document = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&SldprtCodec, &generic_compound_document),
@@ -294,7 +316,7 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
 fn scan_classifies_blocks_cells_and_directory() {
     let f = synthetic_sldprt();
     let scan = crate::test_support::container::scan(&f);
-    assert_eq!(scan.version, 0x0000_0004);
+    assert_eq!(scan.version, Some(0x0000_0004));
     assert_eq!(scan.blocks.len(), 2);
     assert_eq!(scan.cache_cells.len(), 1);
     assert_eq!(scan.directory.len(), 1);
@@ -368,7 +390,7 @@ fn parasolid_partition_selection_retains_a_compound_stream_site() {
     let scan = container::completed_scan(
         &ctx,
         &[],
-        0,
+        None,
         NativeMarkers::default(),
         compound(vec![stream]),
     )
@@ -555,7 +577,7 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
             let scan = container::completed_scan(
                 &ctx,
                 &[],
-                0,
+                None,
                 NativeMarkers::default(),
                 compound(vec![features, keywords]),
             )
@@ -691,7 +713,7 @@ fn history_zlb_stream_that_does_not_inflate_is_unread() {
     let scan = container::completed_scan(
         &ctx,
         &[],
-        0,
+        None,
         container::NativeMarkers::default(),
         container::CompoundStreams {
             streams: vec![keywords],
@@ -885,7 +907,7 @@ fn present_unknown_native_version_preserves_declared_value() {
     source[super::outer_hdr::VERSION..super::outer_hdr::LEN]
         .copy_from_slice(&0x1234_5678_u32.to_be_bytes());
     let scan = crate::test_support::container::scan(&source);
-    assert_eq!(scan.version, 0x1234_5678);
+    assert_eq!(scan.version, Some(0x1234_5678));
     assert!(scan.blocks.is_empty());
 }
 
@@ -994,8 +1016,9 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
         .unwrap()
     })
     .collect();
-    let scan = container::completed_scan(&ctx, &[], 0, NativeMarkers::default(), compound(streams))
-        .unwrap();
+    let scan =
+        container::completed_scan(&ctx, &[], None, NativeMarkers::default(), compound(streams))
+            .unwrap();
     let site = container::select_active_parasolid_site(&scan).unwrap();
     assert_eq!(site.name(), "Contents/Config-0-Partition");
 }
@@ -1022,4 +1045,22 @@ fn the_retained_envelope_parses_under_the_session_ceilings() {
         read.and_then(|envelope| envelope.sw_version).as_deref(),
         Some("34000")
     );
+}
+
+#[test]
+fn a_compound_file_states_no_outer_version_word() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let source = cadmpeg_test_support::compound::compound_fixture();
+    assert_eq!(crate::test_support::container::scan(&source).version, None);
+    let result = crate::SldprtCodec
+        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
+        .expect("decode");
+    let attributes = &result.ir().source.as_ref().expect("source").attributes;
+    assert!(!attributes.keys().any(|key| key.as_str() == "outer_version"));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.starts_with("the outer version word")));
 }

@@ -599,6 +599,7 @@ fn mesh_coverage_reports_one_gap_per_independent_cycle() {
         cycles: vec![vec![vec![0, 1, 2, 3]]; FACES],
         occurrences: Vec::new(),
         fixed_complete_row_spans: false,
+        failed_face_searches: std::sync::Mutex::default(),
     };
     let coverage =
         crate::test_support::with_service_context(|ctx| mesh_face_coverage(ctx, &analysis, &[]))

@@ -267,6 +267,24 @@ fn sampled_ruled_surface_stays_within_the_residual_limit() {
 }
 
 #[test]
+fn a_surface_fitted_ahead_is_the_surface_fitted_when_asked() {
+    for (top_v, fits) in [(1.0, true), (0.5, false)] {
+        let ir = ruled(top_v);
+        let surface = ir.geometry.surfaces[0].id.as_str();
+        let mut asked = Approximator::new(&ir, crate::test_support::write_context());
+        let mut ahead = Approximator::new(&ir, crate::test_support::write_context());
+        // Two items, so that the fits run on forks; the second names no surface.
+        ahead.fit_ahead(&[surface, "no-surface"]);
+        let fitted = asked.surface(surface);
+        assert_eq!(fitted.is_some(), fits);
+        assert_eq!(ahead.surface(surface), fitted);
+        assert_eq!(ahead.surface(surface), asked.surface(surface));
+        assert_eq!(ahead.surface("no-surface"), None);
+        assert_eq!(ahead.resource_limit(), asked.resource_limit());
+    }
+}
+
+#[test]
 fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
     let ir = ruled(0.5);
     let surface_id = ir.geometry.surfaces[0].id.clone();
@@ -502,4 +520,26 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
     };
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!(limit.limit, 1);
+}
+
+/// The support surfaces of a written intersection curve construct it only;
+/// the solved curve stands in their place.
+#[test]
+fn intersection_support_surfaces_are_construction_only_carriers() {
+    let ir = cylinder_on_spline_edge();
+    let (_, losses) = written(&ir);
+    let construction: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code == StepLossCode::GeometryConstructionCarrierNotWritten.kind()
+                && loss.message.contains("fit-cylinder")
+                && loss.message.contains("fit-spline")
+        })
+        .collect();
+    assert_eq!(construction.len(), 1, "{losses:?}");
+    assert_eq!(construction[0].severity, cadmpeg_ir::report::Severity::Info);
+    assert!(!losses.iter().any(|loss| {
+        loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
+            && (loss.message.contains("fit-cylinder") || loss.message.contains("fit-spline"))
+    }));
 }

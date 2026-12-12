@@ -4,7 +4,7 @@
 use super::SourceSequences;
 use crate::directory::{DirectoryEntry, Subordinate};
 use cadmpeg_ir::{ids::ShellId, topology::ShellMember, CadIr};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) fn retain_independent(
     ir: &mut CadIr,
@@ -20,13 +20,21 @@ pub(super) fn retain_independent(
     else {
         return;
     };
-    let mut removed_edges = BTreeSet::new();
+    let mut removed_edges = HashSet::new();
 
-    let mut edges = BTreeMap::new();
+    // Only the shell's wire edges are looked up, so only they are indexed.
+    // Every set here answers membership only, so each hashes its ids.
+    let wire = ir.geometry.shells[shell_index]
+        .wire_edges()
+        .collect::<HashSet<_>>();
+    let mut edges = HashMap::new();
     for edge in &ir.geometry.edges {
-        edges.insert(&edge.id, edge);
+        if wire.contains(&edge.id) {
+            edges.insert(&edge.id, edge);
+        }
     }
-    let mut source_ranges = BTreeMap::new();
+    drop(wire);
+    let mut source_ranges = HashMap::new();
     for id in ir.geometry.shells[shell_index].wire_edges() {
         if let Some(edge) = edges.get(id) {
             if let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) {
@@ -88,16 +96,22 @@ pub(super) fn retain_independent(
             |member| !matches!(member, ShellMember::WireEdge { id } if removed_edges.contains(id)),
         );
     }
-    let mut used_edges = BTreeSet::new();
+    // Each set below is asked only about the ids removed so far, so it holds
+    // only those.
+    let mut used_edges = HashSet::new();
     for coedge in &ir.geometry.coedges {
-        used_edges.insert(&coedge.edge);
+        if removed_edges.contains(&coedge.edge) {
+            used_edges.insert(&coedge.edge);
+        }
     }
     for shell in &ir.geometry.shells {
         for edge in shell.wire_edges() {
-            used_edges.insert(edge);
+            if removed_edges.contains(edge) {
+                used_edges.insert(edge);
+            }
         }
     }
-    let mut removed_vertices = BTreeSet::new();
+    let mut removed_vertices = HashSet::new();
     for edge in &ir.geometry.edges {
         if removed_edges.contains(&edge.id) && !used_edges.contains(&edge.id) {
             for vertex in edge.vertices() {
@@ -108,18 +122,22 @@ pub(super) fn retain_independent(
     ir.geometry
         .edges
         .retain(|edge| !removed_edges.contains(&edge.id) || used_edges.contains(&edge.id));
-    let mut used_vertices = BTreeSet::new();
+    let mut used_vertices = HashSet::new();
     for edge in &ir.geometry.edges {
         for vertex in edge.vertices() {
-            used_vertices.insert(vertex);
+            if removed_vertices.contains(vertex) {
+                used_vertices.insert(vertex);
+            }
         }
     }
     for shell in &ir.geometry.shells {
         for vertex in shell.free_vertices() {
-            used_vertices.insert(vertex);
+            if removed_vertices.contains(vertex) {
+                used_vertices.insert(vertex);
+            }
         }
     }
-    let mut removed_points = BTreeSet::new();
+    let mut removed_points = HashSet::new();
     for vertex in &ir.geometry.vertices {
         if removed_vertices.contains(&vertex.id) && !used_vertices.contains(&vertex.id) {
             removed_points.insert(vertex.point.clone());
@@ -128,9 +146,11 @@ pub(super) fn retain_independent(
     ir.geometry.vertices.retain(|vertex| {
         !removed_vertices.contains(&vertex.id) || used_vertices.contains(&vertex.id)
     });
-    let mut used_points = BTreeSet::new();
+    let mut used_points = HashSet::new();
     for vertex in &ir.geometry.vertices {
-        used_points.insert(&vertex.point);
+        if removed_points.contains(&vertex.point) {
+            used_points.insert(&vertex.point);
+        }
     }
     ir.geometry.points.retain(|point| {
         !removed_points.contains(&point.id)
@@ -140,9 +160,11 @@ pub(super) fn retain_independent(
                 .and_then(|sequence| entries.get(&sequence))
                 .is_some_and(|entry| entry.entity_type == 116)
     });
-    let mut live_points = BTreeSet::new();
+    let mut live_points = HashSet::new();
     for point in &ir.geometry.points {
-        live_points.insert(&point.id);
+        live_points.insert(point.id.as_str());
     }
-    sequences.points.retain(|id, _| live_points.contains(id));
+    sequences
+        .points
+        .retain(|id, _| live_points.contains(id.as_str()));
 }

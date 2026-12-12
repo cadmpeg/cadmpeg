@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
-    DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
+    AngleOperands, AngleSector, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
     SketchConstraint as DesignConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -282,6 +282,12 @@ pub(crate) enum RelationDecision {
         parameter: ParameterId,
         doubled: bool,
     },
+    Angle {
+        first: SketchEntityId,
+        second: SketchEntityId,
+        parameter: ParameterId,
+        sector: cadmpeg_core::text::NonBlankString,
+    },
     Fixed(SketchEntityId),
     SameCoordinate {
         first: SketchEntityId,
@@ -476,6 +482,16 @@ fn design_relation(
         RelationDecision::Vertical(id) => SketchRelation::Vertical {
             a: entity(id),
             b: None,
+        },
+        RelationDecision::Angle {
+            first,
+            second,
+            parameter,
+            sector,
+        } => SketchRelation::Angle {
+            between: AngleOperands::Between([entity(first), entity(second)]),
+            sector: Some(AngleSector::Native(sector.clone())),
+            value: Dimension::Parameter(parameter.clone()),
         },
         RelationDecision::Fixed(id) => SketchRelation::Fixed { of: entity(id) },
         RelationDecision::Equal(members) => SketchRelation::Equal {
@@ -720,6 +736,11 @@ fn constraint_loss(
     id: &SketchConstraintId,
     kinds: &BTreeMap<ParameterId, Quantity>,
 ) -> Option<LossNote> {
+    if let RelationDecision::Angle { .. } = decision {
+        return Some(InventorLossCode::SketchDesignConstraintNative.note(format!(
+            "Sketch constraint {id}: The angle sector selector remains native."
+        )));
+    }
     let RelationDecision::Native { parameter, .. } = decision else {
         return None;
     };
@@ -802,6 +823,59 @@ mod tests {
             field: cadmpeg_core::text::NonBlankString::new(field).expect("field"),
             index,
             record: record.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn angle_states_ordered_operands_and_parameter_with_native_sector() {
+        for flags in [10, 18, 26] {
+            let angle = parameter("angle");
+            let stated = design_constraint(
+                &pending(
+                    RelationDecision::Angle {
+                        first: entity_id("first"),
+                        second: entity_id("second"),
+                        parameter: angle.clone(),
+                        sector: cadmpeg_core::text::NonBlankString::new(format!(
+                            "inventor:angle-flags:{flags}"
+                        ))
+                        .expect("flags"),
+                    },
+                    None,
+                ),
+                &[],
+                &BTreeMap::from([(angle.clone(), Quantity::ANGLE)]),
+            );
+            let SketchRelation::Angle {
+                between,
+                sector,
+                value,
+            } = stated.design.relation
+            else {
+                panic!("angle relation");
+            };
+            assert_eq!(
+                between,
+                AngleOperands::Between([
+                    Operand::Entity(entity_id("first")),
+                    Operand::Entity(entity_id("second")),
+                ])
+            );
+            assert_eq!(value, Dimension::Parameter(angle));
+            assert_eq!(
+                sector,
+                Some(AngleSector::Native(
+                    cadmpeg_core::text::NonBlankString::new(format!(
+                        "inventor:angle-flags:{flags}"
+                    ))
+                    .expect("flags"),
+                ))
+            );
+            assert!(stated
+                .loss
+                .expect("sector loss")
+                .message
+                .contains("sector selector remains native"));
         }
     }
 

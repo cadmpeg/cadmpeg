@@ -12,9 +12,11 @@
 
 mod brep;
 mod chart;
+mod construction;
 mod container;
 mod decode;
 mod dialect;
+mod extents;
 mod features;
 mod geometry;
 mod intersection;
@@ -25,6 +27,7 @@ mod partition;
 mod parts_lite;
 mod psm;
 mod settings;
+mod sketches;
 mod sp_curve;
 mod trace;
 

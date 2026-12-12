@@ -14,7 +14,8 @@ struct DroppedRefusal {
 impl EncoderBackend for DroppedRefusal {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: cadmpeg_core::decode::DecodeDemand =
+        cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -64,7 +65,8 @@ struct GeometryWriter;
 impl EncoderBackend for GeometryWriter {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Geometry;
+    const DEMAND: cadmpeg_core::decode::DecodeDemand =
+        cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
