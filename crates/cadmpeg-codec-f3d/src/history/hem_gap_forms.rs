@@ -37,7 +37,7 @@ pub(super) fn hem_gap_length_form_for_scope(
         return None;
     }
     let edge_direction =
-        historical_edge_axis(edge_slot, previous_topology).map(|(_, direction)| direction);
+        historical_edge_axis(edge_slot, &previous_topology).map(|(_, direction)| direction);
     let cylinders = || {
         current_topology
             .surface_cylinders

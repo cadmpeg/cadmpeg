@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use super::tree::XmlNote;
 use super::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ExpandSpec, ResourceDimension,
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ExpandSpec, ResourceDimension,
     ResourceLimit, SpaceId,
 };
 
@@ -154,7 +154,7 @@ impl Charges {
 #[derive(Debug, Clone)]
 pub struct DecodeCheckpoint {
     pub(super) state: BudgetState,
-    depth: DecodeDepth,
+    demand: DecodeDemand,
     spaces: usize,
 }
 
@@ -242,7 +242,7 @@ impl DecodeTrace {
 impl DecodeCheckpoint {
     /// Starts an independent task and records its resource operations.
     pub fn resume<'a>(&self, arena: &'a DecodeArena) -> DecodeContext<'a> {
-        let ctx = DecodeContext::new(arena, &self.state.policy, self.depth);
+        let ctx = DecodeContext::new(arena, &self.state.policy, self.demand);
         ctx.budget.restore(&self.state);
         ctx.derived_spaces.set(self.spaces);
         *ctx.budget.trace.borrow_mut() = Some(Vec::new());
@@ -250,15 +250,19 @@ impl DecodeCheckpoint {
     }
 }
 
-impl DecodeContext<'_> {
+impl<'a> DecodeContext<'a> {
     /// Runs work in a caller-owned arena and commits all resource state.
     /// The arena can be dropped after the returned owned value no longer needs it.
     /// Charges, refusal state, address spaces and trace order remain cumulative.
+    /// The work reads this context's companions and renders into its spool.
     pub fn with_arena<'b, T>(
         &self,
         arena: &'b DecodeArena,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
-    ) -> T {
+    ) -> T
+    where
+        'a: 'b,
+    {
         self.lend(&self.checkpoint(), arena, work)
     }
 
@@ -269,7 +273,10 @@ impl DecodeContext<'_> {
         arena: &'b DecodeArena,
         max_recursion_depth: u64,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
-    ) -> T {
+    ) -> T
+    where
+        'a: 'b,
+    {
         let mut checkpoint = self.checkpoint();
         checkpoint.state.policy.limits.max_recursion_depth = max_recursion_depth;
         self.lend(&checkpoint, arena, work)
@@ -280,9 +287,14 @@ impl DecodeContext<'_> {
         checkpoint: &DecodeCheckpoint,
         arena: &'b DecodeArena,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
-    ) -> T {
+    ) -> T
+    where
+        'a: 'b,
+    {
         let mut local = checkpoint.resume(arena);
         local.budget.fork.clone_from(&self.budget.fork);
+        local.companions = self.companions;
+        local.spool = self.spool;
         *local.budget.trace.borrow_mut() = self.budget.trace.borrow_mut().take();
         let result = work(&local);
         self.budget.restore(&local.budget.state());
@@ -311,7 +323,7 @@ impl DecodeContext<'_> {
     pub fn checkpoint(&self) -> DecodeCheckpoint {
         DecodeCheckpoint {
             state: self.budget.state(),
-            depth: self.depth(),
+            demand: self.demand(),
             spaces: self.derived_spaces.get(),
         }
     }

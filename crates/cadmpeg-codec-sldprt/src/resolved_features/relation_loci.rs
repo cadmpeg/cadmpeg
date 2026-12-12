@@ -4308,6 +4308,7 @@ pub(super) fn profile_loci_by_marker(
         .collect::<HashMap<_, _>>();
     loop {
         let mut additions = Vec::new();
+        let mut linked = HashMap::new();
         for marker in markers_by_id.values() {
             if marker.coordinates_m.is_some()
                 || !matches!(
@@ -4325,6 +4326,7 @@ pub(super) fn profile_loci_by_marker(
                 &result,
                 &entities_by_id,
                 QUANTUM,
+                &mut linked,
             )?
             else {
                 continue;
@@ -4341,6 +4343,9 @@ pub(super) fn profile_loci_by_marker(
     Ok(result)
 }
 
+/// The unique endpoint locus a coordinate-less point marker shares with every
+/// linked marker's entities. `linked` holds the entities each linked marker
+/// resolves to under the same `loci_by_marker`.
 pub(super) fn unique_linked_endpoint_locus(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     marker: &SketchInputEntity,
@@ -4348,6 +4353,7 @@ pub(super) fn unique_linked_endpoint_locus(
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     entities_by_id: &HashMap<&SketchEntityId, &SketchEntity>,
     quantum: f64,
+    linked: &mut HashMap<String, Vec<SketchEntityId>>,
 ) -> Result<Option<SketchLocus>, cadmpeg_core::CodecError> {
     if marker.links().len() < 2 {
         return Ok(None);
@@ -4357,13 +4363,20 @@ pub(super) fn unique_linked_endpoint_locus(
     >::new();
     let mut sketch: Option<&cadmpeg_ir::design::ids::SketchId> = None;
     for link in marker.links() {
-        let entities = marker_entities(
-            ctx,
-            &link.entity_ref,
-            markers_by_id,
-            loci_by_marker,
-            MarkerEntityFilter::All,
-        )?;
+        let entities = match linked.get(link.entity_ref.as_str()) {
+            Some(entities) => entities.clone(),
+            None => {
+                let entities = marker_entities(
+                    ctx,
+                    &link.entity_ref,
+                    markers_by_id,
+                    loci_by_marker,
+                    MarkerEntityFilter::All,
+                )?;
+                linked.insert(link.entity_ref.clone(), entities.clone());
+                entities
+            }
+        };
         if entities.is_empty() {
             return Ok(None);
         }

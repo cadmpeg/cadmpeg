@@ -237,12 +237,20 @@ pub(crate) enum CreoLossCode {
     FeatureConstructionIncomplete,
     /// Recognized non-sweep history features retain incomplete required operands.
     FeatureRecognizedIncomplete,
+    /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
+    FeatureChamferDistanceAssumed,
+    /// Shell wall direction follows linked planar surface offsets.
+    FeatureShellDirectionInferred,
+    /// A shell wall dimension, direction, or removed-face selection is unread.
+    FeatureShellDefinitionIncomplete,
     /// History feature definitions retain only source-native semantics.
     FeatureNativeSemantics,
     /// Same-ID operation candidates disagree and have no current-state selector.
     FeatureStateSelectionUnresolved,
     /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
+    /// Flat-wall material side or construction operands are unread.
+    FeatureWallOperandsUnresolved,
     /// Parameters whose text names a parameter that closes a cycle of their
     /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
@@ -440,9 +448,13 @@ impl CreoLossCode {
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
+            Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
+            Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
+            Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
+            Self::FeatureWallOperandsUnresolved => "feature.wall-operands-unresolved",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignParameterKindUnresolved => "design.parameter-kind-unresolved",
             Self::SectionSegmentMissing => "section.segment-missing",
@@ -589,8 +601,12 @@ impl CreoLossCode {
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
+            | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureShellDirectionInferred
+            | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
+            | Self::FeatureWallOperandsUnresolved
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -739,8 +755,12 @@ impl CreoLossCode {
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
+            | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureShellDirectionInferred
+            | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
+            | Self::FeatureWallOperandsUnresolved
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -943,9 +963,13 @@ mod tests {
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
+                "feature.chamfer-distance-assumed",
+                "feature.shell-direction-inferred",
+                "feature.shell-definition-incomplete",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",
+                "feature.wall-operands-unresolved",
                 "design.parameter-reference-as-text",
                 "design.parameter-kind-unresolved",
                 "section.segment-missing",
@@ -1023,5 +1047,16 @@ mod tests {
             assert_eq!(note.message, "x");
             assert!(note.provenance.is_none());
         }
+    }
+    #[test]
+    fn shell_losses_have_stable_codes() {
+        assert_eq!(
+            super::CreoLossCode::FeatureShellDirectionInferred.code(),
+            "feature.shell-direction-inferred"
+        );
+        assert_eq!(
+            super::CreoLossCode::FeatureShellDefinitionIncomplete.code(),
+            "feature.shell-definition-incomplete"
+        );
     }
 }

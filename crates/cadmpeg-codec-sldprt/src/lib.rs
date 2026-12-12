@@ -103,7 +103,6 @@ mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
-mod lane_refusal;
 /// Byte-offset constants generated from `docs/layouts/sldprt.toml`.
 mod layout;
 mod loss;
@@ -111,21 +110,17 @@ mod metadata;
 mod native;
 mod parasolid;
 mod pmi;
-mod pole_hull;
 mod records;
 mod resolved_features;
 mod rollback;
 mod scan;
 mod swift;
 mod tessellation;
-// Public only for cadmpeg-codec-ironcad, which reads Parasolid transmit bodies.
-#[doc(hidden)]
-pub mod transmit;
 mod writer;
 mod writer_patch;
 mod writer_transform;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ContainerSummary;
@@ -547,7 +542,7 @@ impl CodecBackend for SldprtCodec {
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        let _inverses = brep::inverse_cache::Scope::new();
+        let _inverses = cadmpeg_parasolid::xt::emitted::inverse_cache::Scope::new();
         decode::decode_without_digests(ctx, root)
     }
 
@@ -565,7 +560,7 @@ impl EncoderBackend for SldprtCodec {
     const NAME: &'static str = "SLDPRT";
     /// Patches the retained source, so it plans from the design records it
     /// rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     const DEFINITION_PER_FILE: bool = true;

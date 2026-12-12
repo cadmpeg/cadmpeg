@@ -49,9 +49,10 @@ use crate::test_support::test_streams::topology_partition_stream;
 use crate::test_support::test_streams::two_support_charted_intersection_curve_stream;
 use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 
-use crate::decode::build::{rmfastload_allows_terminal_lineage, topology_body_node_ids};
+use crate::decode::selection::rmfastload_allows_terminal_lineage;
+use cadmpeg_parasolid::xt::{identity::XtIdScope, topology::body_node_ids};
 
-use crate::framing::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use std::{collections::BTreeSet, io::Cursor};
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -438,7 +439,7 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
             for entity in $arena {
                 let provenance = annotations
                     .provenance
-                    .get(&entity.id.to_string())
+                    .get(entity.id.as_str())
                     .expect("annotation provenance");
                 assert!(provenance.stream().starts_with("nx:"));
                 assert!(provenance.tag.is_some());
@@ -460,12 +461,12 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
     let unknowns = ir.native_unknowns("nx").unwrap();
     assert_arena_annotations!(&unknowns);
 
-    let point_note = &annotations.exactness()[&ir.geometry.points[0].id.to_string()];
+    let point_note = &annotations.exactness()[ir.geometry.points[0].id.as_str()];
     assert_eq!(point_note.entity(), Exactness::ByteExact);
     assert_eq!(point_note.fields()["position"], Exactness::Derived);
-    let surface_note = &annotations.exactness()[&ir.geometry.surfaces[0].id.to_string()];
+    let surface_note = &annotations.exactness()[ir.geometry.surfaces[0].id.as_str()];
     assert_eq!(surface_note.fields()["geometry"], Exactness::Derived);
-    let curve_note = &annotations.exactness()[&ir.geometry.curves[0].id.to_string()];
+    let curve_note = &annotations.exactness()[ir.geometry.curves[0].id.as_str()];
     assert_eq!(curve_note.fields()["geometry"], Exactness::Derived);
     for id in [
         ir.geometry.vertices[0].id.to_string(),
@@ -473,7 +474,7 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
         ir.geometry.faces[0].id.to_string(),
     ] {
         assert_eq!(
-            annotations.exactness()[&id].fields()["tolerance"],
+            annotations.exactness()[id.as_str()].fields()["tolerance"],
             Exactness::Derived
         );
     }
@@ -725,17 +726,20 @@ fn decode_tracks_all_extended_topology_reference_shifts() {
 #[test]
 fn decode_tracks_fully_extended_geometry_header_shift() {
     let stream = topology_with_fully_extended_geometry_headers();
-    let graph = crate::topology::Graph::parse(&stream);
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     assert!(matches!(
         graph
             .get(NodeKind::Plane, 6)
-            .and_then(crate::topology::Node::surface_geometry),
+            .and_then(cadmpeg_parasolid::xt::topology::Node::surface_geometry),
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))
     ));
     assert!(matches!(
         graph
             .get(NodeKind::Line, 9)
-            .and_then(crate::topology::Node::curve_geometry),
+            .and_then(cadmpeg_parasolid::xt::topology::Node::curve_geometry),
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
     ));
 
@@ -1001,8 +1005,17 @@ fn rmfastload_membership_declines_when_a_referenced_topology_entity_is_missing()
         .expect("fin record");
     put_ref(&mut stream, fin + 16, 99);
 
-    let graph = crate::topology::Graph::parse(&stream);
-    assert!(topology_body_node_ids(0, &graph).unwrap().is_empty());
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
+    assert!(body_node_ids(
+        &graph,
+        &XtIdScope::stream("nx", 0).expect("test scope"),
+        "body"
+    )
+    .unwrap()
+    .is_empty());
 }
 
 #[test]

@@ -84,8 +84,10 @@ mod helix;
 mod law_sweep;
 mod local_pole_terms;
 mod model_index;
+mod offset_sums;
 mod overflowing_arms;
 mod overflowing_curve_arms;
+mod partial_orders;
 mod pcurves;
 mod procedural_curves;
 mod ruled_sum;
@@ -94,9 +96,10 @@ mod surface_parameter_bounds;
 mod variable_blend;
 
 thread_local! {
-    /// While set, an inversion reuses no kept local surface evaluation: it
-    /// evaluates again and charges each step as it goes.
-    pub(super) static RECOMPUTE_KEPT_LOCALS: std::cell::Cell<bool> =
+    /// While set, an evaluation pays no work in one charge: an inversion
+    /// reuses no kept local surface evaluation, and each sum, span and basis
+    /// charges each step as it goes.
+    pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 

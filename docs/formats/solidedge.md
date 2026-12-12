@@ -222,12 +222,16 @@ A declaration has this layout:
 | 0 | 16-byte class GUID |
 | 16 | `u32` declaration index, from `0` through `N` − 1 |
 | 20 | `u16` `1` |
-| 22 | `u16` `0xFFFF` |
+| 22 | `u16` relation word |
 | 24 | `u32` metadata word |
 | 28 | `u16` class-name byte count `n` |
 | 30 | ASCII class name of `n` bytes, ending with one zero byte |
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
+
+The relation word is `0xFFFF` or a finite code. It has the same suffix
+boundaries in both forms. The meaning of a finite code is open (DR-1258);
+the decoder reads the declaration and charges `feature.type-relation-unread`.
 
 The next declaration starts at offset 32 + `n` + `m`. The second section
 starts after the last declaration. It holds `K` compact records of 26 bytes,
@@ -342,7 +346,127 @@ zero, then the `u32` identifier of the object that the name belongs to. The
 name of a folder is the name of the record that carries the identifier of its
 `CLSID_JMFeatureGroup` object. A folder that has not been renamed stores its default name.
 
-## 5. Kernel stream map
+## 5. Sketches
+
+### 5.1 Profile objects
+
+A profile is a group of cluster-0 objects with consecutive identifiers: a
+`CLSID_JProfileSet` object `S`, the `CLSID_JProfile` object `S` + 1, and
+the `CLSID_JProfile2d` object `S` + 2. A profile is stored only when a
+feature consumes it. All lengths are metres and all angles are radians.
+
+A `CLSID_JProfile` object stores the sketch frame:
+
+| Offset | Field |
+| ---: | --- |
+| 26 | three `f64`: origin in model space |
+| 50 | three `f64`: vector `A`, the plane normal |
+| 74 | three `f64`: vector `B`, the local x axis |
+| 127 | `u32` identifier of the `CLSID_JProfile2d` object |
+| 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
+
+The local y axis is `A` × `B`. A point (x, y) of the profile is the model
+point origin + x·`B` + y·(`A` × `B`).
+
+A `CLSID_JProfile2d` object lists the profile members. The `u32` at object
+offset 8 is the member count `n`, and `n` `u32` member identifiers follow
+it.
+A member identifier `0xFFFFFFFF` names no object; the profile of a revolved
+protrusion lists one.
+
+### 5.2 Profile curves
+
+A member of class `CLSID_JLine2d` is a line segment. The four `f64` at
+object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile
+frame: the segment runs from (x0, y0) to (x1, y1).
+
+A member of class `CLSID_JCircle2d` is a full circle. The `f64` at object
+offsets 10 and 18 are the centre x and y in the profile frame, and the
+`f64` at offset 26 is the radius.
+
+A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
+offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
+offsets 35 and 43 are the start and end angles, measured from the local x
+axis towards the local y axis. The arc runs from the start angle to the end
+angle in that sense.
+
+A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
+coordinate. Members of other classes are constraints, dimensions and other
+profile items.
+
+### 5.3 Feature profile
+
+A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction`,
+`JMMultiSweepProtrusionFunction`, `JMLoftedProtrusionFunction` or
+`JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
+bytes after the end of its function name (§4.2). A feature with function
+`JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
+bytes after the end of its function name. The identifier names a
+`CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
+profile. At most one feature names a profile.
+
+## 6. Feature extents
+
+### 6.1 Parameter slots
+
+A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
+`JMCutoutFunction` or `JMRevolvedProtrusionFunction` stores its parameters
+as `u32` object identifiers after the end of its function name (§4.2):
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 72 | the profile (§5.3) |
+| 100 | the extent kind |
+| 128 | the side |
+| 156 | the profile side |
+| 184 | the depth of an extruded feature, or the axis of a revolved feature |
+| 212 | the sweep angle of a revolved feature |
+
+An identifier `0` names no object. A `Double Value Object` stores its value
+as the `f64` at object offset 8. A `CLSID_JDim` stores its value as the
+`f64` at object offset 202. Lengths are metres and angles are radians.
+
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
+
+### 6.2 Extent kind and side
+
+The extent kind is a `Double Value Object`. Value `13` is a finite extent,
+value `14` ends at the next face, value `15` runs between two limiting
+planes, and value `16` is an extent through all material. A feature of kind
+`15` names no side and no depth object; the decoder does not read its
+limiting planes and charges `feature.extent-unread`.
+
+The side is a `Double Value Object`. Value `2` extends the feature along the
+profile normal `A` (§5.1), value `1` extends it against the normal, and
+value `3` extends it to both sides of the profile plane. For a revolved
+feature, value `2` sweeps towards the profile normal and value `1` away
+from it.
+
+The profile side is a `Double Value Object` of an extruded feature. Value `1`
+is the left side of the profile and value `2` is the right side. The slot
+names no object in the first feature of a document. The profile side does
+not change the extent, the side or the geometry of the feature.
+
+### 6.3 Depth
+
+The depth of a finite extruded feature is a `CLSID_JDim` or a
+`Double Value Object`. A one-sided feature extends by the depth from the
+profile plane. A feature extended to both sides extends by half the depth to
+each side. A feature of kind `14` or `16` keeps the depth object of its
+last finite state; the extent does not use it.
+
+### 6.4 Revolve axis and angle
+
+The axis of a revolved feature is a `CLSID_JMRefAxis` object. Its byte at
+object offset 12 is `3`. The three `f64` at offset 13 are a point on the
+axis in model space, and the three `f64` at offset 37 are the unit axis
+direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
+
+
+## 7. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
 has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
@@ -356,7 +480,7 @@ not. Each stream has its own transmit header and node-index space.
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
 including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
 
-## 6. Transmit envelope
+## 8. Transmit envelope
 
 A kernel stream starts with the Parasolid text header. Header lines end with
 LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
@@ -381,9 +505,13 @@ The decoder gives up a primary partition (CADIR §3.3) whose stream does not
 open, whose text header or binary signature is absent, or whose node framing
 does not read, with `record.unreadable`. It gives up a partition whose header
 names a schema version that it does not read, or whose projected topology does
-not validate, with `record.undecoded`.
+not validate, with `record.undecoded`. A direct schema token whose schema has
+no established field lists frames with the field lists that open item "Field
+lists of a direct schema without established lists" in
+[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
+charges `kernel.schema-fields-assumed`.
 
-## 7. Geometry
+## 9. Geometry
 
 Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
@@ -392,7 +520,7 @@ schema named in the binary header. Kernel model-space lengths are in metres.
 Direction vectors are dimensionless. A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
-tolerances follow [`parasolid.md`](parasolid.md) §4 over
+tolerances follow [`parasolid.md`](parasolid.md) §8 over
 the bodies of every primary partition.
 
 A REGION node has a `type` character, `S` for a solid region or `V` for a
@@ -450,7 +578,7 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
-### 7.1 Body role
+### 9.1 Body role
 
 A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
 The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
@@ -467,14 +595,14 @@ a closed construction body to a design body changes the role number from 96 to
 
 The `fields` list of the attribute holds one REAL_VALUES node of two values.
 The first value is a whole number, the body identifier. The second value is
-the entry ordinal of §7.2.
+the entry ordinal of §9.2.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
-### 7.2 Body entries of PartsLiteData
+### 9.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
 bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
@@ -492,7 +620,7 @@ are little-endian.
 | 28 | `u32` name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The entry kind agrees with the role number of §7.1: kind 1 for role number
+The entry kind agrees with the role number of §9.1: kind 1 for role number
 86 and kind 2 for role number 96. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
 the second value of that node. An entry of another kind, and an entry whose
@@ -502,7 +630,7 @@ Bit `0x0800` of the flag word is set while the body is displayed and clear
 while it is hidden. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
-### 7.3 Body records of CLSID_JMPartOwner
+### 9.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
 body records of 41 bytes each. A record whose byte 3 is `0x84` has this
@@ -524,14 +652,14 @@ layout. All integers are little-endian.
 | 33 | `u32` identifier of the feature object, as at offset 25 |
 | 37 | `u32` entry ordinal |
 
-The body identifier and the entry ordinal equal those of the entry of §7.2
+The body identifier and the entry ordinal equal those of the entry of §9.2
 with the same kind. The feature object is the object that created the body:
 of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
 kind 1. A document with `k` construction bodies holds `k` such objects. The
 display byte and bit `0x0800` of the flag word of the entry with the same body
 identifier hold the same state.
 
-## 8. Document version declarations
+## 10. Document version declarations
 
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy

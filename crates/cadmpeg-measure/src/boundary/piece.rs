@@ -87,6 +87,17 @@ pub(crate) struct CoedgeUse<'ir> {
 pub(crate) struct Sample {
     pub(crate) uv: [f64; 2],
     pub(crate) duv: [f64; 2],
+    /// The uncertainty of `uv`: the Gauss–Newton step that remains from `uv`
+    /// to the boundary point, plus the chart's own uncertainty of the
+    /// parameters there; infinite for a parameter the chart does not
+    /// determine at the sample's point.
+    pub(crate) uncertainty: [f64; 2],
+    /// The surface area per unit of the piece parameter that the remaining
+    /// Gauss–Newton step sweeps: `|N|` times the parameter-plane area the
+    /// step spans with `duv`, leaving out the parts of the step that leave
+    /// the domain. A step along the path only moves the point along it, and
+    /// to first order sweeps nothing.
+    pub(crate) swept: f64,
 }
 
 /// One piece of a loop, in traversal order from `t0` to `t1`.
@@ -112,11 +123,36 @@ pub(crate) struct Piece<'ir> {
     /// Per end, the parameter where the piece enters the allowance of a
     /// singular point and the lifted `u` it keeps from there to that end.
     held: [Option<(f64, f64)>; 2],
-    /// The parameters where the piece crosses an interior `v` knot.
-    knot_crossings: OnceCell<Vec<f64>>,
+    /// Per axis, the parameters where the piece crosses a knot line.
+    knot_crossings: [OnceCell<Vec<f64>>; 2],
     /// Cached unshifted samples keyed by `t.to_bits()` for inverted NURBS /
     /// extrusion curve pieces shared across area and flux quadratures.
     sample_cache: RefCell<FastMap<u64, Sample>>,
+}
+
+/// The knot values strictly between the coordinates `a` and `b`. On a
+/// periodic axis a knot counts at its first whole-period translate above
+/// the lower coordinate; a pair whose coordinates span more than a period
+/// may hide further crossings, which only leaves their kinks to the
+/// quadrature's subdivision.
+fn bracketed(values: &[f64], period: Option<f64>, a: f64, b: f64) -> Vec<f64> {
+    let low = if a < b { a } else { b };
+    values
+        .iter()
+        .filter_map(|&value| {
+            let value = match period {
+                Some(period) if period > 0.0 => {
+                    let mut shifted = value + ((low - value) / period).ceil() * period;
+                    if shifted <= low {
+                        shifted += period;
+                    }
+                    shifted
+                }
+                _ => value,
+            };
+            ((a < value && value < b) || (b < value && value < a)).then_some(value)
+        })
+        .collect()
 }
 
 impl<'ir> Piece<'ir> {
@@ -139,7 +175,7 @@ impl<'ir> Piece<'ir> {
             periods: [None, None],
             alpha: 0.0,
             held: [None, None],
-            knot_crossings: OnceCell::new(),
+            knot_crossings: [OnceCell::new(), OnceCell::new()],
             sample_cache: RefCell::new(fast_map()),
         }
     }
@@ -166,7 +202,7 @@ impl<'ir> Piece<'ir> {
             periods: chart.periods(),
             alpha: use_.alpha,
             held: [None, None],
-            knot_crossings: OnceCell::new(),
+            knot_crossings: [OnceCell::new(), OnceCell::new()],
             sample_cache: RefCell::new(fast_map()),
         }
     }
@@ -345,7 +381,7 @@ impl<'ir> Piece<'ir> {
             periods,
             alpha,
             held,
-            knot_crossings: OnceCell::new(),
+            knot_crossings: [OnceCell::new(), OnceCell::new()],
             sample_cache: RefCell::new(fast_map()),
         })))
     }
@@ -408,16 +444,7 @@ impl<'ir> Piece<'ir> {
         point: Point3,
     ) -> Measure<([f64; 2], bool, Option<Partials>)> {
         let reference = self.reference_at(t);
-        let seed = domain_seed(chart, self.periods, reference);
-        let Some((raw, maybe_partials)) =
-            chart.invert_with_partials(eval, point, Some(seed), self.alpha)?
-        else {
-            return Err(MeasureFailure::unavailable(
-                UnavailableReason::BoundaryInversionFailed,
-                None,
-                "a boundary point does not invert onto the surface",
-            ));
-        };
+        let (raw, maybe_partials) = self.inversion(eval, chart, reference, point)?;
         Ok(if let Some(u) = self.held_u(t) {
             let partials = maybe_partials.filter(|_| u == raw[0]);
             ([u, raw[1]], true, partials)
@@ -427,6 +454,68 @@ impl<'ir> Piece<'ir> {
         } else {
             (nearest(self.periods, raw, reference), false, maybe_partials)
         })
+    }
+
+    /// The parameters the chart inverts `point` to from the seed of the
+    /// `reference` lift, and the surface partials there when computed.
+    fn inversion(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        reference: [f64; 2],
+        point: Point3,
+    ) -> Measure<([f64; 2], Option<Partials>)> {
+        let seed = domain_seed(chart, self.periods, reference);
+        chart
+            .invert_with_partials(eval, point, Some(seed), self.alpha)?
+            .ok_or_else(|| {
+                MeasureFailure::unavailable(
+                    UnavailableReason::BoundaryInversionFailed,
+                    None,
+                    "a boundary point does not invert onto the surface",
+                )
+            })
+    }
+
+    /// The magnitude of the Gauss–Newton step, per parameter, that remains
+    /// from the inversion of the curve point at `t` to that point; zero on
+    /// a synthesized or pcurve piece, whose parameters are not inverted.
+    /// Where the partials have no full rank, each parameter takes the
+    /// projection onto its own partial. A `u` held at a singular point is
+    /// not inverted and takes none.
+    pub(crate) fn inversion_step(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        t: f64,
+    ) -> Measure<[f64; 2]> {
+        let Source::Curve(curve) = &self.source else {
+            return Ok([0.0; 2]);
+        };
+        let point = curve.point(eval, t)?;
+        let (raw, maybe_partials) = self.inversion(eval, chart, self.reference_at(t), point)?;
+        let partials = match maybe_partials {
+            Some(partials) => partials,
+            None => chart.partials(eval, raw[0], raw[1])?,
+        };
+        let residual = point.vector_from(partials.point);
+        let step = parameter_velocity(partials.du, partials.dv, residual).unwrap_or_else(|_| {
+            [
+                projection(residual, partials.du),
+                projection(residual, partials.dv),
+            ]
+        });
+        let [du, dv] = boxed(
+            chart.domain(),
+            self.periods,
+            raw,
+            step,
+            [partials.du, partials.dv],
+            residual,
+        )
+        .map(f64::abs);
+        let held = self.held_u(t).is_some() || chart.singular_at(point, self.alpha);
+        Ok([if held { 0.0 } else { du }, dv])
     }
 
     /// The lifted parameters of a curve point at `t`, and whether the point
@@ -448,12 +537,17 @@ impl<'ir> Piece<'ir> {
             Source::Segment { from, to, .. } => Ok(Sample {
                 uv: self.segment_uv(*from, *to, t),
                 duv: [to[0] - from[0], to[1] - from[1]],
+                uncertainty: [0.0; 2],
+                swept: 0.0,
             }),
             Source::Pcurve { span, .. } => {
-                let uv = self.pcurve_uv(span.uv(eval, t)?, t);
+                let (uv, duv) = span.uv_duv(eval, t)?;
+                let uv = self.pcurve_uv(uv, t);
                 Ok(Sample {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
-                    duv: span.duv(eval, t)?,
+                    duv,
+                    uncertainty: [0.0; 2],
+                    swept: 0.0,
                 })
             }
             Source::Curve(curve) => {
@@ -461,29 +555,72 @@ impl<'ir> Piece<'ir> {
                     return Ok(Sample {
                         uv: [cached.uv[0] + self.shift[0], cached.uv[1] + self.shift[1]],
                         duv: cached.duv,
+                        uncertainty: cached.uncertainty,
+                        swept: cached.swept,
                     });
                 }
                 let (point, tangent) = curve.point_and_tangent(eval, t)?;
                 let (lifted, singular, maybe_partials) =
                     self.lifted_with_partials(eval, chart, t, point)?;
-                let partials = match maybe_partials {
-                    Some(partials) => partials,
-                    None => chart.partials(eval, lifted[0], lifted[1])?,
+                let (partials, foot_velocity) = match (chart, maybe_partials) {
+                    (_, Some(partials)) => (partials, None),
+                    (Chart::Canal(canal), None) if !singular => {
+                        canal.foot_partials(eval, lifted, point, tangent)?
+                    }
+                    (_, None) => (chart.partials(eval, lifted[0], lifted[1])?, None),
                 };
-                let duv = if singular {
-                    singular_velocity(partials.dv, tangent)?
+                let duv = match foot_velocity {
+                    Some(duv) => duv,
+                    None if singular => singular_velocity(partials.dv, tangent)?,
+                    None => parameter_velocity(partials.du, partials.dv, tangent)?,
+                };
+                let residual = point.vector_from(partials.point);
+                let remaining = if singular {
+                    singular_velocity(partials.dv, residual)
                 } else {
-                    parameter_velocity(partials.du, partials.dv, tangent)?
+                    parameter_velocity(partials.du, partials.dv, residual)
+                }
+                .unwrap_or([f64::INFINITY; 2]);
+                let chart_uncertainty = match chart {
+                    Chart::Canal(canal) => canal.parameter_uncertainty(eval, lifted, &partials)?,
+                    _ => [0.0; 2],
+                };
+                let uncertainty = [
+                    remaining[0].abs() + chart_uncertainty[0],
+                    remaining[1].abs() + chart_uncertainty[1],
+                ];
+                let swept = if remaining.iter().all(|step| step.is_finite()) {
+                    let [du, dv] = boxed(
+                        chart.domain(),
+                        self.periods,
+                        lifted,
+                        remaining,
+                        [partials.du, partials.dv],
+                        residual,
+                    );
+                    partials.du.cross(partials.dv).norm() * (du * duv[1] - dv * duv[0]).abs()
+                } else {
+                    f64::INFINITY
                 };
                 {
                     let mut cache = self.sample_cache.borrow_mut();
                     if cache.len() < 512 {
-                        cache.insert(t.to_bits(), Sample { uv: lifted, duv });
+                        cache.insert(
+                            t.to_bits(),
+                            Sample {
+                                uv: lifted,
+                                duv,
+                                uncertainty,
+                                swept,
+                            },
+                        );
                     }
                 }
                 Ok(Sample {
                     uv: [lifted[0] + self.shift[0], lifted[1] + self.shift[1]],
                     duv,
+                    uncertainty,
+                    swept,
                 })
             }
         }
@@ -553,25 +690,33 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// The parameters where the piece's `v` crosses an interior `v` knot of
-    /// a NURBS chart, computed once per piece.
-    pub(crate) fn v_knot_crossings(
+    /// The parameters where the piece's `axis` coordinate crosses a knot
+    /// line of a NURBS chart, computed once per piece and axis. The interior
+    /// knots count on an open axis; on a periodic axis every knot of one
+    /// period counts at each of its whole-period translates.
+    pub(crate) fn knot_crossings(
         &self,
         eval: &Eval<'_, '_>,
         chart: &Chart<'_>,
+        axis: usize,
     ) -> Measure<Vec<f64>> {
-        if let Some(crossings) = self.knot_crossings.get() {
+        if let Some(crossings) = self.knot_crossings[axis].get() {
             return Ok(crossings.clone());
         }
         let Chart::Nurbs(nurbs) = chart else {
             return Ok(Vec::new());
         };
-        let [v0, v1] = nurbs.domain[1];
-        let mut knots = nurbs.v_breaks();
-        knots.retain(|knot| v0 < *knot && *knot < v1);
+        let [low, high] = nurbs.domain[axis];
+        let period = nurbs.periods[axis];
+        let mut knots = if axis == 0 {
+            nurbs.u_breaks()
+        } else {
+            nurbs.v_breaks()
+        };
+        knots.retain(|knot| (low < *knot || (period.is_some() && low == *knot)) && *knot < high);
         knots.dedup();
-        let crossings = self.crossings(eval, chart, 1, &knots)?;
-        Ok(self.knot_crossings.get_or_init(|| crossings).clone())
+        let crossings = self.crossings(eval, chart, axis, &knots, period)?;
+        Ok(self.knot_crossings[axis].get_or_init(|| crossings).clone())
     }
 
     /// The parameters where the piece's `axis` coordinate crosses one of
@@ -584,6 +729,7 @@ impl<'ir> Piece<'ir> {
         chart: &Chart<'_>,
         axis: usize,
         values: &[f64],
+        period: Option<f64>,
     ) -> Measure<Vec<f64>> {
         let (low, high) = (self.t0.min(self.t1), self.t0.max(self.t1));
         let resolution = KNOT_CROSSING_RESOLUTION * (high - low);
@@ -611,10 +757,7 @@ impl<'ir> Piece<'ir> {
         let mut crossings = Vec::new();
         for pair in samples.windows(2) {
             let [(ta, a), (tb, b)] = [pair[0], pair[1]];
-            for &value in values {
-                if !((a < value && value < b) || (b < value && value < a)) {
-                    continue;
-                }
+            for value in bracketed(values, period, a, b) {
                 let (mut t_old, mut f_old) = (ta, a - value);
                 let (mut t_new, mut f_new) = (tb, b - value);
                 for _ in 0..MAX_KNOT_CROSSING_STEPS {
@@ -830,6 +973,54 @@ fn domain_seed(chart: &Chart<'_>, periods: [Option<f64>; 2], uv: [f64; 2]) -> [f
             None => uv[axis],
         }),
         None => uv,
+    }
+}
+
+/// The remaining inversion step from `uv` to the point `residual` away,
+/// with surface partials `[du, dv]` there, for an inversion that keeps the
+/// parameters of an open axis inside `domain`: where `step` would take such
+/// a parameter out through the bound it lies on, the parameter stays and
+/// the other one takes its own projection step, and no parameter of an
+/// open axis steps past a bound.
+fn boxed(
+    domain: Option<[[f64; 2]; 2]>,
+    periods: [Option<f64>; 2],
+    uv: [f64; 2],
+    step: [f64; 2],
+    [du, dv]: [Vector3; 2],
+    residual: Vector3,
+) -> [f64; 2] {
+    let Some(domain) = domain else {
+        return step;
+    };
+    let pinned = |axis: usize, step: f64| {
+        let [low, high] = domain[axis];
+        periods[axis].is_none()
+            && ((uv[axis] <= low && step < 0.0) || (uv[axis] >= high && step > 0.0))
+    };
+    let step = match [pinned(0, step[0]), pinned(1, step[1])] {
+        [false, false] => step,
+        [true, true] => [0.0; 2],
+        [true, false] => [0.0, projection(residual, dv)],
+        [false, true] => [projection(residual, du), 0.0],
+    };
+    std::array::from_fn(|axis| {
+        let [low, high] = domain[axis];
+        match periods[axis] {
+            Some(_) => step[axis],
+            None => step[axis].max(low - uv[axis]).min(high - uv[axis]),
+        }
+    })
+}
+
+/// The parameter step along `partial` alone that best reaches `residual`;
+/// zero where the partial vanishes.
+fn projection(residual: Vector3, partial: Vector3) -> f64 {
+    let norm = partial.dot(partial);
+    if norm.is_finite() && norm > 0.0 {
+        residual.dot(partial) / norm
+    } else {
+        0.0
     }
 }
 
@@ -1090,7 +1281,8 @@ fn parameter_velocity(du: Vector3, dv: Vector3, tangent: Vector3) -> Measure<[f6
 
 #[cfg(test)]
 mod tests {
-    use super::unwrap;
+    use super::{boxed, unwrap};
+    use cadmpeg_ir::math::Vector3;
 
     const TAU: f64 = std::f64::consts::TAU;
     const PI: f64 = std::f64::consts::PI;
@@ -1131,5 +1323,59 @@ mod tests {
         assert!(unwrap([Some(TAU), None], &samples).is_err());
         let all_singular = [(0.0, [0.0, 0.0], true), (1.0, [0.0, 0.0], true)];
         assert!(unwrap([Some(TAU), None], &all_singular).is_err());
+    }
+
+    /// Skewed partials, so that the joint step's `v` part differs from the
+    /// projection onto `dv` alone.
+    fn skewed() -> [Vector3; 2] {
+        [Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 1.0, 0.0)]
+    }
+
+    #[test]
+    fn a_step_out_through_a_bound_leaves_the_other_parameter_its_own_projection() {
+        let domain = Some([[0.0, 1.0], [0.0, 1.0]]);
+        let residual = Vector3::new(-0.2, 0.1, 0.0);
+        let joint = [-0.3, 0.1];
+        let step = boxed(domain, [None, None], [0.0, 0.5], joint, skewed(), residual);
+        assert_eq!(step[0], 0.0);
+        assert!((step[1] + 0.05).abs() < 1.0e-15);
+        let inward = boxed(domain, [None, None], [1.0, 0.5], joint, skewed(), residual);
+        assert_eq!(inward, joint);
+        let periodic = boxed(
+            domain,
+            [Some(1.0), None],
+            [0.0, 0.5],
+            joint,
+            skewed(),
+            residual,
+        );
+        assert_eq!(periodic, joint);
+    }
+
+    #[test]
+    fn a_step_stops_at_the_bound_it_would_pass() {
+        let domain = Some([[0.0, 1.0], [0.0, 1.0]]);
+        let residual = Vector3::new(0.0, 0.0, 0.0);
+        let step = boxed(
+            domain,
+            [None, None],
+            [0.9, 0.05],
+            [0.5, -0.5],
+            skewed(),
+            residual,
+        );
+        assert!((step[0] - 0.1).abs() < 1.0e-15);
+        assert!((step[1] + 0.05).abs() < 1.0e-15);
+        assert_eq!(
+            boxed(
+                None,
+                [None, None],
+                [0.9, 0.05],
+                [0.5, -0.5],
+                skewed(),
+                residual
+            ),
+            [0.5, -0.5]
+        );
     }
 }

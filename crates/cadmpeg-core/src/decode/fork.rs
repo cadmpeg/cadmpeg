@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::parallelism::Schedule;
+use crate::parallelism::{Schedule, WORKER_STACK_BYTES};
 
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
@@ -24,10 +24,6 @@ use super::{DecodeArena, DecodeContext};
 
 /// Most of the pool that one fork holds in reserve per dimension.
 const CHUNK: u64 = 1 << 20;
-
-/// The stack of a fork's thread: that of a main thread, so that a fork
-/// runs what the calling thread runs.
-const FORK_STACK_BYTES: usize = 8 << 20;
 
 /// The allowance every fork of one fan-out, and of the fan-outs nested in
 /// it, draws from: per pooled dimension, what the session had left when the
@@ -175,6 +171,9 @@ impl DecodeContext<'_> {
         items: &'i [I],
         run: impl Fn(&DecodeContext<'_>, &'i I) -> R + Sync,
     ) -> Vec<R> {
+        if schedule.runs_serially() {
+            return items.iter().map(|item| run(self, item)).collect();
+        }
         let started = Instant::now();
         let mut done = Vec::with_capacity(items.len());
         while done.len() < items.len() && started.elapsed() < schedule.serial_span {
@@ -280,7 +279,7 @@ impl DecodeContext<'_> {
                 .filter_map(|_| {
                     let fan_out = Arc::clone(&items_fan_out);
                     std::thread::Builder::new()
-                        .stack_size(FORK_STACK_BYTES)
+                        .stack_size(WORKER_STACK_BYTES)
                         .spawn_scoped(scope, move || {
                             let mut ran = Vec::new();
                             loop {

@@ -1209,10 +1209,83 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
             curve = next_curve;
         }
         if profile.len() >= 2 {
+            orient_profile_arcs_by_geometry(&mut profile, entities);
             profiles.push(profile);
         }
     }
     profiles
+}
+
+/// Largest gap, in millimetres, at which two profile curve ends form one junction.
+const EPS_CURVES_PROFILE_JUNCTION_MM: f64 = 1.0e-6;
+
+/// Reverse each arc use whose stored sweep runs opposite to its endpoint
+/// references, so that its geometric start meets the preceding curve's end.
+fn orient_profile_arcs_by_geometry<E: Borrow<SketchEntity>>(
+    profile: &mut [SketchEntityUse],
+    entities: &[E],
+) {
+    let by_id = entities
+        .iter()
+        .map(|entity| (entity.borrow().id(), entity.borrow()))
+        .collect::<HashMap<_, _>>();
+    let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
+        let entity = by_id.get(&use_.entity)?;
+        let (start, end) = match *entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
+            SketchGeometryDefinition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let center = center.get();
+                let radius = radius.get();
+                let at = |angle: f64| {
+                    Point2::new(
+                        center.u + radius * angle.cos(),
+                        center.v + radius * angle.sin(),
+                    )
+                };
+                (at(start_angle.get()), at(end_angle.get()))
+            }
+            _ => return None,
+        };
+        Some(if reversed { (end, start) } else { (start, end) })
+    };
+    let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
+    let count = profile.len();
+    for index in 0..count {
+        let is_arc = by_id.get(&profile[index].entity).is_some_and(|entity| {
+            matches!(
+                *entity.geometry.definition(),
+                SketchGeometryDefinition::Arc { .. }
+            )
+        });
+        if !is_arc {
+            continue;
+        }
+        let previous = &profile[(index + count - 1) % count];
+        let next = &profile[(index + 1) % count];
+        let (Some((_, previous_end)), Some((next_start, _))) = (
+            oriented(previous, previous.reversed),
+            oriented(next, next.reversed),
+        ) else {
+            continue;
+        };
+        let current = &profile[index];
+        let (Some((start, end)), Some((flipped_start, flipped_end))) = (
+            oriented(current, current.reversed),
+            oriented(current, !current.reversed),
+        ) else {
+            continue;
+        };
+        let stored = gap(previous_end, start) + gap(end, next_start);
+        let flipped = gap(previous_end, flipped_start) + gap(flipped_end, next_start);
+        if stored > EPS_CURVES_PROFILE_JUNCTION_MM && flipped <= EPS_CURVES_PROFILE_JUNCTION_MM {
+            profile[index].reversed = !profile[index].reversed;
+        }
+    }
 }
 
 pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<(Point2, f64)> {

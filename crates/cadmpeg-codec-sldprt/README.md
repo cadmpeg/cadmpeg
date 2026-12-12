@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Inspect `decoded.report().losses` before consuming geometry. A successful decode can return a partial model alongside warnings. Unsupported curve and surface carriers retain their topology as opaque geometry linked to preserved source bytes. When no Parasolid body stream yields a graph, the result carries container metadata and blocking geometry diagnostics.
 
-Set `DecodeOptions::depth` to `DecodeDepth::Container` to skip geometry decoding. `Codec::inspect` inventories compressed blocks, section directory entries, cache cells, payload families, and embedded Parasolid schemas without building IR.
+Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` to skip geometry decoding. `Codec::inspect` inventories compressed blocks, section directory entries, cache cells, payload families, and embedded Parasolid schemas without building IR.
 
 ## Format and transfer
 

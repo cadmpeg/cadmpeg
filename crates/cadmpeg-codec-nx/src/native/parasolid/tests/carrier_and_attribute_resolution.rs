@@ -24,6 +24,9 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::report::loss::LossCategory;
 use cadmpeg_parasolid::xmt::XmtTarget;
+use cadmpeg_parasolid::xt::carrier::intersection::{
+    BlendBoundFraming, ChartPointLayout, SupportUvFraming, TermUseFraming,
+};
 use std::io::Cursor;
 
 #[test]
@@ -41,7 +44,7 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     bytes.extend_from_slice(&0x0030u16.to_be_bytes());
     bytes.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
     bytes.push(2);
-    let definitions = crate::parasolid::attribute_definitions(&bytes);
+    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes);
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].offset, 26);
     assert_eq!(u32::from(definitions[0].xmt), 0x12b);
@@ -53,7 +56,7 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     assert_eq!(
         definitions[0]
             .action_codes
-            .map(crate::parasolid::attribute_action::AttributeAction::code),
+            .map(cadmpeg_parasolid::xt::attribute::AttributeAction::code),
         [0, 1, 2, 3, 4, 5, 6, 0]
     );
     assert_eq!(XmtTarget::to_wire(definitions[0].field_names_xmt), 0x30);
@@ -71,20 +74,22 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     );
 
     let truncated = &bytes[..bytes.len() - 1];
-    assert!(crate::parasolid::attribute_definitions(truncated).is_empty());
+    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(truncated).is_empty());
 
     let mut duplicate_identifier = bytes.clone();
     duplicate_identifier.splice(26..26, bytes[1..26].iter().copied());
-    assert!(crate::parasolid::attribute_definitions(&duplicate_identifier).is_empty());
+    assert!(
+        cadmpeg_parasolid::xt::attribute::attribute_definitions(&duplicate_identifier).is_empty()
+    );
 
     bytes[42] = 7;
-    assert!(crate::parasolid::attribute_definitions(&bytes).is_empty());
+    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes).is_empty());
     bytes[42] = 0;
     bytes[52] = 2;
-    assert!(crate::parasolid::attribute_definitions(&bytes).is_empty());
+    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes).is_empty());
     bytes[52] = 0;
     bytes[20] = 0;
-    assert!(crate::parasolid::attribute_definitions(&bytes).is_empty());
+    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes).is_empty());
 }
 
 #[test]
@@ -105,7 +110,7 @@ fn parasolid_attribute_definition_accepts_fourteen_legal_owner_flags() {
     bytes.extend_from_slice(&[2, 3]);
     bytes.extend_from_slice(&[0, 0x4f]);
 
-    let definitions = crate::parasolid::attribute_definitions(&bytes);
+    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes);
     assert_eq!(definitions.len(), 1);
     assert_eq!(u32::from(definitions[0].xmt), 20);
     assert_eq!(definitions[0].legal_owner_flags.as_slice().len(), 14);
@@ -399,7 +404,7 @@ fn decode_emits_charted_surface_intersection_construction() {
     assert_eq!(terms[1].data.point().get(), [10.0, 0.0, 0.0]);
     assert!(terms
         .iter()
-        .all(|term| matches!(term.framing, crate::intersection::TermUseFraming::Direct)));
+        .all(|term| matches!(term.framing, TermUseFraming::Direct)));
     let support_uv = result
         .ir()
         .native
@@ -419,10 +424,7 @@ fn decode_emits_charted_surface_intersection_construction() {
             .collect::<Vec<_>>(),
         [0.0, 0.0, 0.01, 0.0]
     );
-    assert!(matches!(
-        support_uv[0].framing,
-        crate::intersection::SupportUvFraming::Direct
-    ));
+    assert!(matches!(support_uv[0].framing, SupportUvFraming::Direct));
     let charts = result
         .ir()
         .native
@@ -435,7 +437,13 @@ fn decode_emits_charted_surface_intersection_construction() {
     assert_eq!(charts[0].preamble.base_parameter(), 0.0);
     assert_eq!(charts[0].preamble.base_scale(), 1.0);
     assert_eq!(json::to_value(&charts[0]).unwrap()["chart_count"], 2);
-    assert_eq!(charts[0].preamble.chordal_error().get(), 0.000_01);
+    assert_eq!(
+        charts[0]
+            .preamble
+            .chordal_error()
+            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
+        Some(0.000_01)
+    );
     assert_eq!(charts[0].preamble.angular_error(), 0.001);
     assert_eq!(
         charts[0]
@@ -448,7 +456,7 @@ fn decode_emits_charted_surface_intersection_construction() {
     );
     assert!(matches!(
         charts[0].data.point_layout(),
-        crate::intersection::ChartPointLayout::Xyz3
+        ChartPointLayout::Xyz3
     ));
 
     let procedural = result
@@ -519,10 +527,7 @@ fn decode_resolves_intersection_second_support_through_blend_bound() {
     assert!(records[0].state.sense());
     assert_eq!(records[0].state.boundary_index(), 0);
     assert_eq!(records[0].state.blend_surface(), 13);
-    assert_eq!(
-        records[0].framing,
-        crate::intersection::BlendBoundFraming::PartitionDirect
-    );
+    assert_eq!(records[0].framing, BlendBoundFraming::PartitionDirect);
 
     let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
         context,

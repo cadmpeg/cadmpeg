@@ -149,14 +149,15 @@ use super::attributes::{
 };
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, is_asm_stream_delimiter, is_coedge_record,
-    is_edge_record, is_known_record_head, is_vertex_record, norm3, pcurve_inline_tail_flags,
+    is_edge_record, is_known_record_head, is_vertex_record, pcurve_inline_tail_flags,
     pcurve_uv_offset, record_reversed, reverse_curve_geometry, scale_point, sense_at,
-    tolerant_coedge_extension, vertex_point_ref,
+    straight_parameter_scale, tolerant_coedge_extension, vertex_point_ref,
 };
 use super::topology::{
     loop_chain, region_chain, ring_coedges, shell_chain, shell_faces, subshell_ancestor_shells,
 };
 use super::{id, inherited_attribute_target, AsmBrep, Carriers, Reachable, WireShellTopology};
+use super::{FastMap, FastSet};
 const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
@@ -4633,13 +4634,13 @@ pub(super) fn emit_edges(
                             }
                         } else if curve_record.head() == "straight" {
                             // Native line parameters are multiples of the
-                            // stored direction vector, whose length is the
-                            // parameter scale; the IR carrier's unit direction
-                            // lives in millimeter space.
-                            let scale = collect_carrier(curve_record)
-                                .vectors
-                                .first()
-                                .map_or(1.0, |vector| norm3(*vector));
+                            // stored direction vector, scaled by the explicit
+                            // parameter scale that follows it where one is
+                            // stored (a variable-radius blend boundary has a
+                            // unit direction and a scale above 1); the IR
+                            // carrier's unit direction lives in millimeter
+                            // space.
+                            let scale = straight_parameter_scale(curve_record);
                             a *= scale * LEN_TO_MM;
                             b *= scale * LEN_TO_MM;
                         }
@@ -5110,7 +5111,7 @@ pub fn emit_containers(
     } = wire;
     let attribute_color = |entity: &Record| attribute_chain_color(entity, by_index);
     let attribute_name = |entity: &Record| retained_attribute_name(ctx, entity, by_index);
-    let mut emitted_shells = HashSet::new();
+    let mut emitted_shells = FastSet::default();
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
 
     for r in records.iter().filter(|record| record.head() == "shell") {
@@ -5284,7 +5285,7 @@ pub fn emit_attributes(
         ..
     } = reach;
     let mut emitted_attributes = HashSet::new();
-    let mut attribute_targets = HashMap::new();
+    let mut attribute_targets = FastMap::default();
     for record in records {
         out.mark(super::units::Pass::Attributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
@@ -5438,18 +5439,18 @@ pub(super) fn count_other_records(
         ..
     } = reach;
     // Count remaining record kinds we neither emitted nor preserved.
-    let kept_transforms: HashSet<i64> = records
+    let kept_transforms: FastSet<i64> = records
         .iter()
         .filter(|record| record.head() == "body")
         .filter_map(|record| record.ref_at(5))
-        .collect::<std::collections::HashSet<_>>();
-    let pcurve_intcurves: HashSet<i64> = records
+        .collect();
+    let pcurve_intcurves: FastSet<i64> = records
         .iter()
         .filter(|record| {
             i64::try_from(record.index).is_ok_and(|index| kept_pcurves.contains(&index))
         })
         .filter_map(|record| record.ref_at(4))
-        .collect::<std::collections::HashSet<_>>();
+        .collect();
     for r in records {
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")

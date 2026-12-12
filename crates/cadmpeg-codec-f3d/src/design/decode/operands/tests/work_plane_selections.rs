@@ -117,3 +117,181 @@ fn a_work_plane_input_refuses_another_registration_identity_or_end() {
         assert!(work_plane_input_selection(&bytes, &types, &header()).is_none());
     }
 }
+
+/// A recipe selection 200 whose envelope holds one recipe of each family in
+/// `families`, in record 203 or, with `later_record`, in a record 204 after
+/// it, closed by the header of record `next`, with the recipe records it
+/// names.
+fn recipe_selection(
+    families: &[(&[u8], crate::records::recipes::ConstructionRecipeKind)],
+    next: u32,
+    later_record: bool,
+) -> (
+    Vec<u8>,
+    Vec<crate::records::recipes::ConstructionRecipe>,
+    u64,
+) {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"414", 200);
+    indexed_header(&mut bytes, *b"267", 200);
+    indexed_header(&mut bytes, *b"308", 201);
+    indexed_header(&mut bytes, *b"317", 202);
+    indexed_header(&mut bytes, *b"318", 203);
+    if later_record {
+        indexed_header(&mut bytes, *b"308", 204);
+    }
+    let mut recipes = Vec::new();
+    for (ordinal, (family, kind)) in families.iter().enumerate() {
+        bytes.extend_from_slice(&u32::try_from(family.len()).unwrap().to_le_bytes());
+        let at = u64::try_from(bytes.len()).unwrap();
+        bytes.extend_from_slice(family);
+        for value in [-1i32, 2, 1, -1, 0, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        recipes.push(crate::records::recipes::ConstructionRecipe {
+            id: format!("f3d:Design/BulkStream.dat:construction-recipe#{at}"),
+            byte_offset: at,
+            kind: *kind,
+            design: None,
+            recipe_index: u32::try_from(ordinal).unwrap(),
+            record_index: None,
+        });
+    }
+    let next_at = u64::try_from(bytes.len()).unwrap();
+    indexed_header(&mut bytes, *b"308", next);
+    (bytes, recipes, next_at)
+}
+
+/// The registrations of a recipe selection 200 of type `selection` and of
+/// its three nested records.
+fn envelope(selection: (&'static str, u32)) -> HashMap<u64, Vec<(&'static str, u32)>> {
+    HashMap::from([
+        (200, vec![selection]),
+        (201, vec![("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1)]),
+        (202, vec![("5FBE538E-139B-46D4-BCAF-CC796D1E1F78", 0)]),
+        (203, vec![("7ACC2A03-0261-4879-A14A-A93D661A5BDC", 3)]),
+    ])
+}
+
+#[test]
+fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
+    use crate::design::decode::operands::work_constructions::work_plane_recipe_input;
+    use crate::records::recipes::ConstructionRecipeKind;
+    type Families<'a> = &'a [(&'static [u8], ConstructionRecipeKind)];
+    const FACE: (&[u8], ConstructionRecipeKind) =
+        (b"face_recipe_data", ConstructionRecipeKind::Face);
+    const VERTEX: (&[u8], ConstructionRecipeKind) =
+        (b"vertex_recipe_data", ConstructionRecipeKind::Vertex);
+    const EDGE: (&[u8], ConstructionRecipeKind) =
+        (b"edge_recipe_data", ConstructionRecipeKind::Edge);
+    let header = DesignRecordHeader {
+        id: "f3d:Design/BulkStream.dat:design-record-header#200".into(),
+        record_index: 200,
+        class_tag: "414".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+    };
+    let read = |families: Families<'_>,
+                next: u32,
+                registrations: &HashMap<u64, Vec<(&'static str, u32)>>,
+                (past_limit, later_record): (bool, bool)| {
+        let (bytes, recipes, next_at) = recipe_selection(families, next, later_record);
+        let limit = if past_limit { next_at - 1 } else { next_at };
+        work_plane_recipe_input(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            "f3d:Design/BulkStream.dat",
+            &header,
+            (&recipes, registrations),
+            limit,
+        )
+        .map(|input| {
+            (
+                input.record_index,
+                input.recipe_kind,
+                input.recipe_id == recipes[0].id,
+            )
+        })
+    };
+    let registered = envelope((RECIPE_GUID, 3));
+    assert_eq!(
+        read(&[FACE], 205, &registered, (false, false)),
+        Some((200, ConstructionRecipeKind::Face, true))
+    );
+    assert_eq!(
+        read(&[VERTEX], 207, &registered, (false, false)),
+        Some((200, ConstructionRecipeKind::Vertex, true))
+    );
+    assert_eq!(
+        read(&[FACE], 205, &envelope((RECIPE_GUID, 2)), (false, false)),
+        Some((200, ConstructionRecipeKind::Face, true))
+    );
+    let mut twice = registered.clone();
+    twice.get_mut(&200).unwrap().push((RECIPE_GUID, 3));
+    let mut nested_other = registered.clone();
+    nested_other.insert(203, vec![(IDENTITY, 0)]);
+    let mut nested_missing = registered.clone();
+    nested_missing.remove(&202);
+    let other = envelope((SELECTION, 1));
+    let old = envelope((RECIPE_GUID, 1));
+    for (families, registrations, alter) in [
+        (&[FACE, VERTEX][..], &registered, (false, false)),
+        (&[EDGE][..], &registered, (false, false)),
+        (&[][..], &registered, (false, false)),
+        (&[VERTEX][..], &registered, (false, true)),
+        (&[FACE][..], &registered, (true, false)),
+        (&[FACE][..], &other, (false, false)),
+        (&[FACE][..], &twice, (false, false)),
+        (&[FACE][..], &old, (false, false)),
+        (&[FACE][..], &nested_other, (false, false)),
+        (&[FACE][..], &nested_missing, (false, false)),
+    ] {
+        assert!(read(families, 205, registrations, alter).is_none());
+    }
+    let (bytes, recipes, _) = recipe_selection(&[FACE], 205, false);
+    let mut gapped = bytes[..22].to_vec();
+    indexed_header(&mut gapped, *b"308", 999);
+    gapped.extend_from_slice(&bytes[22..]);
+    let shifted = recipes
+        .iter()
+        .map(|recipe| crate::records::recipes::ConstructionRecipe {
+            id: format!(
+                "f3d:Design/BulkStream.dat:construction-recipe#{}",
+                recipe.byte_offset + 11
+            ),
+            byte_offset: recipe.byte_offset + 11,
+            ..recipe.clone()
+        })
+        .collect::<Vec<_>>();
+    assert!(work_plane_recipe_input(
+        &gapped,
+        &crate::design::test_support::indexed_record_offsets_for_test(&gapped),
+        "f3d:Design/BulkStream.dat",
+        &header,
+        (&shifted, &registered),
+        u64::try_from(gapped.len()).unwrap(),
+    )
+    .is_none());
+    let (mut bytes, mut recipes, _) = recipe_selection(&[EDGE], 205, false);
+    bytes.extend_from_slice(&u32::try_from(FACE.0.len()).unwrap().to_le_bytes());
+    let outside = u64::try_from(bytes.len()).unwrap();
+    bytes.extend_from_slice(FACE.0);
+    bytes.extend_from_slice(&[0; 24]);
+    indexed_header(&mut bytes, *b"308", 206);
+    recipes.push(crate::records::recipes::ConstructionRecipe {
+        id: format!("f3d:Design/BulkStream.dat:construction-recipe#{outside}"),
+        byte_offset: outside,
+        kind: ConstructionRecipeKind::Face,
+        design: None,
+        recipe_index: 1,
+        record_index: None,
+    });
+    assert!(work_plane_recipe_input(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        "f3d:Design/BulkStream.dat",
+        &header,
+        (&recipes, &registered),
+        u64::try_from(bytes.len()).unwrap(),
+    )
+    .is_none());
+}

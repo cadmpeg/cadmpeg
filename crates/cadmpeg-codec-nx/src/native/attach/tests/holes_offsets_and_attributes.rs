@@ -1421,5 +1421,3 @@ fn carrier_index_matches_the_last_carrier_scans_over_many_copies() {
     assert!(curved > 100);
     assert!(equal_pairs > 10);
 }
-
-mod topology_attributes;

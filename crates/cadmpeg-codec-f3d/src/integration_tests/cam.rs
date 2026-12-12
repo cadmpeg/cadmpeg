@@ -260,7 +260,7 @@ fn cam_obeys_requested_content_scope() {
         cadmpeg_core::decode::DecodeDepth::Design,
     ] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let result = F3dCodec.decode(&mut Cursor::new(&part), &options).unwrap();
