@@ -817,6 +817,8 @@ pub(crate) struct SpatialSketchEntityPair {
 /// A relation or a dimension, of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchConstraintDefinition {
+    /// A point of the sketch held at its stored position.
+    Fixed { entity: SpatialSketchEntityId },
     Coincident {
         first: SpatialSketchEntityId,
         second: SpatialSketchEntityId,
@@ -912,7 +914,8 @@ impl SpatialSketchConstraintDefinition {
             | Self::ParallelLineSetDistance { parameter, .. } => Some(parameter),
             Self::Offset { parameter, .. } => parameter.as_ref().map(|parameter| &parameter.id),
             Self::Native { parameter, .. } => parameter.as_ref(),
-            Self::Coincident { .. }
+            Self::Fixed { .. }
+            | Self::Coincident { .. }
             | Self::Symmetric { .. }
             | Self::PointOnSurface { .. }
             | Self::Midpoint { .. }
@@ -925,6 +928,7 @@ impl SpatialSketchConstraintDefinition {
     /// The relation, where its operands can be those of one.
     pub(crate) fn consistent(self) -> Option<Self> {
         let consistent = match &self {
+            Self::Fixed { .. } => true,
             Self::Coincident { first, second }
             | Self::Tangent { first, second }
             | Self::PointDistance { first, second, .. }

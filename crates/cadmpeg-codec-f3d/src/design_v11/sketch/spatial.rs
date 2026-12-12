@@ -246,6 +246,7 @@ fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial
             b: entity(second),
             about: entity(axis),
         }),
+        Kind::Fixed { entity: of } => Some(SketchRelation::Fixed { of: entity(of) }),
         Kind::Midpoint { point, entity: of } => Some(SketchRelation::Midpoint {
             point: point.clone(),
             of: entity(of),
@@ -323,6 +324,7 @@ fn native(
                 values,
             }
         }
+        Kind::Fixed { entity } => ("fixed", vec![entity]),
         Kind::Coincident { first, second } => ("coincident", vec![first, second]),
         Kind::Symmetric {
             first,
