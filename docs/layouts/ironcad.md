@@ -43,6 +43,81 @@ Parsed by:
 | 46 | 4 | `colours_used` | `u32` | little | spec | \| 46 \| 4 \| `colours_used` \| `0`. \| · value `0` |
 | 50 | 4 | `colours_important` | `u32` | little | spec | \| 50 \| 4 \| `colours_important` \| |
 
+## `property_set_stream_header`
+
+Spec §1.4 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `byte_order` | `u16` | little | spec | \| 0 \| 2 \| `byte_order` \| `FFFE`. \| · value `65534` |
+| 2 | 2 | `version` | `u16` | little | spec | \| 2 \| 2 \| `version` \| |
+| 4 | 4 | `system_identifier` | `u32` | little | spec | \| 4 \| 4 \| `system_identifier` \| |
+| 8 | 16 | `clsid` | `bytes[16]` | little | spec | \| 8 \| 16 \| `clsid` \| |
+| 24 | 4 | `section_count` | `u32` | little | spec | \| 24 \| 4 \| `section_count` \| |
+
+## `property_set_section_entry`
+
+Spec §1.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `fmtid` | `bytes[16]` | little | spec | the 16-byte format identifier (FMTID) of the |
+| 16 | 4 | `section_offset` | `u32` | little | spec | then the `u32` offset of the section from the start of the stream |
+
+## `property_set_section_header`
+
+Spec §1.4 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `size` | `u32` | little | spec | its `u32` byte size |
+| 4 | 4 | `property_count` | `u32` | little | spec | its `u32` property count |
+
+## `property_set_property_entry`
+
+Spec §1.4 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `property_id` | `u32` | little | spec | the `u32` property identifier, then the `u32` offset of the value |
+| 4 | 4 | `value_offset` | `u32` | little | spec | the `u32` offset of the value from the start of the section |
+
+## `property_set_value_header`
+
+Spec §1.4 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | its `u16` type |
+| 2 | 2 | `padding` | `bytes[2]` | little | spec | two padding bytes |
+
+## `property_set_dictionary_entry`
+
+Spec §1.4 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `property_id` | `u32` | little | spec | the `u32` property identifier and the `u32` name length |
+| 4 | 4 | `name_length` | `u32` | little | spec | the `u32` name length in code units |
+
 ## `frame_header`
 
 Spec §2 · layout: byte offsets · size: 20 B
