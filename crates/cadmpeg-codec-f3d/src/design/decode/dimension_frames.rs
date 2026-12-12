@@ -7,7 +7,9 @@ use cadmpeg_core::decode::index_from_u32;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
-use crate::design::decode::meta::{decode_types, stream_types_by_class_tag};
+use crate::design::decode::meta::{
+    asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
+};
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
@@ -38,6 +40,33 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
+
+/// The record indices that the null locus of a dimension frame names in one
+/// stream: record 0, and the record that the stream's type table registers as
+/// `AssetSettings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NullLocus(AssetSettingsRegistration);
+
+impl NullLocus {
+    /// The null locus of the design `BulkStream` `bulk_entry_name`.
+    fn of_stream(scan: &ContainerScan, bulk_entry_name: &str) -> Self {
+        Self(asset_settings_registration(scan, bulk_entry_name))
+    }
+
+    /// Whether a frame operand that stores `index` is the null locus.
+    pub(crate) fn names(self, index: u32) -> bool {
+        index == 0 || self.0 == AssetSettingsRegistration::Record(index)
+    }
+}
+
+/// The records that the operands of a dimension annotation frame in one stream
+/// may name.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrameReferences<'a> {
+    pub(crate) geometry_indices: &'a HashSet<u32>,
+    pub(crate) sketch_entities: &'a HashSet<u32>,
+    pub(crate) null_locus: NullLocus,
+}
 
 /// Record slices every dimension-record decode pass reads: the container scan
 /// plus the parameter, owner, companion, scope, record-header, and sketch
@@ -1030,12 +1059,14 @@ pub(crate) fn decode_dimension_locus_pairs(
         let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
             continue;
         };
+        let null_locus = NullLocus::of_stream(scan, &entry.name);
         let Some(mut pair) = find_dimension_locus_pair(
             bytes,
             start,
             end,
             companion.record_index(),
             geometry_indices,
+            null_locus,
         ) else {
             continue;
         };
@@ -1104,10 +1135,17 @@ fn find_dimension_locus_pair(
     end: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
 ) -> Option<DesignDimensionLocusPair> {
     let parse = |at| {
-        parse_dimension_locus_pair(bytes, at, companion_record_index, geometry_indices)
-            .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))
+        parse_dimension_locus_pair(
+            bytes,
+            at,
+            companion_record_index,
+            geometry_indices,
+            null_locus,
+        )
+        .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))
     };
     let mut candidate = parse(start);
     let mut position = start.checked_add(1);
@@ -1149,6 +1187,7 @@ fn parse_dimension_locus_pair(
     start: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
 ) -> Option<DesignDimensionLocusPair> {
     let (class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
@@ -1158,7 +1197,7 @@ fn parse_dimension_locus_pair(
         || bytes.get(start + 19) != Some(&1)
         || View::u32_le_at(bytes, start + 20) != Some(3)
         || bytes.get(start + 24) != Some(&1)
-        || View::u32_le_at(bytes, start + 25) != Some(0)
+        || !View::u32_le_at(bytes, start + 25).is_some_and(|index| null_locus.names(index))
         || bytes.get(start + 29..start + 35) != Some(&[0; 6])
         || bytes.get(start + 39) != Some(&1)
         || bytes.get(start + 44..start + 50) != Some(&[0; 6])
@@ -1269,12 +1308,14 @@ pub(crate) fn decode_dimension_null_locus_pairs(
         let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
             continue;
         };
+        let null_locus = NullLocus::of_stream(scan, &entry.name);
         let Some(mut pair) = find_dimension_null_locus_pair(
             bytes,
             start,
             end,
             companion.record_index(),
             geometry_indices,
+            null_locus,
         ) else {
             continue;
         };
@@ -1302,10 +1343,17 @@ fn find_dimension_null_locus_pair(
     end: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
 ) -> Option<DesignDimensionLocusPair> {
     let parse = |at| {
-        parse_dimension_null_locus_pair(bytes, at, companion_record_index, geometry_indices)
-            .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))
+        parse_dimension_null_locus_pair(
+            bytes,
+            at,
+            companion_record_index,
+            geometry_indices,
+            null_locus,
+        )
+        .filter(|pair| pair.paired_byte_offset() < u64_from_index(end))
     };
     let mut candidate = parse(start);
     let mut position = start.checked_add(1);
@@ -1329,6 +1377,7 @@ fn parse_dimension_null_locus_pair(
     start: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
 ) -> Option<DesignDimensionLocusPair> {
     let (class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
@@ -1338,7 +1387,7 @@ fn parse_dimension_null_locus_pair(
         || bytes.get(start + 19) != Some(&1)
         || View::u32_le_at(bytes, start + 20) != Some(2)
         || bytes.get(start + 24) != Some(&1)
-        || View::u32_le_at(bytes, start + 25) != Some(0)
+        || !View::u32_le_at(bytes, start + 25).is_some_and(|index| null_locus.names(index))
         || bytes.get(start + 29..start + 35) != Some(&[0; 6])
         || bytes.get(start + 39) != Some(&1)
         || bytes.get(start + 44..start + 50) != Some(&[0; 6])
@@ -1453,6 +1502,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         };
         let geometry_indices = geometry.get(stream).unwrap_or(&no_indices);
         let sketch_entities = entities.get(stream).unwrap_or(&no_indices);
+        let null_locus = NullLocus::of_stream(scan, &entry.name);
         let mut governed_owners = HashMap::new();
         for owner in owners.iter().filter(|owner| {
             native_stream(owner.id()) == Some(stream)
@@ -1522,8 +1572,11 @@ pub(crate) fn decode_dimension_annotation_frames(
                     end,
                     containing_companion_record_index,
                     &governed_owners,
-                    geometry_indices,
-                    sketch_entities,
+                    FrameReferences {
+                        geometry_indices,
+                        sketch_entities,
+                        null_locus,
+                    },
                 ) {
                     if frame.paired_byte_offset() >= u64_from_index(end) {
                         position = at + 1;
@@ -1562,9 +1615,13 @@ fn parse_dimension_annotation_frame(
     end: usize,
     companion_record_index: Option<u32>,
     governed_owners: &HashMap<u32, u32>,
-    geometry_indices: &HashSet<u32>,
-    sketch_entities: &HashSet<u32>,
+    references: FrameReferences<'_>,
 ) -> Option<DesignDimensionAnnotationFrame> {
+    let FrameReferences {
+        geometry_indices,
+        sketch_entities,
+        null_locus,
+    } = references;
     let (class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
     if after_tag != start.checked_add(7)?
@@ -1587,8 +1644,12 @@ fn parse_dimension_annotation_frame(
         {
             return None;
         }
-        let geometry_record_index =
-            std::num::NonZeroU32::new(View::u32_le_at(bytes, position + 1)?);
+        let stored = View::u32_le_at(bytes, position + 1)?;
+        let geometry_record_index = if null_locus.names(stored) {
+            None
+        } else {
+            Some(NonZeroU32::new(stored)?)
+        };
         if geometry_record_index.is_some_and(|index| !geometry_indices.contains(&index.get())) {
             return None;
         }
