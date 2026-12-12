@@ -960,11 +960,11 @@ fn complete_counted_face_recipe(operand: &DesignFaceOperand) -> Option<usize> {
     {
         return None;
     }
-    let boundary_edge_count =
-        unique_preceding_face_boundaries(&operand.historical_support_contexts)
-            .and_then(boundary_edge_count);
-    (operand.recipe_nodes.len() == header_value || boundary_edge_count == Some(header_value))
-        .then_some(header_value)
+    if operand.recipe_nodes.len() == header_value {
+        return Some(header_value);
+    }
+    let boundaries = unique_preceding_face_boundaries(&operand.historical_support_contexts)?;
+    (boundary_edge_count(boundaries)? == header_value).then_some(header_value)
 }
 
 /// Return the result-face lane of a legacy bounded-face recipe.
@@ -2300,6 +2300,19 @@ pub(crate) mod tests {
         operand.historical_support_contexts[2].changed_preceding_face_slots = vec![20];
         operand.recipe_nodes[0].recipe_structure = None;
         assert_eq!(super::extrude_termination_changed_support(&operand), None);
+    }
+
+    #[test]
+    fn counted_recipe_accepts_nodes_or_a_unique_preceding_boundary() {
+        let mut operand = legacy_face_candidate_limit_fixture();
+        operand.historical_support_contexts =
+            vec![support(10, &[(100, 4)]), support(11, &[(100, 4)])];
+        operand.recipe_program[2] = 4;
+        assert_eq!(super::complete_counted_face_recipe(&operand), Some(4));
+        operand.historical_support_contexts[1] = support(11, &[(100, 3)]);
+        assert_eq!(super::complete_counted_face_recipe(&operand), None);
+        operand.recipe_program[2] = 1;
+        assert_eq!(super::complete_counted_face_recipe(&operand), Some(1));
     }
 
     #[test]

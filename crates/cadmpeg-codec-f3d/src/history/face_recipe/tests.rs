@@ -594,6 +594,21 @@ fn bounded_face_nodes_require_every_distinct_boundary_edge_and_fan() {
 }
 
 #[test]
+fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
+    let mut topology = topology();
+    topology.face_loops.reverse();
+    topology.loop_coedges.reverse();
+    let operand = operand();
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
+
+    topology.loop_coedges.reverse();
+    topology
+        .loop_coedges
+        .insert(0, topology.loop_coedges[0].clone());
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
+}
+
+#[test]
 fn bounded_face_nodes_require_unique_topology_rows_and_candidate_faces() {
     let mut topology = topology();
     topology
