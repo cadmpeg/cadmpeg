@@ -485,6 +485,33 @@ fn a_presence_byte_other_than_zero_or_one_or_a_nonempty_block_is_refused() {
 }
 
 #[test]
+fn the_presence_byte_of_the_other_form_is_refused() {
+    for (kind, prefix, version) in [
+        (DesignFeatureKind::Rib, Prefix::rib(), 5),
+        (DesignFeatureKind::Web, Prefix::web(), 2),
+    ] {
+        let mut block = prefix.bytes();
+        block[20] = 0;
+        assert_eq!(
+            decoded_bytes(kind.clone(), &block, prefix.table(), version),
+            None,
+            "{kind:?} block form with presence 0"
+        );
+        let no_block_prefix = Prefix {
+            property_block: false,
+            ..prefix
+        };
+        let mut no_block = no_block_prefix.bytes();
+        no_block[20] = 1;
+        assert_eq!(
+            decoded_bytes(kind.clone(), &no_block, no_block_prefix.table(), version),
+            None,
+            "{kind:?} form without a block with presence 1"
+        );
+    }
+}
+
+#[test]
 fn every_fixed_head_byte_of_the_form_without_a_block_is_checked() {
     for (kind, prefix, version, fixed) in [
         (
@@ -494,7 +521,7 @@ fn every_fixed_head_byte_of_the_form_without_a_block_is_checked() {
                 ..Prefix::rib()
             },
             5,
-            [11, 19, 21, 33],
+            [11, 19, 21, 22, 23, 24, 33],
         ),
         (
             DesignFeatureKind::Web,
@@ -503,7 +530,7 @@ fn every_fixed_head_byte_of_the_form_without_a_block_is_checked() {
                 ..Prefix::web()
             },
             2,
-            [11, 19, 22, 34],
+            [11, 19, 22, 23, 24, 25, 34],
         ),
     ] {
         let bytes = prefix.bytes();
