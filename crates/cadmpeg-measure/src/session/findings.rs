@@ -998,6 +998,155 @@ mod tests {
         finding
     }
 
+    /// The split square lies inside the first span of a triangular prism.
+    /// Its other two spans close the seam in v.
+    fn periodic_square(implicit_outer: bool) -> cadmpeg_ir::CadIr {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::{
+            ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::math::Point3;
+
+        let (mut ir, _, _) = crate::test_support::builders::square_with_split_side(true);
+        let rows = [-1.0, 2.0].map(|x| {
+            vec![
+                Point3::new(x, -1.0, 0.0),
+                Point3::new(x, 2.0, 0.0),
+                Point3::new(x, 2.0, 1.0),
+                Point3::new(x, -1.0, 0.0),
+            ]
+        });
+        let prism = NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 2.0, 3.0, 4.0, 4.0], true),
+            NurbsPoleGrid::Polynomial { rows: rows.into() },
+            false,
+        )
+        .expect("prism");
+        let support = SurfaceId::mint("test:model:surface#prism").unwrap();
+        let construction = ProceduralSurfaceId::mint("test:model:construction#bounded").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: support.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(prism)),
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::CurveBounded {
+                support,
+                boundaries: Vec::new(),
+                boundary_pcurves: Vec::new(),
+                implicit_outer,
+            },
+            None,
+        ));
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+        ir.finalize();
+        ir
+    }
+
+    #[test]
+    fn a_v_periodic_ring_needs_only_resolution_to_report_pcurve_order() {
+        use crate::boundary::FaceFrame;
+        use crate::canonical::Carrier;
+
+        for implicit_outer in [false, true] {
+            let ir = periodic_square(implicit_outer);
+            let ctx = service_context();
+            let input = MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            };
+            let measurer = Measurer::new(input, MeasureOptions::default());
+            let owners = &measurer.owners;
+            let face = &ir.geometry.faces[0];
+            let body = Placement::identity();
+            let surface = owners.surface(face.surface.as_str()).unwrap();
+            let carrier = Carrier::resolve_in(owners, surface, body).unwrap();
+            assert_eq!(carrier.implicit_outer, implicit_outer);
+            let pass = PassAllowance::new(1 << 26);
+            let mut edges = fast_map();
+            for edge in &ir.geometry.edges {
+                let slice = pass.edge_slice();
+                let eval = Eval {
+                    ctx: &ctx,
+                    index: &owners.index,
+                    work: &slice,
+                };
+                let geometry =
+                    measure_edge(&eval, owners, edge, &Ok(body), Work::Orientation).unwrap();
+                edges.insert(edge.id.as_str(), geometry);
+            }
+            let slice = pass.face_slice();
+            let frame = FaceFrame {
+                owners,
+                edges: &edges,
+                face,
+                chart: carrier.chart().unwrap(),
+                body,
+                alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
+            };
+            let before = slice.remaining();
+            frame
+                .resolve(&Eval {
+                    ctx: &ctx,
+                    index: &owners.index,
+                    work: &slice,
+                })
+                .unwrap();
+            let resolution = before - slice.remaining();
+            let run = |cap| {
+                let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
+                measurer.findings_under(&ctx, &pass).unwrap()
+            };
+            let found = run(resolution);
+            assert_eq!(checks(&found), [Check::PcurveOrder]);
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert_eq!(
+                found[0].entity.as_deref(),
+                Some(ir.geometry.loops[0].coedges()[0].as_str())
+            );
+            assert_eq!(found[0].related, [face.id.as_str()]);
+            let short = run(resolution - 1);
+            assert_eq!(checks(&short), [Check::MeasurementIncomplete]);
+            incomplete(&short);
+            ctx.finish_session().expect("session");
+        }
+    }
+
+    #[test]
+    fn a_v_periodic_ring_keeps_its_winding_but_has_no_region() {
+        use crate::reason::UnavailableReason;
+        use crate::report::{NormalReading, Winding};
+        use crate::value::Quantity;
+
+        let selection = crate::Selection {
+            all_faces: true,
+            ..Default::default()
+        };
+        for implicit_outer in [false, true] {
+            let ir = periodic_square(implicit_outer);
+            let report = crate::test_support::builders::measure(&ir, &selection);
+            let row = &report.faces()[0];
+            assert_eq!(
+                row.measures.loops[0].winding,
+                Some(Winding::Counterclockwise)
+            );
+            assert_eq!(row.orientation.loop_normal, NormalReading::NotDeterminable);
+            assert_eq!(row.orientation.consistent, None);
+            let Quantity::Unavailable(area) = &row.measures.area else {
+                panic!("unsupported region")
+            };
+            assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
+        }
+    }
+
     /// Items whose slices charge different work, some more than a slice
     /// holds: under every allowance the parallel measurement gives the
     /// results, charges and exhaustion of measuring them in order.
