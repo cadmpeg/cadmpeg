@@ -5247,36 +5247,9 @@ impl<'a> Builder<'a> {
         result
     }
 
-    /// Whether `curve` has a STEP carrier: a supported solved carrier, a
-    /// helix construction the writer fits, a procedural curve the writer
-    /// samples, or a subset of a writable source, which [`Self::emit_curve`]
-    /// writes as a `TRIMMED_CURVE` whatever its cache.
     fn curve_is_writable(&mut self, curve: &Curve) -> bool {
-        let mut visited = BTreeSet::new();
-        let mut current = curve;
-        loop {
-            if geometry::curve_is_supported(&current.geometry)
-                || self.unsolved_helix(current.id.as_str()).is_some()
-                || self.approximations.curve(current.id.as_str()).is_some()
-            {
-                return true;
-            }
-            let Some(ProceduralCurveDefinition::Subset(subset)) = self
-                .procedural_curves
-                .get(current.id.as_str())
-                .copied()
-                .map(ProceduralCurve::definition)
-            else {
-                return false;
-            };
-            if !visited.insert(current.id.clone()) {
-                return false;
-            }
-            let Some(source) = self.curves.get(subset.source().as_str()).copied() else {
-                return false;
-            };
-            current = source;
-        }
+        geometry::curve_is_supported(&curve.geometry)
+            || self.emit_curve(curve.id.as_str()).is_some()
     }
 
     /// The construction id and helix of a curve whose helix construction
