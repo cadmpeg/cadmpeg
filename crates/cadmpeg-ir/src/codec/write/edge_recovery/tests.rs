@@ -552,7 +552,7 @@ fn curved_edge(
         .unwrap();
     let surface_id = face.surface.clone();
     for (point, parameter) in range.into_iter().enumerate() {
-        let position = composed_point(&surface, &geometry, parameter);
+        let position = composed_point(surface, geometry, parameter);
         ir.geometry.points[point].set_position(crate::units::FinitePoint3::new(position).unwrap());
     }
     ir.geometry
@@ -590,7 +590,7 @@ fn composed_point(
         .get()
 }
 
-fn assert_certified(surface: SolvedSurfaceGeometry, geometry: PcurveGeometry, range: [f64; 2]) {
+fn assert_certified(surface: &SolvedSurfaceGeometry, geometry: &PcurveGeometry, range: [f64; 2]) {
     let ir = curved_edge(surface.clone(), geometry.clone(), range, CURVED_TOLERANCE);
     let recovered = recover(&ir);
     assert!(recovered.sampled_fits.is_empty());
@@ -683,7 +683,7 @@ fn conic_pcurves_on_a_plane_recover_within_the_edge_tolerance() {
             [0.0, 1.0],
         ),
     ] {
-        assert_certified(plane.clone(), geometry, range);
+        assert_certified(&plane, &geometry, range);
     }
 }
 
@@ -693,10 +693,10 @@ fn curved_pcurves_on_a_cylinder_recover_within_the_edge_tolerance() {
     let cylinder = SolvedSurfaceGeometry::Cylinder(
         crate::geometry::analytic::CylinderSurface::try_new(origin, axis, reference, 3.0).unwrap(),
     );
-    assert_certified(cylinder.clone(), parameter_circle(), [0.0, 2.0]);
+    assert_certified(&cylinder, &parameter_circle(), [0.0, 2.0]);
     assert_certified(
-        cylinder,
-        parameter_spline(
+        &cylinder,
+        &parameter_spline(
             [
                 Point2::new(0.0, 0.0),
                 Point2::new(2.0, 0.1),
@@ -716,8 +716,8 @@ fn curved_pcurves_on_a_cone_recover_within_the_edge_tolerance() {
             .unwrap(),
     );
     assert_certified(
-        cone,
-        parameter_spline(
+        &cone,
+        &parameter_spline(
             [
                 Point2::new(0.0, 0.0),
                 Point2::new(0.8, 0.2),
@@ -731,8 +731,8 @@ fn curved_pcurves_on_a_cone_recover_within_the_edge_tolerance() {
 
 #[test]
 fn curved_pcurves_on_a_sphere_recover_within_the_edge_tolerance() {
-    assert_certified(sphere(), parameter_circle(), [0.0, 2.0]);
-    assert_certified(sphere(), parameter_circle(), [2.0, 0.0]);
+    assert_certified(&sphere(), &parameter_circle(), [0.0, 2.0]);
+    assert_certified(&sphere(), &parameter_circle(), [2.0, 0.0]);
 }
 
 #[test]
@@ -780,15 +780,11 @@ fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
         vec![0.8, 1.5, 0.8],
         vec![1.0, 0.8, 1.0],
     ];
-    assert_certified(
-        surface(2, quadratic, Some(weights)),
-        pcurve.clone(),
-        [0.0, 1.0],
-    );
+    assert_certified(&surface(2, quadratic, Some(weights)), &pcurve, [0.0, 1.0]);
     // Degree one with an interior knot creases the surface under the pcurve.
     assert_certified(
-        surface(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], None),
-        pcurve,
+        &surface(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], None),
+        &pcurve,
         [0.0, 1.0],
     );
 }

@@ -123,7 +123,7 @@ pub(crate) fn recover_tolerant_edges<'a>(
                                         .procedural_curves
                                         .iter()
                                         .find(|p| &p.id == construction)
-                                        .and_then(|p| p.cache_fit_tolerance())
+                                        .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance)
                                         .is_some_and(|fit| {
                                             edge.tolerance.is_some_and(|t| fit.get() > t.get())
                                         })
@@ -173,7 +173,7 @@ pub(crate) fn recover_tolerant_edges<'a>(
                             refusal.set(Some(limit));
                             None
                         })
-                        .map(|p| p.get())
+                        .map(cadmpeg_ir::units::FinitePoint3::get)
                     };
                     let old_curve = ir
                         .geometry
