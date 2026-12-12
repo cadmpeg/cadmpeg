@@ -472,6 +472,30 @@ impl Histories {
     }
 }
 
+/// Separate the two largest streams. If one outweighs all the others,
+/// prefer to start the second run there so a retry can keep the prefix.
+fn history_split(lengths: impl Iterator<Item = u64>) -> usize {
+    let mut total = 0_u64;
+    let mut largest = (0, 0);
+    let mut second = (0, 0);
+    for (index, size) in lengths.enumerate() {
+        total = total.saturating_add(size);
+        let stream = (size, index);
+        if stream > largest {
+            second = largest;
+            largest = stream;
+        } else {
+            second = second.max(stream);
+        }
+    }
+    let (size, index) = largest;
+    if size <= total / 2 && second.1 > index {
+        index + 1
+    } else {
+        index.max(1)
+    }
+}
+
 /// Halve the work and byte allowances between two contiguous runs. A run
 /// that skips binding under its share needs the full remaining allowance.
 fn decode_histories(
@@ -484,14 +508,7 @@ fn decode_histories(
     let mut histories = Histories::default();
     let mut pending = breps.as_slice();
     if workers >= 2 && breps.len() >= 2 {
-        // Start the largest stream alongside the others. Contiguous runs
-        // allow a single ordered commit for each run.
-        let largest = breps
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, brep)| brep.uncompressed_len)
-            .map_or(0, |(index, _)| index);
-        let split = largest.max(1);
+        let split = history_split(breps.iter().map(|brep| brep.uncompressed_len));
         let groups = [&breps[..split], &breps[split..]];
         let share = HistoryBudget {
             work: budget.work / 2,
@@ -530,6 +547,18 @@ mod tests {
         body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
         with_decode_context, zip_fixture::with_scan,
     };
+
+    #[test]
+    fn history_split_separates_large_streams_and_preserves_the_retry_prefix() {
+        let split = |sizes: &[u64]| super::history_split(sizes.iter().copied());
+        assert_eq!(split(&[3, 7, 1, 6]), 2);
+        assert_eq!(split(&[6, 1, 7, 3]), 2);
+        assert_eq!(split(&[3, 10, 1, 6]), 2);
+        assert_eq!(split(&[3, 11, 1, 6]), 1);
+        assert_eq!(split(&[7, 1]), 1);
+        assert_eq!(split(&[1, 7]), 1);
+        assert_eq!(split(&[4, 4, 4]), 2);
+    }
 
     #[test]
     fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
