@@ -76,6 +76,23 @@ pub(super) fn project(
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    let flanges = timeline
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.operation,
+                crate::decode::operation::Operation::Flange { .. }
+            )
+        })
+        .count();
+    if flanges != 0 {
+        losses.push(crate::loss::CreoLossCode::FeatureFlangeOperandsUnresolved.note(format!(
+            "{flanges} flange feature(s) retain unread attachment, height, radius, relief, datum, and direction operands."
+        )));
+        losses.push(crate::loss::CreoLossCode::FeatureFlangeAngleAssumed.note(format!(
+            "{flanges} flange feature(s) read a consensus owner-bound type-10 dimension as bend sweep in degrees where available."
+        )));
+    }
     let walls = timeline
         .iter()
         .filter(|record| {

@@ -446,7 +446,8 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         Operation::CurveEquation { .. } | Operation::Native { .. } => {
             tally.count(key::TRANSFERRED_NATIVE_FEATURE_COUNT);
         }
-        Operation::Wall { .. }
+        Operation::Flange { .. }
+        | Operation::Wall { .. }
         | Operation::Sketch(_)
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
