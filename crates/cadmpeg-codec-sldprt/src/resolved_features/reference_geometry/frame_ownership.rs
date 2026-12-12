@@ -84,3 +84,51 @@ fn matrix_reference_plane_owns_overlapping_angled_scan_window() {
         )))
     );
 }
+
+#[test]
+fn a_unicode_string_is_not_a_scanned_plane_origin() {
+    let mut payload = [0_u8; matrix_plane::LEN];
+    payload[1..5].copy_from_slice(&[0xff, 0xfe, 0xff, 4]);
+    for (index, unit) in "Axis".encode_utf16().enumerate() {
+        payload[5 + index * 2..7 + index * 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    payload[matrix_plane::FRAME_MARKER] = 1;
+    for offset in [24, 65] {
+        payload[offset..offset + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+    }
+    for offset in [73, 105] {
+        payload[offset..offset + 8].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    }
+    assert_eq!(explicit_reference_plane_frame(&payload), Ok(None));
+}
+
+#[test]
+fn a_large_numeric_origin_keeps_its_plane_frame() {
+    let mut payload = [0_u8; matrix_plane::LEN];
+    payload[matrix_plane::FRAME_MARKER] = 1;
+    for (offset, value) in [(0, 1.0e20_f64), (40, 1.0), (49, 1.0), (81, 1.0), (113, 1.0)] {
+        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(
+        explicit_reference_plane_frame(&payload),
+        Ok(Some((
+            Point3::new(1.0e23, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )))
+    );
+}
+
+#[test]
+fn a_unicode_string_is_not_a_compact_plane_origin() {
+    let mut payload = [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>();
+    payload.extend_from_slice(&[0; 18]);
+    payload[1..5].copy_from_slice(&[0xff, 0xfe, 0xff, 4]);
+    for (index, unit) in "Axis".encode_utf16().enumerate() {
+        payload[5 + index * 2..7 + index * 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    assert_eq!(explicit_reference_plane_frame(&payload), Ok(None));
+}
