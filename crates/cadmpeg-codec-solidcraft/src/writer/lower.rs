@@ -19,6 +19,17 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
 use super::expr::{self, Names};
 
+/// The frame `SolidCraft` builds for an emitted plane: origin, in-plane x, normal.
+///
+/// `flipped` keeps `x_axis` and negates the normal. An offset moves the origin
+/// along the base normal and leaves both axes alone.
+#[derive(Clone, Copy)]
+pub(super) struct PlaneFrame {
+    pub origin: [f64; 3],
+    pub x_axis: [f64; 3],
+    pub normal: [f64; 3],
+}
+
 pub(super) struct SplitFaceMeta {
     pub target_id: u64,
     pub body: String,
@@ -34,7 +45,7 @@ pub(super) struct Lineage {
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
     pub datum_planes: BTreeMap<FeatureId, u64>,
-    pub datum_plane_frames: BTreeMap<FeatureId, ([f64; 3], [f64; 3])>,
+    pub datum_plane_frames: BTreeMap<FeatureId, PlaneFrame>,
     pub splits: BTreeMap<FeatureId, SplitFaceMeta>,
     pub losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
     pub sketch_frames: BTreeMap<SketchId, ([f64; 3], [f64; 3])>,
@@ -50,6 +61,9 @@ pub(super) struct Lineage {
     /// A pattern allocated a number of bodies this writer cannot count, so a
     /// later `new_body` cannot choose the next `BodyN`.
     pub body_counter_unavailable: bool,
+    /// A pattern allocated bodies this writer does not list in `active_bodies`.
+    /// A later pick must not fall back to the one body that is still listed.
+    pub has_untracked_bodies: bool,
     /// Bodies each feature modifies, when the writer recorded them.
     pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
 }
@@ -160,13 +174,31 @@ impl Lineage {
     }
 
     /// The one active body, when the active set is exactly that body and it
-    /// can still be referenced. A mixed set is not one body.
+    /// can still be referenced. A mixed set is not one body. Copies a pattern
+    /// allocated without recording them are not that body either.
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
+        if self.has_untracked_bodies {
+            return Err(refuse(
+                "SolidCraft body set is untracked after a pattern that allocates bodies",
+            ));
+        }
         let [body] = self.active_bodies.as_slice() else {
             return Ok(None);
         };
         self.require_body(body)?;
         Ok(Some(body))
+    }
+
+    /// An emitted feature that does not name its bodies. `SolidCraft` then
+    /// applies it to every overlapping body, including one this writer has
+    /// sealed or has not counted.
+    pub(super) fn refuse_untargeted(&self) -> Result<(), CodecError> {
+        if self.unavailable_bodies.is_empty() && !self.has_untracked_bodies {
+            return Ok(());
+        }
+        Err(refuse(
+            "SolidCraft untargeted feature cannot choose a body while another body's lineage is unavailable",
+        ))
     }
 }
 

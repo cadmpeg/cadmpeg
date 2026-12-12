@@ -72,8 +72,8 @@ pub(super) struct Inputs<'i> {
     pub(super) planes: &'i BTreeMap<u64, Frame>,
     /// The resolved sketches, by feature id.
     pub(super) sketches: &'i BTreeMap<u64, SketchUse>,
-    /// Face-name flags of the extrudes decoded so far.
-    pub(super) faces: &'i BTreeMap<u64, super::names::ExtrudeFace>,
+    /// Face-name flags of the extrudes decoded so far, with timeline order.
+    pub(super) faces: super::names::FaceCatalog<'i>,
     /// Count parameters stored as integers.
     pub(super) integers: &'i BTreeSet<String>,
     /// Replay class of each feature decoded so far.

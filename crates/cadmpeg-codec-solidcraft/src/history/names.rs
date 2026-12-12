@@ -99,14 +99,30 @@ pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Opti
     ))
 }
 
+/// Extrude faces decoded so far, and each feature's place in the timeline.
+///
+/// A split bracket is a sorted set, so the text order is not the order the
+/// splits were applied. `order` is the timeline index of each feature id.
+#[derive(Clone, Copy)]
+pub(super) struct FaceCatalog<'a> {
+    pub(super) faces: &'a BTreeMap<u64, ExtrudeFace>,
+    pub(super) order: &'a BTreeMap<u64, usize>,
+}
+
 /// The neutral name of a `SolidCraft` face name, when it is one this decoder stores.
-pub(super) fn parse_face(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Option<TopoName> {
+pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
     let body = strip_tie(name);
     if let Some((stem, items)) = peel_qualifiers(body) {
-        let mut parsed = parse_face(stem, faces)?;
-        // One bracket lists markers outside-in, so the first is the outer split.
-        for item in items.into_iter().rev() {
+        let mut parsed = parse_face(stem, catalog)?;
+        let mut markers = Vec::new();
+        for item in items {
             let (feature, side) = split_marker(item)?;
+            let index = *catalog.order.get(&feature)?;
+            markers.push((index, feature, side));
+        }
+        markers.sort_by_key(|(index, _, _)| *index);
+        // The earliest split wraps the base face. The latest split is outermost.
+        for (_, feature, side) in markers {
             parsed = TopoName::Split {
                 feature: Some(make::feature_id(&feature.to_string())),
                 from: Box::new(parsed),
@@ -116,13 +132,13 @@ pub(super) fn parse_face(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Opti
         }
         return Some(parsed);
     }
-    generated(body, faces)
+    generated(body, catalog.faces)
 }
 
 /// The face a sketch plane names, as one coincident pick.
 pub(super) fn face_selection(
     plane: &Value,
-    faces: &BTreeMap<u64, ExtrudeFace>,
+    catalog: FaceCatalog<'_>,
 ) -> Option<Selection<cadmpeg_ir::design::selection::Ordered>> {
     let face = face_record(plane)?;
     let name = face
@@ -130,7 +146,7 @@ pub(super) fn face_selection(
         .and_then(Value::as_str)
         .or_else(|| face.get("name").and_then(Value::as_str))?;
     let mut pick = make::picked(cadmpeg_ir::design::selection::PickTarget::Entity(
-        parse_face(name, faces)?,
+        parse_face(name, catalog)?,
     ));
     let point = face
         .pointer("/anchor/target/point")
@@ -149,7 +165,7 @@ pub(super) fn face_selection(
 pub(super) fn face_picks<O: MemberOrder>(
     names: &Value,
     points: &Value,
-    faces: &BTreeMap<u64, ExtrudeFace>,
+    catalog: FaceCatalog<'_>,
 ) -> Option<Selection<O>> {
     let names = names.as_array()?;
     let points = points.as_array()?;
@@ -159,7 +175,7 @@ pub(super) fn face_picks<O: MemberOrder>(
     let mut picks = Vec::new();
     for (name, point) in names.iter().zip(points) {
         let mut pick = make::picked(cadmpeg_ir::design::selection::PickTarget::Entity(
-            parse_face(name.as_str()?, faces)?,
+            parse_face(name.as_str()?, catalog)?,
         ));
         let at = sketch::direction(Some(point))?;
         pick.witness = Some(Witness {
@@ -309,11 +325,29 @@ mod tests {
         }
     }
 
+    fn face_catalog<'a>(
+        faces: &'a BTreeMap<u64, ExtrudeFace>,
+        order: &'a BTreeMap<u64, usize>,
+    ) -> FaceCatalog<'a> {
+        FaceCatalog { faces, order }
+    }
+
+    fn timeline(ids: &[u64]) -> BTreeMap<u64, usize> {
+        ids.iter()
+            .copied()
+            .enumerate()
+            .map(|(index, id)| (id, index))
+            .collect()
+    }
+
     #[test]
     fn split_pieces_wrap_the_parent_and_drop_a_tie() {
         let mut faces = BTreeMap::new();
         faces.insert(2, face((false, false, false, false)));
-        let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", &faces).unwrap();
+        let order = timeline(&[2, 4, 6]);
+        let catalog = face_catalog(&faces, &order);
+        // One bracket is lexical. F4 was applied before F6, so F6 is outermost.
+        let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", catalog).unwrap();
         let TopoName::Split {
             feature,
             from,
@@ -323,18 +357,25 @@ mod tests {
         else {
             panic!("outer split");
         };
-        assert_eq!(side, Some(SplitSide::Positive));
+        assert_eq!(side, Some(SplitSide::Negative));
         assert_eq!(piece, None);
-        assert_eq!(feature.unwrap().as_str(), "solidcraft:design:feature#4");
-        let TopoName::Split { side, from, .. } = *from else {
+        assert_eq!(feature.unwrap().as_str(), "solidcraft:design:feature#6");
+        let TopoName::Split {
+            feature,
+            side,
+            from,
+            ..
+        } = *from
+        else {
             panic!("inner split");
         };
-        assert_eq!(side, Some(SplitSide::Negative));
+        assert_eq!(side, Some(SplitSide::Positive));
+        assert_eq!(feature.unwrap().as_str(), "solidcraft:design:feature#4");
         let TopoName::Generated { role, .. } = *from else {
             panic!("parent");
         };
         assert_eq!(role, Some(GenerationRole::End));
-        let nested = parse_face("F2:top#[F4:split:+]#[F6:split:-]", &faces).unwrap();
+        let nested = parse_face("F2:top#[F4:split:+]#[F6:split:-]", catalog).unwrap();
         let TopoName::Split {
             feature,
             from,
@@ -350,8 +391,32 @@ mod tests {
             panic!("nested inner");
         };
         assert_eq!(side, Some(SplitSide::Positive));
-        assert!(parse_face("F2:top#[F4:adjacent]", &faces).is_none());
-        let side = parse_face("F2:side:c1", &faces).unwrap();
+        // F10 sorts before F4 in the bracket, and F4 is still the earlier split.
+        let later = timeline(&[4, 10]);
+        let lexical = parse_face(
+            "F2:top#[F10:split:-,F4:split:+]",
+            face_catalog(&faces, &later),
+        )
+        .unwrap();
+        let TopoName::Split {
+            feature,
+            side,
+            from,
+            ..
+        } = lexical
+        else {
+            panic!("lexical outer");
+        };
+        assert_eq!(side, Some(SplitSide::Negative));
+        assert_eq!(feature.unwrap().as_str(), "solidcraft:design:feature#10");
+        let TopoName::Split { feature, side, .. } = *from else {
+            panic!("lexical inner");
+        };
+        assert_eq!(side, Some(SplitSide::Positive));
+        assert_eq!(feature.unwrap().as_str(), "solidcraft:design:feature#4");
+        assert!(parse_face("F2:top#[F4:split:+,F8:split:-]", catalog).is_none());
+        assert!(parse_face("F2:top#[F4:adjacent]", catalog).is_none());
+        let side = parse_face("F2:side:c1", catalog).unwrap();
         let TopoName::Generated {
             role,
             generator: Some(Generator::SketchEntity(entity)),

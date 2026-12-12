@@ -507,15 +507,16 @@ fn split_role(
     name_only: bool,
 ) -> Result<String, CodecError> {
     if let Some(side) = side {
-        return Ok(match side {
+        let role = match side {
             SplitSide::Positive => "+",
             SplitSide::Negative => "-",
-            SplitSide::Inside => "in",
-            SplitSide::Outside => "out",
-            SplitSide::Left => "left",
-            SplitSide::Right => "right",
-        }
-        .to_owned());
+            SplitSide::Inside | SplitSide::Outside | SplitSide::Left | SplitSide::Right => {
+                return Err(CodecError::NotImplemented(
+                    "SolidCraft plane split has no inside, outside, left, or right piece".into(),
+                ));
+            }
+        };
+        return Ok(role.to_owned());
     }
     if piece.is_none() {
         return Err(CodecError::NotImplemented(
@@ -819,6 +820,50 @@ mod tests {
             qualify_piece("F2:top#[F6:split:-]#2", "F4:split:+").unwrap(),
             "F2:top#[F4:split:+,F6:split:-]#2"
         );
+    }
+
+    #[test]
+    fn a_plane_split_rejects_a_non_plane_side() {
+        use cadmpeg_core::CodecError;
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::names::{GenerationRole, NameKind, SplitSide, TopoName};
+        use cadmpeg_ir::design::selection::{PickTarget, Picked};
+
+        let lineage = Lineage::default();
+        let pick = Picked {
+            target: PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
+                role: Some(GenerationRole::End),
+                generator: None,
+                index: None,
+            }),
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+        };
+        let meta = super::super::lower::SplitFaceMeta {
+            target_id: 4,
+            body: "Body1".to_owned(),
+            plane_origin: [0.0; 3],
+            plane_normal: [0.0, 1.0, 0.0],
+            faces: vec!["F2:top".to_owned()],
+        };
+        for side in [
+            SplitSide::Inside,
+            SplitSide::Outside,
+            SplitSide::Left,
+            SplitSide::Right,
+        ] {
+            let CodecError::NotImplemented(reason) =
+                split_role(&lineage, &pick, None, Some(side), &meta, true).unwrap_err()
+            else {
+                panic!("side {side:?} was accepted");
+            };
+            assert!(reason.contains("plane split"), "{reason}");
+        }
     }
 
     #[test]

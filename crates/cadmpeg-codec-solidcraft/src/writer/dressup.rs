@@ -120,6 +120,7 @@ fn record(
         lineage.require_body(body)?;
         Some(body)
     } else {
+        lineage.refuse_untargeted()?;
         lineage.sole_active_body()?
     };
     if let Some(body) = body {
@@ -306,6 +307,7 @@ fn face_record(
         lineage.require_body(body)?;
         Some(body)
     } else {
+        lineage.refuse_untargeted()?;
         lineage.sole_active_body()?
     };
     let mut record = json!({"id":id,"name":name,"suppressed":suppressed,"type":kind,
@@ -603,6 +605,7 @@ pub(super) fn hole(
         record["face_names"] = json!([face.name]);
         record["body"] = json!(face.body);
     } else {
+        lineage.refuse_untargeted()?;
         match lineage.sole_active_body()? {
             Some(body) => record["body"] = json!(body),
             None => return Err(refuse("hole body is ambiguous")),

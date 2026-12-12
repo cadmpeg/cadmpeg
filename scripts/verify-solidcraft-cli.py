@@ -671,6 +671,32 @@ def query_faces(cli: Path, design: Path, folder: Path, label: str, edit: str | N
     return faces if isinstance(faces, list) else []
 
 
+def pocket_bottom_xs(faces: list) -> list[float]:
+    found = []
+    for face in faces:
+        centroid = face.get("centroid") or []
+        area = face.get("area")
+        if (
+            isinstance(centroid, list)
+            and len(centroid) == 3
+            and isinstance(area, (int, float))
+            and math.isclose(area, 64, abs_tol=1.0)
+            and math.isclose(centroid[1], 20, abs_tol=1e-3)
+            and math.isclose(centroid[2], 15, abs_tol=1e-3)
+        ):
+            found.append(centroid[0])
+    return sorted(found)
+
+
+def expect_pocket_centers(faces: list, label: str, expected: list[float]) -> list[str]:
+    actual = pocket_bottom_xs(faces)
+    if len(actual) != len(expected) or any(
+        not math.isclose(got, want, abs_tol=1e-3) for got, want in zip(actual, expected)
+    ):
+        return [f"{label}: pocket centers {actual}, expected {expected}"]
+    return []
+
+
 def expect_negative_piece(faces: list, label: str, area: float, centroid_x: float) -> list[str]:
     face = next((item for item in faces if item.get("name") == NEGATIVE_PIECE), None)
     if face is None:
@@ -700,6 +726,11 @@ def prove_split_face(cli: Path, design: Path, folder: Path, label: str) -> list[
         1200,
         15,
     )
+    failures += expect_pocket_centers(
+        query_faces(cli, design, folder, f"{slug}-base-pockets"),
+        f"{label} baseline pockets",
+        [44, 59, 74],
+    )
     failures += expect_negative_piece(
         query_faces(cli, design, folder, f"{slug}-split", "split_x=20 mm"),
         f"{label} split_x=20",
@@ -715,6 +746,12 @@ def prove_split_face(cli: Path, design: Path, folder: Path, label: str) -> list[
         result = evaluate(cli, design, folder / f"{slug}-{name}.json", edit=edit)
         failures += check_report(result, f"{label} {name}")
         failures += body_volumes(result, f"{label} {name}", expected)
+        if name == "spacing":
+            failures += expect_pocket_centers(
+                query_faces(cli, design, folder, f"{slug}-spacing-faces", edit),
+                f"{label} spacing",
+                [44, 56, 68],
+            )
     for value in ("120 mm", "-20 mm"):
         result = evaluate(
             cli,

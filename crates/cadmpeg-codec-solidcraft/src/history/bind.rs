@@ -180,43 +180,113 @@ fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
 }
 
 /// The feature that creates each body name, in the order a new body is made.
+///
+/// A suppressed feature is not executed. An explicit `body_names` entry is
+/// used as stored and does not consume the next `BodyN`, except that a
+/// counted `BodyN` raises the counter to `N`. An import with no stored names
+/// has an unknown body count, so later features are not given implicit
+/// `BodyN` names.
 pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
     const MAKERS: &[&str] = &[
-        "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft", "coil",
+        "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",
+        "coil", "import",
     ];
     let mut creators = BTreeMap::new();
-    let mut next = 1_u64;
+    let mut next = 0_u64;
+    let mut implicit_open = true;
     for record in features {
+        if record.get("suppressed").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         if !MAKERS.contains(&kind) {
             continue;
         }
-        if record
-            .get("operation")
-            .and_then(Value::as_str)
-            .unwrap_or("new_body")
-            != "new_body"
+        let import = kind == "import";
+        if !import
+            && record
+                .get("operation")
+                .and_then(Value::as_str)
+                .unwrap_or("new_body")
+                != "new_body"
         {
             continue;
         }
         let Some(id) = record.get("id").and_then(Value::as_u64) else {
             continue;
         };
-        let explicit = record
-            .get("body_names")
-            .and_then(Value::as_array)
-            .and_then(|names| {
-                names
-                    .iter()
-                    .find_map(Value::as_str)
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-            });
-        let name = explicit.unwrap_or_else(|| format!("Body{next}"));
-        next += 1;
-        creators.entry(name).or_insert(id);
+        let names = explicit_body_names(record);
+        if names.is_empty() {
+            if import || !implicit_open {
+                implicit_open = false;
+                continue;
+            }
+            let name = next_implicit(&mut next, &creators);
+            creators.entry(name).or_insert(id);
+            continue;
+        }
+        if import {
+            for name in names {
+                register_explicit(&mut creators, &mut next, name, id);
+            }
+        } else if let Some(name) = names.into_iter().next() {
+            if !register_explicit(&mut creators, &mut next, name, id) && implicit_open {
+                let name = next_implicit(&mut next, &creators);
+                creators.entry(name).or_insert(id);
+            }
+        }
     }
     creators
+}
+
+fn explicit_body_names(record: &Value) -> Vec<String> {
+    record
+        .get("body_names")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn counted_body_number(name: &str) -> Option<u64> {
+    let rest = name.strip_prefix("Body")?;
+    if rest.is_empty() || !rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+fn register_explicit(
+    creators: &mut BTreeMap<String, u64>,
+    next: &mut u64,
+    name: String,
+    id: u64,
+) -> bool {
+    if creators.contains_key(&name) {
+        return false;
+    }
+    if let Some(number) = counted_body_number(&name) {
+        *next = (*next).max(number);
+    }
+    creators.insert(name, id);
+    true
+}
+
+fn next_implicit(next: &mut u64, creators: &BTreeMap<String, u64>) -> String {
+    loop {
+        *next += 1;
+        let name = format!("Body{next}");
+        if !creators.contains_key(&name) {
+            return name;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -250,6 +320,80 @@ mod tests {
         assert!(matches!(count, Dimension::Parameter(_)));
         let shared = count_dimension(&scope, &json!("shared"), &names).unwrap();
         assert!(matches!(shared, Dimension::Literal(3)));
+    }
+
+    fn cut_target(features: &Value, index: usize) -> Option<String> {
+        use cadmpeg_ir::design::options::{Boolean, Targets};
+        use cadmpeg_ir::design::selection::{PickTarget, Picks};
+        let creators = body_creators(features.as_array().unwrap());
+        let output = super::super::make::output(&features[index], &creators);
+        let Boolean::Apply {
+            targets: Some(Targets::Selected(selection)),
+            ..
+        } = output.boolean?
+        else {
+            return None;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        let [pick] = picks.as_slice() else {
+            return None;
+        };
+        let PickTarget::FeatureResult(id) = &pick.target else {
+            return None;
+        };
+        Some(id.as_str().to_owned())
+    }
+
+    #[test]
+    fn body_names_follow_the_counter_solidcraft_hands_out() {
+        let suppressed = json!([
+            {"id": 1, "type": "box", "name": "Box1", "suppressed": true, "operation": "new_body"},
+            {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
+            {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
+        ]);
+        assert_eq!(
+            cut_target(&suppressed, 2).as_deref(),
+            Some("solidcraft:design:feature#2")
+        );
+
+        let named = json!([
+            {"id": 1, "type": "box", "name": "Box1", "operation": "new_body", "body_names": ["Plate"]},
+            {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
+            {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
+        ]);
+        let creators = body_creators(named.as_array().unwrap());
+        assert_eq!(creators.get("Plate").copied(), Some(1));
+        assert_eq!(
+            cut_target(&named, 2).as_deref(),
+            Some("solidcraft:design:feature#2")
+        );
+
+        let pinned = json!([
+            {"id": 1, "type": "box", "body_names": ["Body5"]},
+            {"id": 2, "type": "box"}
+        ]);
+        let creators = body_creators(pinned.as_array().unwrap());
+        assert_eq!(creators.get("Body5").copied(), Some(1));
+        assert_eq!(creators.get("Body6").copied(), Some(2));
+
+        let imported = json!([
+            {"id": 1, "type": "import", "name": "Import1"},
+            {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
+            {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
+        ]);
+        assert!(body_creators(imported.as_array().unwrap()).is_empty());
+        assert!(cut_target(&imported, 2).is_none());
+
+        let named_import = json!([
+            {"id": 1, "type": "import", "body_names": ["Plate", "Body3"]},
+            {"id": 2, "type": "box", "operation": "new_body"}
+        ]);
+        let creators = body_creators(named_import.as_array().unwrap());
+        assert_eq!(creators.get("Plate").copied(), Some(1));
+        assert_eq!(creators.get("Body3").copied(), Some(1));
+        assert_eq!(creators.get("Body4").copied(), Some(2));
     }
 
     #[test]

@@ -70,25 +70,42 @@ fn record_modifier_targets(
     if record.get("operation").and_then(Value::as_str) == Some("new_body") {
         return Ok(());
     }
-    let names = if let Some(targets) = record.get("targets").and_then(Value::as_array) {
-        targets
-            .iter()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect()
-    } else if let Some(body) = record.get("body").and_then(Value::as_str) {
-        vec![body.to_owned()]
-    } else if let Some(target) = record.get("target").and_then(Value::as_str) {
-        vec![target.to_owned()]
-    } else {
-        lineage.sole_active_body()?.cloned().into_iter().collect()
-    };
+    let names = explicit_body_names(record);
+    if names.is_empty() {
+        // The JSON does not constrain a body. Recording the sole active body
+        // would make a later pattern of this feature seal only that body,
+        // while SolidCraft applies the copy to every overlapping body.
+        return lineage.refuse_untargeted();
+    }
     for body in &names {
         lineage.require_body(body)?;
     }
-    if !names.is_empty() {
-        lineage.feature_targets.insert(feature.clone(), names);
-    }
+    lineage.feature_targets.insert(feature.clone(), names);
     Ok(())
+}
+
+fn explicit_body_names(record: &Value) -> Vec<String> {
+    let listed = |key: &str| -> Option<Vec<String>> {
+        let names: Vec<String> = record
+            .get(key)
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        (!names.is_empty()).then_some(names)
+    };
+    if let Some(names) = listed("targets").or_else(|| listed("participants")) {
+        return names;
+    }
+    record
+        .get("body")
+        .or_else(|| record.get("target"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(|name| vec![name.to_owned()])
+        .unwrap_or_default()
 }
 
 fn name_refusal(error: CodecError, name: &str) -> CodecError {
@@ -404,7 +421,7 @@ fn serialize_features(
                 lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
                 lowered.lineage.datum_plane_frames.insert(
                     item.feature.id.clone(),
-                    (lowered_plane.origin, lowered_plane.normal),
+                    lowered_plane.frame,
                 );
                 return Ok(json!({
                     "id": item.id,
@@ -2734,4 +2751,6 @@ mod tests {
                 && loss.message.contains("Base")
         }));
     }
+
+    mod split_face_pattern;
 }

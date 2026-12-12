@@ -19,14 +19,13 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 
-use super::lower::Lineage;
+use super::lower::{Lineage, PlaneFrame};
 
 const FRAME_AGREEMENT: f64 = 1.0e-6;
 
 pub(super) struct LoweredPlane {
     pub plane: Value,
-    pub origin: [f64; 3],
-    pub normal: [f64; 3],
+    pub frame: PlaneFrame,
 }
 
 pub(super) fn construction_plane_ref(
@@ -42,11 +41,9 @@ pub(super) fn construction_plane_ref(
             .resolved
             .as_ref()
             .ok_or_else(|| refuse("is unresolved"))?;
-        let (origin, normal) = frame_of(resolved);
         return Ok(LoweredPlane {
             plane: custom_plane(resolved),
-            origin,
-            normal,
+            frame: frame_of(resolved),
         });
     }
     let [input] = plane.inputs.as_slice() else {
@@ -69,17 +66,19 @@ fn live_plane(
     }
     let base = base_plane(ir, plane, input, lineage)?;
     let reversed = input.reversed == Some(true);
-    let (json_plane, offset) = match &role.relation {
+    let (mut json_plane, mut frame) = match &role.relation {
         Relation::Coincident => {
             if input.value.is_some() {
                 return Err(refuse("coincident input carries a value"));
             }
+            let mut frame = base.frame;
             let json_plane = if reversed {
+                frame.normal = neg(frame.normal);
                 json!({"type": "flipped", "base": base.plane})
             } else {
                 base.plane
             };
-            (json_plane, None)
+            (json_plane, frame)
         }
         Relation::Offset => {
             let Some(ScalarDimension::Length(length)) = &input.value else {
@@ -90,47 +89,56 @@ fn live_plane(
             if reversed {
                 distance = format!("-({distance})");
             }
-            let offset = if plane.resolved.is_none() {
-                Some(literal_offset(length, reversed)?)
-            } else {
-                None
-            };
+            let signed = signed_offset(ir, length, reversed, plane.resolved.is_some())?;
             (
                 json!({"type": "offset", "base": base.plane, "distance": distance}),
-                offset,
+                PlaneFrame {
+                    origin: std::array::from_fn(|axis| {
+                        base.frame.origin[axis] + base.frame.normal[axis] * signed
+                    }),
+                    x_axis: base.frame.x_axis,
+                    normal: base.frame.normal,
+                },
             )
         }
         _ => return Err(refuse("has an unsupported relation")),
     };
-    let (origin, normal) = if let Some(resolved) = &plane.resolved {
-        frame_of(resolved)
-    } else if let Some(distance) = offset {
-        if !distance.is_finite() {
-            return Err(refuse("has a non-finite offset"));
+    if let Some(resolved) = &plane.resolved {
+        let resolved_frame = frame_of(resolved);
+        if matches!(&role.relation, Relation::Offset) {
+            let Some(ScalarDimension::Length(length)) = &input.value else {
+                return Err(refuse("offset input has no length"));
+            };
+            let signed = signed_offset(ir, length, reversed, true)?;
+            let placement = dot(
+                sub(resolved_frame.origin, base.frame.origin),
+                base.frame.normal,
+            );
+            if !placement.is_finite() || (placement - signed).abs() > FRAME_AGREEMENT {
+                return Err(refuse("resolved origin is not on the emitted plane"));
+            }
         }
-        (
-            std::array::from_fn(|axis| base.origin[axis] + base.normal[axis] * distance),
-            base.normal,
-        )
-    } else {
-        let normal = if reversed {
-            base.normal.map(|coordinate| -coordinate)
-        } else {
-            base.normal
-        };
-        (base.origin, normal)
-    };
+        let along = dot(sub(resolved_frame.origin, frame.origin), frame.normal);
+        if !along.is_finite() || along.abs() > FRAME_AGREEMENT {
+            return Err(refuse("resolved origin is not on the emitted plane"));
+        }
+        let alignment = dot(resolved_frame.normal, frame.normal);
+        if alignment <= -1.0 + FRAME_AGREEMENT {
+            json_plane = json!({"type": "flipped", "base": json_plane});
+            frame.normal = neg(frame.normal);
+        } else if alignment < 1.0 - FRAME_AGREEMENT {
+            return Err(refuse("resolved normal does not match the emitted plane"));
+        }
+    }
     Ok(LoweredPlane {
         plane: json_plane,
-        origin,
-        normal,
+        frame,
     })
 }
 
 struct BasePlane {
     plane: Value,
-    origin: [f64; 3],
-    normal: [f64; 3],
+    frame: PlaneFrame,
 }
 
 fn base_plane(
@@ -171,15 +179,14 @@ fn base_plane(
                 .get(feature)
                 .copied()
                 .ok_or_else(|| refuse("references a datum plane that has not been written"))?;
-            let (origin, normal) = lineage
+            let frame = lineage
                 .datum_plane_frames
                 .get(feature)
                 .copied()
                 .ok_or_else(|| refuse("references a datum plane with no frame"))?;
             Ok(BasePlane {
                 plane: json!({"type": "construction", "feature": id}),
-                origin,
-                normal,
+                frame,
             })
         }
         _ => Err(refuse("does not reference a principal or datum plane")),
@@ -196,7 +203,9 @@ fn recover_principal_offset(
     {
         return None;
     }
-    let (origin, normal) = frame_of(plane.resolved.as_ref()?);
+    let resolved = frame_of(plane.resolved.as_ref()?);
+    let origin = resolved.origin;
+    let normal = resolved.normal;
     let ScalarDimension::Length(distance) = input.value.as_ref()? else {
         return None;
     };
@@ -253,34 +262,58 @@ fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
 }
 
 fn origin_plane(entity: PrincipalEntity) -> Result<BasePlane, CodecError> {
-    let (name, normal) = match entity {
-        PrincipalEntity::XyPlane => ("XY", [0.0, 0.0, 1.0]),
-        PrincipalEntity::XzPlane => ("XZ", [0.0, 1.0, 0.0]),
-        PrincipalEntity::YzPlane => ("YZ", [1.0, 0.0, 0.0]),
+    let (name, x_axis, normal) = match entity {
+        PrincipalEntity::XyPlane => ("XY", [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        PrincipalEntity::XzPlane => ("XZ", [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        PrincipalEntity::YzPlane => ("YZ", [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
         _ => return Err(refuse("does not reference a principal plane")),
     };
     Ok(BasePlane {
         plane: json!({"type": "origin", "name": name}),
-        origin: [0.0, 0.0, 0.0],
-        normal,
+        frame: PlaneFrame {
+            origin: [0.0, 0.0, 0.0],
+            x_axis,
+            normal,
+        },
     })
 }
 
-fn literal_offset(distance: &Dimension<Length>, reversed: bool) -> Result<f64, CodecError> {
-    let Dimension::Literal(length) = distance else {
-        return Err(refuse("offset has no resolved frame"));
+fn signed_offset(
+    ir: &CadIr,
+    distance: &Dimension<Length>,
+    reversed: bool,
+    resolved: bool,
+) -> Result<f64, CodecError> {
+    let Some(value) = evaluated_length(ir, distance) else {
+        return Err(refuse(if resolved {
+            "offset distance is unresolved"
+        } else {
+            "offset has no resolved frame"
+        }));
     };
-    let distance = length.get();
-    Ok(if reversed { -distance } else { distance })
+    if !value.is_finite() {
+        return Err(refuse("has a non-finite offset"));
+    }
+    Ok(if reversed { -value } else { value })
 }
 
-fn frame_of(plane: &PlaneValue) -> ([f64; 3], [f64; 3]) {
+fn frame_of(plane: &PlaneValue) -> PlaneFrame {
     let origin = plane.origin.get();
+    let x_axis = cadmpeg_ir::math::Vector3::from(plane.x_axis);
     let normal = cadmpeg_ir::math::Vector3::from(plane.normal);
-    (
-        [origin.x, origin.y, origin.z],
-        [normal.x, normal.y, normal.z],
-    )
+    PlaneFrame {
+        origin: [origin.x, origin.y, origin.z],
+        x_axis: [x_axis.x, x_axis.y, x_axis.z],
+        normal: [normal.x, normal.y, normal.z],
+    }
+}
+
+fn sub(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| left[axis] - right[axis])
+}
+
+fn neg(axis: [f64; 3]) -> [f64; 3] {
+    axis.map(|coordinate| -coordinate)
 }
 
 fn custom_plane(plane: &PlaneValue) -> Value {

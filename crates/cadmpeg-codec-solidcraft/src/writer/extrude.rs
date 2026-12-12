@@ -364,13 +364,22 @@ pub(super) fn resolve_body<'a>(
                     _ => None,
                 })
             })
-        })
-        .or_else(|| {
-            (single
-                && lineage.active_bodies.len() == 1
-                && matches!(pick.target, PickTarget::Native { .. }))
-            .then(|| &lineage.active_bodies[0])
         });
+    let resolved = if resolved.is_some() {
+        resolved
+    } else if single
+        && lineage.active_bodies.len() == 1
+        && matches!(pick.target, PickTarget::Native { .. })
+    {
+        if lineage.has_untracked_bodies {
+            return Err(refuse(
+                "target body is untracked after a pattern that allocates bodies",
+            ));
+        }
+        Some(&lineage.active_bodies[0])
+    } else {
+        None
+    };
     if let Some(body) = resolved {
         lineage.require_body(body)?;
     }

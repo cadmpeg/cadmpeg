@@ -114,6 +114,8 @@ struct Walk<'w, 'c> {
     features: Vec<(u64, u64, Feature)>,
     /// Extrude face-name flags, by source feature id.
     faces: BTreeMap<u64, names::ExtrudeFace>,
+    /// Timeline index of each feature id, in document order.
+    order: BTreeMap<u64, usize>,
     /// The feature that creates each source body name.
     bodies: BTreeMap<String, u64>,
     /// Count parameters stored as integers.
@@ -160,6 +162,7 @@ pub(crate) fn decode(
         dimension_parameters: Vec::new(),
         features: Vec::new(),
         faces: BTreeMap::new(),
+        order: BTreeMap::new(),
         bodies,
         integers,
         replays: BTreeMap::new(),
@@ -282,6 +285,7 @@ const TYPED: &[&str] = &[
 
 impl Walk<'_, '_> {
     fn feature(&mut self, feature_id: u64, record: &Value) -> Result<(), CodecError> {
+        self.order.insert(feature_id, self.order.len());
         let kind = record
             .get("type")
             .and_then(Value::as_str)
@@ -322,7 +326,10 @@ impl Walk<'_, '_> {
                 scope: &self.scope,
                 planes: &self.planes,
                 sketches: &self.sketches,
-                faces: &self.faces,
+                faces: names::FaceCatalog {
+                    faces: &self.faces,
+                    order: &self.order,
+                },
                 integers: &self.integers,
                 replays: &self.replays,
                 bodies: &self.bodies,
@@ -408,10 +415,15 @@ impl Walk<'_, '_> {
             }
         }
         if placed.resolved.is_some() {
-            if let Some(selection) = record
-                .get("plane")
-                .and_then(|plane| names::face_selection(plane, &self.faces))
-            {
+            if let Some(selection) = record.get("plane").and_then(|plane| {
+                names::face_selection(
+                    plane,
+                    names::FaceCatalog {
+                        faces: &self.faces,
+                        order: &self.order,
+                    },
+                )
+            }) {
                 placed.inputs = vec![make::coincident(selection)];
             }
         }

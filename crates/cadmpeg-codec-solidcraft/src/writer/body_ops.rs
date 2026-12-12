@@ -395,7 +395,7 @@ fn note_pattern_effect(
             .find(|item| &item.id == seed)
             .map(|item| &item.definition.operation);
         if operation.is_some_and(allocates_body) {
-            lineage.body_counter_unavailable = true;
+            mark_bodies_untracked(lineage);
         } else if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
             for body in targets {
                 lineage.seal_body(&body);
@@ -413,8 +413,13 @@ fn note_pattern_effect(
                 lineage.seal_body(body);
             }
         }
-        lineage.body_counter_unavailable = true;
+        mark_bodies_untracked(lineage);
     }
+}
+
+fn mark_bodies_untracked(lineage: &mut Lineage) {
+    lineage.body_counter_unavailable = true;
+    lineage.has_untracked_bodies = true;
 }
 
 pub(super) fn scale(

@@ -82,8 +82,8 @@ pub(super) fn record(
             SplitFaceMeta {
                 target_id: id,
                 body: body.clone(),
-                plane_origin: tool.origin,
-                plane_normal: tool.normal,
+                plane_origin: tool.frame.origin,
+                plane_normal: tool.frame.normal,
                 faces: face_names.clone(),
             },
         );
