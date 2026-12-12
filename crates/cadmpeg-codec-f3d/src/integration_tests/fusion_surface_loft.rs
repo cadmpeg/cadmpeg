@@ -14,20 +14,11 @@ fn assert_surface_loft(bytes: &[u8]) {
         .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let inferred = result
+    assert!(!result
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(inferred.len(), 1);
-    assert!(
-        inferred[0]
-            .message
-            .contains("the body form follows the bodies that the feature makes"),
-        "{}",
-        inferred[0].message
-    );
+        .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind()));
     let ir = wire(result.ir());
     let mut lofts = rows(&ir["design"]["features"])
         .iter()
@@ -84,7 +75,5 @@ fn the_design_timeline_fits_within_the_measured_entity_budget() {
     let decoded =
         crate::decode::decode(&bounded, root).expect("the measured budget admits the timeline");
     assert_eq!(decoded.ir, required.ir);
-    assert!(decoded.body.losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureSweepResultModeInferred.kind()
-    }));
+    assert_eq!(decoded.body.losses, required.body.losses);
 }

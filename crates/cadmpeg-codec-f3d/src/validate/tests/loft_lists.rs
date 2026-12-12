@@ -17,6 +17,8 @@ fn loft_findings(section_records: Vec<u32>) -> usize {
                     reference_target: None,
                     section_records,
                     rail_groups: Vec::new(),
+                    closed_flag: None,
+                    solid_flag: None,
                 }));
             })
             .unwrap();
