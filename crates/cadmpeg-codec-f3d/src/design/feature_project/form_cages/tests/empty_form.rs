@@ -505,6 +505,23 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             },
         ),
         (
+            "a serializer record with a header after its paired header",
+            EmptyForm {
+                first_serializer: Some(
+                    [
+                        form_serializer_frame(299, 296, FIRST_CAGE_UUID),
+                        indexed_frame(b"258", 299, 15),
+                    ]
+                    .concat(),
+                ),
+                extra: vec![
+                    indexed_frame(b"258", 299, 15),
+                    indexed_frame(b"258", 598, 15),
+                ],
+                ..base()
+            },
+        ),
+        (
             "a tracking selection whose owner reference stores an inline type",
             EmptyForm {
                 tracking: inline_owner_tracking_frame(CONTAINER_TYPE),

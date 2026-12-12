@@ -3088,9 +3088,9 @@ fn declares_no_tracking_member(
 }
 
 /// Whether each registered Form serializer record has a frame that names a
-/// surface, and the record of each serializer frame has no indexed header
-/// other than its primary header and the paired header that immediately
-/// follows it.
+/// surface, and the record of each serializer frame that names a surface has
+/// no indexed header other than its primary header and the paired header that
+/// immediately follows it.
 fn serializers_have_one_frame(
     types: &FormRecordTypes,
     serializers: &FormCageSerializers,
@@ -3102,12 +3102,8 @@ fn serializers_have_one_frame(
             .values()
             .flatten()
             .any(|serializer| serializer.record == *record)
-    }) && serializers
-        .entries
-        .values()
-        .flatten()
-        .chain(serializers.unbound.iter())
-        .all(|serializer| match records.offsets(serializer.record) {
+    }) && serializers.entries.values().flatten().all(|serializer| {
+        match records.offsets(serializer.record) {
             [_] => true,
             [primary, paired] => {
                 primary
@@ -3116,7 +3112,8 @@ fn serializers_have_one_frame(
                     == Some(*paired)
             }
             _ => false,
-        })
+        }
+    })
 }
 
 /// The cage entries of the Design asset folder, when the container has one
