@@ -61,12 +61,6 @@ fn font_family(code: i64) -> Option<&'static str> {
     })
 }
 
-/// Whether a positive font code selects a symbol or drafting font, whose
-/// codes are display symbols.
-fn symbol_font(code: i64) -> bool {
-    matches!(code, 0 | 1001..=1003)
-}
-
 fn latin1_text(text: &[u8]) -> Option<String> {
     if !text.len().is_multiple_of(2) {
         return None;
@@ -80,70 +74,61 @@ fn latin1_text(text: &[u8]) -> Option<String> {
         .collect()
 }
 
-/// The text of four hexadecimal digits a character, the JIS row and column
-/// each biased by 0x20, through the JIS X 0208 table; `None` for a cell
-/// outside the rows of JIS C 6226 (1 through 8 and 16 through 84).
-fn kanji_text(text: &[u8]) -> Option<String> {
-    if !text.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    for (index, pair) in text.chunks_exact(2).enumerate() {
-        let value = std::str::from_utf8(pair)
-            .ok()
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok())
-            .filter(|value| (0x21..=0x7e).contains(value))?;
-        if index % 2 == 0 && !matches!(value - 0x20, 1..=8 | 16..=84) {
-            return None;
-        }
-        bytes.push(value + 0x80);
-    }
-    encoding_rs::EUC_JP
-        .decode_without_bom_handling_and_without_replacement(&bytes)
-        .map(std::borrow::Cow::into_owned)
+/// The entities that name Type 212 notes.
+struct Owners {
+    /// For each note, the drawings, dimensions, flag notes, labels, and
+    /// symbols of an admitted form that name it, in Directory order.
+    of: BTreeMap<u32, Vec<u32>>,
+    /// The entities that a Type 404 drawing lists among its annotations.
+    listed: BTreeSet<u32>,
 }
 
-/// For each Type 212 note that a drawing, dimension, flag note, label, or
-/// symbol of an admitted form points to, the Directory sequence of the first
-/// such entity.
 fn note_owners(
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-) -> BTreeMap<u32, u32> {
-    let mut owners = BTreeMap::new();
+) -> Owners {
+    let mut owners = Owners {
+        of: BTreeMap::new(),
+        listed: BTreeSet::new(),
+    };
     for entry in entries.values() {
         let Some(record) = records.get(&entry.sequence) else {
             continue;
         };
-        let mut add = |index: usize| {
-            if let Some(note) = record
+        let pointer = |index: usize| {
+            record
                 .integer(index)
                 .and_then(|value| u32::try_from(value).ok())
-            {
-                owners.entry(note).or_insert(entry.sequence);
-            }
         };
         let annotation = super::classify(entry.entity_type, entry.form).is_some();
-        match entry.entity_type {
-            202 | 204 | 206 | 210 | 216 | 218 | 220 | 222 | 228 if annotation => add(1),
-            208 if annotation => add(5),
+        let named: Vec<u32> = match entry.entity_type {
+            202 | 204 | 206 | 210 | 216 | 218 | 220 | 222 | 228 if annotation => {
+                pointer(1).into_iter().collect()
+            }
+            208 if annotation => pointer(5).into_iter().collect(),
             404 if matches!(entry.form, 0 | 1) => {
                 let width = if entry.form == 1 { 4 } else { 3 };
-                let Some(count_index) = record
-                    .count(1)
-                    .unwrap_or_default()
+                let views = match record.count(1) {
+                    Some(views) => views,
+                    None if record.integer_or(1, 0) == Some(0) => 0,
+                    None => continue,
+                };
+                let Some(count_index) = views
                     .checked_mul(width)
                     .and_then(|span| span.checked_add(2))
                 else {
                     continue;
                 };
-                for offset in 1..=record.count(count_index).unwrap_or_default() {
-                    if let Some(index) = count_index.checked_add(offset) {
-                        add(index);
-                    }
-                }
+                let listed = (1..=record.count(count_index).unwrap_or_default())
+                    .filter_map(|offset| count_index.checked_add(offset).and_then(pointer))
+                    .collect::<Vec<_>>();
+                owners.listed.extend(listed.iter().copied());
+                listed
             }
-            _ => {}
+            _ => continue,
+        };
+        for note in named {
+            owners.of.entry(note).or_default().push(entry.sequence);
         }
     }
     owners
@@ -183,9 +168,9 @@ fn text_plane(transform: Transform, depth: f64) -> Option<Transform> {
 }
 
 /// Builds a note presentation for each text string of each decoded Type 212
-/// note into `sink`: a note that no entity owns and that is not physically
-/// dependent in model space, and a note whose owner is not decoded with no
-/// placement. A note of a decoded owner is part of that owner.
+/// note into `sink`. A note that a decoded entity names is part of that
+/// entity; a note that only entities that are not decoded name is stated,
+/// with no placement where it lies in drawing space.
 pub(super) fn project(
     records: &BTreeMap<u32, &ParameterRecord>,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -196,18 +181,33 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let owners = note_owners(entries, records);
+    let is_decoded = |sequence: &u32| decoded.contains(sequence) || sink.decoded.contains(sequence);
     for entry in entries
         .values()
         .copied()
         .filter(|entry| entry.entity_type == 212 && decoded.contains(&entry.sequence))
     {
-        let owner = owners.get(&entry.sequence).copied();
-        let undecoded_owner = match owner {
-            Some(owner) if decoded.contains(&owner) || sink.decoded.contains(&owner) => continue,
-            Some(owner) => Some(owner),
-            None if entry.status.is_physically_dependent() => continue,
-            None => None,
+        let owner_loss = |losses: &mut Vec<LossNote>, message: std::fmt::Arguments<'_>| {
+            crate::entities::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::NoteOwnerNotStated,
+                message,
+            );
         };
+        let named_by = owners
+            .of
+            .get(&entry.sequence)
+            .map_or(&[][..], Vec::as_slice);
+        if named_by.iter().any(is_decoded) {
+            continue;
+        }
+        let owner = named_by.first().copied();
+        if owner.is_none() && entry.status.is_physically_dependent() {
+            continue;
+        }
+        let drawing_space = owners.listed.contains(&entry.sequence)
+            || owner.is_some_and(|owner| owners.listed.contains(&owner));
         let Some(record) = records.get(&entry.sequence).copied() else {
             continue;
         };
@@ -226,24 +226,46 @@ pub(super) fn project(
                 continue;
             }
         };
+        if let Some(owner) = owner {
+            if drawing_space {
+                owner_loss(
+                    losses,
+                    format_args!(
+                        "the note is part of D{owner}, which is not decoded, and lies in drawing \
+                         space, so its strings state no placement"
+                    ),
+                );
+            } else {
+                owner_loss(
+                    losses,
+                    format_args!(
+                        "the note is part of D{owner}, which is not decoded, so its strings are \
+                         stated on their own"
+                    ),
+                );
+            }
+        }
+        let reflects = transform.orientation().is_some_and(|sign| sign < 0.0);
+        if reflects && !drawing_space {
+            crate::entities::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::NotePlacementNotStated,
+                format_args!(
+                    "the note's transformation reflects, and a note presentation states no \
+                     mirrored placement, so its strings state no placement"
+                ),
+            );
+        }
         let note = Note {
             entry,
             record,
             records,
             entries,
-            transform: undecoded_owner.is_none().then_some(transform),
+            fonts: sink.decoded,
+            transform: (!drawing_space && !reflects).then_some(transform),
             global,
         };
-        if let Some(owner) = undecoded_owner {
-            note.loss(
-                losses,
-                IgesLossCode::NotePlacementNotStated,
-                format_args!(
-                    "the note is part of D{owner}, which is not decoded, so its strings state no \
-                     placement"
-                ),
-            );
-        }
         let name = note.properties(sink.trailing_pointer_analysis, losses);
         note.strings(name.as_deref(), sink.pending, losses);
     }
@@ -264,6 +286,9 @@ struct Note<'a> {
     record: &'a ParameterRecord,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    /// The entities, Type 310 fonts among them, that the passes before the
+    /// annotation pass decoded.
+    fonts: &'a BTreeSet<u32>,
     /// The placement of the note's definition space, or `None` where its
     /// strings state no placement.
     transform: Option<Transform>,
@@ -288,10 +313,30 @@ impl Note<'_> {
         trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
         losses: &mut Vec<LossNote>,
     ) -> Option<String> {
-        let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-            trailing_pointer_analysis.get(&self.entry.sequence)
-        else {
-            return None;
+        let primary_end = self
+            .record
+            .count(1)
+            .and_then(|count| count.checked_mul(STRING_WIDTH))
+            .and_then(|span| span.checked_add(2));
+        let groups = match trailing_pointer_analysis.get(&self.entry.sequence) {
+            Some(TrailingPointerAnalysis::Unambiguous(groups)) => groups,
+            None | Some(TrailingPointerAnalysis::Macro) => return None,
+            Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. })
+                if primary_end.is_some_and(|end| self.record.tokens().len() <= end) =>
+            {
+                return None;
+            }
+            Some(_) => {
+                self.loss(
+                    losses,
+                    IgesLossCode::NotePropertyNotStated,
+                    format_args!(
+                        "the property pointers of the note do not read, so its name and \
+                         properties are not stated"
+                    ),
+                );
+                return None;
+            }
         };
         let mut names = Vec::new();
         for sequence in groups.properties() {
@@ -304,11 +349,18 @@ impl Note<'_> {
             };
             let what = match property.form {
                 15 => {
-                    names.push(
-                        self.records
-                            .get(sequence)
-                            .and_then(|record| drawing_property_value(15, record)),
-                    );
+                    match self
+                        .records
+                        .get(sequence)
+                        .and_then(|record| drawing_property_value(15, record))
+                    {
+                        Some(name) => names.push(name),
+                        None => self.loss(
+                            losses,
+                            IgesLossCode::NotePropertyNotStated,
+                            format_args!("the note's name property D{sequence} does not read"),
+                        ),
+                    }
                     continue;
                 }
                 18 => "intercharacter spacing",
@@ -325,9 +377,8 @@ impl Note<'_> {
                 ),
             );
         }
-        let mut valid = names.iter().flatten();
-        let first = valid.next()?;
-        if valid.any(|name| name != first) {
+        let first = names.first()?;
+        if names.iter().any(|name| name != first) {
             self.loss(
                 losses,
                 IgesLossCode::NotePropertyNotStated,
@@ -346,45 +397,69 @@ impl Note<'_> {
         if code >= 0 {
             let family = font_family(code);
             return Font {
-                widths: family.is_some() || symbol_font(code),
+                widths: family.is_some(),
                 family: family.map(str::to_owned),
                 characters: code,
             };
         }
-        let font = code
+        let Some(sequence) = code
             .checked_neg()
             .and_then(|sequence| u32::try_from(sequence).ok())
-            .and_then(|sequence| self.records.get(&sequence));
-        let modified = font
-            .and_then(|font| font.integer(3))
-            .filter(|code| *code > 0);
-        let family = font
-            .and_then(|font| font.string(2))
-            .filter(|name| !name.is_empty())
-            .map(|name| String::from_utf8_lossy(name).into_owned())
-            .or_else(|| modified.and_then(font_family).map(str::to_owned));
-        if let Some(modified) = modified {
+            .filter(|sequence| self.fonts.contains(sequence))
+        else {
             self.loss(
                 losses,
-                IgesLossCode::NoteFontNotStated,
+                IgesLossCode::NoteTextAssumed,
                 format_args!(
-                    "string {string}: its Type 310 font modifies the font of code {modified}, \
-                     and the modification is not stated"
+                    "string {string}: its Type 310 font is not decoded, so its text is read as \
+                     ASCII and states no font family"
                 ),
             );
+            return Font {
+                family: None,
+                characters: 1,
+                widths: false,
+            };
+        };
+        let family = self
+            .records
+            .get(&sequence)
+            .and_then(|font| font.string(2))
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned());
+        let mut base = None;
+        let mut current = sequence;
+        for _ in 0..=self.fonts.len() {
+            match self.records.get(&current).and_then(|font| font.integer(3)) {
+                Some(code) if code >= 0 => {
+                    base = Some(code);
+                    break;
+                }
+                Some(pointer) => {
+                    let Some(next) = pointer
+                        .checked_neg()
+                        .and_then(|sequence| u32::try_from(sequence).ok())
+                    else {
+                        break;
+                    };
+                    current = next;
+                }
+                None => break,
+            }
         }
-        if family.is_none() {
+        if let Some(base) = base {
             self.loss(
                 losses,
                 IgesLossCode::NoteFontNotStated,
                 format_args!(
-                    "string {string} states no font family: its Type 310 font has no name"
+                    "string {string}: its Type 310 font modifies the font of code {base}, and \
+                     the modification is not stated"
                 ),
             );
         }
         Font {
             family,
-            characters: modified.unwrap_or(1),
+            characters: base.unwrap_or(1),
             widths: false,
         }
     }
@@ -401,14 +476,21 @@ impl Note<'_> {
         let (text, reason) = match code {
             0 | 1001 | 1002 => (None, "its font code selects a symbol font"),
             1003 => (None, "its font code selects the drafting font"),
-            2001 => (
-                kanji_text(bytes),
-                "its bytes are not characters of JIS C 6226 in font code 2001",
-            ),
-            3001 => (
-                latin1_text(bytes),
-                "its bytes are not characters of font code 3001",
-            ),
+            2001 => (None, "its font code selects Kanji"),
+            3001 => match latin1_text(bytes) {
+                Some(text) => (Some(text), ""),
+                None => {
+                    self.loss(
+                        losses,
+                        IgesLossCode::NoteTextAssumed,
+                        format_args!(
+                            "string {string}: its bytes are not ISO 8859-1 pairs of font code \
+                             3001, so it is read as ASCII text, as for font code 1"
+                        ),
+                    );
+                    (Some(String::from_utf8_lossy(bytes).into_owned()), "")
+                }
+            },
             _ => (Some(String::from_utf8_lossy(bytes).into_owned()), ""),
         };
         if text.is_none() {
@@ -416,15 +498,6 @@ impl Note<'_> {
                 losses,
                 IgesLossCode::NoteTextNotStated,
                 format_args!("string {string} states no text: {reason}"),
-            );
-        } else if code == 2001 {
-            self.loss(
-                losses,
-                IgesLossCode::NoteTextEditionAssumed,
-                format_args!(
-                    "string {string} is read with the JIS X 0208 table; JIS C 6226, which IGES \
-                     5.3 names, is an earlier edition of it"
-                ),
             );
         }
         text

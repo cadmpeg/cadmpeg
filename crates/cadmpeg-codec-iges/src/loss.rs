@@ -114,7 +114,7 @@ cadmpeg_ir::loss_codes! {
     NoteMirrorNotStated => "annotation.note-mirror-not-stated",
     /// A General Note string is vertical text, which no note presentation states.
     NoteVerticalTextNotStated => "annotation.note-vertical-text-not-stated",
-    /// The transformation of a General Note gives no finite text plane, so its strings state no placement.
+    /// The transformation of a General Note reflects or gives no finite text plane, so its strings state no placement.
     NotePlacementNotStated => "annotation.note-placement-not-stated",
     /// A General Note height or start point is not positive or not finite in millimetres.
     NoteValueUnusable => "annotation.note-value-unusable",
@@ -122,8 +122,10 @@ cadmpeg_ir::loss_codes! {
     NoteWidthNotStated => "annotation.note-width-not-stated",
     /// A General Note property that no note presentation states.
     NotePropertyNotStated => "annotation.note-property-not-stated",
-    /// A General Note Kanji string is read with a later edition of the table IGES names.
-    NoteTextEditionAssumed => "annotation.note-text-edition-assumed",
+    /// A General Note is part of an entity that is not decoded.
+    NoteOwnerNotStated => "annotation.note-owner-not-stated",
+    /// A General Note string is read as ASCII text in place of the characters of its font.
+    NoteTextAssumed => "annotation.note-text-assumed",
     /// A General Note string is not stated: the entity budget cannot hold it.
     NoteNotStated => "annotation.note-not-stated",
     /// An unusable Type 118 developability assertion did not change its rails.
@@ -283,7 +285,8 @@ impl IgesLossCode {
             | Self::NoteValueUnusable
             | Self::NoteWidthNotStated
             | Self::NotePropertyNotStated
-            | Self::NoteTextEditionAssumed
+            | Self::NoteOwnerNotStated
+            | Self::NoteTextAssumed
             | Self::NoteNotStated
             | Self::RuledDevelopabilityRecovered
             | Self::RuledDevelopabilityNotTransferred
@@ -369,7 +372,7 @@ impl IgesLossCode {
             Self::ViewScaleUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::DrawingValueUnusable => LossTaxonomy::MetadataNotTransferred,
             Self::NoteNotStated => LossTaxonomy::ObjectRecordsUntransferred,
-            Self::NoteTextEditionAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::NoteTextAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::DrawingPropertyAmbiguous
             | Self::LevelFunctionNotProjected
             | Self::DrawingUnitsUnresolved
@@ -386,6 +389,7 @@ impl IgesLossCode {
             | Self::NoteValueUnusable
             | Self::NoteWidthNotStated
             | Self::NotePropertyNotStated
+            | Self::NoteOwnerNotStated
             | Self::RuledDevelopabilityNotTransferred
             | Self::SplineHeaderNotTransferred
             | Self::GlobalMetadataFieldUnusable => LossTaxonomy::MetadataNotTransferred,
@@ -530,7 +534,8 @@ mod tests {
                 "annotation.note-value-unusable",
                 "annotation.note-width-not-stated",
                 "annotation.note-property-not-stated",
-                "annotation.note-text-edition-assumed",
+                "annotation.note-owner-not-stated",
+                "annotation.note-text-assumed",
                 "annotation.note-not-stated",
                 "geometry.ruled-developability-recovered",
                 "geometry.ruled-developability-not-transferred",
