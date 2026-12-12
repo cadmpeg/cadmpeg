@@ -276,15 +276,22 @@ fn largest(vector: [f64; 3]) -> f64 {
         .fold(0.0, |largest, value| largest.max(value.abs()))
 }
 
-/// The difference of `vector` from `reference`, relative to the largest
-/// coordinate of `reference`.
-fn relative(vector: [f64; 3], reference: [f64; 3]) -> f64 {
-    let offsets = [0, 1, 2].map(|axis| vector[axis] - reference[axis]);
+/// The difference of vector `order` of a jet from that vector of the
+/// reference jet, relative to the largest coordinate of that reference
+/// vector, or of any reference second partial for a second partial.
+fn relative(jet: &[[f64; 3]], reference: &[[f64; 3]], order: usize) -> f64 {
+    let offsets = [0, 1, 2].map(|axis| jet[order][axis] - reference[order][axis]);
     if largest(offsets) == 0.0 {
-        0.0
-    } else {
-        largest(offsets) / largest(reference)
+        return 0.0;
     }
+    let norm = if order < 3 {
+        largest(reference[order])
+    } else {
+        reference[3..]
+            .iter()
+            .fold(0.0, |norm, vector| largest(*vector).max(norm))
+    };
+    largest(offsets) / norm
 }
 
 /// The differences and shares of [`compare`].
@@ -342,10 +349,10 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
                 }
             }
             let rank = [0, 1, 1, 2, 2, 2][order];
-            let from_truth = relative(*vector, truth[order]);
+            let from_truth = relative(&fast, &truth, order);
             comparison.from_truth[rank] = comparison.from_truth[rank].max(from_truth);
             comparison.from_exact[rank] =
-                comparison.from_exact[rank].max(relative(*vector, exact[order]));
+                comparison.from_exact[rank].max(relative(&fast, &exact, order));
         }
     }
     let share = |count: usize| f64::from(u32::try_from(count).unwrap());
@@ -490,6 +497,20 @@ fn fast_surface_keeps_a_constant_axis() {
 }
 
 #[test]
+fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
+    for weight in [None, Some(0.7)] {
+        let surface = bicubic(|i, j| Point3::new(i, j, i * i), weight);
+        let lanes = surface_lanes::<2>(&surface, [0.3, 0.6], true).unwrap();
+        let jet = fast_jet(&lanes);
+        let truth = truth(&surface, &lanes);
+        assert_eq!(jet.len(), 6);
+        for order in 0..6 {
+            assert!(relative(&jet, &truth, order) < EPS_FAST_RELATIVE);
+        }
+    }
+}
+
+#[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
     // A point that cancels to the origin at the parameter.
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
@@ -586,8 +607,9 @@ fn fast_surface_charges_and_refuses_as_the_exact_path() {
                 }
             }
             let (fast_values, _, _) = sliced(&surface, at, unlimited, false, jet);
-            for (fast, exact) in fast_values.unwrap().iter().zip(&exact_values.unwrap()) {
-                assert!(relative(*fast, *exact) <= EPS_FAST_RELATIVE);
+            let (fast_values, exact_values) = (fast_values.unwrap(), exact_values.unwrap());
+            for order in 0..fast_values.len() {
+                assert!(relative(&fast_values, &exact_values, order) <= EPS_FAST_RELATIVE);
             }
         }
     }

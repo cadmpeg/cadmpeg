@@ -10,12 +10,15 @@
 //! a plain `+`, `-`, `*` or `/` in a fixed order, so the result is the same
 //! on every target.
 //!
-//! A point or a set of partials of one order is accepted only where the
-//! rounding bound of this pass stays below `2^-40` of its largest
+//! The point and each first partial are accepted only where the rounding
+//! bound of this pass stays below `2^-40` of the vector's largest
 //! coordinate: that coordinate must be at least `n * 2^-13` times the
 //! largest sum of term magnitudes, with `n` the rounding count of the pass.
-//! An accepted vector is then within `2^-40` of its largest coordinate of
-//! the rational evaluation over the same basis in exact arithmetic.
+//! The three second partials are accepted together, against the largest
+//! coordinate of any of them, so a partial that vanishes beside the others,
+//! such as the mixed partial of a ruled patch, does not refuse them. An
+//! accepted vector is then within `2^-40` of that coordinate of the rational
+//! evaluation over the same basis in exact arithmetic.
 //! Otherwise the evaluation states no value here, and the caller takes the
 //! exact path.
 //!
@@ -557,6 +560,27 @@ impl Partials {
     fn accepted(&self, sum: usize, acceptance: f64) -> Option<[FiniteReal; 3]> {
         accepted(self.values[sum], self.scales[sum], acceptance)
     }
+
+    /// The second partials where they are accepted together.
+    fn second(&self, acceptance: f64) -> Option<[[FiniteReal; 3]; 3]> {
+        let sums = [DUU, DUV, DVV];
+        let largest = sums.iter().fold(0.0_f64, |largest, &sum| {
+            self.values[sum]
+                .iter()
+                .fold(largest, |largest, value| largest.max(value.abs()))
+        });
+        let scale = sums.iter().fold(0.0_f64, |scale, &sum| {
+            self.scales[sum]
+                .iter()
+                .fold(scale, |scale, value| scale.max(*value))
+        });
+        (largest >= acceptance * scale).then_some(())?;
+        Some([
+            FiniteReal::array(self.values[DUU])?,
+            FiniteReal::array(self.values[DUV])?,
+            FiniteReal::array(self.values[DVV])?,
+        ])
+    }
 }
 
 /// `values` where their rounding bound, `scales` before the acceptance
@@ -611,19 +635,14 @@ fn grid_lanes<P: GridPole, const ORDER: usize>(
         None
     };
     let second = match (ORDER >= 2, &first) {
-        (true, Some(_)) => (|| {
-            let lanes = [
-                partials.accepted(DUU, acceptance)?,
-                partials.accepted(DUV, acceptance)?,
-                partials.accepted(DVV, acceptance)?,
-            ];
+        (true, Some(_)) => partials.second(acceptance).map(|lanes| {
             let work = u_basis.curvature_work()
                 + v_basis.curvature_work()
                 + sum_work(DUU)
                 + sum_work(DUV)
                 + sum_work(DVV);
-            Some((lanes, work))
-        })(),
+            (lanes, work)
+        }),
         _ => None,
     };
     Some(SurfaceLanes {

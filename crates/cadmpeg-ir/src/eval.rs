@@ -2611,9 +2611,12 @@ struct NurbsSurfaceLocal<'a> {
     point: [FiniteReal; 3],
 }
 
-/// The first partials of a NURBS surface at a parameter: the derivative
-/// bases, the homogeneous derivative sums and the finite lanes.
+/// The first partials of a NURBS surface at a parameter: the base sum and
+/// point they correct, the derivative bases, the homogeneous derivative sums
+/// and the finite lanes.
 struct NurbsSurfaceFirstPartials {
+    base: Homogeneous,
+    point: [FiniteReal; 3],
     bases: [decode::SupportValues<f64>; 2],
     sums: [Homogeneous; 2],
     lanes: [[FiniteReal; 3]; 2],
@@ -2767,6 +2770,8 @@ impl NurbsSurfaceLocal<'_> {
             };
             let lanes = [lane(u)?, lane(v)?];
             Ok(NurbsSurfaceFirstPartials {
+                base,
+                point,
                 bases,
                 sums: [u, v],
                 lanes,
@@ -2795,7 +2800,7 @@ impl NurbsSurfaceLocal<'_> {
                 )
                 .ok_or_else(|| scratch.failure(non_finite))
             };
-            let (base, point) = self.exact_base().ok_or(non_finite)?;
+            let (base, point) = (first.base, first.point);
             let [u_second, v_second] = [second(0)?, second(1)?];
             let [u, v] = first.sums;
             let [du, dv] = first.lanes;
