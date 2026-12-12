@@ -1,38 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reading the `entries` arena back from its canonical record text.
 //!
-//! The arena holds every archive member as hex. Each record is read from the
-//! canonical text the arena writer produces, its hex decoded on worker
-//! threads, and every record's digest checked on worker threads. A record of
-//! any other spelling, and an arena where a check fails, is read again through
-//! the typed record reader, which states the refusal.
+//! Each record is read from the canonical text the arena writer produces,
+//! its hex decoded on worker threads, and every record's bytes checked
+//! against its length and digest on worker threads; a raw-DEFLATE stream is
+//! expanded in chunks for the check and not kept. A record of any other
+//! spelling is read through the typed record reader, and an arena where a
+//! check fails is read again through the typed record reader, which states
+//! the refusal.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::hash::sha256_hex;
-use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 
-use super::{ArchiveEntryName, EntryRecord, EntryReferences};
+use super::{EntryRecord, StoredEntry};
 
 /// Hex digits one worker decodes at a time.
 const HEX_CHUNK: usize = 1 << 22;
 
-/// The `entries` arena of `namespace` as typed records.
+/// The `entries` arena of `namespace` as stored records, each with its
+/// bytes checked, and the CRC-32 of each record's bytes.
 pub(crate) fn read_entries(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
-) -> Result<Vec<EntryRecord<'static>>, NativeConvertError> {
+) -> Result<Vec<(StoredEntry, u32)>, NativeConvertError> {
     let entries = namespace
         .arena_iter_as_for_decode_fast(ctx, "entries", |text| Canonical::new(text).entry(ctx))
-        .collect::<Result<Vec<EntryRecord<'static>>, _>>()?;
-    let digests =
-        crate::parallel::ordered(&entries, |entry| sha256_hex(entry.data()) == entry.sha256);
-    if digests.into_iter().all(|matches| matches) {
-        Ok(entries)
+        .collect::<Result<Vec<StoredEntry>, _>>()?;
+    let checked = crate::parallel::ordered(&entries, StoredEntry::check);
+    if checked.iter().all(Option::is_some) {
+        Ok(entries
+            .into_iter()
+            .zip(checked.into_iter().flatten())
+            .collect())
     } else {
         drop(entries);
-        namespace.arena_as_for_decode(ctx, "entries")
+        namespace.arena_as_for_decode::<EntryRecord>(ctx, "entries")?;
+        Err(NativeConvertError::ConversionMessage(
+            "entry byte_len/sha256 disagrees with data".into(),
+        ))
     }
 }
 
@@ -47,14 +53,19 @@ impl<'a> Canonical<'a> {
         Self { text }
     }
 
-    /// The entry the text states, with its digest not yet checked.
-    fn entry(mut self, ctx: &DecodeContext<'_>) -> Option<EntryRecord<'static>> {
+    /// The entry the text states, with its bytes not yet checked.
+    fn entry(mut self, ctx: &DecodeContext<'_>) -> Option<StoredEntry> {
         self.literal("{\"id\":")?;
         let id = self.string()?;
         self.literal(",\"byte_len\":")?;
         let byte_len = self.integer()?;
         self.literal(",\"data\":\"")?;
-        let hex = self.hex(byte_len)?;
+        let hex = self.hex()?;
+        let encoding = if self.literal_if(",\"encoding\":") {
+            Some(self.string()?)
+        } else {
+            None
+        };
         self.literal(",\"name\":")?;
         let name = self.string()?;
         self.literal(",\"referenced_by\":[")?;
@@ -77,14 +88,17 @@ impl<'a> Canonical<'a> {
             return None;
         }
         let data = decode_lower_hex(ctx, hex)?;
-        Some(EntryRecord {
-            id: cadmpeg_ir::ids::Identity::new(id).ok()?,
-            name: ArchiveEntryName::try_from(name.to_owned()).ok()?,
-            role: super::json::from_value(serde_json::Value::String(role.to_owned())).ok()?,
-            referenced_by: EntryReferences::try_from(referenced_by).ok()?,
-            data: NativeBytes::new(std::borrow::Cow::Owned(data)),
-            sha256: sha256.to_owned(),
-        })
+        StoredEntry::read(
+            id,
+            name,
+            role,
+            referenced_by,
+            byte_len,
+            sha256,
+            data,
+            encoding,
+        )
+        .ok()
     }
 
     fn literal(&mut self, literal: &str) -> Option<()> {
@@ -101,13 +115,12 @@ impl<'a> Canonical<'a> {
         }
     }
 
-    /// The hex digits of `byte_len` bytes and the closing quote of their
-    /// string; the digits are checked as they are decoded.
-    fn hex(&mut self, byte_len: u64) -> Option<&'a [u8]> {
-        let digits = usize::try_from(byte_len).ok()?.checked_mul(2)?;
-        let rest = self.text.get(digits..)?.strip_prefix('"')?;
-        let hex = &self.text.as_bytes()[..digits];
-        self.text = rest;
+    /// The hex digits up to the closing quote of their string, which is
+    /// passed over; the digits are checked as they are decoded.
+    fn hex(&mut self) -> Option<&'a [u8]> {
+        let end = self.text.find('"')?;
+        let hex = &self.text.as_bytes()[..end];
+        self.text = &self.text[end + 1..];
         Some(hex)
     }
 
@@ -214,22 +227,39 @@ fn digit(byte: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{decode_lower_hex, Canonical};
+    use crate::native::StoredEntry;
     use cadmpeg_core::decode::test_support::desktop_decode_context;
 
     #[test]
     fn canonical_entry_text_reads_as_the_typed_reader_reads_it() {
+        let bytes = (0..=255).cycle().take(3000).collect::<Vec<u8>>();
+        let stream = crate::test_support::deflate(&bytes);
         let record = crate::test_support::entry_record(
             "fcstd:native:entry#Payload.bin".into(),
             "Payload.bin".into(),
             cadmpeg_core::container::ContainerRole::Auxiliary,
             vec!["fcstd:native:property#A:Shape".into()],
-            (0..=255).cycle().take(3000).collect(),
+            bytes.clone(),
         );
-        let text = cadmpeg_core::serde_erase::json::to_string(&record).unwrap();
-        assert_eq!(
-            Canonical::new(&text).entry(&desktop_decode_context()),
-            Some(record)
-        );
+        let deflated = record.clone().deflated_as(stream);
+        for record in [record, deflated] {
+            let text = cadmpeg_core::serde_erase::json::to_string(&record).unwrap();
+            let read = Canonical::new(&text).entry(&desktop_decode_context());
+            assert_eq!(read, serde_json::from_str::<StoredEntry>(&text).ok());
+            assert_eq!(
+                read.and_then(|read| read.check()),
+                Some(crc32fast::hash(&bytes))
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_whose_bytes_disagree_with_its_length_fails_its_check() {
+        let text = r#"{"id":"fcstd:native:entry#A","byte_len":2,"data":"ab","name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#;
+        let read = Canonical::new(text)
+            .entry(&desktop_decode_context())
+            .expect("canonical text");
+        assert_eq!(read.check(), None);
     }
 
     #[test]
@@ -238,7 +268,7 @@ mod tests {
             r#"{"id":"fcstd:native:entry#A","byte_len":1,"data":"AB","name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
             r#"{"id":"fcstd:native:entry#A","byte_len":01,"data":"ab","name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
             r#"{"id":"fcstd:native:entry#A","byte_len":1,"data":"ab","name":"A\u0041","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
-            r#"{"id":"fcstd:native:entry#A","byte_len":2,"data":"ab","name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
+            r#"{"id":"fcstd:native:entry#A","byte_len":1,"data":"ab","encoding":"zstd","name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
             r#"{"id":"fcstd:native:entry#A","byte_len":1,"data":"ab","extra":1,"name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
         ] {
             assert_eq!(

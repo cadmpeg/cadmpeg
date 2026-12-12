@@ -170,6 +170,40 @@ fn inherit_preserves_a_schema_four_source_entry_for_entry() {
     );
 }
 
+/// Names every archive entry outside `Document.xml` with its compression
+/// method and stored bytes.
+fn stored_members(
+    archive: &[u8],
+) -> std::collections::BTreeMap<String, (zip::CompressionMethod, Vec<u8>)> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("readable ZIP");
+    (0..zip.len())
+        .filter_map(|index| {
+            let mut entry = zip.by_index_raw(index).expect("archive entry");
+            let name = entry.name().expect("entry name").into_owned();
+            let mut stored = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut stored).expect("read stored bytes");
+            (name != "Document.xml").then(|| (name, (entry.compression(), stored)))
+        })
+        .collect()
+}
+
+/// An unedited retained entry is written as the stream the source stores,
+/// without recompression (§15).
+#[test]
+fn inherit_writes_each_retained_entry_as_its_stored_stream() {
+    let decoded = &*CORE_DESIGN;
+    let (_, written) = patched(decoded.ir(), Some(decoded.source_fidelity()));
+    let written = stored_members(&written);
+    let deflated = stored_members(CORE_DESIGN_PRODUCT)
+        .into_iter()
+        .filter(|(_, (method, _))| *method == zip::CompressionMethod::Deflated)
+        .collect::<Vec<_>>();
+    assert!(!deflated.is_empty());
+    for (name, member) in &deflated {
+        assert_eq!(written.get(name), Some(member), "{name}");
+    }
+}
+
 /// The canonical §8.2 case, in its preserving half: a schema-2 source with a
 /// usable retained document graph writes back as schema 2.
 ///
@@ -827,32 +861,17 @@ fn export_losses(
         .collect()
 }
 
-/// A `Geometry` document records no digest, so its edits are not known. The
-/// writer patches the retained document as it patches the unedited `Full` one
-/// and reports `export:edit.unverified`, edited or not.
+/// A `Geometry` document retains no archive entry, so the writer has no source
+/// bytes to patch and constructs the archive from the neutral topology.
 #[test]
-fn a_geometry_document_is_patched_and_its_edits_reported_unverified() {
-    let (full_report, full_bytes) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
-    assert_eq!(export_losses(&full_report), []);
+fn a_geometry_document_is_written_from_its_topology() {
     let decoded = decode_at(DecodeDepth::Geometry);
-    let mut edited = decoded.ir().clone();
-    edited
-        .source
-        .as_mut()
-        .expect("the fixture records a source")
-        .attributes
-        .insert(
-            cadmpeg_core::nonblank_const!("edited_since_decode"),
-            "yes".to_owned(),
-        );
-    for ir in [decoded.ir(), &edited] {
-        let (report, bytes) = patched(ir, Some(decoded.source_fidelity()));
-        assert_eq!(bytes, full_bytes);
-        assert_eq!(
-            export_losses(&report),
-            [("edit.unverified", cadmpeg_ir::report::Severity::Warning)]
-        );
-    }
+    let plan = inherit(decoded.ir(), Some(decoded.source_fidelity()))
+        .expect("a geometry document is constructed");
+    assert!(matches!(
+        plan.report().write_path(),
+        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
+    ));
 }
 
 /// A `Container` document retains no archive entry and its model holds no
