@@ -1578,3 +1578,68 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
     sampled[0].nested.clear();
     assert!(trimmed_selection(&sampled, &[0, 1], TOLERANCE).is_none());
 }
+
+#[test]
+fn scan_bands_include_the_seam_and_the_edge_between_groups() {
+    let mut ring = vec![Point2::new(0.0, -1.0); super::ScanRing::EDGES_PER_BAND];
+    ring.push(Point2::new(2.0, 1.0));
+    ring.push(Point2::new(0.0, 1.0));
+    let scan = super::ScanRing::new(&ring);
+    for v in [-1.0, -0.0, 0.0, 0.5, 1.0, 2.0] {
+        for u in [-1.0, 0.0, 0.5, 1.0, 2.0] {
+            let point = Point2::new(u, v);
+            assert_eq!(scan.contains(point), super::point_in_polygon(point, &ring));
+        }
+    }
+    assert!(scan.contains(Point2::new(0.5, 0.0)));
+}
+
+#[test]
+fn overlap_requires_clearance_from_both_boundaries() {
+    let rectangle = |left, right| {
+        vec![
+            Point2::new(left, 0.0),
+            Point2::new(left, 4.0),
+            Point2::new(right, 4.0),
+            Point2::new(right, 0.0),
+        ]
+    };
+    let left = rectangle(0.0, 4.0);
+    for start in [2.0, 3.5, 3.75, 4.0, 4.5] {
+        let right = rectangle(start, 8.0);
+        let tolerance = 0.25;
+        assert_eq!(
+            super::overlap::interiors_are_disjoint(&[vec![&left], vec![&right]], &[], tolerance),
+            start >= 3.5
+        );
+    }
+}
+
+#[test]
+fn overlap_selects_rows_before_clipping_to_the_common_bounds() {
+    let tall: Vec<_> = (0..=600)
+        .map(|v| Point2::new(0.0, f64::from(v)))
+        .chain([Point2::new(4.0, 600.0), Point2::new(4.0, 0.0)])
+        .collect();
+    for bottom in [1.0, 2.0] {
+        let strip = [
+            Point2::new(2.0, bottom),
+            Point2::new(6.0, bottom),
+            Point2::new(6.0, bottom + 1.0),
+            Point2::new(2.0, bottom + 1.0),
+        ];
+        let regions = [vec![tall.as_slice()], vec![strip.as_slice()]];
+        // The scan visits rows 0.5, 2.5, ... . A supplied witness also
+        // detects overlap in the skipped band.
+        assert_eq!(
+            super::overlap::interiors_are_disjoint(&regions, &[], TOLERANCE),
+            bottom == 1.0
+        );
+        let witness = Point2::new(3.0, bottom + 0.5);
+        assert!(!super::overlap::interiors_are_disjoint(
+            &regions,
+            &[witness],
+            TOLERANCE
+        ));
+    }
+}
