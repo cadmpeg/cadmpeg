@@ -701,14 +701,22 @@ impl Approximator<'_> {
         if let Some(sampled) = self.curves.get(curve) {
             return sampled.clone();
         }
-        let sampled = self.sample_curve(curve);
+        let sampled = self.sample_curve(curve, self.residual_limit());
         self.curves.insert(curve.to_owned(), sampled.clone());
         sampled
     }
 
-    fn sample_curve(&mut self, curve: &str) -> Option<SolvedCurveGeometry> {
+    /// Fit a carrier with a caller-supplied residual limit in model length units.
+    pub fn curve_with_residual_limit(
+        &mut self,
+        curve: &str,
+        tolerance: crate::scalar::PositiveLength,
+    ) -> Option<SolvedCurveGeometry> {
+        self.sample_curve(curve, tolerance.get())
+    }
+
+    fn sample_curve(&mut self, curve: &str, tolerance: f64) -> Option<SolvedCurveGeometry> {
         let ir = self.ir;
-        let tolerance = self.residual_limit();
         let index = &*self
             .index
             .get_or_insert_with(|| ModelIndex::new_model_only(ir));

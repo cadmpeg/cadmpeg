@@ -290,11 +290,16 @@ pub fn recover_edge_curves<'a>(
         let mut approximator = Approximator::new(&document, context);
         let fits = fitted_candidates
             .iter()
-            .map(|(_, _, curve, _)| {
+            .map(|(ordinal, _, curve, _)| {
                 if approximator.resource_limit().is_some() {
                     None
                 } else {
-                    approximator.curve(curve.as_str())
+                    match document.geometry.edges[*ordinal].tolerance {
+                        Some(tolerance) => {
+                            approximator.curve_with_residual_limit(curve.as_str(), tolerance)
+                        }
+                        None => approximator.curve(curve.as_str()),
+                    }
                 }
             })
             .collect::<Vec<_>>();
@@ -303,6 +308,7 @@ pub fn recover_edge_curves<'a>(
     if let Some(limit) = refusal {
         return Err(limit);
     }
+    let mut residual_limit = residual_limit;
     let mut sampled_fits = Vec::new();
     let mut failed_curves = HashSet::new();
     let mut failed_edges = HashSet::new();
@@ -314,6 +320,9 @@ pub fn recover_edge_curves<'a>(
         if let (Some(geometry), Some(curve)) = (fit, document.geometry.curves.get_mut(curve_index))
         {
             curve.geometry = CurveGeometry::Solved(geometry);
+            if let Some(tolerance) = document.geometry.edges[ordinal].tolerance {
+                residual_limit = residual_limit.max(tolerance.get());
+            }
             sampled_fits.push(document.geometry.edges[ordinal].id.clone());
         } else {
             document.geometry.edges[ordinal].carrier = ir.geometry.edges[ordinal].carrier.clone();

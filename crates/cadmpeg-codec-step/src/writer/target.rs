@@ -33,8 +33,7 @@ pub(crate) fn plan(
     );
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
-    let recovered =
-        cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(input.ir, context)?;
+    let recovered = recover_tolerant_edges(input.ir, context)?;
     let outcome = write_step_outcome(
         &recovered.document,
         &mut bytes,
@@ -71,6 +70,73 @@ pub(crate) fn plan(
         body.losses = losses;
         body.notes = outcome.notes;
         body
+    })
+}
+
+pub(crate) fn recover_tolerant_edges<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    context: &DecodeContext<'_>,
+) -> Result<
+    cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery<'a>,
+    cadmpeg_core::decode::ResourceLimit,
+> {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::topology::EdgeCarrier;
+    let pcurve_edges: std::collections::HashSet<_> = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| !coedge.pcurves.is_empty())
+        .map(|coedge| &coedge.edge)
+        .collect();
+    let unknown_curves: std::collections::HashSet<_> = ir
+        .geometry
+        .curves
+        .iter()
+        .filter(|curve| {
+            matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+            )
+        })
+        .map(|curve| &curve.id)
+        .collect();
+    let replaced: Vec<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| {
+            edge.tolerance.is_some()
+                && pcurve_edges.contains(&edge.id)
+                && edge
+                    .curve()
+                    .is_some_and(|curve| unknown_curves.contains(curve))
+        })
+        .map(|(ordinal, _)| ordinal)
+        .collect();
+    if replaced.is_empty() {
+        return cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, context);
+    }
+    let mut working = ir.clone();
+    for ordinal in &replaced {
+        working.geometry.edges[*ordinal].carrier = EdgeCarrier::Free;
+    }
+    let recovered =
+        cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&working, context)?;
+    let recovered_edges = recovered.recovered_edges;
+    let mut document = recovered.document.into_owned();
+    for ordinal in replaced {
+        if !recovered_edges.contains(&document.geometry.edges[ordinal].id) {
+            document.geometry.edges[ordinal].carrier = ir.geometry.edges[ordinal].carrier.clone();
+        }
+    }
+    Ok(cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery {
+        document: std::borrow::Cow::Owned(document),
+        recovered_edges,
+        sampled_agreements: recovered.sampled_agreements,
+        sampled_fits: recovered.sampled_fits,
+        residual_limit: recovered.residual_limit,
     })
 }
 
