@@ -5296,12 +5296,10 @@ pub(super) fn profile_loops_are_independent(
     Ok(true)
 }
 
-/// Largest gap, in sketch millimetres, at a profile loop join.
-const PROFILE_NESTING_JOIN_TOLERANCE: f64 = 1.0e-9;
-
 pub(super) fn profile_nesting(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
+    tolerance: f64,
 ) -> Option<Vec<Vec<usize>>> {
     let work = ProfileGeometryWork::new();
     let mut boundaries = Vec::new();
@@ -5327,20 +5325,16 @@ pub(super) fn profile_nesting(
         };
         let boundary = circle
             .or_else(|| {
-                line_profile_vertices(profile, entities, PROFILE_NESTING_JOIN_TOLERANCE, &work)
+                line_profile_vertices(profile, entities, tolerance, &work)
                     .map(ProfileBoundary::Polygon)
             })
             .or_else(|| {
-                circular_arc_profile_segments(
-                    profile,
-                    entities,
-                    PROFILE_NESTING_JOIN_TOLERANCE,
-                    &work,
-                )
-                .map(ProfileBoundary::CircularArcLoop)
+                circular_arc_profile_segments(profile, entities, tolerance, &work)
+                    .map(ProfileBoundary::CircularArcLoop)
             })
             .or_else(|| {
-                nesting_spline_loop(profile, entities, &work).map(ProfileBoundary::CertifiedLoop)
+                nesting_spline_loop(profile, entities, tolerance, &work)
+                    .map(ProfileBoundary::CertifiedLoop)
             })?;
         if let ProfileBoundary::Polygon(vertices) = &boundary {
             let area = polygon_edges(vertices)
@@ -5423,6 +5417,7 @@ pub(super) fn profile_nesting(
 fn nesting_spline_loop(
     profile: &[crate::design::sketches::SketchEntityUse],
     entities: &[crate::design::sketches::SketchEntity],
+    tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<CertifiedProfileLoop> {
     use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, positive_controls};
@@ -5443,6 +5438,11 @@ fn nesting_spline_loop(
                     .map(cadmpeg_ir::scalar::NonZeroReal::get)
                     .collect::<Vec<_>>()
             });
+            let scale = lifted
+                .control_points()
+                .iter()
+                .fold(1.0_f64, |scale, p| scale.max(p.x.abs()).max(p.y.abs()));
+            let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
             let controls = positive_controls(&lifted.control_points(), weights.as_deref())?;
             let spans =
                 homogeneous_spans(index_from_u32(curve.degree()), curve.knots(), &controls)?;
@@ -5463,7 +5463,7 @@ fn nesting_spline_loop(
                         .iter()
                         .map(|p| point_segment_distance(*p, (start, end)))
                         .fold(0.0_f64, f64::max);
-                    if error <= PROFILE_NESTING_JOIN_TOLERANCE {
+                    if error <= target_error {
                         if start == end {
                             return None;
                         }
@@ -5518,7 +5518,7 @@ fn nesting_spline_loop(
         || pieces
             .iter()
             .zip(pieces.iter().cycle().skip(1))
-            .any(|(a, b)| point_distance(a.end(), b.start()) > PROFILE_NESTING_JOIN_TOLERANCE)
+            .any(|(a, b)| point_distance(a.end(), b.start()) > tolerance)
     {
         return None;
     }

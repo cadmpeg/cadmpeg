@@ -41,6 +41,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) arrangements: &'a Arrangements,
+    pub(crate) linear_tolerance: f64,
 }
 
 /// The profile and the axis of each scope, and the faces of each group, that
@@ -318,9 +319,18 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
             )?,
         })),
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let held = held(sketch)?;
+            if held.profiles.len() != 1 || profiles.as_ref() != [0] {
+                return None;
+            }
             Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                 sketch: sketch.clone(),
-                regions: nested_regions(held(sketch)?, sources.entities, profiles)?,
+                regions: nested_regions(
+                    held,
+                    sources.entities,
+                    profiles,
+                    sources.linear_tolerance,
+                )?,
             }))
         }
         PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(
@@ -437,6 +447,7 @@ fn nested_regions(
     sketch: &Sketch,
     entities: &[SketchEntity],
     selected: &[u32],
+    tolerance: f64,
 ) -> Option<Vec<SketchRegion>> {
     let covered = |entity: &SketchEntity| {
         entity.sketch != sketch.id
@@ -454,7 +465,7 @@ fn nested_regions(
     if !entities.iter().all(covered) {
         return None;
     }
-    let nesting = crate::design::geometry::profile_nesting(sketch, entities)?;
+    let nesting = crate::design::geometry::profile_nesting(sketch, entities, tolerance)?;
     selected
         .iter()
         .map(|index| {
