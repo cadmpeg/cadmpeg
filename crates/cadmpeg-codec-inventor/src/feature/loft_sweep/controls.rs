@@ -68,7 +68,9 @@ impl NativeReason {
             Self::ResultStateBounded(limit) => format!("history state of the loft reached {limit}"),
             Self::ResultIdentity => "result body identity does not resolve".to_owned(),
         };
-        code.note(format!("Retained Inventor solid loft natively: {reason}."))
+        code.note(format!(
+            "Inventor solid loft construction operands remain native: {reason}."
+        ))
     }
 }
 
