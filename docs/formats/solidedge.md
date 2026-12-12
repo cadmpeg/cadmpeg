@@ -424,8 +424,12 @@ as `u32` object identifiers after the end of its function name (§4.2):
 | 212 | the sweep angle of a revolved feature |
 
 An identifier `0` names no object. A `Double Value Object` stores its value
-as the `f64` at object offset 8. A `CLSID_JDim` stores its value as the
-`f64` at object offset 202. Lengths are metres and angles are radians.
+as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
+states. Lengths are metres and angles are radians.
+
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
 
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
@@ -465,8 +469,122 @@ object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
 
+## 7. Holes, rounds and chamfers
 
-## 7. Kernel stream map
+### 7.1 Dimension values
+
+A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of
+the object it dimensions at offset `p`, then a `u32` type code. The `u32` at
+`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in
+the 459-byte and 466-byte layouts and 144 in the 455-byte layout.
+
+### 7.2 Holes
+
+A `CLSID_JMPart` feature with function `JMHoleFunction` stores these object
+identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the profile (§5) |
+| 96 | the `CLSID_JMHolePropData` object |
+| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |
+| 152 | the countersink angle, a `CLSID_JDim`, or `0` |
+| 208 | the extent kind (§6.2) |
+| 236 | the side (§6.2) |
+| 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+
+Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
+values at object offsets 8 and 16 are the position x and y in the profile
+frame (§5.1).
+
+A `CLSID_JMHolePropData` object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` hole type: `0` simple, `1` countersink, `2` counterbore, `3` tapped |
+| 12 | `f64` hole diameter; the tap drill diameter of a tapped hole |
+| 20 | `f64` counterbore or countersink diameter |
+| 28 | `f64` counterbore depth |
+| 36 | `f64` countersink angle, in degrees |
+| 72 | `f64` hole depth |
+
+### 7.3 Rounds
+
+A `CLSID_JMPart` feature with function `JMRoundFunction` holds `n` edge sets.
+Its object identifiers after the end of its function name are:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |
+| 84 + 20·n + 20·k | the kind of set `k`, a `Double Value Object` |
+| 96 + 40·n + 20·k | the radius of set `k`, a `CLSID_JDim` |
+
+`k` runs from `0` to `n` − 1. Set kind `1` is a constant radius. The count
+`n` is the number of consecutive `CLSID_JMTopologyProxy` identifiers from
+72 bytes after the name. A round of the three edges that meet at one corner
+holds three sets of kind `1`, one for each edge, each with its own radius.
+
+Set kind `2` is a variable radius. In a round of one set of kind `2`, the
+radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
+`CLSID_JMTopologyProxy` identifiers, 20 bytes apart, start 168 bytes after the
+name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
+12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
+station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
+station is at the start of the edge when the vertex is the start point of the
+edge, and at its end when the vertex is the end point.
+
+### 7.4 Chamfers
+
+A `CLSID_JMPart` feature with function `JMChamferFunction` stores these
+object identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the chamfer type, a `Double Value Object` |
+| 96 | the `CLSID_JMTopologyProxy` of the reference face, or `0` |
+| 128 | the `CLSID_JMTopologyProxy` of the edges |
+| 156 | the first setback, a `CLSID_JDim` |
+| 184 | the second setback or the angle, a `CLSID_JDim`, or `0` |
+
+Chamfer type `41` has one setback on both faces. Type `43` has two setbacks.
+Type `42` has a setback and an angle.
+
+In a chamfer of type `43`, the reference slot selects the planar face on which
+the first setback is measured. The second setback is measured on the other face
+at the edge. The slot selects the same face when the two setbacks exchange
+values.
+
+### 7.5 Topology proxies
+
+A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
+in the part frame and in metres. The geometry class identifier is the first
+16-byte sequence in the object whose last ten bytes are `CE 11 9A 5E 08 00 36
+9B 41 02`. The geometry record starts at the byte after it. The first six
+bytes of the identifier give the geometry class:
+
+| First six bytes | Selected entity | Geometry record |
+| --- | --- | --- |
+| `74 0C 54 25 15 3A` | straight edge | `u8` `3`, `f64` start point (3), `f64` unit direction (3), `f64` `0`, `f64` length |
+| `76 E3 FE 7C 16 3A` | planar face | `u8` `14`, `f64` point (3), `f64` unit normal (3), `f64` unit vector (3) |
+| `72 C7 D4 1D 15 3A` | vertex | `f64` point (3) |
+| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
+| `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The start vector of a circle or an arc is perpendicular to the axis, and its
+length is the radius. The point of the arc at angle `t` is the center plus the
+start vector turned by `t` radians about the axis in the right-handed sense.
+The arc starts at `t` = `0` and ends at the end angle.
+
+The end point of a straight edge is the start point plus the length times the
+direction. The unit normal of a planar face points out of the material.
+
+### 7.6 Thin walls
+
+A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores the
+`CLSID_JMTopologyProxy` of the open face 124 bytes after the end of its
+function name.
+
+## 8. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
 has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
@@ -480,7 +598,7 @@ not. Each stream has its own transmit header and node-index space.
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
 including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
 
-## 8. Transmit envelope
+## 9. Transmit envelope
 
 A kernel stream starts with the Parasolid text header. Header lines end with
 LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
@@ -511,7 +629,7 @@ lists of a direct schema without established lists" in
 [`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
 charges `kernel.schema-fields-assumed`.
 
-## 9. Geometry
+## 10. Geometry
 
 Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
@@ -578,7 +696,7 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
-### 9.1 Body role
+### 10.1 Body role
 
 A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
 The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
@@ -595,14 +713,14 @@ a closed construction body to a design body changes the role number from 96 to
 
 The `fields` list of the attribute holds one REAL_VALUES node of two values.
 The first value is a whole number, the body identifier. The second value is
-the entry ordinal of §9.2.
+the entry ordinal of §10.2.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
-### 9.2 Body entries of PartsLiteData
+### 10.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
 bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
@@ -620,7 +738,7 @@ are little-endian.
 | 28 | `u32` name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The entry kind agrees with the role number of §9.1: kind 1 for role number
+The entry kind agrees with the role number of §10.1: kind 1 for role number
 86 and kind 2 for role number 96. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
 the second value of that node. An entry of another kind, and an entry whose
@@ -630,7 +748,7 @@ Bit `0x0800` of the flag word is set while the body is displayed and clear
 while it is hidden. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
-### 9.3 Body records of CLSID_JMPartOwner
+### 10.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
 body records of 41 bytes each. A record whose byte 3 is `0x84` has this
@@ -652,14 +770,14 @@ layout. All integers are little-endian.
 | 33 | `u32` identifier of the feature object, as at offset 25 |
 | 37 | `u32` entry ordinal |
 
-The body identifier and the entry ordinal equal those of the entry of §9.2
+The body identifier and the entry ordinal equal those of the entry of §10.2
 with the same kind. The feature object is the object that created the body:
 of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
 kind 1. A document with `k` construction bodies holds `k` such objects. The
 display byte and bit `0x0800` of the flag word of the entry with the same body
 identifier hold the same state.
 
-## 10. Document version declarations
+## 11. Document version declarations
 
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
