@@ -3901,8 +3901,10 @@ Without the final domain, edge domain equals proxy domain. Proxy reversal is
 an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
-The semantic writer writes an open edge that states no parameter range over
-the range that its vertices fix on its curve. Each vertex inverts onto the
+The semantic writer writes an open edge of a face that states no parameter
+range over the range that its vertices fix on its curve. A wire edge is not
+ranged by this rule: it is written as a curve object (§12) over its curve's
+own range. Each vertex inverts onto the
 curve within the edge's coincidence allowance: the largest of the
 coincidence tolerance, the document linear tolerance, and the tolerances of
 the edge, its two vertices and the cache fit of its curve. An edge that runs
@@ -3910,17 +3912,38 @@ against its line or aperiodic NURBS curve is written with its ends exchanged
 and its uses reversed, where no trim or use curve fixes its direction. Where
 the curve passes a vertex on two arcs, the edge takes the shortest arc that
 the writer can state: one that passes neither vertex between its ends and
-that runs in the edge's direction where a trim or use curve fixes it
-(`writer.edge-range-assumed`). A line or conic edge whose vertex lies beyond
-the allowance is ranged between the vertices' feet on the curve and is
-charged `export:record.invalid`. On any other ranged edge, a vertex farther
-from the end of the range than the larger of its own tolerance and the
-edge's tolerance (the document linear tolerance where the edge states none)
-has its tolerance raised to that distance
-(`geometry.vertex-tolerance-widened`). An edge for which no range follows
-from its curve and vertices, and an edge whose trim or use curve fixes a
-direction against its line or aperiodic NURBS curve, leave out the faces
-that use them.
+that runs in the curve's direction, unless the curve is an aperiodic NURBS
+curve whose direction no trim or use curve fixes
+(`writer.edge-range-assumed`). A circle or ellipse edge whose end lies at or
+before its start on the curve runs across the seam. A line, circle or ellipse
+edge whose vertex lies beyond the allowance is ranged between the vertices'
+feet on the curve and is charged `export:record.invalid`. On any other
+ranged edge, a vertex farther from the end of the range than the largest of
+the coincidence tolerance, the document linear tolerance, the edge's
+tolerance, its own tolerance and the cache fit of the curve has its
+tolerance raised to that distance, and the vertices invert again with the
+raised tolerances until no tolerance rises. The writer then raises each
+vertex of such an edge that lies farther from the end of the range than
+the reach of its endpoint check, the larger of its own tolerance and the
+edge's tolerance (the document linear tolerance where the edge states none,
+and at least 10⁻¹⁰), to that distance. Both raises are charged
+`geometry.vertex-tolerance-widened`. A parabola or hyperbola edge takes a
+range only where both vertices invert within the allowance and its end lies
+after its start on the curve. An edge keeps no range where no range
+follows from its curve and vertices, where its vertices fix a range against
+the direction of a curve that is not a line, a circle or an ellipse, or an
+aperiodic NURBS curve, or where a trim or use curve fixes its direction
+against its line or aperiodic NURBS curve. Such an edge leaves out the
+faces that use it. A face that uses a ranged edge is written where each trim
+that the writer writes for it from a pcurve lies within the trim tolerance
+of its edge curve and of its coedge's vertices: the largest of the face,
+edge and pcurve fit tolerances. A written plane trim that is not the exact
+projection of its edge is charged `export:record.invalid`. A face with a
+trim beyond the trim tolerance or outside the parameter domain of its NURBS
+surface, a singular trim that leaves its vertex, or a trim that cannot be
+measured, is left out, with the edge and the finding
+(`writer.record-omitted`). The edges that only such faces use stay
+unranged where every other ranged edge keeps its range.
 
 ### 15.3 Trim
 
@@ -3982,6 +4005,42 @@ serialized coincident 3D vertex and does not invent a pcurve. A slit loop
 invalid; CADIR retains its raw enumeration only when the remaining typed
 references and ring invariants are admissible.
 
+The semantic writer writes the trims of a face on a cylinder, cone, sphere,
+torus, or NURBS surface periodic in a direction, also under a placement, in
+that surface's parameters. The period of an angle is 2π, and that of a NURBS
+direction is its knot domain. This applies to each loop of two or more trims
+where each coedge's pcurve is rebuilt from its own uses, on a face whose
+trims include no pcurve projected from its edge, and where the trims do not
+meet in those parameters as the pcurves state them. The writer runs each
+pcurve whose uses state no interval from its coedge's start, whatever
+interval its record states: such a use takes that interval in either
+direction. On an edge whose ends are two different vertices, it takes the
+direction in which the sum of the distances from the end images to the
+coedge's start and end vertices is less than half the sum in the other
+direction. On another edge, it takes the direction in which the image of the
+point an eighth of the pcurve's domain from its start lies at less than half
+the distance from the edge curve point an eighth of the edge's range from
+the end that the coedge leaves as from the point an eighth from the other
+end. Each pcurve after the first then moves by whole periods to start where
+the one before it ends. Trims meet where they differ by at most `1e-6` times
+the larger of the period and 1 in a periodic parameter, and by at most
+`1e-6` in another. In boundary order, each loop that closes so then moves as
+a whole by the whole number of periods nearest the difference between the
+middle of the control-point bounds of the face's other stated trims and of
+the loops moved before it, and the middle of its own bounds. A loop with no
+such trims does not move. The writer keeps the moved trims where the control
+points of all trims of the face then span at most the period times
+`1 + 1e-12` in each periodic parameter, the bound of a written periodic
+patch. It writes a loop as stated where a direction is not decided or where
+the loop does not close, and every loop of the face as stated where the
+trims span more. Where the stated trims of the face span more than that
+bound, the writer keeps the moved trims only where each trim, run through
+the surface, lies within a tolerance of its edge curve at the samples of its
+knot spans and of its coedge's start and end vertices at its ends. That
+tolerance is the larger of the face's write tolerance, the edge's tolerance,
+and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
+trims as stated.
+
 ### 15.4 Loop and face
 
 Loop:
@@ -4009,6 +4068,66 @@ i32 face material channel
 An explicit neutral outer or inner boundary role selects loop type 1 or 2.
 When the role is unspecified, the first loop of a face is outer and the other
 loops are inner.
+
+A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
+two loops are stated in full. Each loop is one closed edge on a circle about
+the axis, with one vertex and no stated vertex use. A ring runs one full
+turn in `u`, so neither loop closes in the surface parameters. The semantic
+writer joins the two loops with a seam edge, the line from the vertex of the
+first loop to the vertex of the second. The first loop becomes the face's
+one loop: the first ring, the seam forward, the second ring, the seam
+reversed. Each trim is the parameter line of its edge.
+
+The writer adds the seam only where all of these conditions hold:
+
+- The line lies on the surface within the joint tolerance at the start, the
+  end, and three equally spaced interior points.
+- The identities of the seam curve, edge and coedges are free, and so are
+  the identities of the pcurves of the four coedges of the joined loop.
+- The joined loop closes in the surface parameters. This holds only where
+  both vertices lie on one generator and the two rings run in opposite
+  directions about the axis.
+
+The joint tolerance is the document linear tolerance, at least `1e-10`. Two
+trims meet where their ends differ by at most the joint tolerance in `v`,
+and in `u` times the larger of `1` and the radius at the support's origin.
+The writer adds no vertex. A band whose vertices lie on two generators keeps
+its two loops, and the face is not written. Each seam that the writer writes
+is charged `writer.seam-edge-added`, which names the face, the edge and the
+two vertices.
+
+A cone face whose coedges carry no pcurve can reach the apex of its cone,
+where two lines along generators meet at one vertex. The two lines end at
+two values of `u` at the apex height, so the loop does not close in the
+surface parameters. The semantic writer closes it with an apex trim: a
+singular edge, with no curve and with the apex vertex at both ends, and its
+one coedge. The coedge follows the line that ends at the apex. Its trim is
+the parameter line at the apex height that runs through the opposite of the
+net angle in `u` of the other trims of the loop.
+
+The writer adds the apex trim only where all of these conditions hold:
+
+- The face states one loop, with no stated vertex use. Each trim of the
+  loop is the parameter line of its edge.
+- At exactly one place in the loop, one coedge ends and the next starts
+  at the same vertex, and that vertex lies within the joint tolerance of
+  the apex. The singular edge takes the vertex's distance from the apex,
+  where it is not zero, as its tolerance.
+- The size of the net angle of the other trims, in `u` times the larger of
+  `1` and the radius at the support's origin, is more than the joint
+  tolerance and less than one turn by more than the joint tolerance. The
+  two lines then lie on two generators.
+- No trim of the loop passes the apex height in `v` by more than
+  `1e-10`, so the apex trim lies on a side of the written patch.
+- The identities of the singular edge and of its coedge are free, and so
+  are the identities of the pcurves of the coedges of the loop.
+- The loop with the apex trim closes in the surface parameters.
+
+The writer adds no vertex and no curve. A face whose lines meet off the
+apex, a face of more than one loop, a cone tip whose two lines are one seam
+edge, and a face on a cone of elliptic section keep their loss. Each apex
+trim that the writer writes is charged `writer.apex-trim-added`, which
+names the face, the singular edge and the apex vertex.
 
 The face array uses packed version 1.1 below archive 70 and 1.2 at archive 70
 and later. Version 1.1 appends one UUID per face. Version 1.2 then appends a

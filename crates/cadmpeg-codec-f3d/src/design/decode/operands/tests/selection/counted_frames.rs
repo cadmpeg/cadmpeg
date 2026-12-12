@@ -443,6 +443,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         };
         bind_extrude_selection_geometry(
             std::slice::from_mut(&mut member),

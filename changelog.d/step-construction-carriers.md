@@ -1,0 +1,1 @@
+Formats: STEP export reports an unwritten construction-only carrier, such as a support of a procedural curve or the local curve of a coedge whose edge is written, as `geometry.construction-carrier-not-written` at Info. `geometry.carrier-not-written` stays for carriers whose absence changes the shape.

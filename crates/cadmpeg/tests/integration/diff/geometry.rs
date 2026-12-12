@@ -201,9 +201,10 @@ fn geometry_diff_detects_a_moved_signature_body() {
     let comparison = &report["geometry"]["comparison"];
     assert_eq!(comparison["verdict"], "agree");
     let rows = comparison["pairs"][0]["quantities"].as_array().unwrap();
-    assert!(rows
-        .iter()
-        .all(|row| row["quantity"].as_str().unwrap().starts_with("signature.")));
+    assert!(rows.iter().all(
+        |row| row["quantity"].as_str().unwrap().starts_with("signature.")
+            || row["quantity"] == "surface_distance"
+    ));
     assert!(rows
         .iter()
         .any(|row| row["quantity"] == "signature.vertex_box.min.x" && row["agrees"] == true));
@@ -225,8 +226,9 @@ fn geometry_diff_detects_a_moved_signature_body() {
 /// (`Sweep`) has no comparable quantity, so the document's union box is
 /// not compared either; a datum has no body (§6.2). A document whose
 /// occurrences place bodies
-/// (`core_design_product`) compares its instances and agrees with itself, as
-/// does a document with none of these (`geometry_topology`).
+/// (`core_design_product`) compares its instances; its faces on placed
+/// carriers tessellate, so it agrees. Faces that cannot be tessellated
+/// make the surface comparison inconclusive.
 #[cfg(feature = "fcstd")]
 #[test]
 fn geometry_diff_self_comparison() {
@@ -236,9 +238,18 @@ fn geometry_diff_self_comparison() {
             "core_operations.FCStd",
             "inconclusive",
             &["#Sweep:"][..],
-            &["compare.unavailable", "compare.unmeasured-body"][..],
+            &[
+                "compare.unavailable",
+                "compare.unmeasured-body",
+                "compare.incomplete-decode",
+            ][..],
         ),
-        ("geometry_topology.FCStd", "agree", &[][..], &[][..]),
+        (
+            "geometry_topology.FCStd",
+            "inconclusive",
+            &[][..],
+            &["compare.surface-unverified"][..],
+        ),
         ("core_design_product.FCStd", "agree", &[][..], &[][..]),
     ] {
         let path = corpus.join(file);
@@ -363,6 +374,11 @@ fn geometry_diff_marks_signature_pairs() {
     let comparison = &report["geometry"]["comparison"];
     assert_eq!(comparison["verdict"], "disagree");
     assert_eq!(comparison["pairs"][0]["pairing"], "signature");
+    assert!(comparison["pairs"][0]["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["quantity"] == "surface_distance" && row["agrees"] == false));
 }
 
 #[test]
@@ -427,4 +443,281 @@ fn id_diff_report_has_no_geometry_member() {
             "status"
         ]
     );
+}
+
+fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document::CadIr {
+    use cadmpeg_ir::geometry::{
+        derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry,
+        SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{
+        BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
+        VertexId,
+    };
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
+        LoopRing, Point, Region, Sense, Shell, Vertex,
+    };
+    use cadmpeg_ir::units::FinitePoint3;
+    use std::collections::HashMap;
+    macro_rules! id {
+        ($ty:ident, $kind:literal, $n:expr) => {
+            $ty::compose(
+                &cadmpeg_ir::identity_namespace!("test", "polyhedron", $kind),
+                $n,
+            )
+        };
+    }
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    for (i, p) in points.iter().enumerate() {
+        let point = Point3::new(p[0], p[1], p[2]);
+        ir.geometry.points.push(Point::new(
+            id!(PointId, "point", i),
+            FinitePoint3::new(point).unwrap(),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex {
+            id: id!(VertexId, "vertex", i),
+            point: id!(PointId, "point", i),
+            tolerance: None,
+        });
+    }
+    let mut edges = HashMap::new();
+    let mut partners: HashMap<usize, Vec<CoedgeId>> = HashMap::new();
+    let mut coedge_index = 0;
+    for (face_index, face) in faces.iter().enumerate() {
+        let point = |i: usize| Point3::new(points[i][0], points[i][1], points[i][2]);
+        let origin = point(face[0]);
+        let normal = point(face[1])
+            .vector_from(origin)
+            .cross(point(face[2]).vector_from(origin))
+            .unit()
+            .unwrap();
+        let surface = id!(SurfaceId, "surface", face_index);
+        let loop_id = id!(LoopId, "loop", face_index);
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal,
+                    derive_reference_direction(normal),
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+        let mut ring = Vec::new();
+        for i in 0..face.len() {
+            let a = face[i];
+            let b = face[(i + 1) % face.len()];
+            let key = (a.min(b), a.max(b));
+            let edge_index = *edges.entry(key).or_insert_with(|| {
+                let index = ir.geometry.edges.len();
+                let direction = point(key.1).vector_from(point(key.0));
+                let length = direction.norm();
+                ir.geometry.curves.push(Curve {
+                    parameter_range: None,
+                    id: id!(CurveId, "curve", index),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                            point(key.0),
+                            direction.scale(1.0 / length),
+                        )
+                        .unwrap(),
+                    )),
+                    source_object: None,
+                });
+                ir.geometry.edges.push(Edge {
+                    id: id!(EdgeId, "edge", index),
+                    carrier: EdgeCarrier::new(
+                        Some(id!(CurveId, "curve", index)),
+                        Some([0.0, length]),
+                    )
+                    .unwrap(),
+                    ends: Some(EdgeEnds::new(
+                        id!(VertexId, "vertex", key.0),
+                        id!(VertexId, "vertex", key.1),
+                    )),
+                    tolerance: None,
+                });
+                index
+            });
+            let coedge = id!(CoedgeId, "coedge", coedge_index);
+            coedge_index += 1;
+            ir.geometry.coedges.push(Coedge {
+                id: coedge.clone(),
+                owner_loop: loop_id.clone(),
+                edge: id!(EdgeId, "edge", edge_index),
+                radial_next: coedge.clone(),
+                sense: if a == key.0 {
+                    Sense::Forward
+                } else {
+                    Sense::Reversed
+                },
+                pcurves: Vec::new(),
+                use_curve: None,
+            });
+            partners.entry(edge_index).or_default().push(coedge.clone());
+            ring.push(coedge);
+        }
+        ir.geometry.loops.push(Loop {
+            id: loop_id.clone(),
+            face: id!(FaceId, "face", face_index),
+            boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
+        });
+        ir.geometry.faces.push(Face {
+            id: id!(FaceId, "face", face_index),
+            shell: id!(ShellId, "shell", 0_usize),
+            surface,
+            sense: Sense::Forward,
+            loops: FaceLoops::unspecified(vec![loop_id]),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    for coedge in &mut ir.geometry.coedges {
+        let pair = partners
+            .values()
+            .find(|pair| pair.contains(&coedge.id))
+            .unwrap();
+        assert_eq!(pair.len(), 2);
+        coedge.radial_next = pair.iter().find(|id| **id != coedge.id).unwrap().clone();
+    }
+    ir.geometry.shells.push(Shell::new(
+        id!(ShellId, "shell", 0_usize),
+        id!(RegionId, "region", 0_usize),
+    ));
+    ir.geometry.regions.push(Region::new(
+        id!(RegionId, "region", 0_usize),
+        id!(BodyId, "body", 0_usize),
+        vec![id!(ShellId, "shell", 0_usize)],
+    ));
+    ir.geometry.bodies.push(Body {
+        unstated: None,
+        id: id!(BodyId, "body", 0_usize),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+    });
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    ir.finalize();
+    ir
+}
+
+fn prism(profile: &[[f64; 2]]) -> cadmpeg_ir::document::CadIr {
+    let n = profile.len();
+    let points: Vec<[f64; 3]> = [0.0, 10.0]
+        .into_iter()
+        .flat_map(|z| profile.iter().map(move |p| [p[0], p[1], z]))
+        .collect();
+    let mut faces = vec![(0..n).rev().collect(), (n..2 * n).collect()];
+    faces.extend((0..n).map(|i| vec![i, (i + 1) % n, (i + 1) % n + n, i + n]));
+    polyhedron(&points, &faces)
+}
+
+fn assert_surface_comparison(
+    a: &cadmpeg_ir::document::CadIr,
+    b: &cadmpeg_ir::document::CadIr,
+    verdict: &str,
+) -> Value {
+    let dir = tempdir().unwrap();
+    let a = fixture(dir.path(), "a.cadir.json", a);
+    let b = fixture(dir.path(), "b.cadir.json", b);
+    let output = cadmpeg()
+        .args(["diff"])
+        .arg(a)
+        .arg(b)
+        .args(["--geometry", "--json"])
+        .output()
+        .unwrap();
+    let report: Value = json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(
+        output.status.code(),
+        Some(i32::from(verdict != "agree")),
+        "{report:#}"
+    );
+    let comparison = &report["geometry"]["comparison"];
+    assert_eq!(comparison["verdict"], verdict, "{report:#}");
+    assert!(
+        comparison["pairs"][0]["quantities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["quantity"] == "surface_distance"
+                && row["agrees"] == (verdict == "agree")),
+        "{report:#}"
+    );
+    report
+}
+
+#[test]
+fn geometry_diff_detects_distinct_trimmed_surfaces_with_equal_integrals() {
+    let profile = [
+        [2., 0.],
+        [10., 0.],
+        [10., 8.],
+        [8., 8.],
+        [8., 10.],
+        [0., 10.],
+        [0., 2.],
+        [2., 2.],
+    ];
+    let rotated: Vec<[f64; 2]> = profile.iter().map(|p| [10. - p[1], p[0]]).collect();
+    let a = prism(&profile);
+    let b = prism(&rotated);
+    assert_eq!(
+        (
+            a.geometry.faces.len(),
+            a.geometry.edges.len(),
+            a.geometry.vertices.len()
+        ),
+        (
+            b.geometry.faces.len(),
+            b.geometry.edges.len(),
+            b.geometry.vertices.len()
+        )
+    );
+    let report = assert_surface_comparison(&a, &b, "disagree");
+    for row in report["geometry"]["comparison"]["pairs"][0]["quantities"]
+        .as_array()
+        .unwrap()
+    {
+        if row["quantity"] != "surface_distance" {
+            assert_eq!(row["agrees"], true, "{row}");
+        }
+    }
+}
+
+#[test]
+fn geometry_diff_agrees_when_a_coplanar_face_is_split() {
+    let points = [
+        [0., 0., 0.],
+        [10., 0., 0.],
+        [10., 10., 0.],
+        [0., 10., 0.],
+        [0., 0., 10.],
+        [10., 0., 10.],
+        [10., 10., 10.],
+        [0., 10., 10.],
+        [5., 0., 10.],
+        [5., 10., 10.],
+    ];
+    let faces = vec![
+        vec![0, 3, 2, 1],
+        vec![4, 8, 9, 7],
+        vec![8, 5, 6, 9],
+        vec![0, 1, 5, 8, 4],
+        vec![1, 2, 6, 5],
+        vec![2, 3, 7, 9, 6],
+        vec![3, 0, 4, 7],
+    ];
+    let split = polyhedron(&points, &faces);
+    assert_eq!(split.geometry.faces.len(), 7);
+    assert_surface_comparison(&unit_cube().unwrap(), &split, "agree");
 }

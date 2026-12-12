@@ -174,9 +174,12 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
             .z
             > 0.0
     );
-    assert_eq!(result.report().losses.len(), 1);
     assert_eq!(
-        result.report().losses[0].code,
+        crate::test_support::non_component_losses(result.report()).len(),
+        1
+    );
+    assert_eq!(
+        crate::test_support::non_component_losses(result.report())[0].code,
         crate::loss::FreecadLossCode::FeatureOperandNotTransferred
             .note("")
             .code
@@ -262,7 +265,7 @@ fn distinguishes_absent_and_malformed_hole_enumerations() {
     assert!(matches!(bore.bottom, Some(HoleBottom::DrillPoint { .. })));
     assert!(hole.thread.is_none() && hole.standard.is_none());
     assert!(absent.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "Depth") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 25.0)));
-    assert!(absent.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(absent.report()).is_empty());
 
     let malformed_values = [
         ("App::PropertyEnumeration", r#"<Integer value="bad"/>"#),
@@ -434,7 +437,10 @@ fn uses_only_direct_custom_hole_enumeration_labels() {
             _ => panic!("{case}: unexpected bound designation"),
         };
         assert_eq!(designation, expected, "{case}: label selection");
-        assert!(result.report().losses.is_empty(), "{case}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{case}"
+        );
         assert!(
             retains_thread_size_property(&result, value),
             "{case}: native property was not retained"
@@ -552,7 +558,10 @@ fn distinguishes_absent_and_malformed_hole_flags() {
         };
         use cadmpeg_ir::design::options::NativeOption;
         let result = decode(&hole_document(target, None));
-        assert!(result.report().losses.is_empty(), "{target}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{target}"
+        );
         let feature = result
             .ir()
             .design
@@ -638,13 +647,21 @@ fn distinguishes_absent_and_malformed_hole_flags() {
         use cadmpeg_ir::design::options::NativeOption;
         let result = decode(&hole_document(target, Some(replacement)));
         if target == "Tapered" {
-            assert_eq!(result.report().losses.len(), 1);
             assert_eq!(
-                result.report().losses[0].code.local_code(),
+                crate::test_support::non_component_losses(result.report()).len(),
+                1
+            );
+            assert_eq!(
+                crate::test_support::non_component_losses(result.report())[0]
+                    .code
+                    .local_code(),
                 "feature.operand-not-transferred"
             );
         } else {
-            assert!(result.report().losses.is_empty(), "{target}");
+            assert!(
+                crate::test_support::non_component_losses(result.report()).is_empty(),
+                "{target}"
+            );
         }
         let feature = result
             .ir()
@@ -763,7 +780,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             r#"<Property name="BaseProfileType" type="App::PropertyInteger"><Integer value="99"/></Property>"#,
         ),
     ));
-    assert!(high_bits.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(high_bits.report()).is_empty());
     let feature = high_bits
         .ir()
         .design
@@ -829,7 +846,7 @@ fn resolves_deprecated_fcstd_hole_cut_indices() {
     for (name, expected) in [("HoleCutDiameter", 6.0), ("HoleCutDepth", 5.0)] {
         assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature.id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == expected)));
     }
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1103,7 +1120,7 @@ fn derives_extrusion_direction_from_a_non_sketch_profile_frame() {
         .any(|property| property.owner.ends_with("#Profile")
             && property.name == "Placement"
             && property.xml.text().contains("0.7071067811865476")));
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
     assert_valid_document(result.ir());
 }
 
@@ -1151,7 +1168,7 @@ fn transfers_part_extrusion_symmetric_direction_magnitude() {
     assert_eq!(extrude.output.body, Some(BodyForm::Sheet));
     assert!(extrude.draft.as_ref().unwrap().end.is_some());
     assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "TaperAngle") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 3_f64.to_radians()).abs() < EPS_ANGLE)));
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1194,7 +1211,7 @@ fn distinguishes_absent_and_malformed_part_extrusion_direction_mode() {
         matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_)))
     );
     assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "LengthFwd") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 5.0)));
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
     assert_valid_document(result.ir());
 
     for value in malformed_values {
@@ -1277,7 +1294,7 @@ fn preserves_linkless_partdesign_extrusion_profile_and_direction() {
         })
     ));
     assert!(matches!(extrude.span, Some(Span::Between { .. })));
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
     assert_valid_document(result.ir());
 }
 
@@ -1331,7 +1348,7 @@ fn rejects_ambiguous_profile_carriers_without_selecting_a_sketch() {
             .iter()
             .any(|id| id.ends_with(":Profile")));
     }
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
     assert_valid_document(result.ir());
 }
 
@@ -1749,7 +1766,10 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                     matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == format!("fcstd:PartDesign::{name}"))
                 );
             }
-            assert_eq!(result.report().losses.len(), 2);
+            assert_eq!(
+                crate::test_support::non_component_losses(result.report()).len(),
+                2
+            );
             assert_valid_document(result.ir());
         }
     }
