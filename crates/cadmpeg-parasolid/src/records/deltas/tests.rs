@@ -5,7 +5,7 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn all_documented_body_plans_share_first_and_ordinary_field_boundaries() {
-    for form in [27, 29, 34, 35, 36] {
+    for form in [27, 29, 33, 34, 35, 36] {
         let (declaration, ordinary, fields) = owned_deltas::body(form);
         let mut bytes = test_pmarks::prefix(1);
         let first_start = bytes.len();

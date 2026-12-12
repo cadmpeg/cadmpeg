@@ -7,6 +7,7 @@ use crate::plane::{cross, dot, sub};
 use crate::{FaceMesh, Options, Tessellator};
 
 mod degenerate_edges;
+mod placed_carriers;
 
 /// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;
@@ -1888,4 +1889,25 @@ fn faces_meshed_ahead_are_the_faces_meshed_on_demand() {
             );
         }
     }
+}
+
+#[test]
+fn refinement_exhaustion_reports_budget_limits() {
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let planar = Tessellator::new(&cube, Options::default())
+        .face(&cube.geometry.faces[0].id)
+        .unwrap();
+    assert!(!planar.refinement_exhausted);
+
+    let (ir, face) = long_quarter_cylinder();
+    let curved = Tessellator::new(&ir, Options::default())
+        .face(&face)
+        .unwrap();
+    assert!(!curved.refinement_exhausted);
+    let capped = Options {
+        max_vertices: 3,
+        ..Options::default()
+    };
+    let limited = Tessellator::new(&ir, capped).face(&face).unwrap();
+    assert!(limited.refinement_exhausted);
 }

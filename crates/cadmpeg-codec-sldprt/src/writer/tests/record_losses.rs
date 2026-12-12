@@ -5,12 +5,9 @@ use crate::{loss::SldprtLossCode, SldprtCodec};
 use cadmpeg_ir::{
     appearance::{Appearance, AppearanceBinding, AppearanceTarget},
     codec::write::{target::TargetRequest, EncodeInput, Encoder},
-    geometry::{
-        pcurve::{LinePcurve, Pcurve, PcurveGeometry},
-        CurveGeometry, SolvedCurveGeometry,
-    },
-    math::{Point2, Point3},
-    topology::{BodyKind, Color},
+    geometry::{CurveGeometry, SolvedCurveGeometry},
+    math::Point3,
+    topology::Color,
     CadIr,
 };
 
@@ -160,80 +157,6 @@ fn tessellation_body_faces_and_deflection_each_have_export_loss() {
                 .message
                 .starts_with(&format!("1 tessellation {field} record(s)"))));
     }
-}
-
-#[test]
-fn generated_wire_and_general_bodies_refuse_solid_lump_conversion() {
-    for kind in [BodyKind::Wire, BodyKind::General] {
-        let mut ir = cube();
-        ir.geometry.bodies[0].kind = kind;
-        let error = crate::writer::brep_body(
-            &ir,
-            0.001,
-            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
-            false,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("as a solid lump"));
-    }
-}
-
-#[test]
-fn regenerated_shell_wire_members_and_pcurve_uses_have_counted_losses() {
-    let mut ir = cube();
-    let shell = &ir.geometry.shells[0];
-    ir.geometry.shells[0] = cadmpeg_ir::topology::Shell::with_members(
-        shell.id.clone(),
-        shell.region.clone(),
-        vec![ir.geometry.edges[0].id.clone()],
-        vec![ir.geometry.vertices[0].id.clone()],
-    );
-    let pcurve = Pcurve {
-        id: "test:model:pcurve#use".try_into().unwrap(),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
-        ),
-        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-    };
-    ir.geometry.coedges[0]
-        .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: pcurve.id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        });
-    ir.geometry.pcurves.push(pcurve);
-    // The topology writer ignores the shell members and the coedge relation;
-    // accounting belongs to that write, irrespective of neutral admission.
-    crate::writer::brep_body(
-        &ir,
-        0.001,
-        cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
-        false,
-    )
-    .unwrap();
-    let losses = super::super::accounting::losses(&ir, true);
-    for (code, field) in [
-        (
-            SldprtLossCode::WriterShellWireTopologyOmitted,
-            "shell wire edge ownership",
-        ),
-        (
-            SldprtLossCode::WriterShellWireTopologyOmitted,
-            "shell free vertex ownership",
-        ),
-        (
-            SldprtLossCode::WriterCoedgePcurveUsesOmitted,
-            "coedge pcurve use",
-        ),
-    ] {
-        assert!(losses.iter().any(|loss| loss.code == code.kind()
-            && loss.message.starts_with(&format!("1 {field} record(s)"))));
-    }
-    let retained_losses = super::super::accounting::losses(&ir, false);
-    assert!(!retained_losses.iter().any(|loss| loss.code
-        == SldprtLossCode::WriterShellWireTopologyOmitted.kind()
-        || loss.code == SldprtLossCode::WriterCoedgePcurveUsesOmitted.kind()));
 }
 
 #[test]

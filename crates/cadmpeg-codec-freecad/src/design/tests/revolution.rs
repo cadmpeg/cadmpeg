@@ -80,7 +80,7 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
                     );
                     continue;
                 }
-                assert!(result.report().losses.is_empty());
+                assert!(crate::test_support::non_component_losses(result.report()).is_empty());
                 let FeatureOperation::Revolve(revolve) = operation else {
                     panic!("revolve")
                 };

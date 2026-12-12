@@ -8,6 +8,8 @@ mod codec_conformance;
 mod convert;
 mod corpus_manifest;
 mod diff;
+#[cfg(all(feature = "f3d", feature = "solidcraft"))]
+mod f3d_solidcraft;
 mod inspect;
 mod inspect_bytes;
 mod low_confidence_inspect;
