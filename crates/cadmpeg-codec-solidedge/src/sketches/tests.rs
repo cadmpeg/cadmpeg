@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
@@ -222,6 +223,41 @@ fn hole_function_stores_its_profile_68_bytes_after_the_name() {
         )],
     ));
     assert_eq!(result.ir().design.sketches.len(), 1);
+}
+
+#[test]
+fn unresolved_feature_keeps_its_family_and_names_its_profile() {
+    let result = decode(sketch_document(
+        "JMHoleFunction",
+        68,
+        SET + 1,
+        vec![profile_group(
+            SET,
+            &XY,
+            1,
+            200,
+            &[Member2d::Circle([0.0, 0.0, 0.002])],
+        )],
+    ));
+    let design = &result.ir().design;
+    let sketch = &design.sketches[0];
+    let feature = design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch.owner)
+        .unwrap();
+    let FeatureOperation::Unresolved {
+        family,
+        native_options,
+        ..
+    } = &feature.definition.operation
+    else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    assert_eq!(*family, OperationFamily::Hole);
+    assert!(native_options
+        .keys()
+        .any(|key| key.as_str() == "solidedge:profile"));
 }
 
 #[test]

@@ -575,3 +575,30 @@ fn a_folder_crossing_an_earlier_folder_is_not_stated() {
         .iter()
         .any(|loss| loss.code.local_code() == "feature.folder-unread"));
 }
+
+fn timeline_members(count: u32) -> Vec<cadmpeg_ir::design::refs::Member> {
+    (0..count)
+        .map(|object| cadmpeg_ir::design::refs::Member::Feature(super::feature_id(object)))
+        .collect()
+}
+
+#[test]
+fn current_state_sits_at_the_rollback_position() {
+    use cadmpeg_ir::design::container::Rollback;
+    use cadmpeg_ir::design::refs::Position;
+    let id = super::container_id();
+    let members = timeline_members(3);
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::End), &members),
+        Some(Position::After(members[2].clone()))
+    );
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::Before(members[1].clone())), &members),
+        Some(Position::After(members[0].clone()))
+    );
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::Before(members[0].clone())), &members),
+        Some(Position::Start(id.clone()))
+    );
+    assert_eq!(super::current_position(&id, None, &members), None);
+}

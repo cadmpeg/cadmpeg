@@ -110,11 +110,14 @@ The y axis of a placement is the cross product of the z axis and the x axis. A `
 | `EXTRUDESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `BLINDENDCONDITION`. |
 | `REVOLVESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `OPERATIONTARGETPROXY` of a `DESIGNPRIMARYAXIS`; 7: `AXIS1_PLACEMENT` of the revolution axis; 8: `BLINDANGLEENDCONDITION`. |
 | `FILLETOPERATION` | 1: list of `OPERATIONTARGETPROXY`; 2: radius `DOUBLEPARAMETER`, or `$` for a variable fillet; 3: for a variable fillet, a list of one `DOUBLEPARAMETER`, the radius at the start of the edge; 4: for a variable fillet, a list of one `DOUBLEPARAMETER`, the radius at the end of the edge; 5 and 6: two logicals, `.F.` in every specimen. A constant fillet has `$` at attributes 3 and 4. |
+| `CHAMFERDDOPERATION` | 1: list of edge `OPERATIONTARGETPROXY`; 2: first distance `DOUBLEPARAMETER`; 3: second distance `DOUBLEPARAMETER` or null; 4: angle `ANGLEPARAMETER` or null; 5 and 6: logical controls; 7: integer control. |
 | `HOLEOPERATION` | 2: `DESIGNSKETCH` whose point primitives are the hole centres; 3: `SIMPLEHOLE`. |
 | `LOFTOPERATION` | 2: ordered list of the `DESIGNSKETCH` entities of the sections. |
 | `SWEEPSKETCHOPERATION` | 2: `DESIGNSKETCH` of the profile; 3: list of the `DESIGNSKETCH` entities of the path. |
 
 `SWEEPSKETCHOPERATION` has the attributes `(dimensions, 0, profile, (path), $, $, $, .F., 2, condition, .F.)` in P10a and P10b. The two specimens differ only in the radius of the profile circle, and the sweep record is the same in both. The profile and the path are the only attributes that the records show to name a sketch. Attribute 9 references a `SWEEPENTIREPATHCONDITION` record with no attribute. The meaning of the integers 0 and 2 and the logicals, and of the condition record, is not known (ALB-02).
+
+An extrusion, revolution, loft, or sweep preceded only by datum and sketch states creates a new body. When a state before it does not read (`alibre/history.state-unread`), the decoder states no Boolean for it. A chamfer with no second distance or angle uses equal distances. A second distance gives two setbacks. An angle gives a distance-angle chamfer. The chamfer retains all operation attributes as native options and reports `alibre/history.chamfer-settings-unmapped` for its unresolved side and controls.
 
 `OFFSETPLANEPRODUCER` holds an `OPERATIONTARGETPROXY` of the base plane (0) and the offset `DOUBLEPARAMETER` (1). The plane of an associated plane lies at the offset along the normal of the base plane. `OPERATIONTARGETPROXY` attribute 1 references the target: a `DESIGNPRIMARYPLANE`, a `DESIGNASSOCIATEDPLANE`, a `DESIGNPRIMARYAXIS`, or a `TOPOLOGYSIGNATURE`.
 
@@ -140,6 +143,8 @@ The reference entities of a primitive are:
 | 6 | `REFERENCEAXISUV` of a line, `REFERENCEPOINTUV` of an end point of that line | The point is an end point of the line. |
 | 2 | `REFERENCECIRCLEUV`, `REFERENCEPOINTUV` of its centre | The point is the centre of the circle. |
 | 4 | sketch axis, `REFERENCEAXISUV` of a line | The line is parallel to the sketch axis. |
+
+A constraint entity other than `CONSTRAINTPAIRUV` charges `alibre/history.sketch-constraint-unmapped`. The sketch and the operations that use it remain readable.
 
 #### 4.3.1 Spatial sketches
 

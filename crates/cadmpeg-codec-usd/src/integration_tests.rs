@@ -319,6 +319,7 @@ mod layers;
 mod losses;
 mod patches;
 mod physics;
+mod placed_trims;
 mod scene;
 mod subsets;
 mod textures;

@@ -10,10 +10,11 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -594,6 +595,44 @@ fn rollback(
     }
 }
 
+/// The position of the document's current state: the timeline's rollback
+/// position. A timeline with no rollback position has none.
+fn current_position(
+    container: &ContainerId,
+    rollback: Option<&Rollback>,
+    members: &[Member],
+) -> Option<Position> {
+    let end = match rollback? {
+        Rollback::End => members.len(),
+        Rollback::Before(next) => members.iter().position(|member| member == next)?,
+    };
+    Some(
+        match end.checked_sub(1).and_then(|last| members.get(last)) {
+            Some(member) => Position::After(member.clone()),
+            None => Position::Start(container.clone()),
+        },
+    )
+}
+
+/// Give each current state of the document the bodies of the root
+/// definition: the stored bodies are the state at the rollback position.
+pub(crate) fn state_current_bodies(ir: &mut CadIr) {
+    let Some(root) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
+        return;
+    };
+    let bodies = root.bodies.clone();
+    for scope in &mut ir.design.scopes {
+        for current in &mut scope.current {
+            current.bodies.clone_from(&bodies);
+        }
+    }
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -694,10 +733,6 @@ pub(crate) fn project<'a>(
         return Ok(());
     }
     losses.extend(notes);
-    losses.push(SolidEdgeLossCode::FeatureOperandsPending.note(
-        "the operands of the features are not decoded; each feature states its operation family \
-         only",
-    ));
     let members: Vec<Member> = features
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
@@ -709,6 +744,16 @@ pub(crate) fn project<'a>(
         .collect();
     let rollback = rollback(last, &objects, &members, losses);
     let id = container_id();
+    let current = current_position(&id, rollback.as_ref(), &members).map(|at| CurrentState {
+        at,
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    let unstated = current
+        .is_none()
+        .then_some(cadmpeg_ir::topology::Unstated::Members);
     let container = Container::Ordered {
         id: id.clone(),
         name: None,
@@ -724,13 +769,33 @@ pub(crate) fn project<'a>(
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: Vec::new(),
+        current: current.into_iter().collect(),
         unproduced: BTreeSet::new(),
-        unstated: None,
+        unstated,
     });
     ir.design.containers.push(container);
     ir.design.features.extend(features);
-    crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)
+    crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
+    crate::extents::project(&cluster, &types, &listed, ir, losses);
+    crate::sketches::name_untyped_profiles(&listed, ir);
+    let pending = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
+            )
+        })
+        .count();
+    if pending > 0 {
+        losses.push(SolidEdgeLossCode::FeatureOperandsPending.note(format!(
+            "the operands of {pending} feature(s) are not decoded; each states its operation \
+             family only"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@ fn an_ellipse_directrix_sweeps_through_its_full_turn() {
         &directrix,
         Vector3::new(0.0, 0.0, 2.0),
         &[Point3::new(6.0, 2.0, -1.0), Point3::new(1.0, 4.0, 3.0)],
+        0.0,
     )
     .expect("an ellipse directrix gives a patch");
     let SolvedSurfaceGeometry::Nurbs(surface) = &patch else {
@@ -57,6 +58,29 @@ fn an_ellipse_directrix_sweeps_through_its_full_turn() {
 }
 
 #[test]
+fn a_margin_extends_the_sweep_past_the_points_that_state_it() {
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        3.0,
+    )
+    .expect("circle");
+    let directrix = cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle);
+    let points = [Point3::new(3.0, 0.0, 0.0), Point3::new(-3.0, 0.0, 4.0)];
+    for (margin, low, high) in [(0.0, 0.0, 4.0), (2.0, -2.0, 6.0)] {
+        let patch = linear_sweep_patch(&directrix, Vector3::new(0.0, 0.0, 1.0), &points, margin)
+            .expect("a circle directrix gives a patch");
+        let SolvedSurfaceGeometry::Nurbs(surface) = &patch else {
+            panic!("a sweep patch is a NURBS surface");
+        };
+        let v_knots = surface.v_knots().as_slice();
+        assert_eq!(v_knots[0], low);
+        assert_eq!(v_knots[v_knots.len() - 1], high);
+    }
+}
+
+#[test]
 fn a_circle_directrix_sweeps_through_its_full_turn() {
     let circle = CircleCurve::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -70,6 +94,7 @@ fn a_circle_directrix_sweeps_through_its_full_turn() {
         &directrix,
         Vector3::new(0.0, 0.0, 1.0),
         &[Point3::new(3.0, 0.0, 0.0), Point3::new(-3.0, 0.0, 4.0)],
+        0.0,
     )
     .expect("a circle directrix gives a patch");
     for step in 0..16_u32 {

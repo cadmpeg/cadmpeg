@@ -204,22 +204,52 @@ pub(crate) mod arc_2d {
     pub(crate) const END_ANGLE: usize = 43;
 }
 
+/// Byte offsets for the `double_value` record.
+///
+/// Spec §6.1. Record length 16 B.
+pub(crate) mod double_value {
+    /// Offset of `value` (`f64`, little-endian). Spec §6.1.
+    pub(crate) const VALUE: usize = 8;
+}
+
+/// Byte offsets for the `dimension` record.
+///
+/// Spec §6.1. Record length 210 B.
+pub(crate) mod dimension {
+    /// Offset of `value` (`f64`, little-endian). Spec §6.1.
+    pub(crate) const VALUE: usize = 202;
+}
+
+/// Byte offsets for the `ref_axis` record.
+///
+/// Spec §6.4. Record length 61 B.
+pub(crate) mod ref_axis {
+    /// Offset of `marker` (`u8`). Spec §6.4.
+    pub(crate) const MARKER: usize = 12;
+    /// Stated value of `marker` (`u8`). Spec §6.4.
+    pub(crate) const MARKER_VALUE: u8 = 3;
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §6.4.
+    pub(crate) const POINT: usize = 13;
+    /// Offset of `direction` (`f64[3]`, little-endian). Spec §6.4.
+    pub(crate) const DIRECTION: usize = 37;
+}
+
 /// Byte offsets for the `parts_lite_body_entry` record.
 ///
-/// Spec §8.2. Record length 32 B.
+/// Spec §9.2. Record length 32 B.
 pub(crate) mod parts_lite_body_entry {
-    /// Record length in bytes. Spec §8.2.
+    /// Record length in bytes. Spec §9.2.
     pub(crate) const LEN: usize = 32;
-    /// Stated value of `magic` (`bytes[4]`). Spec §8.2.
+    /// Stated value of `magic` (`bytes[4]`). Spec §9.2.
     pub(crate) const MAGIC_VALUE: [u8; 4] = *b"QQQQ";
-    /// Stated value of `marker_word` (`u32`). Spec §8.2.
+    /// Stated value of `marker_word` (`u32`). Spec §9.2.
     pub(crate) const MARKER_WORD_VALUE: u32 = 0x0000_0008;
-    /// Offset of `flags` (`u32`, little-endian). Spec §8.2.
+    /// Offset of `flags` (`u32`, little-endian). Spec §9.2.
     pub(crate) const FLAGS: usize = 8;
-    /// Offset of `kind` (`u32`, little-endian). Spec §8.2.
+    /// Offset of `kind` (`u32`, little-endian). Spec §9.2.
     pub(crate) const KIND: usize = 16;
-    /// Offset of `body_id` (`u32`, little-endian). Spec §8.2.
+    /// Offset of `body_id` (`u32`, little-endian). Spec §9.2.
     pub(crate) const BODY_ID: usize = 20;
-    /// Offset of `name_count` (`u32`, little-endian). Spec §8.2.
+    /// Offset of `name_count` (`u32`, little-endian). Spec §9.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }

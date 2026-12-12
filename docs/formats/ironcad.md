@@ -32,7 +32,143 @@ three streams is an IronCAD scene.
 | `HSF` | raw | HOOPS Stream File. |
 | `View`, `Animation`, `MetaInfo`, `PMIDraftDb` | raw | |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
-| `SummaryInformation`, `DocumentSummaryInformation` | raw | OLE property sets. |
+| `\x05SummaryInformation`, `\x05DocumentSummaryInformation` | raw | OLE property sets (§1.4). |
+
+### 1.3 Preview bitmap
+
+The `Preview` stream holds one Windows bitmap file: a 54-byte header, a colour
+table, and the pixel rows. The header fields are little-endian. Where the table
+gives a value, the decoder admits only that value; DR-1262 asks for other
+values.
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 2 | `signature` | `BM`. |
+| 2 | 4 | `file_size` | The stream length. |
+| 6 | 4 | `reserved` | Two `u16` words `0`. |
+| 10 | 4 | `pixel_offset` | Offset of the first pixel row from the start of the stream. |
+| 14 | 4 | `header_size` | `40`. |
+| 18 | 4 | `width` | Pixel columns, a signed `i32` greater than `0`. |
+| 22 | 4 | `height` | Pixel rows, a signed `i32` greater than `0`. The first stored row is the bottom row. |
+| 26 | 2 | `planes` | `1`. |
+| 28 | 2 | `bit_count` | `8` or `24`. |
+| 30 | 4 | `compression` | `0`: the pixels are not compressed. |
+| 34 | 4 | `image_size` | The byte length of the pixel rows. |
+| 38 | 4 | `x_pixels_per_metre` | |
+| 42 | 4 | `y_pixels_per_metre` | |
+| 46 | 4 | `colours_used` | `0`. |
+| 50 | 4 | `colours_important` | |
+
+An 8-bit bitmap stores a colour table of 256 four-byte entries after the header,
+and its `pixel_offset` is `1078`. A 24-bit bitmap stores no colour table, and its
+`pixel_offset` is `54`. Each pixel row holds `width × bit_count` bits, padded to
+a multiple of four bytes, and the last row ends at the end of the stream.
+
+After it has decoded the rest of the scene, except the document properties
+(§1.4), the decoder states a `Preview` of this form as the model asset `document preview` of media type `image/bmp`, with
+the stream bytes. A `Preview` that does not open, that has another form, or
+that the retained-byte or entity budget left by the scene cannot admit stays
+undecoded with `ironcad/scene.decode-pending`, whose message names the reason or
+the first check that the stream fails. An empty `Preview` holds no bitmap and is
+not charged.
+
+### 1.4 Document properties
+
+The streams `\x05SummaryInformation` and `\x05DocumentSummaryInformation` each
+hold one OLE property-set stream. The fields are little-endian. The stream
+starts with a 28-byte header:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 2 | `byte_order` | `FFFE`. |
+| 2 | 2 | `version` | |
+| 4 | 4 | `system_identifier` | |
+| 8 | 16 | `clsid` | |
+| 24 | 4 | `section_count` | The number of section entries after the header. |
+
+Each section entry is 20 bytes: the 16-byte format identifier (FMTID) of the
+section, then the `u32` offset of the section from the start of the stream. A
+section starts with an 8-byte header: its `u32` byte size and its `u32`
+property count. One 8-byte property entry follows for each property: the `u32`
+property identifier, then the `u32` offset of the value from the start of the
+section. A value starts with a 4-byte header: its `u16` type and two padding
+bytes. The value follows the header:
+
+| Type | Name | Value |
+|---|---|---|
+| `0x0002` | `VT_I2` | `i16`. |
+| `0x0013` | `VT_UI4` | `u32`. |
+| `0x001f` | `VT_LPWSTR` | A `u32` count of UTF-16LE code units, the terminating NUL included, then the code units. |
+| `0x0040` | `VT_FILETIME` | `u64`, stored as two `u32` words, low word first. |
+
+Property `1` is the code page of the section, a `VT_I2`. Under code page
+`1200`, the dictionary names are UTF-16LE. Property `0` is the dictionary of
+the section: a `u32` entry count, then one entry for each
+named property. A dictionary entry starts with an 8-byte prefix: the `u32`
+property identifier and the `u32` name length in code units, the terminating
+NUL included. The UTF-16LE name follows, padded with zero bytes to a multiple
+of four bytes.
+
+The decoder states these properties as source attributes:
+
+| Section FMTID | Property | Type | Attribute |
+|---|---|---|---|
+| `F29F85E0-4FF9-1068-AB91-08002B27B3D9` | `8` | `VT_LPWSTR` | `last_author` |
+| Any section that the decoder reads | `0x80000000` | `VT_UI4` | `locale` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `Created Date` | `VT_FILETIME` | `created_filetime` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `Last Saved Date` | `VT_FILETIME` | `last_saved_filetime` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `Last Saved In` | `VT_LPWSTR` | `last_saved_in` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `DocumentVersion` | `VT_LPWSTR` | `document_version` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `ShapeVersion` | `VT_LPWSTR` | `shape_version` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `TreeShapeVersion` | `VT_LPWSTR` | `tree_shape_version` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `File Name` | `VT_LPWSTR` | `file_name` |
+| `D5CDD505-2E9C-101B-9397-08002B2CF9AE` | `File Name With Full Path` | `VT_LPWSTR` | `file_path` |
+
+The user-defined section `D5CDD505-2E9C-101B-9397-08002B2CF9AE` names its
+properties in its dictionary, and the table gives those names; the decoder
+compares them without regard to ASCII case. A `VT_FILETIME` attribute is the
+stored `u64` in decimal, and the `locale` attribute is the stored `u32` in
+decimal. DR-1263 asks what the user-defined properties mean.
+
+After it has decoded the rest of the scene and the preview (§1.3), the decoder
+reads `\x05SummaryInformation`, then `\x05DocumentSummaryInformation`, and
+states the attributes as follows:
+
+- It reads the summary-information section
+  `F29F85E0-4FF9-1068-AB91-08002B27B3D9` in `\x05SummaryInformation`, and the
+  document-summary section `D5CDD502-2E9C-101B-9397-08002B2CF9AE` and the
+  user-defined section `D5CDD505-2E9C-101B-9397-08002B2CF9AE` in
+  `\x05DocumentSummaryInformation`. It reads the first section of each set
+  that reads, and no other section.
+- Of the property entries of one identifier in a section, it reads the first
+  whose value type lies inside the section.
+- It reads the dictionary only under code page `1200`. It keeps the names of
+  the dictionary entries before the first entry that does not read.
+- It does not read a property that the dictionary names more than once. Of the
+  properties that the table gives under one name, it reads only the first,
+  also when its value does not read.
+- It reads the first locale. It does not read a later locale with another
+  value.
+- It removes control characters from a value. It does not state a blank value.
+  It keeps the value that `\x05SummaryInformation` states for an attribute,
+  and does not read another value for that attribute in
+  `\x05DocumentSummaryInformation`.
+
+The decoder charges `ironcad/property.unread` for each part that it does not
+read, and for each property other than the code page and the dictionary that the
+table does not give or whose value does not read, with the reason. It names at
+most 32 such parts of one stream, each with at most 64 characters of a property
+name, and then charges one note that counts the other parts. A section that lies
+outside the stream or whose property list does not read is charged in the same
+way, and the other sections of the stream are read. A property-set stream that
+does not open, that is shorter than its header, whose `byte_order` is not
+`FFFE`, whose section list lies outside the stream, or whose dictionary names
+and listed strings, by their stored byte length, or attribute text the
+retained-byte budget left by the scene cannot hold, stays undecoded with
+`ironcad/scene.decode-pending`, whose message names the reason; the decoder then
+states no attribute of that stream. The decoder compares the stored byte length
+of each dictionary name and listed string with that budget before it allocates
+the string. An empty stream holds no property set and is not charged.
 
 ## 2. Compressed stream frame
 

@@ -521,3 +521,25 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!(limit.limit, 1);
 }
+
+/// The support surfaces of a written intersection curve construct it only;
+/// the solved curve stands in their place.
+#[test]
+fn intersection_support_surfaces_are_construction_only_carriers() {
+    let ir = cylinder_on_spline_edge();
+    let (_, losses) = written(&ir);
+    let construction: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code == StepLossCode::GeometryConstructionCarrierNotWritten.kind()
+                && loss.message.contains("fit-cylinder")
+                && loss.message.contains("fit-spline")
+        })
+        .collect();
+    assert_eq!(construction.len(), 1, "{losses:?}");
+    assert_eq!(construction[0].severity, cadmpeg_ir::report::Severity::Info);
+    assert!(!losses.iter().any(|loss| {
+        loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
+            && (loss.message.contains("fit-cylinder") || loss.message.contains("fit-spline"))
+    }));
+}

@@ -481,6 +481,7 @@ pub(crate) struct Builder<'a> {
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
     construction_supports: BTreeSet<String>,
+    construction_only: ownership::ConstructionOnly,
     approximations: approximation::Approximator<'a>,
 }
 
@@ -521,6 +522,7 @@ impl<'a> Builder<'a> {
         context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let construction_supports = ownership::construction_supports(ir, context)?;
+        let construction_only = ownership::ConstructionOnly::new(ir, context)?;
         let loop_faces = ir
             .geometry
             .faces
@@ -739,6 +741,7 @@ impl<'a> Builder<'a> {
             ratio_unit: None,
             geometry_emission_depth: 0,
             construction_supports,
+            construction_only,
         };
         builder.pcurve_period_shifts = builder.loop_pcurve_period_shifts()?;
         builder.implicit_outer_bounds = builder.implicit_outer_bounds()?;
@@ -5613,6 +5616,44 @@ impl<'a> Builder<'a> {
                 && !self.curve_refs.contains_key(id.as_str())
                 && !self.point_refs.contains_key(id.as_str())
         });
+        let edge_curves: FastMap<&str, &str> = self
+            .ir
+            .geometry
+            .edges
+            .iter()
+            .filter_map(|edge| Some((edge.id.as_str(), edge.carrier.curve()?.as_str())))
+            .collect();
+        let (construction_only, unwritten): (BTreeSet<String>, BTreeSet<String>) =
+            std::mem::take(&mut self.unwritten_geometry_carriers)
+                .into_iter()
+                .partition(|id| {
+                    self.construction_only.is_written_around(
+                        id,
+                        |curve| self.curve_refs.contains_key(curve),
+                        |edge| {
+                            self.edge_refs
+                                .contains_key(edge)
+                                .then(|| edge_curves.get(edge).map(|curve| (*curve).to_owned()))
+                                .flatten()
+                        },
+                    )
+                });
+        self.unwritten_geometry_carriers = unwritten;
+        if !construction_only.is_empty() {
+            let carriers = construction_only
+                .iter()
+                .map(|id| format!("'{id}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.loss(
+                StepLossCode::GeometryConstructionCarrierNotWritten,
+                format!(
+                    "{} construction-only geometry carrier(s) were not written; the written \
+                     geometry does not depend on them: {carriers}",
+                    construction_only.len()
+                ),
+            );
+        }
         if !self.unwritten_geometry_carriers.is_empty() {
             let carriers = self
                 .unwritten_geometry_carriers
