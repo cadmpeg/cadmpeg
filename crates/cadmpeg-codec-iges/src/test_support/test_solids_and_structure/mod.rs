@@ -16,6 +16,7 @@ use crate::test_support::test_solids_and_structure::test_general_note_variants::
     new_general_note_parameters,
 };
 pub(crate) mod test_annotation_variants;
+pub(crate) mod test_drawing_views;
 mod test_general_note_variants;
 
 pub(crate) fn parametrically_bounded_plane_file() -> Vec<u8> {
