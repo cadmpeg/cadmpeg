@@ -17,8 +17,9 @@ use crate::test_support::test_owned::{
     owned_test_file_with_global_and_line_weights, OwnedTestEntity,
 };
 use crate::test_support::test_solids_and_structure::{
-    colored_explicit_vertex_loop_file, definition_levels_file, leveled_line_file,
-    leveled_line_file_on, line_font_definitions_file, weighted_line_file,
+    colored_explicit_vertex_loop_file, definition_levels_file,
+    explicit_vertex_loop_file_with_face_properties, leveled_line_file, leveled_line_file_on,
+    line_font_definitions_file, weighted_line_file,
 };
 use crate::IgesCodec;
 
@@ -1538,4 +1539,63 @@ fn a_level_function_with_an_omitted_code_describes_its_layer() {
     let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,,5HBOLTS;", 5)]));
     assert_eq!(layers, [layer("5", Some("BOLTS"))]);
     assert!(unread.is_empty(), "{unread:?}");
+}
+
+/// The face name and the messages of the face-name losses of the explicit
+/// vertex-loop shell whose face has the Name properties `names`.
+fn face_name(names: &[&str]) -> (Option<String>, Vec<String>) {
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_vertex_loop_file_with_face_properties(names)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let [face] = result.ir().geometry.faces.as_slice() else {
+        panic!("one face: {:#?}", result.ir().geometry.faces);
+    };
+    let ambiguous = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::FaceNameAmbiguous.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (face.name.clone(), ambiguous)
+}
+
+#[test]
+fn a_name_property_names_its_face() {
+    assert_eq!(
+        face_name(&["406,1,4HHOLE;"]),
+        (Some("HOLE".to_owned()), Vec::new())
+    );
+}
+
+#[test]
+fn a_face_without_a_name_property_has_no_name_whatever_its_label() {
+    assert_eq!(face_name(&[]), (None, Vec::new()));
+}
+
+#[test]
+fn conflicting_name_properties_leave_the_face_unnamed() {
+    assert_eq!(
+        face_name(&["406,1,1HA;", "406,1,1HB;"]),
+        (
+            None,
+            vec!["IGES face D9 has conflicting valid Type 406 Form 15 names".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn agreeing_name_properties_name_the_face_once() {
+    assert_eq!(
+        face_name(&["406,1,1HA;", "406,1,1HA;"]),
+        (Some("A".to_owned()), Vec::new())
+    );
+}
+
+#[test]
+fn a_name_property_with_another_count_is_not_a_face_name() {
+    assert_eq!(face_name(&["406,2,1HA,1HB;"]), (None, Vec::new()));
 }

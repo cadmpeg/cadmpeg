@@ -198,6 +198,11 @@ cadmpeg_ir::loss_codes! {
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
     ProjectionInvalid => "projection.invalid",
+    /// A Type 510 face has conflicting valid Type 406 Form 15 names.
+    FaceNameAmbiguous => "presentation.face-name-ambiguous",
+    /// A face name is not written: its Type 143 or 144 states the sheet body
+    /// name, or a Type 406 Form 15 cannot encode it.
+    WriterFaceNameNotRepresented => "writer.face-name-not-represented",
     }
 }
 
@@ -279,7 +284,9 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
-            | Self::ProjectionInvalid => Severity::Warning,
+            | Self::ProjectionInvalid
+            | Self::FaceNameAmbiguous
+            | Self::WriterFaceNameNotRepresented => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
         }
     }
@@ -304,6 +311,9 @@ impl IgesLossCode {
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::ProjectionInvalid => LossTaxonomy::DecodeDiagnostic,
+            Self::FaceNameAmbiguous | Self::WriterFaceNameNotRepresented => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::EntityRetainedUnprojected
             | Self::EntityOutsideEnvelope
             | Self::EntityNotProjected => LossTaxonomy::RecordNotTyped,
@@ -503,6 +513,8 @@ mod tests {
                 "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
+                "presentation.face-name-ambiguous",
+                "writer.face-name-not-represented",
             ]
         );
     }
