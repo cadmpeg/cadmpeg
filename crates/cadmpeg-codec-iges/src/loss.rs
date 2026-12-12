@@ -78,6 +78,8 @@ cadmpeg_ir::loss_codes! {
     FreeGeometryBlankStatusNotStated => "presentation.free-geometry-blank-status-not-stated",
     /// A drawing has conflicting valid properties of the same form.
     DrawingPropertyAmbiguous => "presentation.drawing-property-ambiguous",
+    /// A Level Function property does not describe a layer of a level it names.
+    LevelFunctionNotProjected => "presentation.level-function-not-projected",
     /// A body owner has conflicting valid Type 406 Form 15 names.
     BodyNameAmbiguous => "presentation.body-name-ambiguous",
     /// The Global line-weight scale is unavailable, so no entity has a width.
@@ -214,6 +216,7 @@ impl IgesLossCode {
             | Self::DisplayDataNotProjected
             | Self::FreeGeometryBlankStatusNotStated
             | Self::DrawingPropertyAmbiguous
+            | Self::LevelFunctionNotProjected
             | Self::BodyNameAmbiguous
             | Self::LineWeightScaleUnavailable
             | Self::RuledDevelopabilityRecovered
@@ -290,6 +293,7 @@ impl IgesLossCode {
                 LossTaxonomy::MaterialNotTransferred
             }
             Self::DrawingPropertyAmbiguous
+            | Self::LevelFunctionNotProjected
             | Self::BodyNameAmbiguous
             | Self::FreeGeometryBlankStatusNotStated
             | Self::RuledDevelopabilityNotTransferred
@@ -416,6 +420,7 @@ mod tests {
                 "presentation.display-data-not-projected",
                 "presentation.free-geometry-blank-status-not-stated",
                 "presentation.drawing-property-ambiguous",
+                "presentation.level-function-not-projected",
                 "presentation.body-name-ambiguous",
                 "presentation.line-weight-scale-unavailable",
                 "geometry.ruled-developability-recovered",

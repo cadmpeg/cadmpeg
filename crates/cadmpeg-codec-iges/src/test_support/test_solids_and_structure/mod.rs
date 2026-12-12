@@ -585,6 +585,36 @@ pub(crate) fn line_font_definitions_file() -> Vec<u8> {
     owned_test_file_with_display(&entities, &[], &[(3, 1), (5, 2), (7, -5)])
 }
 
+/// [`leveled_line_file_on`] with the line on level 5.
+pub(crate) fn leveled_line_file(properties: &[(i64, &str, i64)]) -> Vec<u8> {
+    leveled_line_file_on(5, properties)
+}
+
+/// A Type 110 line at D1 with the Directory level `line_level`, then one
+/// Type 406 property for each of `properties` (form, Parameter Data,
+/// Directory level) at D3, D5, and so on.
+pub(crate) fn leveled_line_file_on(line_level: i64, properties: &[(i64, &str, i64)]) -> Vec<u8> {
+    let mut entities = vec![OwnedTestEntity {
+        entity_type: 110,
+        form: 0,
+        label: "LINE".into(),
+        status: "00000000",
+        parameters: "110,0,0,0,1,0,0;".into(),
+    }];
+    let mut levels = vec![(1, line_level)];
+    for (index, (form, parameters, level)) in properties.iter().enumerate() {
+        entities.push(OwnedTestEntity {
+            entity_type: 406,
+            form: *form,
+            label: "PROPERTY".into(),
+            status: "00000200",
+            parameters: (*parameters).into(),
+        });
+        levels.push((u32::try_from(2 * index + 3).unwrap(), *level));
+    }
+    owned_test_file_with_levels(&entities, &levels)
+}
+
 pub(crate) fn definition_levels_file() -> Vec<u8> {
     let entities = [
         OwnedTestEntity {
