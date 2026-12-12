@@ -1,6 +1,7 @@
 //! A fillet's radius object and the favourite handle of its display, in files below `swVersion` 10000.
 
-use super::{favourite_handle_end_in, favourite_handle_head, flange_display};
+use super::favourite_handle::{favourite_handle_end_in, favourite_handle_head};
+use super::flange_display;
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::edgeradius;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};

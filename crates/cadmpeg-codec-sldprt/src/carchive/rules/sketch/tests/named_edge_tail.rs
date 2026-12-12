@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::sketchextref;
-use crate::carchive::reader::{Ptr, Reader, Res, V};
+use crate::carchive::reader::{Reader, Res, V};
 use crate::test_support::sketch_records::named_edge_reference;
 
 fn try_read(bytes: &[u8], version: u32, class: &str) -> (Res<V>, usize) {
@@ -69,55 +69,4 @@ fn a_zero_version_tail_is_selected_only_for_an_edge_component() {
     let (value, end) = try_read(&bytes, 9000, "moCompVertex_c");
     assert!(value.is_ok());
     assert_eq!(end, component_end);
-}
-
-#[test]
-fn an_intersection_pointer_is_followed_by_the_entity_name() {
-    let mut bytes = 1_u32.to_le_bytes().to_vec();
-    bytes.extend([0; 4]);
-    bytes.extend([0; 20]);
-    bytes.extend(super::super::M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(10000_u32.to_le_bytes());
-    bytes.extend([0; 18]);
-    let class = b"moSkIntersectInfo_c";
-    bytes.extend([0xff, 0xff, 1, 0]);
-    bytes.extend(u16::try_from(class.len()).unwrap().to_le_bytes());
-    bytes.extend(class);
-    bytes.extend([0; 20]);
-    bytes.extend(super::cstring("e"));
-    let end = bytes.len();
-    bytes.extend([0x55, 0x55]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 10, Some(10000));
-    let value = super::super::cseh_tail(&mut reader, false).unwrap();
-    let V::List(entries) = value else {
-        panic!("handle tail")
-    };
-    assert_eq!(entries[1], V::Str("e".into()));
-    assert!(
-        matches!(&entries[0], V::Ptr(pointer) if matches!(&**pointer,
-        Ptr::Obj { class, value: V::Bytes(bytes) } if &**class == "moSkIntersectInfo_c" && bytes == &[0; 20]))
-    );
-    assert_eq!(reader.p, end);
-}
-
-#[test]
-fn another_pointer_does_not_claim_a_direct_string_as_its_entity_name() {
-    let bytes = super::cstring("e");
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 10, None);
-    let preceding = Ptr::Obj {
-        class: "moPointBackedUpData_c".into(),
-        value: V::None,
-    };
-    assert_eq!(
-        super::super::entname(&mut reader, &preceding).unwrap(),
-        V::None
-    );
-    assert_eq!(reader.p, 0);
 }

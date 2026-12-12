@@ -213,3 +213,65 @@ fn a_walk_takes_no_state_after_a_step_whose_native_record_the_evaluations_refuse
     assert_eq!(carried.steps, [3]);
     assert_eq!(stated(carried), stated(whole));
 }
+
+#[test]
+fn a_walk_takes_no_target_past_the_item_an_earlier_walk_shows_the_chain_stops_at() {
+    let (_, x) = spline_states(1, 2);
+    let design = design(&["a", "b", "c", "d", "e", "f", "g"], "g", Vec::new());
+    let y = Ok(read(
+        3,
+        points(vec![point("y", 3.0)]),
+        vec![
+            (want(2, &[]), Ok(records(points(vec![point("y", 2.0)])))),
+            (want(1, &[]), Ok(records(points(vec![point("y", 1.0)])))),
+        ],
+    ));
+    let reads = vec![x.into_iter().next().expect("one read"), y];
+    let outcome = |stopping| {
+        run_stopping(
+            stopping,
+            &DecodePolicy::default(),
+            &design,
+            vec![
+                bound(1, 1, None),
+                bound(1, 2, Some(1)),
+                bound(1, 3, Some(2)),
+                bound(0, 1, None),
+                bound(0, 2, Some(1)),
+                bound(0, 3, Some(2)),
+                bound(0, 4, Some(3)),
+            ],
+            &[
+                Stored {
+                    name: "BREP.x",
+                    states: &[1, 2, 3, 4],
+                },
+                Stored {
+                    name: "BREP.y",
+                    states: &[1, 2, 3],
+                },
+            ],
+            &reads,
+            &[Consumed::default(), Consumed::default()],
+            &no_fidelity(),
+        )
+    };
+    let (stopped, whole) = (outcome(true), outcome(false));
+    assert_eq!(stopped.steps, [2, 0]);
+    assert!(whole.steps[1] > 0, "{:?}", whole.steps);
+    assert_eq!(stopped.evaluations.len(), 1);
+    assert_eq!(
+        (
+            stopped.evaluations,
+            stopped.carried,
+            stopped.losses,
+            stopped.refused
+        ),
+        (
+            whole.evaluations,
+            whole.carried,
+            whole.losses,
+            whole.refused
+        )
+    );
+}

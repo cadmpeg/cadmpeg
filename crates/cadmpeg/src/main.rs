@@ -31,6 +31,20 @@ use crate::application::transcoder::{
     ConversionDestinations, DestinationPolicy, LossyFloor, LossyScope, StrictnessFlags,
 };
 
+/// glibc's allocator serves worker threads from arenas apart from the main
+/// thread's, reuses memory freed in an arena only for allocations in that
+/// arena, and returns it to the system only from the arena's top. A command
+/// whose decode, tessellation or checks run on worker threads keeps that
+/// memory resident after the workers finish. jemalloc returns pages freed in
+/// any of its arenas to the system within seconds.
+///
+/// jemalloc fixes its page size when it is built and refuses to start under
+/// a larger one, and some aarch64 Linux kernels use 16 or 64 KiB pages, so
+/// only x86-64, whose pages are 4 KiB, uses it.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cadmpeg",

@@ -693,6 +693,36 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
 }
 
 #[test]
+fn a_fixed_constraint_states_the_fixed_relation_of_its_entity() {
+    let mut model = model();
+    model.constraints = vec![related(
+        "fixed",
+        SketchConstraintDefinition::Fixed {
+            entity: eid("line"),
+        },
+    )];
+    let mut losses = Vec::new();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let [fixed] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert_eq!(fixed.id.as_str(), constraint("fixed"));
+    assert!(
+        matches!(&fixed.relation, SketchRelation::Fixed { of: Operand::Entity(of) } if *of == eid("line")),
+        "{:#?}",
+        fixed.relation
+    );
+}
+
+#[test]
 fn a_sketch_of_an_unordered_member_anchors_its_plane_in_the_current_state() {
     let model = model();
     let mut features = [unresolved_sketch(OWNER)];
@@ -885,6 +915,10 @@ fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center(
             .entities
             .push(drawn(key, SketchGeometry::line(corner(start), corner(end))));
     }
+    model.entities.push(drawn(
+        "spoke",
+        SketchGeometry::line(corner("q0"), Point2::new(5.0, 55.0)),
+    ));
     let polygon = |members: &[&str]| SketchConstraintDefinition::Polygon {
         entities: members.iter().map(|key| eid(key)).collect(),
     };
@@ -942,6 +976,64 @@ fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center(
         F3dLossCode::DesignSketchRelationNative,
         &constraint("square")
     ));
+}
+
+#[test]
+fn a_repeated_diameter_measures_its_first_circle_and_equals_its_circles() {
+    let mut model = model();
+    model.entities.push(drawn(
+        "twin",
+        SketchGeometry::circle(Point2::new(45.0, 10.0), Length::new(5.0).unwrap()),
+    ));
+    model.constraints.push(related(
+        "repeated",
+        SketchConstraintDefinition::RepeatedDiameter {
+            entities: vec![eid("circle"), eid("twin")],
+            parameter: bind("width"),
+        },
+    ));
+    let parameters = in_scope(&["width"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &parameters),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let relation = |id: &str| {
+        &out.constraints
+            .iter()
+            .find(|candidate| candidate.id.as_str() == id)
+            .unwrap()
+            .relation
+    };
+    assert_eq!(
+        relation(&constraint("repeated")),
+        &SketchRelation::Radial {
+            of: eid("circle"),
+            measure: RadialMeasure::Diameter,
+            value: Dimension::Parameter(bind("width")),
+        }
+    );
+    assert_eq!(
+        relation(&format!("{}/equal", constraint("repeated"))),
+        &SketchRelation::Equal {
+            members: vec![Operand::Entity(eid("circle")), Operand::Entity(eid("twin"))],
+        }
+    );
+    for code in [
+        F3dLossCode::DesignSketchRelationNative,
+        F3dLossCode::DesignSketchDimensionUnbound,
+    ] {
+        assert!(
+            !names(&losses, code, &constraint("repeated")),
+            "{losses:#?}"
+        );
+    }
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use super::super::dimension::{component_dimension_handle, featdimhandle};
 use super::*;
 
 fn component_handle(version: u32, gap: usize, following: &str) -> (Vec<u8>, usize) {
@@ -69,9 +70,7 @@ fn a_component_dimension_trial_requires_the_full_placement_and_favourite_frame()
         let (ctx, _root) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
         let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
-        assert!(super::super::component_dimension_handle(&mut reader)
-            .unwrap()
-            .is_none());
+        assert!(component_dimension_handle(&mut reader).unwrap().is_none());
         assert_eq!(reader.p, 0);
         assert_eq!(reader.counter, 20);
         assert!(reader.known.is_empty());

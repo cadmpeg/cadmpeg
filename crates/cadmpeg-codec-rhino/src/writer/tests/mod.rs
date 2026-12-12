@@ -27,6 +27,7 @@ mod partial;
 mod planar;
 mod reported_writes;
 mod schedule;
+mod seam_periods;
 mod targets;
 
 #[test]

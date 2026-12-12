@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::math::planar::{point_segment_distance, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
@@ -1156,7 +1157,7 @@ struct SurfaceCandidate<'a> {
 /// body-frame point into the surface frame when the surface is placed.
 struct NurbsPatchBoxes {
     inverse: Option<cadmpeg_ir::transform::Transform>,
-    boxes: crate::pole_hull::SurfaceBoxes,
+    boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes,
 }
 
 impl NurbsPatchBoxes {
@@ -1166,7 +1167,7 @@ impl NurbsPatchBoxes {
         match surface {
             SolvedSurfaceGeometry::Nurbs(nurbs) => Some(Self {
                 inverse: None,
-                boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes::of(nurbs)?,
             }),
             SolvedSurfaceGeometry::Transformed(placed) => {
                 let SolvedSurfaceGeometry::Nurbs(nurbs) = placed.basis() else {
@@ -1178,7 +1179,7 @@ impl NurbsPatchBoxes {
                 }
                 Some(Self {
                     inverse: Some(transform.try_inverse_affine().ok()?),
-                    boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                    boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes::of(nurbs)?,
                 })
             }
             _ => None,
@@ -1390,7 +1391,7 @@ fn assign_unique_surface_owners_within(
         }
     }
 
-    let solves = crate::brep::replay_solves::ReplaySolves::default();
+    let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
     let mut assigned = Vec::new();
     let mut capped = 0usize;
     for mesh in &mut ir.model.tessellations {
@@ -4482,16 +4483,12 @@ fn surface_measure_with(
             return Ok(None);
         }
         let Some(parameters) =
-            crate::brep::evaluation::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
+            evaluate::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
         else {
             return Ok(None);
         };
-        let Some(partials) = crate::brep::evaluation::nurbs_surface_partials(
-            ctx,
-            nurbs,
-            parameters.u,
-            parameters.v,
-        )?
+        let Some(partials) =
+            evaluate::nurbs_surface_partials(ctx, nurbs, parameters.u, parameters.v)?
         else {
             return Ok(None);
         };

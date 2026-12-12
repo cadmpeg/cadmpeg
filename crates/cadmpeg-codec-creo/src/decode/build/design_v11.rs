@@ -76,6 +76,20 @@ pub(super) fn project(
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    let walls = timeline
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.operation,
+                crate::decode::operation::Operation::Wall { .. }
+            )
+        })
+        .count();
+    if walls != 0 {
+        losses.push(crate::loss::CreoLossCode::FeatureWallOperandsUnresolved.note(format!(
+            "{walls} flat-wall feature(s) retain an unread material side; unresolved profile and thickness operands remain unread."
+        )));
+    }
     let unread_directions = ir
         .design
         .features
@@ -125,10 +139,31 @@ pub(super) fn project(
     for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
         losses.push(
             crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
-                "The only dimension row of each chamfer is read as its setback on both faces: {}",
+                "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished: {}",
                 ids.join(", ")
             )),
         );
+    }
+    for record in timeline
+        .iter()
+        .filter(|record| matches!(record.operation, Operation::Shell { side: Some(_), .. }))
+    {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureShellDirectionInferred.note(format!(
+                "Shell wall direction follows linked planar surface offsets: {}",
+                record.id
+            )),
+        );
+    }
+    for record in timeline.iter().filter(|record| matches!(
+        &record.operation,
+        Operation::Shell { removed, thickness, side }
+            if matches!(removed, crate::decode::operation::Faces::Unread | crate::decode::operation::Faces::Native(_))
+                || thickness.is_none() || side.is_none()
+    )) {
+        losses.push(crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.note(format!(
+            "Shell wall dimension, direction, or removed-face selection is unread: {}", record.id
+        )));
     }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())
@@ -366,8 +401,10 @@ fn project_feature(
             FeatureOperation::Fillet(value) => Some(&mut value.source_settings),
             FeatureOperation::Chamfer(value) => Some(&mut value.source_settings),
             FeatureOperation::Draft(value) => Some(&mut value.source_settings),
+            FeatureOperation::Shell(value) => Some(&mut value.source_settings),
             FeatureOperation::Thicken(value) => Some(&mut value.source_settings),
             FeatureOperation::Patch(value) => Some(&mut value.source_settings),
+            FeatureOperation::SheetMetal(value) => Some(&mut value.source_settings),
             FeatureOperation::Curve(value) => Some(&mut value.source_settings),
             FeatureOperation::Native {
                 source_settings, ..

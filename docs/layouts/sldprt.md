@@ -7,28 +7,17 @@
 Source of truth: [`docs/formats/sldprt.md`](../../docs/formats/sldprt.md).
 Table source: `docs/layouts/sldprt.toml`.
 
-Covers the container envelopes (§1, §1.1-§1.3), the typed topology tag
-inventory (§4), the entity common header (§5), and the Parasolid geometry
-carriers (§7.1-§7.4). §2 documents about 125 distinct ResolvedFeatures marker
+Covers the container envelopes (§1, §1.1-§1.3), the nested Parasolid
+construction records (§2), and the entity records (§5). XT node framing is in
+`parasolid.toml`. §2 documents about 125 distinct ResolvedFeatures marker
 layouts in prose; the fixed-offset profile, sketch-input, reference-plane,
 temporary-axis, and
 cosmetic-thread carrier layouts and Hole Wizard headers are tabulated below, and the remaining layouts
 are listed under "Not tabulated" with a coverage note.
 
-Endianness is stated per lane: §1 container words are little-endian, §4-§7
+Endianness is stated per lane: §1 container words are little-endian, and
 Parasolid payload words are big-endian. Where a §1 field states no endianness
 the table says `unstated` and says so in the field note.
-
-## Tag inventory
-
-| Tag | Name | Payload | Meaning | Spec |
-| --- | ---- | ------: | ------- | ---- |
-| `00 0e` | bridge | 37 B | face-use → surface link; attr u16 BE at body +0; sequence u32 BE at body +2; magic at body +8; bare record length 37 | §4 |
-| `00 0f` | loop head | variable | bare record length is at least 14; no magic | §4 |
-| `00 10` | edge-use | 30 B | sequence u32 BE at body +2; bare magic at body +8; deltas magic at body +9 with post-magic [01][hi][lo] or [hi][lo][01] cells; the complete tripled form has seven post-magic pointers, with fin at cell 0, curve at cell 3 and owner at cell 6 | §4 |
-| `00 11` | oriented coedge | 21 B | bare body has no magic; deltas refs are nine [hi][lo][01] cells and the marker follows | §4 |
-| `00 12` | vertex-use | 26 B | sequence u32 BE at body +2; magic at body +16 | §4 |
-| `00 1d` | world point | 38 B | no magic; four references at body +6 and xyz as three f64 BE at body +14 | §4 |
 
 ## `hole_wizard_data_header`
 
@@ -297,206 +286,14 @@ Parsed by:
 | 0 | 4 | `uncompressed_size` | `u32` | little | spec | Each frame inflates to exactly `uncompressed_size` |
 | 4 | 4 | `zlib_member_size` | `u32` | little | spec | the declared member extent is the complete zlib member |
 
-## `world_point`
-
-Spec §4 · layout: byte offsets · size: 38 B
-
-Offsets are body-relative, i.e. after the two-byte `00 1d` tag. Attrs `0` and `1` are sentinels, not world points. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | bare POINT stores its transmit index at body +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | node ID at body +2 |
-| 6 | 8 | `refs` | `u16[4]` | big | spec | `00 1d` record has four references at body +6 |
-| 14 | 24 | `xyz` | `f64[3]` | big | spec | stores xyz as three f64 BE at body +14 |
-
-## `face_bare`
-
-Spec §4 · layout: byte offsets · size: 37 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | face_bare.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | face_bare.node_id at +2 |
-| 6 | 2 | `attributes_head` | `u16` | big | spec | face_bare.attributes_head at +6 |
-| 8 | 8 | `tolerance` | `bytes[8]` | big | spec | face_bare.tolerance at +8 |
-| 16 | 10 | `refs` | `u16[5]` | big | spec | face_bare.refs at +16 |
-| 26 | 1 | `sense` | `u8` | big | spec | face_bare.sense at +26 |
-| 27 | 10 | `surface_front_refs` | `u16[5]` | big | spec | face_bare.surface_front_refs at +27 |
-
-## `face_tripled`
-
-Spec §4 · layout: byte offsets · size: 48 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | face_tripled.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | face_tripled.node_id at +2 |
-| 6 | 3 | `attributes_head` | `bytes[3]` | big | spec | face_tripled.attributes_head at +6 |
-| 9 | 8 | `tolerance` | `bytes[8]` | big | spec | face_tripled.tolerance at +9 |
-| 17 | 15 | `refs` | `bytes[15]` | big | spec | face_tripled.refs at +17 |
-| 32 | 1 | `sense` | `u8` | big | spec | face_tripled.sense at +32 |
-| 33 | 15 | `surface_front_refs` | `bytes[15]` | big | spec | face_tripled.surface_front_refs at +33 |
-
-## `edge_bare`
-
-Spec §4 · layout: byte offsets · size: 30 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | edge_bare.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | edge_bare.node_id at +2 |
-| 6 | 2 | `attributes_head` | `u16` | big | spec | edge_bare.attributes_head at +6 |
-| 8 | 8 | `tolerance` | `bytes[8]` | big | spec | edge_bare.tolerance at +8 |
-| 16 | 14 | `refs` | `u16[7]` | big | spec | The final reference is SHELL_OR_BODY: BODY for a non-wire edge; SHELL for a wire edge. |
-
-## `edge_tripled`
-
-Spec §4 · layout: byte offsets · size: 38 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | edge_tripled.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | edge_tripled.node_id at +2 |
-| 6 | 3 | `attributes_head` | `bytes[3]` | big | spec | edge_tripled.attributes_head at +6 |
-| 9 | 8 | `tolerance` | `bytes[8]` | big | spec | edge_tripled.tolerance at +9 |
-| 17 | 21 | `refs` | `bytes[21]` | big | spec | The final reference is SHELL_OR_BODY: BODY for a non-wire edge; SHELL for a wire edge. |
-
-## `vertex_bare`
-
-Spec §4 · layout: byte offsets · size: 26 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | vertex_bare.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | vertex_bare.node_id at +2 |
-| 6 | 10 | `refs` | `u16[5]` | big | spec | vertex_bare.refs at +6 |
-| 16 | 8 | `tolerance` | `bytes[8]` | big | spec | vertex_bare.tolerance at +16 |
-| 24 | 2 | `owner` | `u16` | big | spec | Non-null SHELL_OR_BODY: BODY for a non-acorn vertex; SHELL for an acorn vertex. |
-
-## `vertex_tripled`
-
-Spec §4 · layout: byte offsets · size: 32 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | vertex_tripled.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | vertex_tripled.node_id at +2 |
-| 6 | 15 | `refs` | `bytes[15]` | big | spec | vertex_tripled.refs at +6 |
-| 21 | 8 | `tolerance` | `bytes[8]` | big | spec | vertex_tripled.tolerance at +21 |
-| 29 | 3 | `owner` | `bytes[3]` | big | spec | Non-null SHELL_OR_BODY: BODY for a non-acorn vertex; SHELL for an acorn vertex. |
-
-## `world_point_tripled`
-
-Spec §4 · layout: byte offsets · size: 42 B
-
-Complete short-index body; the type tag and optional first-of-type ff byte are outside the body. Tripled pointers are u16 BE followed by 01.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | world_point_tripled.attr at +0 |
-| 2 | 4 | `node_id` | `u32` | big | spec | world_point_tripled.node_id at +2 |
-| 6 | 12 | `refs` | `bytes[12]` | big | spec | world_point_tripled.refs at +6 |
-| 18 | 24 | `xyz` | `f64[3]` | big | spec | world_point_tripled.xyz at +18 |
-
-## `loop_bare`
-
-Spec §4 · layout: byte offsets · size: 14 B
-
-Complete short-reference body; the type tag and optional first-of-type ff precede this body.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | `loop_bare.attr at +0` |
-| 2 | 4 | `node_id` | `u32` | big | spec | `loop_bare.node_id at +2` |
-| 6 | 8 | `refs` | `u16[4]` | big | spec | `loop_bare.refs at +6` |
-
-## `loop_tripled`
-
-Spec §4 · layout: byte offsets · size: 18 B
-
-Complete short-reference body; the type tag and optional first-of-type ff precede this body.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | `loop_tripled.attr at +0` |
-| 2 | 4 | `node_id` | `u32` | big | spec | `loop_tripled.node_id at +2` |
-| 6 | 12 | `refs` | `bytes[12]` | big | spec | `loop_tripled.refs at +6` |
-
-## `fin_bare`
-
-Spec §4 · layout: byte offsets · size: 21 B
-
-Complete short-reference body; the type tag and optional first-of-type ff precede this body.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | `fin_bare.attr at +0` |
-| 2 | 18 | `refs` | `u16[9]` | big | spec | `fin_bare.refs at +2` |
-| 20 | 1 | `sense` | `u8` | big | spec | `fin_bare.sense at +20` |
-
-## `fin_tripled`
-
-Spec §4 · layout: byte offsets · size: 30 B
-
-Complete short-reference body; the type tag and optional first-of-type ff precede this body.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | `fin_tripled.attr at +0` |
-| 2 | 27 | `refs` | `bytes[27]` | big | spec | `fin_tripled.refs at +2` |
-| 29 | 1 | `sense` | `u8` | big | spec | `fin_tripled.sense at +29` |
-
 ## `entity_common_header`
 
 Spec §5 · layout: byte offsets · size: 12 B
 
 Body-relative, after the two-byte family tag. An optional `ff` byte can occur between the `00 51` tag and `flags`; it shifts every following field by one byte. `disc` points to the ATTRIB_DEF node. Bare ATTRIBUTE slots follow at +12 and total `5 + flo`.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/entity.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -511,6 +308,9 @@ Spec §5 · layout: byte offsets · size: 14 B
 
 Body-relative prefix. `definition_node_id` selects the same-stream ATTRIB_DEF; ATTRIBUTE slots begin at body +14. Bare framing uses `5 + flo` u16 slots; prefixed framing uses terminated `[01][hi][lo]` triples. The +0..+6 region is the common-header `flags` and `attr` of the same record. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
 
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/attribute.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 6 | 2 | `zero_selector` | `u16` | big | spec | the zero u16 at body +6 with narrow pointers |
@@ -521,320 +321,6 @@ Unstated regions:
 
 - `0..6` (6 B): Common-header `flags` and `attr`; §5 states no attribute-instance-specific field here.
 - `8..10` (2 B): §5 states no field between the +6 selector and the +10 definition node id.
-
-## `compact_analytic_header`
-
-Spec §7.1 · layout: byte offsets · size: 17 B
-
-Body-relative, after the two-byte `00 TT` tag and the optional `ff`. The partition form uses five u16 references and places the marker at +16; the deltas form uses five [hi][lo][01] reference triples and places it at +21. Values follow the marker in either form; `n` is the per-tag f64 count. All scalar payload values are finite, and no coordinate-magnitude cutoff is part of the format. A carrier is accepted only for a unique framing.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | attr u16 BE |
-| 2 | 4 | `ordinal` | `u32` | big | spec | ordinal u32 BE |
-| 6 | 10 | `refs` | `u16[5]` | big | spec | refs u16 BE[5] |
-| 16 | 1 | `marker` | `u8` | big | spec | marker u8 (0x2b\|0x2d) |
-
-## `analytic_values_line`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 48 B
-
-The six f64 BE values that follow the compact analytic header for tag `00 1e`. Lengths are metres; the direction is unit length.
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `point` | `f64[3]` | big | spec | point xyz, direction xyz |
-| 1 | `direction` | `f64[3]` | big | spec | point xyz, direction xyz |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 1e` matches the spec table.
-
-## `analytic_values_circle`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 80 B
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `center` | `f64[3]` | big | spec | center xyz, axis xyz, refdir xyz, radius |
-| 1 | `axis` | `f64[3]` | big | spec | center xyz, axis xyz, refdir xyz, radius |
-| 2 | `refdir` | `f64[3]` | big | spec | center xyz, axis xyz, refdir xyz, radius |
-| 3 | `radius` | `f64` | big | spec | center xyz, axis xyz, refdir xyz, radius |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 1f` matches the spec table.
-
-## `analytic_values_ellipse`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 88 B
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `center` | `f64[3]` | big | spec | center xyz, axis xyz, refdir xyz, major r, minor r |
-| 1 | `axis` | `f64[3]` | big | spec | center xyz, axis xyz, refdir xyz, major r, minor r |
-| 2 | `refdir` | `f64[3]` | big | spec | center xyz, axis xyz, refdir xyz, major r, minor r |
-| 3 | `major_radius` | `f64` | big | spec | center xyz, axis xyz, refdir xyz, major r, minor r |
-| 4 | `minor_radius` | `f64` | big | spec | center xyz, axis xyz, refdir xyz, major r, minor r |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 20` matches the spec table.
-
-## `analytic_values_plane`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 72 B
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `origin` | `f64[3]` | big | spec | origin xyz, normal xyz, refdir xyz |
-| 1 | `normal` | `f64[3]` | big | spec | origin xyz, normal xyz, refdir xyz |
-| 2 | `refdir` | `f64[3]` | big | spec | origin xyz, normal xyz, refdir xyz |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 32` matches the spec table.
-
-## `analytic_values_cylinder`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 80 B
-
-Note the slot order: the radius precedes the reference direction, unlike the circle and ellipse records.
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `origin` | `f64[3]` | big | spec | origin xyz, axis xyz, radius, refdir xyz |
-| 1 | `axis` | `f64[3]` | big | spec | origin xyz, axis xyz, radius, refdir xyz |
-| 2 | `radius` | `f64` | big | spec | origin xyz, axis xyz, radius, refdir xyz |
-| 3 | `refdir` | `f64[3]` | big | spec | origin xyz, axis xyz, radius, refdir xyz |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 33` matches the spec table.
-
-## `analytic_values_cone`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 96 B
-
-The cone fields satisfy `sin² + cos² = 1`.
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `origin` | `f64[3]` | big | spec | origin xyz, axis xyz, radius, sin half-angle, cos half-angle, refdir xyz |
-| 1 | `axis` | `f64[3]` | big | spec | origin xyz, axis xyz, radius, sin half-angle, cos half-angle, refdir xyz |
-| 2 | `radius` | `f64` | big | spec | origin xyz, axis xyz, radius, sin half-angle, cos half-angle, refdir xyz |
-| 3 | `sin_half_angle` | `f64` | big | spec | origin xyz, axis xyz, radius, sin half-angle, cos half-angle, refdir xyz |
-| 4 | `cos_half_angle` | `f64` | big | spec | origin xyz, axis xyz, radius, sin half-angle, cos half-angle, refdir xyz |
-| 5 | `refdir` | `f64[3]` | big | spec | origin xyz, axis xyz, radius, sin half-angle, cos half-angle, refdir xyz |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 34` matches the spec table.
-
-## `analytic_values_sphere`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 80 B
-
-Note the slot order: the radius sits between the centre and the axis, unlike every other analytic record.
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `center` | `f64[3]` | big | spec | center xyz, radius, axis xyz, refdir xyz |
-| 1 | `radius` | `f64` | big | spec | center xyz, radius, axis xyz, refdir xyz |
-| 2 | `axis` | `f64[3]` | big | spec | center xyz, radius, axis xyz, refdir xyz |
-| 3 | `refdir` | `f64[3]` | big | spec | center xyz, radius, axis xyz, refdir xyz |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 35` matches the spec table.
-
-## `analytic_values_torus`
-
-Spec §7.1 · layout: ordered slots (no stated byte offsets) · size: 88 B
-
-A torus major radius is nonzero and its minor radius is positive.
-
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `center` | `f64[3]` | big | spec | center xyz, axis xyz, major r, minor r, refdir xyz |
-| 1 | `axis` | `f64[3]` | big | spec | center xyz, axis xyz, major r, minor r, refdir xyz |
-| 2 | `major_radius` | `f64` | big | spec | center xyz, axis xyz, major r, minor r, refdir xyz |
-| 3 | `minor_radius` | `f64` | big | spec | center xyz, axis xyz, major r, minor r, refdir xyz |
-| 4 | `refdir` | `f64[3]` | big | spec | center xyz, axis xyz, major r, minor r, refdir xyz |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep.rs` — The parser's f64 count for tag `00 36` matches the spec table.
-
-## `bspline_surface_descriptor`
-
-Spec §7.2 · layout: byte offsets · size: 42 B
-
-Body-relative after the two-byte tag and optional marker. Offsets are relative to the descriptor attribute at +0; the terminal array references occupy +32..+41. A referenced knot array may have trailing physical entries beyond its distinct-knot count when every matching trailing multiplicity is zero; those f64 slots are ignored.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | descriptor attribute |
-| 2 | 1 | `u_periodic` | `u8` | big | spec | `u_periodic` logical byte |
-| 3 | 1 | `v_periodic` | `u8` | big | spec | `v_periodic` logical byte |
-| 4 | 2 | `u_degree` | `u16` | big | spec | u_degree |
-| 6 | 2 | `v_degree` | `u16` | big | spec | v_degree |
-| 8 | 4 | `u_pole_count` | `u32` | big | spec | u_pole_count |
-| 12 | 4 | `v_pole_count` | `u32` | big | spec | v_pole_count |
-| 16 | 1 | `u_knot_type` | `u8` | big | spec | u_knot_type |
-| 17 | 1 | `v_knot_type` | `u8` | big | spec | v_knot_type |
-| 18 | 4 | `u_distinct_knot_count` | `u32` | big | spec | u_distinct_knot_count |
-| 22 | 4 | `v_distinct_knot_count` | `u32` | big | spec | v_distinct_knot_count |
-| 26 | 1 | `rational` | `u8` | big | spec | `rational` logical byte |
-| 27 | 1 | `u_closed` | `u8` | big | spec | `u_closed` logical byte |
-| 28 | 1 | `v_closed` | `u8` | big | spec | `v_closed` logical byte |
-| 29 | 1 | `surface_form` | `u8` | big | spec | surface_form |
-| 30 | 2 | `vertex_dim` | `u16` | big | spec | vertex_dim |
-| 32 | 10 | `array_refs` | `u16[5]` | big | spec | terminal u16 BE refs |
-
-## `bspline_curve_descriptor`
-
-Spec §7.2 · layout: byte offsets · size: 25 B
-
-Body-relative after the `00 88` tag and optional `0xff` marker.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/spline.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | attr |
-| 2 | 2 | `degree` | `u16` | big | spec | degree |
-| 4 | 4 | `control_count` | `u32` | big | spec | control_count |
-| 8 | 2 | `dimension` | `u16` | big | spec | dimension |
-| 10 | 4 | `knot_count` | `u32` | big | spec | knot_count |
-| 15 | 1 | `periodic` | `u8` | big | spec | body +15 is the `periodic` logical |
-| 17 | 1 | `rational` | `u8` | big | spec | body +17 the `rational` logical |
-| 19 | 2 | `control_attr` | `u16` | big | spec | control/multiplicity/knot array attrs |
-| 21 | 2 | `multiplicity_attr` | `u16` | big | spec | control/multiplicity/knot array attrs |
-| 23 | 2 | `knot_attr` | `u16` | big | spec | control/multiplicity/knot array attrs |
-
-Unstated regions:
-
-- `14..15` (1 B): `subtype`; the reader takes no field here.
-- `16..17` (1 B): A flag between `periodic` and `rational`; the reader takes no field here.
-- `18..19` (1 B): The last flag; the reader takes no field here.
-
-## `bspline_array_header`
-
-Spec §7.2 · layout: byte offsets · size: 6 B
-
-Shared header of `00 2d` (poles, f64 elements), `00 7f` (knot multiplicities, u16 elements), and `00 80` (unique knot values, f64 elements). Offsets are relative to the byte after the tag and the marker. Element data follows at +6. A surface knot array may include trailing physical entries beyond the descriptor count when every matching trailing multiplicity is zero; the extra f64 slots are ignored.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `count` | `u32` | big | spec | value_count u32 BE |
-| 4 | 2 | `attr` | `u16` | big | spec | attr u16 BE |
-
-## `bspline_compact_array_header`
-
-Spec §7.2 · layout: byte offsets · size: 4 B
-
-Complete compact-array header including its leading zero byte. Element data follows at +4. The referencing descriptor role selects f64 control/knot values or u16 multiplicities. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/spline.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `zero` | `u8` | big | spec | 00 count:u8 |
-| 1 | 1 | `count` | `u8` | big | spec | count:u8 |
-| 2 | 2 | `attr` | `u16` | big | spec | attr u16 BE |
-
-## `chart_00_28`
-
-Spec §7.3 · layout: byte offsets · size: 52 B
-
-Relative to the byte after the chart's `attr` cell, which follows `count u32 BE` at body +4. `count` point entries follow at +52; an entry is either 88 bytes (point xyz, then a finite nonzero tangent at entry +56) or a bare 24-byte point. The chart stores no stride discriminator; chart, terminator, and optional support-UV witnesses must select exactly one entry width.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `base_parameter` | `f64` | big | spec | `base_parameter f64 BE` at +0 |
-| 8 | 8 | `base_scale` | `f64` | big | spec | `base_scale f64 BE` at +8 |
-| 16 | 4 | `chart_count` | `u32` | big | spec | `chart_count u32 BE` at +16 |
-| 20 | 8 | `chordal_error` | `f64` | big | spec | `chordal_error f64 BE` at +20 |
-| 28 | 8 | `unnamed_f64` | `f64` | big | spec | The spec gives this slot no name. |
-| 36 | 8 | `absent_sentinel_a` | `f64` | big | spec | two absent-value sentinels `-3.14158e13` at +36 and +44 |
-| 44 | 8 | `absent_sentinel_b` | `f64` | big | spec | at +36 and +44, and `count` point entries at +52 |
-
-## `support_uv_00_cc`
-
-Spec §7.3 · layout: byte offsets · size: 7 B
-
-Body-relative fixed prefix; f64 BE values follow at +7, `width` per chart point. The offsets are the narrow form: `attr` is an XT positive integer that takes four bytes past `0x7fff`, moving `width` and the values by two.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `count` | `u32` | big | spec | `count u32 BE`, `attr`, `width u8 (2\|3\|4)` |
-| 4 | 2 | `attr` | `u16` | big | spec | `attr`, `width u8 (2\|3\|4)` |
-| 6 | 1 | `width` | `u8` | big | spec | The spec admits `3`; the parser maps every non-`4` marker to stride 2, so a stored `3` is decoded as stride 2. Recorded as a discrepancy in the pull request; the table states the spec's value set. |
-
-## `rolling_ball_blend_00_38`
-
-Spec §7.4 · layout: byte offsets · size: 56 B
-
-Body-relative, after the two-byte tag and the optional `ff`. `abs(offset0) == abs(offset1) > 0`; their common magnitude is the constant rolling-ball radius. Each `side` value is exactly `+1` or `-1`. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | 00 38 [ff]? attr u16 BE ordinal u32 BE |
-| 2 | 4 | `ordinal` | `u32` | big | spec | ordinal u32 BE refs u16 BE[5] |
-| 6 | 10 | `refs` | `u16[5]` | big | spec | refs u16 BE[5] |
-| 16 | 1 | `marker` | `u8` | big | spec | marker u8 (0x2b\|0x2d) |
-| 17 | 1 | `selector` | `u8` | big | spec | The spec writes the two values without a `0x` prefix on the line above the hex-prefixed marker; the parser matches `0x45` and `0x52`. Recorded as a discrepancy in the pull request. |
-| 18 | 2 | `support0` | `u16` | big | spec | support0 u16 BE support1 u16 BE spine u16 BE |
-| 20 | 2 | `support1` | `u16` | big | spec | support1 u16 BE spine u16 BE |
-| 22 | 2 | `spine` | `u16` | big | spec | spine u16 BE |
-| 24 | 8 | `offset0` | `f64` | big | spec | offset0 f64 BE offset1 f64 BE side0 f64 BE side1 f64 BE |
-| 32 | 8 | `offset1` | `f64` | big | spec | offset1 f64 BE side0 f64 BE side1 f64 BE |
-| 40 | 8 | `side0` | `f64` | big | spec | side0 f64 BE side1 f64 BE |
-| 48 | 8 | `side1` | `f64` | big | spec | side1 f64 BE |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep/blend.rs` — The parser's selector value set; see the `selector` field note.
-
-## `blend_bound_00_3b`
-
-Spec §7.4 · layout: byte offsets · size: 21 B
-
-Body-relative, after the two-byte tag and the optional `ff`. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | 00 3b [ff]? attr u16 BE ordinal u32 BE |
-| 2 | 4 | `ordinal` | `u32` | big | spec | ordinal u32 BE refs u16 BE[5] |
-| 6 | 10 | `refs` | `u16[5]` | big | spec | refs u16 BE[5] |
-| 16 | 1 | `marker` | `u8` | big | spec | marker u8 (0x2b\|0x2d) |
-| 17 | 2 | `side` | `u16` | big | spec | side u16 BE (0\|1) blend u16 BE |
-| 19 | 2 | `blend` | `u16` | big | spec | blend u16 BE |
-
-## `offset_surface_00_3c`
-
-Spec §7.5 · layout: byte offsets · size: 37 B
-
-All-short Partition body after the tag and optional ff; complete record is 39 or 40 bytes including scale. XT variable-width identities and pointers move later fields. The short deltas form triples each common reference and support. With the two-byte tag, the compact record is 31 bytes, and the deltas form expands each reference, including `support`, to `[hi][lo][01]`. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `attr` | `u16` | big | spec | attr u16 BE ordinal u32 BE |
-| 2 | 4 | `ordinal` | `u32` | big | spec | ordinal u32 BE refs u16 BE[5] |
-| 6 | 10 | `refs` | `u16[5]` | big | spec | refs u16 BE[5] marker u8 (0x2b\|0x2d) |
-| 16 | 1 | `marker` | `u8` | big | spec | marker u8 (0x2b\|0x2d) |
-| 17 | 1 | `discriminator` | `u8` | big | spec | discriminator u8 ('V'\|'I'\|'U') |
-| 18 | 1 | `true_offset` | `u8` | big | spec | true_offset u8 (0\|1) |
-| 19 | 2 | `support` | `u16` | big | spec | support u16 BE distance f64 BE |
-| 21 | 8 | `distance` | `f64` | big | spec | distance f64 BE |
-| 29 | 8 | `scale` | `f64` | big | spec | scale f64 BE |
-
-Cross-checked against code:
-
-- `crates/cadmpeg-codec-sldprt/src/brep/offset.rs` — The parser identifies the type-60 carrier by its exact tag.
 
 ## `current_extended_zero_tail_92_profile_curve`
 
@@ -2890,9 +2376,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `one` | `u32` | little | spec | u32 `1`, i32 `-1`, u32 `2` or `3` · value `1` |
-| 4 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, u32 `2` or `3` · value `-1` |
-| 8 | 4 | `word` | `u32` | little | spec | u32 `2` or `3` |
+| 0 | 4 | `one` | `u32` | little | spec | u32 `1`, i32 `-1`, a little-endian u32 count · value `1` |
+| 4 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, a little-endian u32 count · value `-1` |
+| 8 | 4 | `word` | `u32` | little | spec | a little-endian u32 count (`2` or `3`) |
 | 12 | 23 | `zeros` | `bytes[23]` | little | spec | 23 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 35 | 4 | `flag_after_zeros` | `u32` | little | spec | 23 zero bytes, u32 `1` or `0`, u32 `1` |
 | 39 | 4 | `one_last` | `u32` | little | spec | 23 zero bytes, u32 `1` or `0`, u32 `1` · value `1` |
@@ -4153,7 +3639,7 @@ Spec §5 · layout: byte offsets · size: 38 B
 Body-relative after the type tag and optional first-of-type ff. Short pointer indexes occupy two bytes. Field types follow the fixed prefix; their count is field_count.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/attrib.rs`
+- `crates/cadmpeg-parasolid/src/xt/emitted/attribute.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4173,7 +3659,7 @@ Spec §5 · layout: byte offsets · size: 22 B
 Body-relative prefix after the tag and optional unchanged-schema marker. Schema-ordered value references follow this prefix.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/attrib.rs`
+- `crates/cadmpeg-parasolid/src/xt/emitted/attribute.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4209,29 +3695,6 @@ Unstated regions:
 
 - `0..92` (92 B): Variable metadata before the three stored Boolean cells.
 
-## `parasolid_b_curve_short`
-
-Spec §2 · layout: byte offsets · size: 21 B
-
-Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `xmt` | `u16` | big | spec | XMT at `+0` |
-| 2 | 4 | `node_id` | `u32` | big | spec | u32 node ID at `+2` |
-| 6 | 2 | `attributes` | `u16` | big | spec | attribute pointer at `+6` |
-| 8 | 2 | `owner` | `u16` | big | spec | owner at `+8` |
-| 10 | 2 | `next` | `u16` | big | spec | next at `+10` |
-| 12 | 2 | `previous` | `u16` | big | spec | previous at `+12` |
-| 14 | 2 | `geometric_owner` | `u16` | big | spec | geometric owner at `+14` |
-| 16 | 1 | `sense` | `u8` | big | spec | sense byte at `+16` |
-| 17 | 2 | `nurbs` | `u16` | big | spec | NURBS pointer at `+17` |
-| 19 | 2 | `data` | `u16` | big | spec | auxiliary data pointer at `+19` |
-
 ## `parasolid_nurbs_curve_short`
 
 Spec §2 · layout: byte offsets · size: 25 B
@@ -4256,18 +3719,6 @@ Parsed by:
 | 19 | 2 | `vertices` | `u16` | big | spec | control-vertex pointer at `+19` |
 | 21 | 2 | `multiplicities` | `u16` | big | spec | multiplicity pointer at `+21` |
 | 23 | 2 | `knots` | `u16` | big | spec | knot pointer at `+23` |
-
-## `parasolid_edited_type_header`
-
-Spec §4.1 · layout: byte offsets · size: 3 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/typed/schema.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `node_type` | `u16` | big | spec | u16 BE node type at `+0` |
-| 2 | 1 | `field_count` | `u8` | big | spec | u8 current effective-field count at `+2` |
 
 ## `parasolid_construction_prefix`
 
@@ -4356,7 +3807,7 @@ Spec §5 · layout: byte offsets · size: 6 B
 Body-relative prefix after the type tag and optional unchanged-schema marker. Exactly count u32 values follow the prefix.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/topology.rs`
+- `crates/cadmpeg-parasolid/src/xt/emitted/entity.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4709,24 +4160,6 @@ Unstated regions:
 - `0..66` (66 B): Opaque prefix before minor version.
 - `70..107` (37 B): Opaque prefix between minor version and state count.
 - `108..117` (9 B): Opaque prefix before FILETIME.
-
-## `spun_surface_profile`
-
-Spec §7.1 · layout: byte offsets · size: 112 B
-
-The fixed payload prefix starts after the profile pointer.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/brep/sweep.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 24 | `base` | `f64[3]` | big | spec | an axis point |
-| 24 | 24 | `axis` | `f64[3]` | big | spec | unit axis direction as six f64 values |
-| 48 | 24 | `start` | `f64[3]` | big | spec | the two points at which the profile meets the axis as six f64 values |
-| 72 | 24 | `end` | `f64[3]` | big | spec | the two points at which the profile meets the axis as six f64 values |
-| 96 | 8 | `start_param` | `f64` | big | spec | the profile's parameter at each as two more, low parameter first |
-| 104 | 8 | `end_param` | `f64` | big | spec | the profile's parameter at each as two more, low parameter first |
 
 ## `compact_principal_plane_component`
 
@@ -5332,7 +4765,7 @@ Spec §2 · layout: byte offsets · size: 128 B
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/endspec.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

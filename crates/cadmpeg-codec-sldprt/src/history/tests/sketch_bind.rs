@@ -623,7 +623,13 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::swept::SweepSection;
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
-    let mut source = sldprt_with_nested_nurbs_sketches(&triangle_body());
+    let mut source = crate::test_support::history::sldprt_with_named_nested_sketches(
+        &triangle_body(),
+        &[
+            "feature input spline sketch",
+            "feature input rational spline sketch",
+        ],
+    );
     source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Sketch Name="feature input spline sketch" Type="Sketch" id="21"/><Sketch Name="feature input rational spline sketch" Type="Sketch" id="22"/><Sweep Name="Pipe" Type="Sweep" id="23" Profile="21" Path="22" Operation="NewBody"/></Keywords>"#));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())

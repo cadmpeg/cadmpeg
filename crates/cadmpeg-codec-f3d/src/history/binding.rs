@@ -138,7 +138,7 @@ pub(crate) fn bind_with_cache_and_preframed(
             .with_save_format_version(version);
     drop(serialized_records);
     let workers = cadmpeg_core::parallelism().min(6);
-    if states.len() >= 8 {
+    if states.len() > 1 {
         let env = ParallelBindEnv {
             archive: &archive,
             active_count,
