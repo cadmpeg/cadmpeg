@@ -2,7 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use super::super::{elliptic_arc, exact_points, LoopTrace};
+use super::super::{elliptic_arc, exact_points, face_box, LoopTrace};
 use super::pole_cap;
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -89,6 +89,50 @@ fn a_hole_that_goes_no_turn_keeps_the_cap() {
 }
 
 #[test]
+fn a_hole_below_an_upper_cap_keeps_the_range_of_its_pcurves() {
+    let mut hole = parallel(1, -1.2, 1.0, 1.0);
+    hole.v_span = [-1.4, -1.0];
+    let loops = [parallel(0, LATITUDE, 0.0, TAU), hole];
+    assert_eq!(pole_cap(0, &sphere(1.0), true, &loops), Ok(None));
+}
+
+#[test]
+fn a_hole_above_a_lower_cap_keeps_the_range_of_its_pcurves() {
+    let mut hole = parallel(1, 0.2, 1.0, 1.0);
+    hole.v_span = [0.0, 0.4];
+    let loops = [parallel(0, LATITUDE, TAU, 0.0), hole];
+    assert_eq!(pole_cap(0, &sphere(1.0), true, &loops), Ok(None));
+}
+
+#[test]
+fn a_face_with_no_loop_around_the_axis_keeps_the_range_of_its_pcurves() {
+    let mut hole = parallel(0, 0.3, 1.0, 1.0);
+    hole.v_span = [0.2, 0.4];
+    assert_eq!(pole_cap(0, &sphere(1.0), true, &[hole]), Ok(None));
+}
+
+/// A loop within `1e-5` turns of one turn of `u` and of its start `v` goes
+/// around the axis; one twice that far does not (spec usd.md §17.2).
+#[test]
+fn a_loop_goes_around_the_axis_within_the_full_turn_tolerance() {
+    let near = TAU * (1.0 + 0.5e-5);
+    let far = TAU * (1.0 + 2e-5);
+    let cap = pole_cap(0, &sphere(1.0), true, &[parallel(0, LATITUDE, 0.0, near)]).unwrap();
+    assert_cap(cap, [LATITUDE, FRAC_PI_2]);
+    let loops = [parallel(0, LATITUDE, 0.0, far)];
+    assert_eq!(pole_cap(0, &sphere(1.0), true, &loops), Ok(None));
+    let mut rising = parallel(0, LATITUDE, 0.0, TAU);
+    rising.ends[1][1] = LATITUDE + TAU * 0.5e-5;
+    rising.v_span[1] = rising.ends[1][1];
+    let cap = pole_cap(0, &sphere(1.0), true, &[rising]).unwrap();
+    assert_cap(cap, [LATITUDE, FRAC_PI_2]);
+    let mut climbing = parallel(0, LATITUDE, 0.0, TAU);
+    climbing.ends[1][1] = LATITUDE + TAU * 2e-5;
+    climbing.v_span[1] = climbing.ends[1][1];
+    assert_eq!(pole_cap(0, &sphere(1.0), true, &[climbing]), Ok(None));
+}
+
+#[test]
 fn two_loops_around_the_axis_keep_the_range_of_their_pcurves() {
     let loops = [parallel(0, LATITUDE, 0.0, TAU), parallel(1, 0.4, TAU, 0.0)];
     assert_eq!(pole_cap(0, &sphere(1.0), true, &loops), Ok(None));
@@ -148,9 +192,9 @@ struct Piece {
 
 /// The polyline through `points` with knots at equal steps.
 fn polyline<const N: usize>(points: Vec<[f64; N]>) -> NurbsCurveRecord<N> {
-    let count = points.len() - 1;
+    let count = u32::try_from(points.len() - 1).unwrap();
     let knots = std::iter::once(0.0)
-        .chain((0..=count).map(|index| index as f64 / count as f64))
+        .chain((0..=count).map(|index| f64::from(index) / f64::from(count)))
         .chain(std::iter::once(1.0))
         .collect();
     NurbsCurveRecord {
@@ -187,15 +231,16 @@ fn rim(v: f64, toward_plus_u: bool) -> Piece {
     }
 }
 
-/// The polyline loop through the sphere points `(u0 + r cos t, v0 + r sin t)`
-/// at 64 equal steps of `t`, with the polyline pcurve through the same
-/// `(u, v)`.
+/// The polyline loop through the sphere points `(u0 + r cos t, v0 − r sin t)`
+/// at 64 equal steps of `t`, clockwise in `(u, v)` as an inner loop of a
+/// face whose sense agrees with the sphere runs, with the polyline pcurve
+/// through the same `(u, v)`.
 fn hole(u0: f64, v0: f64, r: f64) -> Piece {
     let count = 64;
     let samples: Vec<[f64; 2]> = (0..=count)
         .map(|index| {
             let t = TAU * f64::from(index) / f64::from(count);
-            [u0 + r * t.cos(), v0 + r * t.sin()]
+            [u0 + r * t.cos(), v0 - r * t.sin()]
         })
         .collect();
     Piece {
@@ -267,4 +312,24 @@ fn a_traced_hole_lies_in_the_upper_cap() {
 fn a_traced_hole_lies_in_the_lower_cap() {
     let brep = face(true, vec![rim(LATITUDE, false), hole(1.0, -1.2, 0.2)]);
     assert_traced_cap(&brep, [-FRAC_PI_2, LATITUDE]);
+}
+
+/// The `v` range that [`face_box`] gives the one face of `brep`.
+fn latitude_box(brep: &Brep) -> [f64; 2] {
+    face_box(brep, 0, &sphere(1.0), brep, TOLERANCE).unwrap().0[1]
+}
+
+#[test]
+fn the_box_of_a_traced_cap_reaches_its_pole() {
+    let brep = face(true, vec![rim(LATITUDE, true), hole(1.0, 0.5, 0.2)]);
+    assert_cap(Some(latitude_box(&brep)), [LATITUDE, FRAC_PI_2]);
+}
+
+/// A face that lists a loop the B-rep does not hold keeps the range of the
+/// pcurves of the loops it has.
+#[test]
+fn a_face_with_a_missing_loop_keeps_the_range_of_its_pcurves() {
+    let mut brep = face(true, vec![rim(LATITUDE, true)]);
+    brep.faces[0].loops.push(7);
+    assert_cap(Some(latitude_box(&brep)), [LATITUDE, LATITUDE]);
 }

@@ -8,15 +8,10 @@
 //! agrees with the outward normal of the sphere, and to the right where it
 //! does not.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::FRAC_PI_2;
 
-use super::{span, LoopTrace, FULL_TURN};
+use super::{span, whole_turns, LoopTrace};
 use crate::brep::{AnalyticSurface, SurfaceKind};
-
-/// Whether `travel` is `turns` whole turns.
-fn whole_turns(travel: f64, turns: f64) -> bool {
-    (travel - turns * TAU).abs() <= FULL_TURN * TAU
-}
 
 /// The `u` and `v` the traced pcurves of `loop_` travel from start to end.
 fn travel(loop_: &LoopTrace) -> [f64; 2] {
@@ -26,11 +21,12 @@ fn travel(loop_: &LoopTrace) -> [f64; 2] {
 
 /// The `v` range of a face with sense `same_sense` on the sphere `surface`,
 /// whose loops are `loops`, where no loop has a pole, one loop travels one
-/// whole turn of `u` and no `v`, and every other loop travels no whole turn
-/// of `u`: the `v` range of that loop and the pole on the side of the face.
-/// A loop toward +u has the face toward +v when `same_sense`, and toward −v
-/// when not; a loop toward −u has it on the other side. `None` for every
-/// other face, which keeps the range of its pcurves.
+/// whole turn of `u` and no `v`, and every other loop travels no `u`: the
+/// `v` range of that loop and the pole on the side of the face. A loop
+/// toward +u has the face toward +v when `same_sense`, and toward −v when
+/// not; a loop toward −u has it on the other side. `None` for every other
+/// face, which keeps the range of its pcurves, and for a face with another
+/// loop whose `v` range is not in the cap.
 ///
 /// # Errors
 ///
@@ -55,6 +51,20 @@ pub(super) fn pole_cap(
     if !(whole_turns(u, 1.0) || whole_turns(u, -1.0)) || !whole_turns(v, 0.0) {
         return Ok(None);
     }
+    let pole = if (u > 0.0) == same_sense {
+        FRAC_PI_2
+    } else {
+        -FRAC_PI_2
+    };
+    let Some(range) = span(cap.v_span.into_iter().chain([pole])) else {
+        return Ok(None);
+    };
+    if loops
+        .iter()
+        .any(|loop_| loop_.v_span[0] < range[0] || loop_.v_span[1] > range[1])
+    {
+        return Ok(None);
+    }
     if !surface
         .params
         .first()
@@ -64,12 +74,7 @@ pub(super) fn pole_cap(
             "the pole cap of sphere face {face} is undecided: the sphere has no outward normal to state the side of its loop"
         ));
     }
-    let pole = if (u > 0.0) == same_sense {
-        FRAC_PI_2
-    } else {
-        -FRAC_PI_2
-    };
-    Ok(span(cap.v_span.into_iter().chain([pole])))
+    Ok(Some(range))
 }
 
 #[cfg(test)]

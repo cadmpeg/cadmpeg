@@ -386,6 +386,11 @@ fn widen(range: &mut [f64; 2], value: f64) {
 
 const EMPTY: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
+/// Whether `travel` is `turns` whole turns, within [`FULL_TURN`] turns.
+fn whole_turns(travel: f64, turns: f64) -> bool {
+    (travel - turns * std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU
+}
+
 /// The control points of the pcurves of `face`, or `None` when an oriented
 /// edge of the face has none.
 fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {

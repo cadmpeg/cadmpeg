@@ -282,8 +282,7 @@ fn parallel(key: &'static str, v: f64, sense: Sense) -> Parallel {
 }
 
 /// A forward face whose circle runs toward +u lies left of it in `(u, v)`:
-/// on the cap from the circle to the upper pole, not on the circle alone
-/// (spec usd.md §17.2).
+/// on the cap from the circle to the upper pole (spec usd.md §17.2).
 #[test]
 fn a_forward_cap_left_of_its_circle_is_written_up_to_the_upper_pole() {
     let ir = sheet(Sense::Forward, &[parallel("rim", LATITUDE, Sense::Forward)]);
