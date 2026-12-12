@@ -71,6 +71,8 @@ pub(super) type Blob = (String, Vec<u8>);
 pub(super) fn record(
     ir: &CadIr,
     encoding: Encoding,
+    id: u64,
+    name: &str,
     names: &[String],
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<(Value, Option<Blob>), CodecError> {
@@ -86,7 +88,7 @@ pub(super) fn record(
             "STEP export is not a Part 21 document".into(),
         ));
     }
-    let mut feature = json!({"id": 1, "name": "Import1", "type": "import", "file": "imported.step", "step": "", "body_names": names});
+    let mut feature = json!({"id": id, "name": name, "type": "import", "file": "imported.step", "step": "", "body_names": names});
     let blob = match encoding {
         Encoding::Container => {
             let path = format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes));
@@ -109,12 +111,12 @@ mod tests {
     #[test]
     fn rejects_missing_and_invalid_exporters() {
         let ir = CadIr::empty();
-        let error = record(&ir, Encoding::Json, &[], None).unwrap_err();
+        let error = record(&ir, Encoding::Json, 1, "Import1", &[], None).unwrap_err();
         assert!(error.to_string().contains("STEP export is unavailable"));
         let exporters: [crate::StepExporter; 2] =
             [|_| Ok(vec![0xff]), |_| Ok(b"ISO-10303-21;".to_vec())];
         for exporter in exporters {
-            assert!(record(&ir, Encoding::Json, &[], Some(exporter)).is_err());
+            assert!(record(&ir, Encoding::Json, 1, "Import1", &[], Some(exporter)).is_err());
         }
     }
 }
