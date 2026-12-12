@@ -1081,7 +1081,7 @@
             "namespace": "iges"
           }
         },
-        "message": "the level function of D3 is not stated: no stated body, face, or carrier lies on level 0, so the level has no layer",
+        "message": "level function D3: no stated body, face, or carrier lies on level 0, so the level has no layer to describe",
         "provenance": {
           "format": "iges",
           "offset": 405,

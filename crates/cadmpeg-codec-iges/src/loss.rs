@@ -78,7 +78,7 @@ cadmpeg_ir::loss_codes! {
     FreeGeometryBlankStatusNotStated => "presentation.free-geometry-blank-status-not-stated",
     /// A drawing has conflicting valid properties of the same form.
     DrawingPropertyAmbiguous => "presentation.drawing-property-ambiguous",
-    /// A Level Function property states no layer description.
+    /// A Level Function property does not describe a layer of a level it names.
     LevelFunctionNotProjected => "presentation.level-function-not-projected",
     /// A body owner has conflicting valid Type 406 Form 15 names.
     BodyNameAmbiguous => "presentation.body-name-ambiguous",

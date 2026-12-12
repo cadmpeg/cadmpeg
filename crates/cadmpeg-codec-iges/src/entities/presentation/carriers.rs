@@ -229,16 +229,36 @@ pub(super) fn state(
     Ok(())
 }
 
+/// The admitted Level Function properties of one Directory level value.
+struct LevelGroup {
+    /// The properties, in Directory order, by index into the property list.
+    members: Vec<usize>,
+    /// The levels the value names that have a layer.
+    levels: Vec<i64>,
+    /// Why the members describe no layer of some level the value names.
+    reason: Option<String>,
+    /// The first member whose description differs from that of the first.
+    differing: Option<usize>,
+}
+
+/// The first property of the candidates of one level, and the first whose
+/// description differs from its own.
+struct LevelCandidates {
+    first: usize,
+    differing: Option<usize>,
+}
+
 /// The description that the admitted Level Function properties (Type 406
 /// Form 3) state for each level of `levels`. A level whose properties state
-/// different descriptions states none.
+/// different descriptions states none. The work is linear in the properties
+/// and in the levels that their Directory level values name.
 pub(super) fn level_functions<T>(
     sources: &Sources<'_>,
     levels: &BTreeMap<i64, T>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<i64, String> {
     let mut properties: Vec<(&DirectoryEntry, String)> = Vec::new();
-    let mut candidates: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+    let mut groups: BTreeMap<i64, LevelGroup> = BTreeMap::new();
     for (&sequence, entry) in sources.entries {
         if entry.entity_type != 406 || entry.form != 3 || !sources.admitted.contains(&sequence) {
             continue;
@@ -251,84 +271,143 @@ pub(super) fn level_functions<T>(
         else {
             continue;
         };
-        let reason = if entry.level.is_none() {
-            Some("its Directory level is unreadable".to_owned())
-        } else {
-            let property_levels = entry_levels(entry, sources);
-            let (described, missing): (Vec<i64>, Vec<i64>) = property_levels
-                .iter()
-                .partition(|level| levels.contains_key(level));
-            for level in described {
-                candidates.entry(level).or_default().push(properties.len());
-            }
-            match missing.as_slice() {
-                _ if property_levels.is_empty() => Some(
-                    "its Directory level names no decoded Definition Levels property".to_owned(),
-                ),
-                [] => None,
-                [level] => Some(format!(
-                    "no stated body, face, or carrier lies on level {level}, so the level has no layer"
-                )),
-                missing => Some(format!(
-                    "no stated body, face, or carrier lies on {} of its levels, so those levels have no layer",
-                    missing.len()
-                )),
-            }
+        let Some(level) = entry.level else {
+            level_function_loss(losses, entry, "its Directory level is unreadable");
+            continue;
         };
-        if let Some(reason) = reason {
-            level_function_loss(losses, entry, &reason);
-        }
+        let index = properties.len();
         properties.push((entry, String::from_utf8_lossy(text).into_owned()));
-    }
-    let mut descriptions = BTreeMap::new();
-    let mut conflicts: BTreeMap<usize, (i64, u32, usize)> = BTreeMap::new();
-    for (level, stated) in candidates {
-        let Some(&first) = stated.first() else {
-            continue;
-        };
-        let text = |index: usize| properties[index].1.as_str();
-        let Some(&differing) = stated.iter().find(|&&index| text(index) != text(first)) else {
-            descriptions.insert(level, text(first).to_owned());
-            continue;
-        };
-        for &index in &stated {
-            let other = if text(index) == text(first) {
-                differing
-            } else {
-                first
+        let group = groups.entry(level).or_insert_with(|| {
+            let named = entry_levels(entry, sources);
+            let missing = named.iter().filter(|level| !levels.contains_key(level)).count();
+            let reason = match missing {
+                _ if named.is_empty() => {
+                    Some("its Directory level names no decoded Definition Levels property".to_owned())
+                }
+                0 => None,
+                1 => named
+                    .iter()
+                    .find(|level| !levels.contains_key(level))
+                    .map(|level| format!(
+                        "no stated body, face, or carrier lies on level {level}, so the level has no layer to describe"
+                    )),
+                missing => Some(format!(
+                    "no stated body, face, or carrier lies on {missing} of its levels, so those levels have no layer to describe"
+                )),
             };
-            conflicts
-                .entry(index)
-                .and_modify(|(_, _, count)| *count += 1)
-                .or_insert((level, properties[other].0.sequence, 1));
+            LevelGroup {
+                members: Vec::new(),
+                levels: named.into_iter().filter(|level| levels.contains_key(level)).collect(),
+                reason,
+                differing: None,
+            }
+        });
+        group.members.push(index);
+        if let Some(reason) = &group.reason {
+            level_function_loss(losses, entry, reason);
         }
     }
-    for (index, (level, other, count)) in conflicts {
-        let further = match count {
-            1 => String::new(),
-            count => format!(", and on {} further level(s)", count - 1),
+    descriptions(&properties, groups, losses)
+}
+
+/// The descriptions of the levels of `groups`, and one loss for each property
+/// of a level whose properties state different descriptions.
+fn descriptions(
+    properties: &[(&DirectoryEntry, String)],
+    mut groups: BTreeMap<i64, LevelGroup>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<i64, String> {
+    let text = |index: usize| properties.get(index).map_or("", |(_, text)| text.as_str());
+    let mut covering: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for (&value, group) in &mut groups {
+        let first = group.members.first().copied();
+        group.differing = first.and_then(|first| {
+            group
+                .members
+                .iter()
+                .copied()
+                .find(|&member| text(member) != text(first))
+        });
+        for &level in &group.levels {
+            covering.entry(level).or_default().push(value);
+        }
+    }
+    let mut candidates: BTreeMap<i64, LevelCandidates> = BTreeMap::new();
+    let mut descriptions = BTreeMap::new();
+    for (level, values) in covering {
+        let covered = values.iter().filter_map(|value| groups.get(value));
+        let Some(first) = covered
+            .clone()
+            .filter_map(|group| group.members.first())
+            .min()
+            .copied()
+        else {
+            continue;
         };
-        level_function_loss(
-            losses,
-            properties[index].0,
-            &format!(
-                "on level {level} its description differs from that of D{other}{further}, so \
-                 those layers state no description"
-            ),
-        );
+        let differing = covered
+            .filter_map(|group| {
+                let own = group.members.first().copied()?;
+                if text(own) == text(first) {
+                    group.differing
+                } else {
+                    Some(own)
+                }
+            })
+            .min();
+        if differing.is_none() {
+            descriptions.insert(level, text(first).to_owned());
+        }
+        candidates.insert(level, LevelCandidates { first, differing });
+    }
+    for group in groups.values() {
+        let conflicting = group
+            .levels
+            .iter()
+            .filter(|level| {
+                candidates
+                    .get(level)
+                    .is_some_and(|level| level.differing.is_some())
+            })
+            .collect::<Vec<_>>();
+        let Some((&&level, further)) = conflicting.split_first() else {
+            continue;
+        };
+        let Some(at) = candidates.get(&level) else {
+            continue;
+        };
+        for &member in &group.members {
+            let other = if text(at.first) == text(member) {
+                at.differing
+            } else {
+                Some(at.first)
+            };
+            let (Some(other), Some((entry, _))) = (other, properties.get(member)) else {
+                continue;
+            };
+            let other = properties.get(other).map_or(0, |(entry, _)| entry.sequence);
+            let further = match further.len() {
+                0 => String::new(),
+                count => format!(", and so on {count} further level(s)"),
+            };
+            level_function_loss(
+                losses,
+                entry,
+                &format!(
+                    "on level {level} its description differs from that of D{other}, so the layer \
+                     of that level states no description{further}"
+                ),
+            );
+        }
     }
     descriptions
 }
 
-/// Charges the Level Function property `entry` for a description it does not
-/// state, for `reason`.
+/// Charges the Level Function property `entry` for a layer that it does not
+/// describe, for `reason`.
 fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reason: &str) {
     losses.push(
         IgesLossCode::LevelFunctionNotProjected
-            .note(format!(
-                "the level function of D{} is not stated: {reason}",
-                entry.sequence
-            ))
+            .note(format!("level function D{}: {reason}", entry.sequence))
             .with_provenance(entry.loss_provenance()),
     );
 }

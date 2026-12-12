@@ -18,7 +18,7 @@ use crate::test_support::test_owned::{
 };
 use crate::test_support::test_solids_and_structure::{
     colored_explicit_vertex_loop_file, definition_levels_file, leveled_line_file,
-    line_font_definitions_file, weighted_line_file,
+    leveled_line_file_on, line_font_definitions_file, weighted_line_file,
 };
 use crate::IgesCodec;
 
@@ -1248,8 +1248,8 @@ fn a_level_function_of_a_level_without_geometry_is_charged() {
     assert_eq!(
         unread,
         [
-            "the level function of D3 is not stated: no stated body, face, or carrier lies on \
-          level 7, so the level has no layer"
+            "level function D3: no stated body, face, or carrier lies on level 7, so the level \
+          has no layer to describe"
         ]
     );
 }
@@ -1258,8 +1258,8 @@ fn a_level_function_of_a_level_without_geometry_is_charged() {
 /// description differs on level 5 from that of D`other`.
 fn differs(sequence: u32, other: u32) -> String {
     format!(
-        "the level function of D{sequence} is not stated: on level 5 its description differs \
-         from that of D{other}, so those layers state no description"
+        "level function D{sequence}: on level 5 its description differs from that of \
+         D{other}, so the layer of that level states no description"
     )
 }
 
@@ -1305,8 +1305,8 @@ fn a_level_function_on_definition_levels_describes_each_listed_level() {
     assert_eq!(
         unread,
         [
-            "the level function of D5 is not stated: no stated body, face, or carrier lies on \
-          level 7, so the level has no layer"
+            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
+          has no layer to describe"
         ]
     );
 }
@@ -1317,10 +1317,7 @@ fn a_level_function_whose_level_names_no_definition_levels_is_charged() {
     assert_eq!(layers, [layer("5", None)]);
     assert_eq!(
         unread,
-        [
-            "the level function of D3 is not stated: its Directory level names no decoded \
-          Definition Levels property"
-        ]
+        ["level function D3: its Directory level names no decoded Definition Levels property"]
     );
 }
 
@@ -1346,8 +1343,8 @@ fn a_level_function_on_several_levels_without_geometry_is_charged_once() {
     assert_eq!(layers, [layer("5", None)]);
     assert_eq!(
         unread,
-        ["the level function of D5 is not stated: no stated body, face, or carrier lies on 2 of \
-          its levels, so those levels have no layer"]
+        ["level function D5: no stated body, face, or carrier lies on 2 of its levels, so those \
+          levels have no layer to describe"]
     );
 }
 
@@ -1445,6 +1442,47 @@ fn a_level_function_with_an_unreadable_level_is_charged() {
     assert!(descriptions.is_empty());
     assert_eq!(
         unread,
-        ["the level function of D3 is not stated: its Directory level is unreadable"]
+        ["level function D3: its Directory level is unreadable"]
+    );
+}
+
+#[test]
+fn a_level_function_that_differs_on_several_levels_counts_them() {
+    let (layers, unread) = level_functions(leveled_line_file_on(
+        -3,
+        &[
+            (1, "406,2,5,6;", 0),
+            (3, "406,2,0,5HBOLTS;", -3),
+            (3, "406,2,0,4HNUTS;", -3),
+        ],
+    ));
+    assert_eq!(layers, [layer("5", None), layer("6", None)]);
+    let suffix = ", and so on 1 further level(s)";
+    assert_eq!(
+        unread,
+        [
+            format!("{}{suffix}", differs(5, 7)),
+            format!("{}{suffix}", differs(7, 5))
+        ]
+    );
+}
+
+#[test]
+fn a_level_function_charges_each_reason_once() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,2,5,7;", 0),
+        (3, "406,2,0,5HBOLTS;", -3),
+        (3, "406,2,0,4HNUTS;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        [
+            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
+             has no layer to describe"
+                .to_owned(),
+            differs(5, 7),
+            differs(7, 5)
+        ]
     );
 }
