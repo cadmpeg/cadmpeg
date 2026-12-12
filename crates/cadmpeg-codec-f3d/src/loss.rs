@@ -469,7 +469,7 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
-    /// A Hole whose face selection has an identity that binds no face is read
+    /// A Hole whose face selection has no resolved historical face is read
     /// as starting on the one plane face of its input state that holds its
     /// positions and faces against its drilling direction.
     HoleStartFaceAssumed,

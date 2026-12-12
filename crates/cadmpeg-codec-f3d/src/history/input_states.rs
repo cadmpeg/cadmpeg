@@ -194,6 +194,11 @@ fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Opt
     if !selection.historical_face_candidates.is_empty() {
         return None;
     }
+    placement_plane(scope, histories)
+}
+
+fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Option<i64> {
+    let construction = scope.hole_construction()?;
     let points = construction.entry_points()?;
     let drilling = scope
         .hole_extent()
@@ -239,6 +244,73 @@ fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Opt
         }
     }
     found
+}
+
+pub(crate) fn bind_direct_hole_start_faces(
+    scopes: &[DesignParameterScope],
+    operands: &mut [DesignFaceOperand],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) {
+    for operand in operands.iter_mut() {
+        operand.placement_face_slot = None;
+    }
+    for scope in scopes {
+        let Some(position) = direct_hole_operand_position(scope, operands) else {
+            continue;
+        };
+        let slot = direct_placement_face(scope, &operands[position], histories, scope_histories);
+        operands[position].placement_face_slot = slot;
+    }
+}
+
+fn direct_hole_operand_position(
+    scope: &DesignParameterScope,
+    operands: &[DesignFaceOperand],
+) -> Option<usize> {
+    scope.hole_construction()?;
+    let stream = native_stream(&scope.id)?;
+    operands
+        .iter()
+        .enumerate()
+        .filter(|(_, operand)| {
+            operand.group.is_none()
+                && operand.scope_record_index == scope.record_index
+                && native_stream(&operand.id) == Some(stream)
+        })
+        .min_by_key(|(_, operand)| operand.scope_reference_ordinal)
+        .map(|(position, _)| position)
+}
+
+pub(crate) fn direct_hole_start_face(
+    scope: &DesignParameterScope,
+    operands: &[DesignFaceOperand],
+) -> Option<(u32, i64)> {
+    let operand = operands.get(direct_hole_operand_position(scope, operands)?)?;
+    Some((operand.record_index(), operand.placement_face_slot?))
+}
+
+fn direct_placement_face(
+    scope: &DesignParameterScope,
+    operand: &DesignFaceOperand,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<i64> {
+    let construction = scope.hole_construction()?;
+    if construction
+        .face_selection
+        .as_ref()
+        .is_some_and(|selection| selection.record_index == operand.record_index())
+        || !operand.resolved_face_slots.is_empty()
+        || operand.resolved_active_face.is_some()
+    {
+        return None;
+    }
+    let bound = bound_scope_history(&scope.id, scope_histories, histories);
+    if bound.is_none() && scope_histories.contains_key(&scope.id) {
+        return None;
+    }
+    placement_plane(scope, bound.map_or(histories, std::slice::from_ref))
 }
 
 /// The face slot that the face selection of a Hole names in its input state,
@@ -335,16 +407,19 @@ fn requests(
         );
     }
     for (position, scope) in scopes.iter().enumerate() {
-        let Some((slot, _)) = hole_start_face(scope, scope_histories) else {
-            continue;
-        };
+        let selected = [
+            hole_start_face(scope, scope_histories).map(|(slot, _)| slot),
+            direct_hole_start_face(scope, sources.faces).map(|(_, slot)| slot),
+        ];
         if let Some(state) = scope.previous_history_state_id() {
-            requests
-                .entry(position)
-                .or_default()
-                .entry(state)
-                .or_default()
-                .insert((DesignGroupEntity::Face, slot));
+            for slot in selected.into_iter().flatten() {
+                requests
+                    .entry(position)
+                    .or_default()
+                    .entry(state)
+                    .or_default()
+                    .insert((DesignGroupEntity::Face, slot));
+            }
         }
     }
     requests

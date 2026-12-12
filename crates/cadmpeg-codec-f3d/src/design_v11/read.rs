@@ -1597,11 +1597,20 @@ impl<'a> Read<'a> {
         scope: &DesignParameterScope,
         record: u32,
     ) -> Option<(i64, bool)> {
-        let selection = scope.hole_construction()?.face_selection.as_ref()?;
-        if selection.record_index != record {
-            return None;
+        if scope
+            .hole_construction()?
+            .face_selection
+            .as_ref()
+            .is_some_and(|selection| selection.record_index == record)
+        {
+            return crate::history::input_states::hole_start_face(
+                scope,
+                &self.index.scope_histories,
+            );
         }
-        crate::history::input_states::hole_start_face(scope, &self.index.scope_histories)
+        let (selected, slot) =
+            crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
+        (selected == record).then_some((slot, true))
     }
 
     /// The outward normal of the one plane face that `group` selects.

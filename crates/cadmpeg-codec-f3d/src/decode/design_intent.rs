@@ -1591,6 +1591,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             arrangements: &arrangements,
         },
     );
+    crate::history::input_states::bind_direct_hole_start_faces(
+        &design.design_parameter_scopes,
+        &mut design.design_face_operands,
+        &design.asm_histories,
+        &scope_histories,
+    );
     crate::history::input_states::bind(
         &mut design.design_parameter_scopes,
         &crate::history::input_states::Sources {
