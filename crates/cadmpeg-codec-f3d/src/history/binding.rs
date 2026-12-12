@@ -70,6 +70,9 @@ use indexed::IndexedTopology;
 // resource-cap: MAX_HISTORY_BINDING_WORK = 4
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
 
+/// Maximum number of concurrent binders for one stream.
+pub(crate) const MAX_BINDING_WORKERS: usize = 6;
+
 #[derive(Debug, Default)]
 pub(crate) struct Statistics {
     pub(crate) steps: usize,
@@ -137,7 +140,7 @@ pub(crate) fn bind_with_cache_and_preframed(
         cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&serialized_records)
             .with_save_format_version(version);
     drop(serialized_records);
-    let workers = cadmpeg_core::parallelism().min(6);
+    let workers = cadmpeg_core::parallelism().min(MAX_BINDING_WORKERS);
     if states.len() > 1 {
         let env = ParallelBindEnv {
             archive: &archive,
@@ -1309,133 +1312,45 @@ fn try_bind_parallel(
         return None;
     };
 
-    // Schedule longest-processing-time jobs first so any full fallback overlaps
-    // with the small incremental steps across all worker threads.
-    let mut order: Vec<usize> = (0..plans.len()).collect();
-    order.sort_by(|&a, &b| plans[b].work_cost().cmp(&plans[a].work_cost()));
-    let next_cursor = AtomicUsize::new(0);
-    let checkpoint = ctx.checkpoint();
-    let plans_ref = &plans;
-    let order_ref = &order;
-    let cursor_ref = &next_cursor;
-
-    let worker_results = crate::scoped::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                let cp = checkpoint.clone();
-                scope.spawn(move || {
-                    let arena = cadmpeg_core::decode::DecodeArena::new();
-                    let local_ctx = cp.resume(&arena);
-                    let mut produced: Vec<(usize, Option<ParallelStepOutput>)> = Vec::new();
-                    let mut resource_err: Option<cadmpeg_core::CodecError> = None;
-                    loop {
-                        let pos = cursor_ref.fetch_add(1, Ordering::Relaxed);
-                        let Some(&plan_idx) = order_ref.get(pos) else {
-                            break;
-                        };
-                        let res = match &plans_ref[plan_idx] {
-                            ParallelStepPlan::Initial { records, .. }
-                            | ParallelStepPlan::ReplaceFull { records, .. } => {
-                                decode_record_refs(
-                                    &local_ctx,
-                                    records,
-                                    bytes,
-                                    header,
-                                    source_subtypes,
-                                )
-                                .map(|opt| opt.map(|t| ParallelStepOutput::Full(Box::new(t))))
-                            }
-                            ParallelStepPlan::Incremental {
-                                input_records,
-                                container,
-                                ..
-                            } => (|| -> Result<Option<ParallelStepOutput>, cadmpeg_core::CodecError> {
-                                let Some(part) = decode_record_refs(
-                                    &local_ctx,
-                                    input_records,
-                                    bytes,
-                                    header,
-                                    source_subtypes,
-                                )?
-                                else {
-                                    return Ok(None);
-                                };
-                                let container_part = match container {
-                                    ParallelContainerPlan::None => None,
-                                    ParallelContainerPlan::Fast {
-                                        records,
-                                        kept_faces,
-                                    } => {
-                                        let Some(part) = container_rows_precollected(
-                                            &local_ctx,
-                                            records,
-                                            kept_faces,
-                                            bytes,
-                                        )?
-                                        else {
-                                            return Ok(None);
-                                        };
-                                        Some(Box::new(part))
-                                    }
-                                    ParallelContainerPlan::Complex { records } => {
-                                        let Some(part) = decode_record_refs(
-                                            &local_ctx,
-                                            records,
-                                            bytes,
-                                            header,
-                                            source_subtypes,
-                                        )?
-                                        else {
-                                            return Ok(None);
-                                        };
-                                        Some(Box::new(part))
-                                    }
-                                };
-                                Ok(Some(ParallelStepOutput::Incremental {
-                                    part: Box::new(part),
-                                    container_part,
-                                }))
-                            })(),
-                        };
-                        match res {
-                            Ok(output) => produced.push((plan_idx, output)),
-                            Err(err) => {
-                                resource_err = Some(err);
-                                break;
-                            }
-                        }
-                    }
-                    (produced, resource_err, local_ctx.take_trace())
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().ok())
-            .collect::<Vec<_>>()
+    // Nested state decoders draw on the same pool as the history runs.
+    // Keep the charges pending until all the transitions can be installed.
+    let mut steps = ctx.fork_each(workers, &plans, |local, plan| {
+        let decode = |records: &[&Record]| {
+            decode_record_refs(local, records, bytes, header, source_subtypes)
+                .ok()
+                .flatten()
+                .map(Box::new)
+        };
+        let output = match plan {
+            ParallelStepPlan::Initial { records, .. }
+            | ParallelStepPlan::ReplaceFull { records, .. } => {
+                ParallelStepOutput::Full(decode(records)?)
+            }
+            ParallelStepPlan::Incremental {
+                input_records,
+                container,
+                ..
+            } => {
+                let part = decode(input_records)?;
+                let container_part = match container {
+                    ParallelContainerPlan::None => None,
+                    ParallelContainerPlan::Fast {
+                        records,
+                        kept_faces,
+                    } => Some(Box::new(
+                        container_rows_precollected(local, records, kept_faces, bytes).ok()??,
+                    )),
+                    ParallelContainerPlan::Complex { records } => Some(decode(records)?),
+                };
+                ParallelStepOutput::Incremental {
+                    part,
+                    container_part,
+                }
+            }
+        };
+        Some(Some(output))
     });
-
-    let mut outputs: Vec<Option<ParallelStepOutput>> = (0..plans.len()).map(|_| None).collect();
-    let mut traces = Vec::with_capacity(worker_results.len());
-    for outcome in worker_results {
-        let (produced, resource_err, trace) = outcome?;
-        if resource_err.is_some() {
-            return None;
-        }
-        for (idx, item) in produced {
-            outputs[idx] = Some(item?);
-        }
-        traces.push(trace);
-    }
-    if outputs.iter().any(Option::is_none) {
-        return None;
-    }
-    for trace in &traces {
-        if !ctx.accept_trace(trace) {
-            return None;
-        }
-    }
-    if !work.charge_by(total_work) {
+    if steps.len() != plans.len() {
         return None;
     }
 
@@ -1446,9 +1361,9 @@ fn try_bind_parallel(
     let mut full_transition_jobs: Vec<FullTransitionJob> = Vec::new();
     let mut last_ordinal = None;
 
-    for (plan, output) in plans.into_iter().zip(outputs) {
+    for (plan, step) in plans.into_iter().zip(&mut steps) {
         stats.decoded_records += plan.decoded_record_count();
-        let output = output?;
+        let output = step.value.take()?;
         match (plan, output) {
             (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
                 current = (*topology).into();
@@ -1676,6 +1591,18 @@ fn try_bind_parallel(
             },
         )?;
         transitions.push((ordinal, transition));
+    }
+    // Check all steps before committing any. A fallback must start with
+    // the same counters and binding allowance as a serial walk.
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let trial = ctx.checkpoint().resume(&arena);
+    if !steps.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
+        return None;
+    }
+    for step in &steps {
+        if !ctx.commit_fork(step) {
+            return None;
+        }
     }
     for (ordinal, transition) in transitions {
         states[ordinal].transition = Some(transition);

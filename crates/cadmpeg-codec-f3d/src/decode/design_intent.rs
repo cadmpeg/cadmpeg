@@ -434,302 +434,195 @@ fn decode_asm_history(
     }
 }
 
-/// One ASM history stream decoded away from the session, with the resource
-/// operations the decode recorded and the binding work it charged.
-struct HistoryTask {
-    /// The history, or `None` where its states do not read.
-    history: Option<AsmHistory>,
-    /// The stream's history partition given up to `given_up`.
-    given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    /// The operations the decode recorded, for the session to accept in stream
-    /// order.
-    trace: cadmpeg_core::decode::DecodeTrace,
-    /// Binding work the stream charged.
-    work: usize,
-    /// Whether the stream exhausted its binding-work counter.
-    exhausted: bool,
-    /// Retained bytes the stream's estimate took from the allowance.
-    charged_retained: u64,
-}
-
-/// The ASM histories of a document, in stream order.
+#[derive(Default)]
 struct Histories {
-    /// The decoded histories.
     decoded: Vec<AsmHistory>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    /// The number of streams that exhausted the binding-work cap.
     unbound: usize,
 }
 
-/// Decode the ASM history of every BREP stream, in stream order.
-///
-/// Each stream is decoded on its own thread from the budget and retained-byte
-/// allowance current when the first stream starts, and records its operations.
-/// The session accepts them in stream order, subtracting each stream's binding
-/// work and retained-byte estimate, and decodes a stream itself when its
-/// operations do not apply: a charge it cannot pay, a binding-work counter it
-/// would have exhausted, or a retained-byte allowance that changes a threshold
-/// decision. The histories, the given-up partitions, the losses, the reported
-/// unbound streams and every refusal are then those of a serial decode,
-/// whatever the scheduling.
+#[derive(Clone, Copy)]
+struct HistoryBudget {
+    work: usize,
+    retained: u64,
+}
+
+impl Histories {
+    fn read(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        breps: &[&container::BrepFacts],
+        budget: &mut HistoryBudget,
+    ) -> Result<(), CodecError> {
+        for brep in breps {
+            let work = WorkBudget::new(budget.work);
+            self.decoded.extend(decode_asm_history(
+                ctx,
+                scan,
+                brep,
+                &mut budget.retained,
+                &work,
+                &mut self.given_up,
+            )?);
+            self.unbound += usize::from(work.exhausted());
+            budget.work = work.remaining();
+        }
+        Ok(())
+    }
+}
+
+/// Halve the work and byte allowances between two contiguous runs. A run
+/// that skips binding under its share needs the full remaining allowance.
 fn decode_histories(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    retained: u64,
+    scan: &ContainerScan<'_>,
+    mut budget: HistoryBudget,
+    workers: usize,
 ) -> Result<Histories, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
-    let mut histories = Histories {
-        decoded: Vec::new(),
-        given_up: Vec::new(),
-        unbound: 0,
-    };
-    let mut remaining_work = MAX_HISTORY_BINDING_WORK;
-    let mut remaining_retained = retained;
-    let workers = history_workers(breps.len());
-    let mut speculated = if workers > 1 {
-        let checkpoint = ctx.checkpoint();
-        speculate_histories(&checkpoint, scan, &breps, retained, workers)
-    } else {
-        Vec::new()
-    };
-    for (at, history_brep) in breps.iter().enumerate() {
-        let task = speculated.get_mut(at).and_then(Option::take);
-        let accepted = match task {
-            Some(Ok(task)) => accept_history(ctx, &task, remaining_work, remaining_retained)
-                .map(|retained| (task, retained)),
-            Some(Err(_)) | None => None,
+    let mut histories = Histories::default();
+    let mut pending = breps.as_slice();
+    if workers >= 2 && breps.len() >= 2 {
+        // Start the largest stream alongside the others. Contiguous runs
+        // allow a single ordered commit for each run.
+        let largest = breps
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, brep)| brep.uncompressed_len)
+            .map_or(0, |(index, _)| index);
+        let split = largest.max(1);
+        let groups = [&breps[..split], &breps[split..]];
+        let share = HistoryBudget {
+            work: budget.work / 2,
+            retained: budget.retained / 2,
         };
-        if let Some((task, next_retained)) = accepted {
-            remaining_work -= task.work;
-            remaining_retained = next_retained;
-            histories.given_up.extend(task.given_up);
-            histories.decoded.extend(task.history);
-            continue;
+        let runs = ctx.fork_prefix(2, &groups, |local, group| {
+            let mut remaining = share;
+            let mut run = Histories::default();
+            run.read(local, scan, group, &mut remaining).ok()?;
+            if run.unbound != 0
+                || run
+                    .decoded
+                    .iter()
+                    .any(|history| history.binding_budget_exceeded)
+            {
+                return None;
+            }
+            Some((run, remaining))
+        });
+        for (group, (run, remaining)) in groups.into_iter().zip(runs) {
+            pending = &pending[group.len()..];
+            budget.work -= share.work - remaining.work;
+            budget.retained -= share.retained - remaining.retained;
+            histories.decoded.extend(run.decoded);
+            histories.given_up.extend(run.given_up);
         }
-        decode_history_serially(
-            ctx,
-            scan,
-            history_brep,
-            &mut histories,
-            &mut remaining_work,
-            &mut remaining_retained,
-        )?;
     }
+    histories.read(ctx, scan, pending, &mut budget)?;
     Ok(histories)
-}
-
-/// Takes the operations of one speculated stream into the session, and returns
-/// the retained-byte allowance left, or `None` when the session must decode the
-/// stream itself.
-fn accept_history(
-    ctx: &DecodeContext<'_>,
-    task: &HistoryTask,
-    remaining_work: usize,
-    remaining_retained: u64,
-) -> Option<u64> {
-    if task.exhausted || task.work > remaining_work {
-        return None;
-    }
-    let next_retained = remaining_retained.checked_sub(task.charged_retained)?;
-    ctx.accept_trace(&task.trace).then_some(next_retained)
-}
-
-/// Decode one history stream on the calling thread, against the session.
-fn decode_history_serially(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    history_brep: &container::BrepFacts,
-    histories: &mut Histories,
-    remaining_work: &mut usize,
-    remaining_retained: &mut u64,
-) -> Result<(), CodecError> {
-    let binding_work = WorkBudget::new(*remaining_work);
-    let mut given_up = Vec::new();
-    let history = decode_asm_history(
-        ctx,
-        scan,
-        history_brep,
-        remaining_retained,
-        &binding_work,
-        &mut given_up,
-    )?;
-    histories.unbound += usize::from(binding_work.exhausted());
-    *remaining_work = binding_work.remaining();
-    histories.given_up.extend(given_up);
-    histories.decoded.extend(history);
-    Ok(())
-}
-
-/// How many threads decode the `count` history streams.
-fn history_workers(count: usize) -> usize {
-    if count < 2 {
-        return 1;
-    }
-    // The sketch decode holds one thread of the phase.
-    (cadmpeg_core::parallelism() - 1).clamp(1, count)
-}
-
-/// Decode every history stream on several threads, each from `retained` and
-/// the full binding-work cap, and record what a serial decode would observe.
-///
-/// Streams are issued longest first, so that the streams that bound the phase
-/// start at once; each result is stored under its stream index.
-fn speculate_histories(
-    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
-    scan: &ContainerScan,
-    breps: &[&container::BrepFacts],
-    retained: u64,
-    workers: usize,
-) -> Vec<Option<Result<HistoryTask, CodecError>>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let mut order = (0..breps.len()).collect::<Vec<_>>();
-    let sizes = breps
-        .iter()
-        .map(|brep| scan.entry_bytes(&brep.name).map_or(0, <[u8]>::len))
-        .collect::<Vec<_>>();
-    order.sort_by_key(|&index| std::cmp::Reverse(sizes[index]));
-    let next = AtomicUsize::new(0);
-    let results: Vec<std::sync::Mutex<Option<Result<HistoryTask, CodecError>>>> = (0..breps.len())
-        .map(|_| std::sync::Mutex::new(None))
-        .collect();
-    crate::scoped::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
-                let Some(index) = order.get(next.fetch_add(1, Ordering::Relaxed)).copied() else {
-                    return;
-                };
-                let brep = breps[index];
-                let arena = cadmpeg_core::decode::DecodeArena::new();
-                let local = checkpoint.resume(&arena);
-                let mut given_up = Vec::new();
-                let mut left = retained;
-                let binding_work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
-                let history =
-                    decode_asm_history(&local, scan, brep, &mut left, &binding_work, &mut given_up);
-                let trace = local.take_trace();
-                let task = history.map(|history| HistoryTask {
-                    history,
-                    given_up,
-                    trace,
-                    work: MAX_HISTORY_BINDING_WORK - binding_work.remaining(),
-                    exhausted: binding_work.exhausted(),
-                    charged_retained: retained - left,
-                });
-                if let Ok(mut slot) = results[index].lock() {
-                    *slot = Some(task);
-                }
-            });
-        }
-    });
-    results
-        .into_iter()
-        .map(|slot| slot.into_inner().unwrap_or(None))
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{
-        DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, DecodeTrace, ResourceLimits,
+    use super::{container, decode_histories, Histories, HistoryBudget, MAX_HISTORY_BINDING_WORK};
+    use crate::test_support::{
+        body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
+        with_decode_context, zip_fixture::with_scan,
     };
 
-    use super::{accept_history, HistoryTask};
-
-    /// A session with `retained` bytes of retained-byte allowance.
-    fn session(retained: u64, arena: &DecodeArena) -> DecodeContext<'_> {
-        let policy = DecodePolicy {
-            limits: ResourceLimits {
-                max_retained_bytes: retained,
-                ..ResourceLimits::default()
-            },
-        };
-        DecodeContext::new(arena, &policy, DecodeDepth::Design)
-    }
-
-    fn task(
-        trace: DecodeTrace,
-        work: usize,
-        exhausted: bool,
-        charged_retained: u64,
-    ) -> HistoryTask {
-        HistoryTask {
-            history: None,
-            given_up: Vec::new(),
-            trace,
-            work,
-            exhausted,
-            charged_retained,
+    #[test]
+    fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
+        let stream = DesignScale {
+            states: 12,
+            bodies: 12,
+            faces_per_body: 1,
+            updates_per_state: 2,
         }
-    }
-
-    /// A stream whose operations fit the session is taken, and leaves the
-    /// allowance its estimate took behind.
-    #[test]
-    fn a_task_that_fits_is_accepted_and_charges_its_work() {
-        let arena = DecodeArena::new();
-        let ctx = session(1000, &arena);
-        let task_arena = DecodeArena::new();
-        let local = ctx.checkpoint().resume(&task_arena);
-        local.retain_bytes(300, "history records").unwrap();
-        let trace = local.take_trace();
-
-        let next = accept_history(&ctx, &task(trace, 7, false, 300), 10, 1000);
-
-        assert_eq!(next, Some(700));
-        assert_eq!(ctx.retained_allowance(), 700);
-    }
-
-    /// A stream that would exhaust the binding-work counter is decoded against
-    /// the session, so that its loss and the streams after it are those of a
-    /// serial decode.
-    #[test]
-    fn a_task_past_the_binding_work_left_is_refused() {
-        let arena = DecodeArena::new();
-        let ctx = session(1000, &arena);
-        let task_arena = DecodeArena::new();
-        let trace = ctx.checkpoint().resume(&task_arena).take_trace();
-
-        assert_eq!(
-            accept_history(&ctx, &task(trace, 11, false, 0), 10, 1000),
-            None
+        .history_smbh();
+        let archive = f3d_with_breps_and_design(
+            &[
+                ("BREP.first.smbh", &stream),
+                ("BREP.other.smbh", &stream),
+                ("BREP.third.smbh", &stream),
+            ],
+            &[],
+            &[],
         );
-    }
-
-    /// A stream whose retained-byte estimate exceeds the allowance left is
-    /// decoded against the session, which skips its binding.
-    #[test]
-    fn a_task_past_the_retained_allowance_is_refused() {
-        let arena = DecodeArena::new();
-        let ctx = session(1000, &arena);
-        let task_arena = DecodeArena::new();
-        let trace = ctx.checkpoint().resume(&task_arena).take_trace();
-
-        assert_eq!(
-            accept_history(&ctx, &task(trace, 0, false, 1001), 10, 1000),
-            None
-        );
-    }
-
-    /// A stream that decided against an allowance an earlier stream has since
-    /// spent is decoded against the session: its threshold decision is not the
-    /// one a serial decode makes.
-    #[test]
-    fn a_task_whose_threshold_decision_moved_is_refused() {
-        let arena = DecodeArena::new();
-        let ctx = session(1000, &arena);
-        let task_arena = DecodeArena::new();
-        let local = ctx.checkpoint().resume(&task_arena);
-        let available = local.retained_allowance();
-        local.observe_retained_allowance(available, 400);
-        local.retain_bytes(400, "history records").unwrap();
-        let trace = local.take_trace();
-        ctx.retain_bytes(700, "earlier history records").unwrap();
-
-        assert_eq!(
-            accept_history(&ctx, &task(trace, 0, false, 400), 10, 300),
-            None
-        );
+        with_scan(&archive, |scan| {
+            let read = |workers, budget| {
+                with_decode_context(|ctx| {
+                    let run = decode_histories(ctx, scan, budget, workers).unwrap();
+                    (
+                        run.decoded,
+                        run.unbound,
+                        ctx.retained_allowance(),
+                        run.given_up.len(),
+                    )
+                })
+            };
+            let full = HistoryBudget {
+                work: MAX_HISTORY_BINDING_WORK,
+                retained: u64::MAX,
+            };
+            let serial = read(1, full);
+            assert_eq!(serial.0.len(), 3);
+            assert_ne!(serial.0[0].id, serial.0[1].id);
+            assert_eq!(read(2, full), serial);
+            // Neither half can admit a stream, but the session can admit the first.
+            let one = with_decode_context(|ctx| {
+                let mut left = full;
+                let first = container::history_breps(scan).next().unwrap();
+                Histories::default()
+                    .read(ctx, scan, &[first], &mut left)
+                    .unwrap();
+                HistoryBudget {
+                    work: full.work - left.work,
+                    retained: full.retained - left.retained,
+                }
+            });
+            assert!(one.work > 0 && one.retained > 0);
+            // Two of the three equal streams fall in one run. Its share
+            // falls short even though the whole document fits exactly.
+            let exact = HistoryBudget {
+                work: 3 * one.work,
+                retained: 3 * one.retained,
+            };
+            assert_eq!(read(1, exact), serial);
+            assert_eq!(read(2, exact), serial);
+            let short_work = HistoryBudget {
+                work: exact.work - 1,
+                ..full
+            };
+            let short = read(1, short_work);
+            assert_eq!(short.1, 1);
+            assert_eq!(read(2, short_work), short);
+            let short_bytes = HistoryBudget {
+                retained: exact.retained - 1,
+                ..full
+            };
+            let last_skipped = read(1, short_bytes);
+            assert!(last_skipped.0[2].binding_budget_exceeded);
+            assert_eq!(read(2, short_bytes), last_skipped);
+            let at_limit = read(1, one);
+            assert_eq!(at_limit.0[0], serial.0[0]);
+            assert!(at_limit.0[1].binding_budget_exceeded);
+            assert_eq!(read(2, one), at_limit);
+            let no_work = HistoryBudget { work: 0, ..full };
+            let limited = read(1, no_work);
+            assert_eq!(limited.1, 3);
+            assert_eq!(read(2, no_work), limited);
+            let no_bytes = HistoryBudget {
+                retained: 0,
+                ..full
+            };
+            let skipped = read(1, no_bytes);
+            assert!(skipped
+                .0
+                .iter()
+                .all(|history| history.binding_budget_exceeded));
+            assert_eq!(read(2, no_bytes), skipped);
+        });
     }
 }
 
@@ -766,7 +659,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     };
     let mut assets = Vec::new();
     let mut losses = Vec::new();
-    let mut unbound_histories = 0_usize;
     let (history_res, pre_sketch_res) = crate::scoped::scope(|scope| {
         let h_pre = scope.spawn(move || -> Result<_, CodecError> {
             let persistent_references =
@@ -842,11 +734,16 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 given_up_frames,
             ))
         });
-        let history_res = (|| -> Result<_, CodecError> {
-            let histories = decode_histories(ctx, scan, prereqs.history_retained_allowance)?;
-            unbound_histories = histories.unbound;
-            Ok((histories.decoded, histories.given_up))
-        })();
+        // Keep room for the sketch thread and each history's binding workers.
+        let history_res = decode_histories(
+            ctx,
+            scan,
+            HistoryBudget {
+                work: MAX_HISTORY_BINDING_WORK,
+                retained: prereqs.history_retained_allowance,
+            },
+            (cadmpeg_core::parallelism() - 1) / crate::history::binding::MAX_BINDING_WORKERS,
+        );
         let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
                 "pre-history sketch decode thread failed",
@@ -854,7 +751,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         });
         (history_res, pre_sketch_res)
     });
-    let (asm_histories, history_given_up) = history_res?;
+    let Histories {
+        decoded: asm_histories,
+        given_up: history_given_up,
+        unbound: unbound_histories,
+    } = history_res?;
     design.asm_histories = asm_histories;
     let (
         persistent_references,
