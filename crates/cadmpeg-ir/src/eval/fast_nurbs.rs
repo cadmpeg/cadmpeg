@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Separable binary64 evaluation of NURBS surface points and partials.
+//! Separable binary64 evaluation of NURBS surface and curve points and
+//! partials.
 //!
 //! The basis values and derivative bases are the ones [`super::basis`] forms,
 //! bit for bit. The poles, less one reference pole, are contracted one
-//! parameter direction at a time in plain binary64 (`v`, then `u`), so each
-//! pole is read once for the point and every partial. The reference pole is
+//! parameter direction at a time in plain binary64 (`v`, then `u` for a
+//! surface), so each pole is read once for the point and every partial. The
+//! reference pole is
 //! the one with the largest blend, so the terms scale with the size of the
 //! local patch and not with its distance from the origin. Every operation is
 //! a plain `+`, `-`, `*` or `/` in a fixed order, so the result is the same
 //! on every target.
 //!
-//! The point and each first partial are accepted only where the rounding
+//! The point and each first partial or tangent are accepted only where the rounding
 //! bound of this pass stays below `2^-40` of the vector's largest
 //! coordinate: that coordinate must be at least `n * 2^-13` times the
 //! largest sum of term magnitudes, with `n` the rounding count of the pass.
@@ -546,44 +548,49 @@ impl Partials {
         Self { values, scales }
     }
 
-    /// The vector of `sum` where it is accepted.
-    fn accepted(&self, sum: usize, acceptance: f64) -> Option<[FiniteReal; 3]> {
-        accepted(self.values[sum], self.scales[sum], acceptance)
-    }
-
-    /// The second partials where they are accepted together.
-    fn second(&self, acceptance: f64) -> Option<[[FiniteReal; 3]; 3]> {
-        let sums = [DUU, DUV, DVV];
-        let largest = sums.iter().fold(0.0_f64, |largest, &sum| {
-            self.values[sum]
-                .iter()
-                .fold(largest, |largest, value| largest.max(value.abs()))
-        });
-        let scale = sums.iter().fold(0.0_f64, |scale, &sum| {
-            self.scales[sum]
-                .iter()
-                .fold(scale, |scale, value| scale.max(*value))
-        });
-        (largest >= acceptance * scale).then_some(())?;
-        Some([
-            FiniteReal::array(self.values[DUU])?,
-            FiniteReal::array(self.values[DUV])?,
-            FiniteReal::array(self.values[DVV])?,
-        ])
+    /// The vectors of `sums` where they are accepted together.
+    fn accepted<const N: usize>(
+        &self,
+        sums: [usize; N],
+        acceptance: f64,
+    ) -> Option<[[FiniteReal; 3]; N]> {
+        let values = sums.map(|sum| self.values[sum]);
+        if !accepted(&values, &sums.map(|sum| self.scales[sum]), acceptance) {
+            return None;
+        }
+        let mut vectors = [[FiniteReal::ZERO; 3]; N];
+        for (vector, values) in vectors.iter_mut().zip(values) {
+            *vector = FiniteReal::array(values)?;
+        }
+        Some(vectors)
     }
 }
 
-/// `values` where their rounding bound, `scales` before the acceptance
-/// ratio, stays below `2^-40` of their largest coordinate.
-fn accepted(values: [f64; 3], scales: [f64; 3], acceptance: f64) -> Option<[FiniteReal; 3]> {
-    let largest = values
+/// Whether the rounding bounds of `vectors`, `scales` before the acceptance
+/// ratio, stay below `2^-40` of the largest coordinate of any of them.
+fn accepted(vectors: &[[f64; 3]], scales: &[[f64; 3]], acceptance: f64) -> bool {
+    let largest = vectors
         .iter()
+        .flatten()
         .fold(0.0_f64, |largest, value| largest.max(value.abs()));
     let scale = scales
         .iter()
+        .flatten()
         .fold(0.0_f64, |scale, value| scale.max(*value));
-    (largest >= acceptance * scale).then_some(())?;
-    FiniteReal::array(values)
+    largest >= acceptance * scale
+}
+
+/// The point, `reference` plus the offset of `partials`, where it is
+/// accepted.
+fn accepted_point(
+    reference: [f64; 3],
+    partials: &Partials,
+    acceptance: f64,
+) -> Option<[FiniteReal; 3]> {
+    let offset = partials.values[POINT];
+    let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
+    accepted(&[point], &[partials.scales[POINT]], acceptance).then_some(())?;
+    FiniteReal::array(point)
 }
 
 fn grid_lanes<P: GridPole, const ORDER: usize>(
@@ -624,15 +631,13 @@ fn grid_lanes<P: GridPole, const ORDER: usize>(
         terms * (5 + replays(&grid, &sums[sum].untranslated(reference)))
     };
     let partials = Partials::of(&sums, ORDER);
-    let offset = partials.values[POINT];
-    let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
-    let point = accepted(point, partials.scales[POINT], acceptance)?;
+    let point = accepted_point(reference, &partials, acceptance)?;
     let point_work = u_basis.value_work() + v_basis.value_work() + sum_work(POINT);
     let first = if ORDER >= 1 {
         partials
-            .accepted(DU, acceptance)
-            .zip(partials.accepted(DV, acceptance))
-            .map(|(du, dv)| {
+            .accepted([DU], acceptance)
+            .zip(partials.accepted([DV], acceptance))
+            .map(|([du], [dv])| {
                 let work =
                     u_basis.slope_work() + v_basis.slope_work() + sum_work(DU) + sum_work(DV);
                 ([du, dv], work)
@@ -641,7 +646,7 @@ fn grid_lanes<P: GridPole, const ORDER: usize>(
         None
     };
     let second = match (ORDER >= 2, &first) {
-        (true, Some(_)) => partials.second(acceptance).map(|lanes| {
+        (true, Some(_)) => partials.accepted([DUU, DUV, DVV], acceptance).map(|lanes| {
             let work = u_basis.curvature_work()
                 + v_basis.curvature_work()
                 + sum_work(DUU)
@@ -736,12 +741,10 @@ pub(super) fn curve_lanes<const ORDER: usize>(
         sized * (5 + replays(&terms, &sums[sum].untranslated(reference)))
     };
     let partials = Partials::of(&sums, ORDER.min(1));
-    let offset = partials.values[POINT];
-    let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
-    let point = accepted(point, partials.scales[POINT], acceptance)?;
+    let point = accepted_point(reference, &partials, acceptance)?;
     let point_work = basis.value_work() + sum_work(POINT, 0);
     let tangent = if ORDER >= 1 {
-        partials.accepted(DU, acceptance).map(|tangent| {
+        partials.accepted([DU], acceptance).map(|[tangent]| {
             let work = point_work + basis.slope_work() + sized + sum_work(DU, 1);
             (tangent, work)
         })
