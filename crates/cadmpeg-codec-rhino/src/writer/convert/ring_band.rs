@@ -2,7 +2,7 @@
 //! The tube band of a torus face whose two loops are stated rings about the
 //! axis (spec §15.3).
 //!
-//! Two rings at two values of `v` bound two bands of the tube, and the
+//! Two rings about the axis bound two bands of the tube, and the
 //! stated `v` values alone do not tell which band is the face. The face
 //! lies to the left of each ring in `(u, v)` where its sense is forward, and
 //! to the right where it is reversed.
@@ -23,22 +23,25 @@ use super::{
 pub(super) enum RingBand {
     /// The face is not a torus face of two stated rings.
     NotRings,
-    /// No band of the torus is decided to be the face, for the reason given.
-    Undecided(String),
+    /// The direction of the ring `ring` along its coedge is not decided:
+    /// the band between the stated `v` values of the rings is assumed.
+    Assumed { ring: String },
+    /// Both rings put the face on the same side of them, so no band of the
+    /// torus is the face.
+    SameSide,
     /// The face is the band above the lower ring: the trim at `index`, the
     /// upper ring, moves by `turns` whole periods of `v`.
     Upper { index: usize, turns: f64 },
 }
 
-/// The band of a torus face whose boundary is two loops of one trim each,
-/// where each trim is a stated pcurve at one `v` that runs one period of
-/// `u`. A ring has the face toward increasing `v` where it runs toward
-/// increasing `u` along its coedge on a forward face, or toward decreasing
-/// `u` on a reversed face; that ring is the lower ring. The upper ring moves
-/// by the whole periods of `v` that put it above the lower ring by at most
-/// one period. No band is decided where the direction of a ring is not
-/// decided, where both rings put the face on the same side of them, or where
-/// the rings lie at one `v`.
+/// The band of a torus face, not under a placement, whose boundary is two
+/// loops of one trim each, where each trim is a stated pcurve at one `v`
+/// that runs one period of `u`. A ring has the face toward increasing `v`
+/// where it runs toward increasing `u` along its coedge on a forward face,
+/// or toward decreasing `u` on a reversed face; that ring is the lower
+/// ring. The upper ring moves by the whole periods of `v` that put it above
+/// the lower ring by more than zero and at most one period, so that two
+/// rings at one `v` bound the whole tube.
 pub(super) fn ring_band(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -46,7 +49,10 @@ pub(super) fn ring_band(
     trims: &LoopTrims<'_, '_>,
     loops: &[Range<usize>],
 ) -> Result<RingBand, ResourceLimit> {
-    if !matches!(solved_surface(surface), Some(SolvedSurfaceGeometry::Torus(_))) {
+    if !matches!(
+        solved_surface(surface),
+        Some(SolvedSurfaceGeometry::Torus(_))
+    ) {
         return Ok(RingBand::NotRings);
     }
     let [first, second] = loops else {
@@ -89,32 +95,24 @@ pub(super) fn ring_band(
             let Some(edge) = trims.edges.get(coedge.edge.as_str()) else {
                 return Ok(RingBand::NotRings);
             };
-            match runs_against_closed_edge(ctx, spline, coedge.sense, edge, trims.curves, &image)? {
-                Some(against) => against,
-                None => {
-                    return Ok(RingBand::Undecided(format!(
-                        "the direction of its ring {} is not decided, so the band of the torus \
-                         that it lies on is not decided",
-                        coedge.id.as_str()
-                    )))
-                }
-            }
+            runs_against_closed_edge(ctx, spline, coedge.sense, edge, trims.curves, &image)?
         } else {
-            false
+            Some(false)
         };
-        let forward_u = (travel > 0.0) != against;
-        let above = forward_u == (sense == Sense::Forward);
-        rings.push((index, start[1], above));
+        let above = against.map(|against| ((travel > 0.0) != against) == (sense == Sense::Forward));
+        rings.push((index, coedge.id.as_str(), start[1], above));
     }
-    let [(index_a, v_a, above_a), (index_b, v_b, above_b)] = rings.as_slice() else {
+    if let Some((_, ring, _, _)) = rings.iter().find(|(_, _, _, above)| above.is_none()) {
+        return Ok(RingBand::Assumed {
+            ring: (*ring).to_owned(),
+        });
+    }
+    let [(index_a, _, v_a, Some(above_a)), (index_b, _, v_b, Some(above_b))] = rings.as_slice()
+    else {
         return Ok(RingBand::NotRings);
     };
     if above_a == above_b {
-        return Ok(RingBand::Undecided(
-            "both of its rings put it on the same side of them, so no band of the torus is the \
-             face"
-                .to_owned(),
-        ));
+        return Ok(RingBand::SameSide);
     }
     let ((_, lower), (upper_index, upper)) = if *above_a {
         ((*index_a, *v_a), (*index_b, *v_b))
@@ -122,14 +120,12 @@ pub(super) fn ring_band(
         ((*index_b, *v_b), (*index_a, *v_a))
     };
     let rise = upper - lower;
-    if (rise / TAU - (rise / TAU).round()).abs() * TAU <= tolerance {
-        return Ok(RingBand::Undecided(
-            "its two rings lie at one v, so the band of the torus that it lies on is not decided"
-                .to_owned(),
-        ));
+    let mut turns = (1.0 - rise / TAU).floor();
+    if rise + turns * TAU <= tolerance {
+        turns += 1.0;
     }
     Ok(RingBand::Upper {
         index: upper_index,
-        turns: (1.0 - rise / TAU).floor(),
+        turns,
     })
 }

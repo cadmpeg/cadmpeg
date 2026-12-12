@@ -4041,23 +4041,25 @@ tolerance is the larger of the face's write tolerance, the edge's tolerance,
 and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
 trims as stated.
 
-On a torus face whose boundary is two loops of one trim each, where each
-trim is a stated pcurve at one `v` that runs one period of `u`, the two
-rings bound two bands of the tube, and the stated `v` values do not tell
-which band is the face. The face lies to the left of each ring in `(u, v)`
-where its sense is forward, and to the right where it is reversed. The
-writer takes each ring's direction along its coedge as the trims of a loop
-take it above: from the interval its use states, or, where its uses state
-none, from the image of the point an eighth of its domain from its start. A
-ring that runs toward increasing `u` on a forward face, or toward decreasing
-`u` on a reversed face, has the face toward increasing `v` and is the lower
-ring. The upper ring then moves by the whole periods of `v` that put it
-above the lower ring by more than zero and at most one period. A ring is
-a trim whose ends differ by 2π in `u` and whose control points lie at the
-`v` of its start, each within `1e-6` times 2π. No band is decided, and the
-face is not written, where the direction of a ring is not decided, where
-both rings put the face on the same side of them, or where the two rings
-lie at one `v` within `1e-6` times 2π.
+On a torus face, not under a placement, whose boundary is two loops of
+one trim each, where each trim is a ring, the two rings bound two bands of
+the tube, and the stated `v` values do not tell which band is the face. A
+ring is a stated pcurve whose ends differ by 2π in `u` and whose control
+points lie at the `v` of its start, each within `1e-6` times 2π. The face
+lies to the left of each ring in `(u, v)` where its sense is forward, and
+to the right where it is reversed. The writer takes each ring's direction
+along its coedge as the trims of a loop take it above: from the interval
+its use states, or, where its uses state none, from the image of the point
+an eighth of its domain from its start. A ring that runs toward increasing
+`u` on a forward face, or toward decreasing `u` on a reversed face, has the
+face toward increasing `v` and is the lower ring. The upper ring then moves
+by the whole periods of `v` that put it above the lower ring by more than
+`1e-6` times 2π and at most one period, so that two rings at one `v` bound
+the whole tube. Where the direction of a ring is not decided, the writer
+writes the face on the band between the stated `v` values of its rings and
+charges `writer.torus-band-assumed`, which names the face and the ring.
+Where both rings put the face on the same side of them, no band is the
+face, and the face is not written.
 
 ### 15.4 Loop and face
 

@@ -3,12 +3,14 @@
 //! on the band of the tube that the ring directions and its sense give,
 //! whatever whole turns of `v` its ring pcurves state.
 
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, PcurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{FaceLoops, PcurveUse, Sense};
@@ -16,6 +18,7 @@ use cadmpeg_ir::CadIr;
 
 use super::analytic_pcurves::{band_between, reversed};
 use super::written;
+use crate::loss::RhinoLossCode;
 
 /// The major radius of the test torus.
 const MAJOR: f64 = 20.0;
@@ -177,7 +180,11 @@ fn a_band_listed_from_its_lower_ring_is_written_on_its_band() {
     let ir = stated_band(INNER, -INNER, [INNER, -INNER], false);
     let ir = first_ring_listed_first(ir);
     assert_eq!(
-        ir.geometry.faces[0].loops.stated().next().map(LoopId::as_str),
+        ir.geometry.faces[0]
+            .loops
+            .stated()
+            .next()
+            .map(LoopId::as_str),
         Some("test:band:loop#a-low")
     );
     assert_band_kept("lower ring first", &ir);
@@ -196,20 +203,26 @@ fn a_band_whose_ring_uses_state_intervals_is_written_on_its_band() {
     assert_band_kept("stated intervals", &ir);
 }
 
-/// A ring whose use states an interval runs that interval's way, also where
-/// its pcurve starts an eighth of a turn before its vertex, so that the
-/// image of its pcurve leaves its direction open.
+/// Rings whose uses state intervals run those intervals' way, also where
+/// their pcurves start an eighth of a turn before their vertices, so that
+/// the images of their pcurves leave their directions open: no band is
+/// assumed.
 #[test]
 fn a_ring_use_interval_decides_the_ring_direction() {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
     let ir = with_ring_lines(
         ir,
-        [Point2::new(-PI / 4.0, 0.0), Point2::new(0.0, FRAC_PI_2)],
-        [Some([0.0, TAU]), None],
+        [
+            Point2::new(-PI / 4.0, 0.0),
+            Point2::new(-PI / 4.0, FRAC_PI_2),
+        ],
+        [Some([0.0, TAU]), Some([TAU, 0.0])],
     );
-    let (_, losses) = written(&ir);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
+    let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
-        !losses.iter().any(|loss| loss.contains("is not decided")),
+        !losses.iter().any(|loss| loss.starts_with(&code)),
         "{losses:#?}"
     );
 }
@@ -220,9 +233,9 @@ fn assert_band_undecided(label: &str, ir: &CadIr, reason: &str) {
     let (decoded, losses) = written(ir);
     assert!(decoded.geometry.faces.is_empty(), "{label}: {losses:#?}");
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("test:band:face#band is not written") && loss.contains(reason)),
+        losses.iter().any(
+            |loss| loss.contains("test:band:face#band is not written") && loss.contains(reason)
+        ),
         "{label}: {losses:#?}"
     );
 }
@@ -236,29 +249,214 @@ fn a_band_whose_rings_run_the_same_way_is_not_written() {
     assert_band_undecided("same way", &ir, SAME_SIDE);
 }
 
-/// A band whose ring pcurve starts an eighth of a turn before its vertex
-/// runs no decided way along its coedge and is not written.
+/// A band whose ring pcurves start an eighth of a turn before their
+/// vertices run no decided way along their coedges: it is written on the
+/// band between the stated latitudes of its rings, with a warning that
+/// names the face and the first undecided ring that it lists.
 #[test]
-fn a_band_whose_ring_direction_is_not_decided_is_not_written() {
-    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
-    let ir = with_ring_lines(
-        ir,
-        [Point2::new(-PI / 4.0, 0.0), Point2::new(0.0, FRAC_PI_2)],
-        [None, None],
-    );
-    assert_band_undecided(
-        "direction not decided",
-        &ir,
-        "the direction of its ring test:band:coedge#low is not decided",
+fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
+    let ir = undecided_band();
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
+    let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
+    assert!(
+        losses.iter().any(|loss| loss.starts_with(&code)
+            && loss.contains("face test:band:face#band of ")
+            && loss.contains("as the direction of its ring test:band:coedge#high")),
+        "{losses:#?}"
     );
 }
 
-/// A band whose ring pcurves state one latitude for both rings is not
-/// written.
+/// The test band whose ring pcurves start an eighth of a turn before their
+/// vertices, so that their directions are not decided.
+fn undecided_band() -> CadIr {
+    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
+    with_ring_lines(
+        ir,
+        [
+            Point2::new(-PI / 4.0, 0.0),
+            Point2::new(-PI / 4.0, FRAC_PI_2),
+        ],
+        [None, None],
+    )
+}
+
+/// `ir` with a copy of each face, loop, coedge, edge, vertex, point, curve,
+/// surface and pcurve record of `twin`, each identity in the copies that
+/// names one of those records suffixed with `-twin`, in the body and shell
+/// of `ir`.
+fn with_twin(ir: &CadIr, twin: &CadIr) -> CadIr {
+    const ARENAS: [&str; 9] = [
+        "faces", "loops", "coedges", "edges", "vertices", "points", "curves", "surfaces", "pcurves",
+    ];
+    fn renamed(value: &mut serde_json::Value, ids: &BTreeSet<String>) {
+        match value {
+            serde_json::Value::String(text) if ids.contains(text.as_str()) => {
+                text.push_str("-twin");
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    renamed(item, ids);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                for field in fields.values_mut() {
+                    renamed(field, ids);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut target = serde_json::to_value(ir).expect("serialize the document");
+    let source = serde_json::to_value(twin).expect("serialize the twin");
+    let records = |arena: &str| {
+        source["geometry"][arena]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    let ids = ARENAS
+        .iter()
+        .flat_map(|arena| records(arena))
+        .filter_map(|record| record["id"].as_str().map(str::to_owned))
+        .collect::<BTreeSet<_>>();
+    for arena in ARENAS {
+        let merged = target["geometry"][arena].as_array_mut().expect("an arena");
+        for mut record in records(arena) {
+            renamed(&mut record, &ids);
+            merged.push(record);
+        }
+        merged.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+    }
+    let mut merged: CadIr = serde_json::from_value(target).expect("deserialize the document");
+    merged.finalize();
+    merged
+}
+
+/// A body of two torus faces whose bands are assumed, one of which the
+/// writer leaves out as its two rings share one pcurve record and span no
+/// parameter area, charges the assumed band of the written face alone.
 #[test]
-fn a_band_whose_rings_are_stated_at_one_latitude_is_not_written() {
-    let ir = stated_band(0.0, FRAC_PI_2, [0.0, 0.0], false);
-    assert_band_undecided("one latitude", &ir, "its two rings lie at one v");
+fn a_face_left_out_charges_no_assumed_band() {
+    let mut left_out = undecided_band();
+    let shared = PcurveId::mint("test:band:pcurve#low".to_owned()).expect("identity grammar");
+    for coedge in &mut left_out.geometry.coedges {
+        for use_ in &mut coedge.pcurves {
+            use_.pcurve = shared.clone();
+        }
+    }
+    left_out
+        .geometry
+        .pcurves
+        .retain(|pcurve| pcurve.id == shared);
+    left_out.finalize();
+    let ir = with_twin(&left_out, &undecided_band());
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("test:band:face#band is not written")),
+        "{losses:#?}"
+    );
+    let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.starts_with(&code))
+        .collect::<Vec<_>>();
+    assert_eq!(assumed.len(), 1, "{losses:#?}");
+    assert!(
+        assumed[0].contains("face test:band:face#band-twin of "),
+        "{losses:#?}"
+    );
+}
+
+/// The area of the whole test torus, `4π²Rr`.
+fn whole_tube_area() -> f64 {
+    4.0 * PI * PI * MAJOR * MINOR
+}
+
+/// The area of the read-back NURBS patch `surface` over its knot domain, by
+/// the midpoint rule on a grid of [`AREA_CELLS`] cells a side with central
+/// differences for the partials.
+fn patch_area(surface: &SurfaceGeometry) -> f64 {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface else {
+        panic!("the written torus face lies on a NURBS patch");
+    };
+    let domain = |knots: &[f64], degree: u32| {
+        let degree = usize::try_from(degree).expect("a degree");
+        [knots[degree], knots[knots.len() - degree - 1]]
+    };
+    let [u0, u1] = domain(nurbs.u_knots().as_slice(), nurbs.u_degree());
+    let [v0, v1] = domain(nurbs.v_knots().as_slice(), nurbs.v_degree());
+    let point = |u: f64, v: f64| {
+        cadmpeg_ir::eval::decode::surface_point(EvaluationAdmission::Standard, surface, u, v)
+            .expect("a patch point")
+            .get()
+    };
+    let cells = f64::from(AREA_CELLS);
+    let (du, dv) = ((u1 - u0) / cells, (v1 - v0) / cells);
+    let (hu, hv) = (du * 1e-3, dv * 1e-3);
+    let mut area = 0.0;
+    for i in 0..AREA_CELLS {
+        for j in 0..AREA_CELLS {
+            let (u, v) = (
+                u0 + (f64::from(i) + 0.5) * du,
+                v0 + (f64::from(j) + 0.5) * dv,
+            );
+            let along_u = point(u + hu, v).vector_from(point(u - hu, v));
+            let along_v = point(u, v + hv).vector_from(point(u, v - hv));
+            area += along_u.cross(along_v).norm() / (4.0 * hu * hv) * du * dv;
+        }
+    }
+    area
+}
+
+/// The cells a side of the grid of [`patch_area`].
+const AREA_CELLS: u32 = 200;
+
+/// Asserts that `ir` is written on a patch whose area is that of the whole
+/// tube, within `1e-4` of it.
+fn assert_whole_tube(label: &str, ir: &CadIr) {
+    let (decoded, losses) = written(ir);
+    assert_eq!(decoded.geometry.faces.len(), 1, "{label}: {losses:#?}");
+    let face = &decoded.geometry.faces[0];
+    let surface = decoded
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .expect("the written face's surface");
+    let area = patch_area(&surface.geometry);
+    assert!(
+        (area - whole_tube_area()).abs() <= 1e-4 * whole_tube_area(),
+        "{label}: area {area}, whole tube {}",
+        whole_tube_area()
+    );
+}
+
+/// Two rings on the outer equator, stated at one latitude, bound the whole
+/// tube.
+#[test]
+fn two_rings_stated_at_one_latitude_bound_the_whole_tube() {
+    let ir = stated_band(0.0, 0.0, [0.0, 0.0], false);
+    assert_whole_tube("one latitude", &ir);
+}
+
+/// Two rings on the outer equator, stated a rounding error apart, bound the
+/// whole tube.
+#[test]
+fn two_rings_stated_a_rounding_error_apart_bound_the_whole_tube() {
+    let ir = stated_band(0.0, 0.0, [0.0, 1e-13], false);
+    assert_whole_tube("a rounding error apart", &ir);
+}
+
+/// Two rings on the outer equator, stated a period apart, bound the whole
+/// tube.
+#[test]
+fn two_rings_stated_a_period_apart_bound_the_whole_tube() {
+    let ir = stated_band(0.0, 0.0, [0.0, TAU], false);
+    assert_whole_tube("a period apart", &ir);
 }
 
 /// The refusal of a band whose rings put the face on the same side of them.
@@ -306,7 +504,33 @@ fn a_trim_that_climbs_in_v_is_not_a_ring() {
             continue;
         };
         pcurve.geometry = PcurveGeometry::Line(
-            LinePcurve::try_new(line.origin().get(), Point2::new(1.0, 0.01)).expect("a line pcurve"),
+            LinePcurve::try_new(line.origin().get(), Point2::new(1.0, 0.01))
+                .expect("a line pcurve"),
+        );
+    }
+    let (_, losses) = written(&ir);
+    assert!(
+        !losses.iter().any(|loss| loss.contains(SAME_SIDE)),
+        "{losses:#?}"
+    );
+}
+
+/// A loop whose one trim runs half a turn of `u` is not a ring: a band of
+/// two such loops that run the same way is not refused as a torus band.
+#[test]
+fn a_trim_that_runs_half_a_turn_is_not_a_ring() {
+    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), true);
+    let mut ir = with_ring_lines(
+        ir,
+        [Point2::new(0.0, 0.0), Point2::new(0.0, FRAC_PI_2)],
+        [None, None],
+    );
+    for pcurve in &mut ir.geometry.pcurves {
+        let PcurveGeometry::Line(line) = &pcurve.geometry else {
+            continue;
+        };
+        pcurve.geometry = PcurveGeometry::Line(
+            LinePcurve::try_new(line.origin().get(), Point2::new(0.5, 0.0)).expect("a line pcurve"),
         );
     }
     let (_, losses) = written(&ir);

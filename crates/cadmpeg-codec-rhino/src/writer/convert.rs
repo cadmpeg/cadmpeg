@@ -27,8 +27,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use super::exact::{self, ParameterMap, Spline};
-use ring_band::RingBand;
 use super::EPS_WRITE_DEGENERATE;
+use ring_band::RingBand;
 
 /// A Brep scope with its carriers in 3DM form.
 pub(super) struct ConvertedScope {
@@ -39,8 +39,9 @@ pub(super) struct ConvertedScope {
 /// Each face the writer leaves out of a Brep scope with the reason, each edge
 /// it writes as one edge for each use, each edge whose curve pieces it
 /// joins across a gap, with the widest gap, each edge it writes as
-/// several edges, each seam edge it adds to a band face, and each singular
-/// trim it adds at the apex of a cone face.
+/// several edges, each seam edge it adds to a band face, each singular trim
+/// it adds at the apex of a cone face, and each torus face it writes on the
+/// band between the stated values of its rings.
 pub(super) struct ScopeFindings {
     pub(super) dropped: Vec<(String, String)>,
     pub(super) unjoined: Vec<(Unjoin, String)>,
@@ -48,6 +49,14 @@ pub(super) struct ScopeFindings {
     pub(super) split: Vec<EdgeSplit>,
     pub(super) seams: Vec<analytic_pcurves::band::Seam>,
     pub(super) apexes: Vec<analytic_pcurves::apex::ApexTrim>,
+    pub(super) assumed_bands: Vec<AssumedBand>,
+}
+
+/// A torus face of two rings written on the band between the stated `v`
+/// values of its rings, as the direction of its ring `ring` is not decided.
+pub(super) struct AssumedBand {
+    pub(super) face: String,
+    pub(super) ring: String,
 }
 
 /// The solved form of `geometry`: its solved carrier, or the cache of its
@@ -2222,6 +2231,7 @@ pub(super) fn convert_scope(
     let mut plans = BTreeMap::<&str, FacePlan>::new();
     let vertex_points = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(geometry);
     let mut limit = None;
+    let mut assumed_bands = Vec::new();
     for face in &geometry.faces {
         let plan = (|| -> Result<FacePlan, String> {
             if let Some(reason) = refused.get(face.id.as_str()) {
@@ -2405,7 +2415,17 @@ pub(super) fn convert_scope(
                 };
                 match band {
                     Ok(RingBand::NotRings) => {}
-                    Ok(RingBand::Undecided(reason)) => return Err(reason),
+                    Ok(RingBand::Assumed { ring }) => {
+                        assumed_bands.push(AssumedBand {
+                            face: face.id.as_str().to_owned(),
+                            ring,
+                        });
+                    }
+                    Ok(RingBand::SameSide) => {
+                        return Err("both of its rings put it on the same side of them, so no \
+                             band of the torus is the face"
+                            .to_owned())
+                    }
                     Ok(RingBand::Upper { index, turns }) => {
                         if let Some((
                             _,
@@ -2662,6 +2682,7 @@ pub(super) fn convert_scope(
             split,
             seams: projected.seams,
             apexes: projected.apexes,
+            assumed_bands,
         },
     })
 }

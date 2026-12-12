@@ -1708,6 +1708,23 @@ fn prepare_write(
                 )));
             }
         }
+        if !scope_findings.assumed_bands.is_empty() {
+            let written_faces = scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.faces)
+                .map(|face| face.id.as_str())
+                .collect::<BTreeSet<_>>();
+            for band in &scope_findings.assumed_bands {
+                if written_faces.contains(band.face.as_str()) {
+                    losses.push(RhinoLossCode::WriterTorusBandAssumed.note(format!(
+                        "face {} of {} is written on the band of its torus between the stated v \
+                         values of its rings, as the direction of its ring {} along its coedge \
+                         is not decided",
+                        band.face, scope.identity, band.ring
+                    )));
+                }
+            }
+        }
         losses.extend(range_losses(
             &ranges,
             scope,
