@@ -396,6 +396,17 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
     use cadmpeg_ir::CadIr;
 
     let history = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/design_history.FCStd");
+    let styled = rewrite_entry(history, "GuiDocument.xml", |_| {
+        br#"<Document SchemaVersion="1">
+    <ViewProviderData Count="1"><ViewProvider name="Pad"><Properties Count="5">
+    <Property name="LineColor" type="App::PropertyColor"><PropertyColor value="3424269311"/></Property>
+    <Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+    <Property name="PointColor" type="App::PropertyColor"><PropertyColor value="65535"/></Property>
+    <Property name="LineColorArray" type="App::PropertyColorList"><ColorList file="style.bin"/></Property>
+    <Property name="DiffuseColor" type="App::PropertyColorList"><ColorList file="style.bin"/></Property>
+    </Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#.to_vec()
+    });
+    let styled = rewrite_entry(&styled, "style.bin", |_| vec![1, 0, 0, 0, 0, 255, 0, 0]);
     let assembly = driven_distance();
     let usd = |ir: &CadIr| {
         let plan = cadmpeg_codec_usd::UsdCodec
@@ -425,7 +436,11 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    for (bytes, states) in [(history.as_slice(), true), (assembly.as_slice(), false)] {
+    for (bytes, states) in [
+        (history.as_slice(), true),
+        (styled.as_slice(), true),
+        (assembly.as_slice(), false),
+    ] {
         let decode = |demand| {
             FcstdCodec
                 .decode(
@@ -442,6 +457,13 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
         let original = full.ir();
         assert!(original.omitted().is_empty());
         assert_eq!(!original.design.evaluations.is_empty(), states);
+        if bytes == styled {
+            assert!(original
+                .model
+                .appearances
+                .iter()
+                .any(|appearance| appearance.id.as_str() == "fcstd:appearance:edge#Pad:1"));
+        }
         if !states {
             assert!(!joints(original).is_empty());
             assert!(!joint_parameters(original).is_empty());
