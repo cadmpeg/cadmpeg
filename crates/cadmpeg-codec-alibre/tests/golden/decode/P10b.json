@@ -330,7 +330,11 @@
                 "guides": [],
                 "limits": {},
                 "native_options": {},
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "path": {
                   "at": {
                     "kind": "input"
@@ -3353,7 +3357,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "9a085486a3b862d5130deec0a12db9c0e74d02a2047b1ff47d8031927083461a",
+    "content_digest": "0c6e424afd37821d93ff97b7726a4f9ea45cc8b6990ac3e0792b2f5d7e8e1b8d",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

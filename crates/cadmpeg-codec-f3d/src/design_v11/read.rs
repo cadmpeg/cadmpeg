@@ -613,6 +613,17 @@ impl<'a> Read<'a> {
         .then_some(group)
     }
 
+    /// Whether every body that the feature of `scope` produces resolves and
+    /// has `kind`.
+    pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
+        scope.output_bodies.iter().all(|output| {
+            self.index
+                .bodies
+                .get(output)
+                .is_some_and(|body| body.kind == kind)
+        })
+    }
+
     /// The form of every body that the feature of `scope` produces.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope

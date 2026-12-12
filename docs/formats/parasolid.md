@@ -1443,8 +1443,11 @@ centre locus approximates the locus. The exact centre at a chart point is the
 point of the chart's normal plane at the ball radius from both supports.
 Where the two contacts are one point, the section is that point. A SWEPT_SURF
 or SPUN_SURF support states its extent through the FACE that it carries. A
-support construction that no FACE carries states no ruling extent, and the
-blend then has no solved surface.
+SWEPT_SURF support that no FACE carries is bounded along its ruling by the
+vertices and edge points of the blend FACE, one ball diameter past each end of
+them, and its profile and direction state it without a FACE. A support
+construction of another kind that no FACE carries states no ruling extent, and
+the blend then has no solved surface.
 
 A solved cache of the blend surface is fitted to these sections. The cache
 runs along the spine in `u`, which is the spine parameter `t`, and across

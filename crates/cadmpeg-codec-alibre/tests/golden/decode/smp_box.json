@@ -323,7 +323,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -5473,7 +5477,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c442083d94520e2ed27b2b5502ec6f0f47330f904603bc8e048124e94966fc71",
+    "content_digest": "93c5365bf2b0f5906cac0f21a5eeb1a91604ddf9ed87fa7ca9ca0e22fa9f5c25",
     "decode_digest": "2c59fb42c87dfd04875a8ad95fa7a20d0594d308525482bbba21893a894b7d2e",
     "file_digests": {},
     "retained_records": {},
