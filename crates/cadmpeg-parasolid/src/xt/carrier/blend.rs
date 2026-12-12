@@ -11,6 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use super::support_uv::parameterization_equivalent_surfaces_with_index;
+use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
@@ -5738,6 +5739,29 @@ pub fn state_blend_supports_in_rail_order(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
 ) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+    state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
+}
+
+/// One blend whose rail order [`state_blend_supports_in_rail_order`] reads.
+struct RailCandidate<'a> {
+    surface: &'a SurfaceId,
+    procedural: &'a cadmpeg_ir::ids::ProceduralSurfaceId,
+    spine: &'a CurveId,
+    points: &'a [Point3],
+}
+
+/// [`state_blend_supports_in_rail_order`], with the rail orders read as
+/// [`ReplaySolves::rail_starts`] states.
+///
+/// # Errors
+///
+/// Returns the budget refusal of a section evaluation.
+pub fn state_blend_supports_in_rail_order_with_solves(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+    completed: &CompletedRailOrders,
+    solves: Option<&ReplaySolves>,
+) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
         let vertices = super::pcurves::vertex_point_positions(ir);
         let mut loop_faces = std::collections::BTreeMap::new();
@@ -5774,7 +5798,7 @@ pub fn state_blend_supports_in_rail_order(
             }
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let mut reordered = BTreeMap::new();
+        let mut candidates = Vec::new();
         for surface in &ir.geometry.surfaces {
             let SurfaceGeometry::Procedural {
                 construction,
@@ -5809,11 +5833,29 @@ pub fn state_blend_supports_in_rail_order(
             let Some(points) = surface_points.get(&surface.id) else {
                 continue;
             };
-            if blend_rail_start_at_points(&index, &surface.id, spine, points, 0, ctx)? == Some(1) {
-                reordered.insert(procedural.id.clone(), surface.id.clone());
-            }
+            candidates.push(RailCandidate {
+                surface: &surface.id,
+                procedural: &procedural.id,
+                spine,
+                points,
+            });
         }
-        reordered
+        let starts = ReplaySolves::rail_starts(solves, ctx, &candidates, |ctx, candidate| {
+            blend_rail_start_at_points(
+                &index,
+                candidate.surface,
+                candidate.spine,
+                candidate.points,
+                0,
+                ctx,
+            )
+        })?;
+        candidates
+            .iter()
+            .zip(starts)
+            .filter(|(_, start)| *start == Some(1))
+            .map(|(candidate, _)| (candidate.procedural.clone(), candidate.surface.clone()))
+            .collect::<BTreeMap<_, _>>()
     };
     let mut swapped = Vec::new();
     for procedural in &mut ir.geometry.procedural_surfaces {

@@ -562,3 +562,24 @@ fn a_reordered_blend_keeps_the_lanes_that_completion_did_not_derive() {
         assert_eq!(ir.geometry.pcurves[0].geometry, rail_pcurve(1.0));
     });
 }
+
+#[test]
+fn a_state_that_reads_its_rail_orders_on_workers_reorders_the_blends_an_ordered_read_does() {
+    crate::test_support::with_decode_context(|ctx| {
+        let solves = crate::xt::emitted::replay_solves::ReplaySolves::default();
+        for (direction, expected) in [
+            (Vector3::new(0.0, 0.0, 1.0), 1),
+            (Vector3::new(0.0, 0.0, -1.0), 0),
+        ] {
+            let mut ir = blend_between_planes(direction);
+            let reordered = super::super::state_blend_supports_in_rail_order_with_solves(
+                ctx,
+                &mut ir,
+                &super::super::CompletedRailOrders::default(),
+                Some(&solves),
+            )
+            .unwrap();
+            assert_eq!(reordered, expected);
+        }
+    });
+}
