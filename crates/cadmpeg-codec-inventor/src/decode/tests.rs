@@ -677,6 +677,7 @@ fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() 
         cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "id": id, "shell": "inventor:brep:entity#1", "surface": "inventor:brep:entity#2",
             "sense": "forward", "loops": {"kind": "unspecified", "loops": []},
+            "non_boundary_wires": [],
         }))
         .expect("face")
     };

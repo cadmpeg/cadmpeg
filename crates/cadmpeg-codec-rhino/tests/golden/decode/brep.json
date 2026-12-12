@@ -251,6 +251,7 @@
               "rhino:object:loop#record-000000-offset-177.slot-0"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "rhino:object:shell#record-000000-offset-177.component-0",
           "surface": "rhino:object:surface#record-000000-offset-177.slot-0"
@@ -497,7 +498,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

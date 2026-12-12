@@ -343,6 +343,7 @@
             "kind": "classified",
             "outer": "iges:model:loop#D15:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D15",
           "surface": "iges:model:surface#D1",
@@ -559,7 +560,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

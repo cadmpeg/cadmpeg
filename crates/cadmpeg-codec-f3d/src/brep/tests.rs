@@ -618,6 +618,7 @@ fn sketch_region_brep(bodies: &[RegionBody], key: Option<u64>) -> Brep {
             json::from_value(cadmpeg_core::json!({
                 "id": face, "shell": shell, "surface": entity(6, 1), "sense": "forward",
                 "loops": {"kind": "unspecified", "loops": if spec.edges == 0 { vec![] } else { vec![ring.clone()] }},
+                "non_boundary_wires": [],
             }))
             .unwrap(),
         );

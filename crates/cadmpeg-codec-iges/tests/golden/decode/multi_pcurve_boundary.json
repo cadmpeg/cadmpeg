@@ -218,6 +218,7 @@
               "iges:model:loop#D11:0"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D11",
           "surface": "iges:model:surface#D1",
@@ -380,7 +381,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

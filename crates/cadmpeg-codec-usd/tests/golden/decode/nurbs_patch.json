@@ -414,6 +414,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Surfaces/Bilinear:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Surfaces/Bilinear:shell:0",
           "surface": "usd:stage:surface#/Surfaces/Bilinear:surface-nurbs:0"
@@ -425,6 +426,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Surfaces/Trimmed:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "usd:stage:shell#/Surfaces/Trimmed:shell:0",
           "surface": "usd:stage:surface#/Surfaces/Trimmed:surface-nurbs:0"
@@ -867,7 +869,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

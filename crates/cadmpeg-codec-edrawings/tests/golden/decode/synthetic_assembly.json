@@ -1242,6 +1242,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:0"
@@ -1259,6 +1260,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:1"
@@ -1276,6 +1278,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:2"
@@ -1293,6 +1296,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:3"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:3"
@@ -1310,6 +1314,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:4"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:4"
@@ -1327,6 +1332,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:5"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:5"
@@ -1344,6 +1350,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body1:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body1:0",
           "surface": "edrawings:model:surface#body1:0"
@@ -1361,6 +1368,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body1:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body1:0",
           "surface": "edrawings:model:surface#body1:1"
@@ -1378,6 +1386,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body1:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body1:0",
           "surface": "edrawings:model:surface#body1:2"
@@ -1395,6 +1404,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body1:3"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body1:0",
           "surface": "edrawings:model:surface#body1:3"
@@ -1412,6 +1422,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body1:4"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body1:0",
           "surface": "edrawings:model:surface#body1:4"
@@ -1429,6 +1440,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body1:5"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body1:0",
           "surface": "edrawings:model:surface#body1:5"
@@ -2123,7 +2135,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

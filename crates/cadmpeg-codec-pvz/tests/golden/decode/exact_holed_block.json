@@ -1604,6 +1604,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:0"
@@ -1617,6 +1618,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:1"
@@ -1628,6 +1630,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:4"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:2"
@@ -1639,6 +1642,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:5"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:3"
@@ -1650,6 +1654,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:6"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:4"
@@ -1661,6 +1666,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:7"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:5"
@@ -1672,6 +1678,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:8"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:6"
@@ -1683,6 +1690,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:9"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:7"
@@ -1694,6 +1702,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:10"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:8"
@@ -1705,6 +1714,7 @@
             "kind": "classified",
             "outer": "pvz:model:loop#part.ol:11"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "pvz:model:shell#part.ol:0",
           "surface": "pvz:model:surface#part.ol:9"
@@ -3220,7 +3230,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

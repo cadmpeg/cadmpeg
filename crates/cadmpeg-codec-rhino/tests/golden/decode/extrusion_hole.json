@@ -377,6 +377,7 @@
               "rhino:object:loop#record-000000-offset-177.cap-0.profile-1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "rhino:object:shell#record-000000-offset-177.cap-0",
           "surface": "rhino:object:surface#record-000000-offset-177.cap-0"
@@ -390,6 +391,7 @@
               "rhino:object:loop#record-000000-offset-177.cap-1.profile-1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "rhino:object:shell#record-000000-offset-177.cap-1",
           "surface": "rhino:object:surface#record-000000-offset-177.cap-1"
@@ -1036,7 +1038,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

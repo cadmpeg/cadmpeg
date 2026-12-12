@@ -1440,6 +1440,7 @@
             ]
           },
           "name": "F1:+z",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:0"
@@ -1453,6 +1454,7 @@
             ]
           },
           "name": "F2:side",
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:1"
@@ -1467,6 +1469,7 @@
             ]
           },
           "name": "F1:-z",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:2"
@@ -1480,6 +1483,7 @@
             ]
           },
           "name": "F1:-y",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:3"
@@ -1493,6 +1497,7 @@
             ]
           },
           "name": "F1:+x",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:4"
@@ -1506,6 +1511,7 @@
             ]
           },
           "name": "F1:+y",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:5"
@@ -1519,6 +1525,7 @@
             ]
           },
           "name": "F1:-x",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:6"
@@ -1532,6 +1539,7 @@
             ]
           },
           "name": "F3:blend(F1:+z|F1:-y)",
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "solidcraft:cache:shell#dd661e55794eda8b:0",
           "surface": "solidcraft:cache:surface#dd661e55794eda8b:7"
@@ -3077,7 +3085,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -3411,9 +3419,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "91283b5e41a3378cc9854387ade8726beeac327b98fbb4da8b3b4558df5e3681"
+      "solidcraft_document_local_sha256": "a6692aeaac3b7542bb7a7b351c667f65fc64b02a2d16728d37c8efb2ba7977db"
     },
-    "content_digest": "3ee711a1b0993b9145112034e44f51d35e194537817ad44d24ad809aed1cf1f3",
+    "content_digest": "87db7e0f9481e852e918a3153ff9ead23f8b4339c7cc9e1636c05e846fe5365c",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

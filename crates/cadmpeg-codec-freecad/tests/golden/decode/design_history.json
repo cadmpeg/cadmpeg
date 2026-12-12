@@ -1217,6 +1217,7 @@
                         "fcstd:model:loop#Pad:Shape:Pad.Shape.brp:12%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:2",
@@ -1230,6 +1231,7 @@
                         "fcstd:model:loop#Pad:Shape:Pad.Shape.brp:17%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:3",
@@ -1243,6 +1245,7 @@
                         "fcstd:model:loop#Pad:Shape:Pad.Shape.brp:20%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:4",
@@ -1256,6 +1259,7 @@
                         "fcstd:model:loop#Pad:Shape:Pad.Shape.brp:22%40location11%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:5%4076889a8b8100da92",
@@ -1269,6 +1273,7 @@
                         "fcstd:model:loop#Pad:Shape:Pad.Shape.brp:22%40location13%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:5",
@@ -1282,6 +1287,7 @@
                         "fcstd:model:loop#Pad:Shape:Pad.Shape.brp:7%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:1",
@@ -2079,6 +2085,7 @@
                         "fcstd:model:loop#Pocket:AddSubShape:Pocket.AddSubShape.brp:5%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Pocket:AddSubShape:Pocket.AddSubShape.brp:8",
                     "surface": "fcstd:model:surface#Pocket:AddSubShape:Pocket.AddSubShape.brp:1",
@@ -2092,6 +2099,7 @@
                         "fcstd:model:loop#Pocket:AddSubShape:Pocket.AddSubShape.brp:7%40location11%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pocket:AddSubShape:Pocket.AddSubShape.brp:8",
                     "surface": "fcstd:model:surface#Pocket:AddSubShape:Pocket.AddSubShape.brp:2%40a5307fcccbc44611",
@@ -2105,6 +2113,7 @@
                         "fcstd:model:loop#Pocket:AddSubShape:Pocket.AddSubShape.brp:7%40location9%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Pocket:AddSubShape:Pocket.AddSubShape.brp:8",
                     "surface": "fcstd:model:surface#Pocket:AddSubShape:Pocket.AddSubShape.brp:2",
@@ -3472,6 +3481,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:12%40location28%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:4",
@@ -3485,6 +3495,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:17%40location28%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:2",
@@ -3498,6 +3509,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:20%40location32%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:5",
@@ -3512,6 +3524,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:25%40location1%3A2"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:5%4076889a8b8100da92",
@@ -3525,6 +3538,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:27%40location28%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:3",
@@ -3538,6 +3552,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:32%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pocket:Shape:Pocket.Shape.brp:5",
@@ -3551,6 +3566,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:34%40location24%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pocket:Shape:Pocket.Shape.brp:7%40a5307fcccbc44611",
@@ -3564,6 +3580,7 @@
                         "fcstd:model:loop#Pocket:Shape:Pocket.Shape.brp:7%40location28%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#Pad:Shape:Pad.Shape.brp:23%40location1",
                     "surface": "fcstd:model:surface#Pad:Shape:Pad.Shape.brp:1",
@@ -7598,6 +7615,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:10%40location43%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:1",
@@ -7611,6 +7629,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:19%40location47%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:3",
@@ -7624,6 +7643,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:2",
@@ -7637,6 +7657,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:29%40location43%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:5",
@@ -7651,6 +7672,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:37%40location40%3A2"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:6%4076889a8b8100da92",
@@ -7664,6 +7686,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:40%40location43%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:4",
@@ -7677,6 +7700,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:42%40location43%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:8",
@@ -7690,6 +7714,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:47%40location40%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:7",
@@ -7703,6 +7728,7 @@
               "fcstd:model:loop#Body:Shape:Body.Shape.brp:49%40location36%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Body:Shape:Body.Shape.brp:50%40location1",
           "surface": "fcstd:model:surface#Body:Shape:Body.Shape.brp:9%40a5307fcccbc44611",
@@ -8729,7 +8755,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

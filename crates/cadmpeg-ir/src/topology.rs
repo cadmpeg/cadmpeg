@@ -697,7 +697,6 @@ pub struct Face {
     /// with face membership.
     pub loops: FaceLoops,
     /// Ordered face-owned non-boundary wire uses.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub non_boundary_wires: Vec<FaceWireUse>,
     /// Optional display name.
     #[serde(

@@ -1,6 +1,6 @@
 {
   "ir": {
-    "ir_version": "11",
+    "ir_version": "12",
     "fragment": false,
     "scope": {
       "model": true,
@@ -93,7 +93,8 @@
             "loops": [
               "f3d:brep:entity#5"
             ]
-          }
+          },
+          "non_boundary_wires": []
         }
       ],
       "loops": [

@@ -13,6 +13,10 @@
       "description": "The classes the document holds.",
       "$ref": "#/$defs/ContentScope"
     },
+    "omitted": {
+      "description": "The products the decode skipped.",
+      "$ref": "#/$defs/Omissions"
+    },
     "source": {
       "$ref": "#/$defs/SourceMeta"
     },
@@ -2426,6 +2430,50 @@
     "AssetId": {
       "description": "Stable identity of one document asset.",
       "$ref": "#/$defs/Identity"
+    },
+    "AttachedRelief": {
+      "description": "The relief operands of an attached bend.",
+      "type": "object",
+      "properties": {
+        "form": {
+          "description": "The source relief form.",
+          "$ref": "#/$defs/AttachedReliefForm"
+        },
+        "width": {
+          "description": "The width.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "depth": {
+          "description": "The depth.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "minimum_remnant": {
+          "description": "The minimum material remnant.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        },
+        "seam_gap": {
+          "description": "The gap between adjacent sheet edges.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "form",
+        "width",
+        "depth",
+        "minimum_remnant",
+        "seam_gap"
+      ]
+    },
+    "AttachedReliefForm": {
+      "description": "The construction form of an attached bend's relief.",
+      "oneOf": [
+        {
+          "description": "The source document's sheet-metal style relief.",
+          "type": "string",
+          "const": "style_default"
+        }
+      ]
     },
     "AttributeId": {
       "description": "Identifies a linked [`crate::attributes::SourceAttribute`] record.",
@@ -17833,7 +17881,8 @@
         "shell",
         "surface",
         "sense",
-        "loops"
+        "loops",
+        "non_boundary_wires"
       ]
     },
     "FaceEdgeUse": {
@@ -34713,6 +34762,20 @@
           ]
         }
       ]
+    },
+    "Omissions": {
+      "description": "The products a document does not hold because its decode skipped them, sorted by name. A document that omits nothing writes no list.",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Omitted"
+      }
+    },
+    "Omitted": {
+      "description": "The name of a product the decode skipped: `stored_states`, or a name a later release adds, which a reader keeps.",
+      "type": "string",
+      "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
     },
     "Operation": {
       "description": "One machining step with one tool, or a modifier of other operations'\ntoolpaths.",
@@ -53000,6 +53063,130 @@
       "description": "What a sheet-metal feature does.",
       "oneOf": [
         {
+          "description": "A flat plate whose separate bend joins it to existing sheet edges.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "attached_plate"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "profile": {
+                  "description": "The closed profile in the plate's plane.",
+                  "$ref": "#/$defs/OrderedSelection"
+                },
+                "thickness": {
+                  "description": "The sheet thickness.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                },
+                "side": {
+                  "description": "Where the thickness lies against the profile normal.",
+                  "$ref": "#/$defs/NormalSide"
+                },
+                "attachment": {
+                  "description": "The edges of the existing sheet.",
+                  "$ref": "#/$defs/OrderedSelection"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "profile",
+                "thickness",
+                "side",
+                "attachment"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bend that joins a preceding attached plate to existing sheet edges.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "attached_bend"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "plate": {
+                  "description": "The preceding attached plate.",
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "attachment": {
+                  "description": "The edges in this bend's input state.",
+                  "$ref": "#/$defs/OrderedSelection"
+                },
+                "inside_radius": {
+                  "description": "The inside radius.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                },
+                "relief": {
+                  "description": "The bend relief.",
+                  "$ref": "#/$defs/AttachedRelief"
+                },
+                "transition_form": {
+                  "description": "The transition form.",
+                  "$ref": "#/$defs/TransitionForm"
+                },
+                "transition_radius": {
+                  "description": "The transition radius.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "plate",
+                "attachment",
+                "inside_radius",
+                "relief",
+                "transition_form",
+                "transition_radius"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A corner child that preserves its preceding bend's geometry and topology.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unchanged_corner"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "bend": {
+                  "description": "The preceding bend.",
+                  "$ref": "#/$defs/FeatureId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "bend"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A rule made to govern bodies from its position on.",
           "type": "object",
           "properties": {
@@ -66586,6 +66773,16 @@
       "required": [
         "between",
         "native_options"
+      ]
+    },
+    "TransitionForm": {
+      "description": "The transition at the end of an attached bend.",
+      "oneOf": [
+        {
+          "description": "The source document's sheet-metal style transition.",
+          "type": "string",
+          "const": "style_default"
+        }
       ]
     },
     "TransitionKind": {

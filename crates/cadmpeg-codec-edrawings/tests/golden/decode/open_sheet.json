@@ -371,6 +371,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:0",
           "surface": "edrawings:model:surface#body0:0"
@@ -382,6 +383,7 @@
             "kind": "classified",
             "outer": "edrawings:model:loop#body0:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "edrawings:model:shell#body0:1",
           "surface": "edrawings:model:surface#body0:1"
@@ -600,7 +602,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
