@@ -11,6 +11,10 @@ const LARGEST_PLAIN: f64 = 1e15;
 const SMALLEST_PLAIN: f64 = 1e-5;
 /// Values written on one line of an array before a line break.
 const VALUES_PER_LINE: usize = 8;
+/// Numeric arrays split at line boundaries so workers format complete lines.
+const VALUES_PER_CHUNK: usize = 512 * VALUES_PER_LINE;
+/// Start workers only for arrays large enough to fill the window.
+const FORMAT_WINDOW: usize = 8;
 
 /// The text [`point32`] writes for a coordinate past the binary32 range.
 /// No USDA token holds a NUL character (strings write control characters
@@ -231,15 +235,14 @@ impl Emitter {
         self.line(&format!("]{tail}"));
     }
 
-    /// Writes `items` as [`Self::array`] writes their texts, each appended
-    /// by `item`, one line at a time. No item text may hold a value past
-    /// the binary32 range.
-    pub(crate) fn values<T: Copy>(
+    /// Writes numeric items as [`Self::array`] writes their texts. Each
+    /// `item` appends one number or tuple, without a line break.
+    pub(crate) fn values<T: Copy + Sync>(
         &mut self,
         head: &str,
         items: &[T],
         tail: &str,
-        item: impl Fn(&mut String, T),
+        item: impl Fn(&mut String, T) + Sync,
     ) {
         let joined = |line: &mut String, chunk: &[T]| {
             for (at, value) in chunk.iter().enumerate() {
@@ -259,15 +262,47 @@ impl Emitter {
         }
         self.line(&format!("{head} = ["));
         self.depth += 1;
-        let mut line = String::new();
         let last = items.len().div_ceil(VALUES_PER_LINE) - 1;
-        for (index, chunk) in items.chunks(VALUES_PER_LINE).enumerate() {
-            line.clear();
-            joined(&mut line, chunk);
+        let append = |out: &mut String, index: usize, values: &[T]| {
+            joined(out, values);
             if index < last {
-                line.push(',');
+                out.push(',');
             }
-            self.line(&line);
+        };
+        let workers = cadmpeg_core::parallelism().min(FORMAT_WINDOW);
+        if workers > 1 && items.len() >= FORMAT_WINDOW * VALUES_PER_CHUNK {
+            cadmpeg_core::parallelism::stream(
+                items.len().div_ceil(VALUES_PER_CHUNK),
+                workers,
+                cadmpeg_core::parallelism::Window {
+                    items: FORMAT_WINDOW,
+                    weight: 1 << 20,
+                },
+                |at| {
+                    let first = at * VALUES_PER_CHUNK;
+                    let chunk = &items[first..items.len().min(first + VALUES_PER_CHUNK)];
+                    let mut text = String::new();
+                    for (offset, values) in chunk.chunks(VALUES_PER_LINE).enumerate() {
+                        append(&mut text, first / VALUES_PER_LINE + offset, values);
+                        text.push('\n');
+                    }
+                    text
+                },
+                String::capacity,
+                |_, text| {
+                    for line in text.lines() {
+                        self.line(line);
+                    }
+                    true
+                },
+            );
+        } else {
+            let mut line = String::new();
+            for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
+                line.clear();
+                append(&mut line, index, values);
+                self.line(&line);
+            }
         }
         self.outdent();
         self.line(&format!("]{tail}"));
