@@ -486,12 +486,16 @@ fn validate_loaded(
     fillet_radius_group_records.extend(validate_fillet_radius_groups(&ctx, &mut findings));
     validate_fillet_operand_groups(&ctx, &mut findings, &fillet_radius_group_records);
     let operand_identity_groups = validate_construction_operand_identities(&ctx, &mut findings);
-    let edge_identity_records =
-        validate_edge_identity_operands(decode, &ctx, &mut findings, &expected_face_operands)?;
+    let edge_identity_records = validate_edge_identity_operands(
+        &ctx,
+        &mut findings,
+        &expected_face_operands,
+        &scope_histories,
+    )?;
     let body_recipe_operand_records = validate_body_recipe_operands(decode, &ctx, &mut findings)?;
-    let edge_operand_records = validate_edge_operands(decode, &ctx, &mut findings)?;
+    let edge_operand_records = validate_edge_operands(&ctx, &mut findings, &scope_histories)?;
     let edge_treatment_vertex_records =
-        validate_edge_treatment_vertex_operands(decode, &ctx, &mut findings)?;
+        validate_edge_treatment_vertex_operands(&ctx, &mut findings, &scope_histories)?;
     validate_operand_group_carriers(
         &ctx,
         &mut findings,
