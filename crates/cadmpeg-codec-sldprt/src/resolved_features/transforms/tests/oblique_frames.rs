@@ -160,6 +160,27 @@ fn local_pair_frame_families_read_markers_as_sketch_coordinates() {
     }
 }
 
+/// On a frame `N=+X, U=+Z` with its origin on the `X` axis, the pair `(a, b)`
+/// is the local sketch coordinate of the Right frame: the model point
+/// `(x, b, -a)`.
+#[test]
+fn a_right_frame_turned_half_a_turn_reads_markers_as_right_coordinates() {
+    for (frame, expected) in [
+        (
+            frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+            (0.0, 20.0, -10.0),
+        ),
+        (
+            frame((26.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+            (26.0, 20.0, -10.0),
+        ),
+    ] {
+        let transform = frame.transform(MARKER_SKETCH);
+        let expected = Point3::new(expected.0, expected.1, expected.2);
+        assert!(frame.place(transform, (10.0, 20.0)).distance(expected) <= TOLERANCE);
+    }
+}
+
 /// Every other axis-parallel support frame keeps the model-component reading
 /// (open item DI-80): the pair is the two model coordinates other than the
 /// normal's, in ascending axis order. The Top frame itself is among them, so
