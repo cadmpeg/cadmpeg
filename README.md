@@ -2,7 +2,7 @@
 
 Standalone command-line tool and Rust library that compiles parametric CAD design history across native formats, and inspects, measures, and exports native CAD files.
 
-cadmpeg decodes proprietary native CAD files into neutral CADIR v11. Each document holds feature trees, sketches, constraints, expressions, configurations, persistent topological references, and stored geometry. Writers emit editable native target files without an embedded solid-modeling kernel or a runtime dependency on any CAD application. Cross-format parametric conversion targets SolidCraft (`.sc` and `.solidcraft`) first, alongside STEP, IGES, Rhino, OpenUSD, and Parasolid output.
+cadmpeg decodes proprietary native CAD files into neutral CADIR v11. Each document holds feature trees, sketches, constraints, expressions, configurations, persistent topological references, and stored geometry. Writers compile that history into editable native target files without an embedded solid-modeling kernel or a runtime dependency on any CAD application. cadmpeg also exports geometry and product data to interchange formats such as STEP, IGES, Rhino, OpenUSD, and Parasolid.
 
 Native CAD formats are proprietary and sparsely documented. cadmpeg implements standalone decoders and writers in Rust using legally possessed CAD files and public specifications. Vendor SDKs, decompiled binaries, and confidential material are prohibited ([LEGAL.md](LEGAL.md)).
 
@@ -40,12 +40,6 @@ Inspect a container and detect its dialect:
 
 ```sh
 cadmpeg inspect part.sldprt
-```
-
-Convert a native file to an editable SolidCraft design:
-
-```sh
-cadmpeg convert part.f3d -o part.sc
 ```
 
 Convert a native file to STEP:
