@@ -3872,6 +3872,28 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
     let mut taken = decoded.take_losses();
     let s = &decoded.stats;
     let mut losses = Vec::new();
+    let faces: std::collections::BTreeMap<_, _> = decoded
+        .faces
+        .iter()
+        .map(|face| (&face.id, &face.shell))
+        .collect();
+    let loops: std::collections::BTreeMap<_, _> =
+        decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    let mut uses = std::collections::BTreeMap::new();
+    for coedge in &decoded.coedges {
+        if let Some(shell) = loops
+            .get(&coedge.owner_loop)
+            .and_then(|face| faces.get(face))
+        {
+            *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
+        }
+    }
+    let unpaired = uses.values().filter(|count| **count != 2).count();
+    if unpaired != 0 {
+        losses.push(SldprtLossCode::TopologyShellEdgeUnpaired.note(format!(
+            "{unpaired} shell edge(s) have other than two coedge uses; shell closure is not established."
+        )));
+    }
 
     if s.unknown_surface_faces > 0 || s.unknown_procedural_supports > 0 {
         let mut message = Vec::new();

@@ -898,6 +898,7 @@ fn derive_boundaries(
         .iter()
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
+    extras.approximations.intersection_supports(model)?;
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);
     }
@@ -968,8 +969,7 @@ fn blend_cache_loss(
             };
             crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
                 "{face}: the cache of the rolling-ball blend of radius {radius} mm misses {at} by \
-                 {miss} mm, more than the {allowed} mm allowed (its edges' tolerance plus its \
-                 fit tolerance, at most a quarter of the radius); the face keeps the cache."
+                 {miss} mm, more than the {allowed} mm boundary check tolerance; the face keeps the cache and its procedural construction."
             ))
         }
         BlendCacheIssue::Unsolved { face, radius, why } => {

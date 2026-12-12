@@ -15,6 +15,7 @@ mod extrusion_block_74;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;
+mod projection_audit;
 mod root_definition;
 mod saved_cadir;
 mod scalar_relation_values;
