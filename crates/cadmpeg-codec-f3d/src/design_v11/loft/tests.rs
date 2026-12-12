@@ -32,6 +32,8 @@ fn lofted(
             reference_target: None,
             section_records: records.to_vec(),
             rail_groups: rails.to_vec(),
+            closed_flag: None,
+            solid_flag: None,
         });
     }
     Document::new([scope]).groups(groups).stated()
@@ -149,4 +151,53 @@ fn an_operand_of_a_loft_that_is_not_read_is_named() {
     assert!(stated.marked);
     assert!(stated.lost("a point between two sections"));
     assert_eq!(sections(&stated), [[101], [121]]);
+}
+
+#[test]
+fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
+    use crate::records::feature::path_features::DesignStoredFlag;
+    use cadmpeg_ir::design::options::BodyForm;
+    for (closed, solid, expected_closed, expected_body, inferred) in [
+        (Some(1), Some(1), Some(true), Some(BodyForm::Solid), false),
+        (Some(0), Some(1), Some(false), Some(BodyForm::Solid), false),
+        (Some(2), Some(1), None, Some(BodyForm::Solid), false),
+        (None, None, None, Some(BodyForm::Solid), true),
+    ] {
+        let mut scope = scope(DesignFeatureKind::Loft);
+        if let DesignScopePayloadMut::Loft(slot) = scope.payload_mut() {
+            *slot = Some(DesignLoftConstruction {
+                operation: DesignExtrudeOperation::Join,
+                operation_offset: 29,
+                reference_target: None,
+                section_records: vec![99, 109],
+                rail_groups: Vec::new(),
+                closed_flag: closed.map(|value| DesignStoredFlag { value, offset: 56 }),
+                solid_flag: solid.map(|value| DesignStoredFlag { value, offset: 57 }),
+            });
+        }
+        let stated = Document::new([scope])
+            .groups([
+                group(0, 100, &[101], PROFILE),
+                group(2, 110, &[111], PROFILE),
+                group(9, 140, &[141], BODIES),
+            ])
+            .stated();
+        let loft = loft(&stated);
+        assert_eq!(
+            loft.shape.closed,
+            expected_closed.map(cadmpeg_ir::design::dimension::Dimension::Literal),
+            "{closed:?}"
+        );
+        assert_eq!(loft.output.body, expected_body, "{solid:?}");
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureSweepResultModeInferred),
+            inferred,
+            "{solid:?}"
+        );
+        assert_eq!(
+            stated.lost("the closed setting"),
+            closed == Some(2),
+            "{closed:?}"
+        );
+    }
 }

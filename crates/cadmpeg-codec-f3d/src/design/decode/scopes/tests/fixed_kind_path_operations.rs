@@ -55,6 +55,8 @@ pub(super) fn fixed_kind_path_operations(
                 reference_target: None,
                 section_records: Vec::new(),
                 rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
             }
         ))
     );
@@ -113,6 +115,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             }
         ))
     );
@@ -153,6 +156,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             },
         ));
         sweep_scope
@@ -174,6 +178,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             },
         ));
         sweep_scope
@@ -256,6 +261,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             },
         ));
         sweep_scope

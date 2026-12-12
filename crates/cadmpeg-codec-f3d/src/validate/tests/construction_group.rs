@@ -1039,6 +1039,8 @@ fn a_loft_construction_group_admits_the_point_role() {
                         reference_target: None,
                         section_records: Vec::new(),
                         rail_groups: Vec::new(),
+                        closed_flag: None,
+                        solid_flag: None,
                     },
                 ));
             })
