@@ -46,11 +46,11 @@ pub(crate) enum F3dLossCode {
     /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
     /// form, or its two copies differ; the document states no up axis.
     SettingsUpAxisUnrecognized,
-    /// The settings record of a design stream, the record that the type table
-    /// registers as `AssetSettings` or else record 0, closes no
-    /// `AssetSettings` form and holds no agreeing stored pairs at the offsets
-    /// of the 494-byte form, holds another key, or is missing; the document
-    /// states no up axis.
+    /// Record 0 is present in a design stream but closes no `AssetSettings`
+    /// form and holds no agreeing stored pairs at the offsets of the 494-byte
+    /// form, or holds another key; the document states no up axis.
+    /// Where the type table registers another record as `AssetSettings`, that
+    /// record is missing or unreadable and record 0 states no form.
     SettingsUpAxisRecordUnreadable,
     /// Saved scene visibility names retain their native display state.
     SceneVisibilityNative,
