@@ -575,3 +575,86 @@ fn a_folder_crossing_an_earlier_folder_is_not_stated() {
         .iter()
         .any(|loss| loss.code.local_code() == "feature.folder-unread"));
 }
+
+#[test]
+fn rollback_uses_decoded_object_order_across_unreadable_features() {
+    use cadmpeg_ir::design::container::Rollback;
+    use cadmpeg_ir::design::refs::Member;
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".into())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 44,
+            kind: Kind::Unreadable,
+            suppressed: None,
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Function(Some("JMHoleFunction".into())),
+            suppressed: Some(false),
+        },
+    ];
+    let timeline = super::timeline(&listed, &std::collections::BTreeMap::new(), &mut Vec::new())
+        .expect("readable features form a timeline");
+    assert_eq!(timeline.objects, vec![10, 11]);
+    let members: Vec<_> = timeline
+        .features
+        .iter()
+        .map(|feature| Member::Feature(feature.id.clone()))
+        .collect();
+    for (last, expected, built) in [
+        (10, Rollback::Before(members[1].clone()), vec![10]),
+        (44, Rollback::Before(members[1].clone()), vec![10]),
+        (11, Rollback::End, vec![10, 11]),
+    ] {
+        let mut losses = Vec::new();
+        let found = super::rollback(last, &timeline.objects, &listed, &members, &mut losses)
+            .expect("listed position states rollback");
+        assert_eq!(found, expected);
+        let end = match found {
+            Rollback::Before(member) => members
+                .iter()
+                .position(|value| *value == member)
+                .expect("rollback member"),
+            Rollback::End => members.len(),
+        };
+        assert_eq!(&timeline.objects[..end], built);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == "feature.rollback-unread")
+                .count(),
+            usize::from(last == 44)
+        );
+    }
+}
+
+fn timeline_members(count: u32) -> Vec<cadmpeg_ir::design::refs::Member> {
+    (0..count)
+        .map(|object| cadmpeg_ir::design::refs::Member::Feature(super::feature_id(object)))
+        .collect()
+}
+
+#[test]
+fn current_state_sits_at_the_rollback_position() {
+    use cadmpeg_ir::design::container::Rollback;
+    use cadmpeg_ir::design::refs::Position;
+    let id = super::container_id();
+    let members = timeline_members(3);
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::End), &members),
+        Some(Position::After(members[2].clone()))
+    );
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::Before(members[1].clone())), &members),
+        Some(Position::After(members[0].clone()))
+    );
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::Before(members[0].clone())), &members),
+        Some(Position::Start(id.clone()))
+    );
+    assert_eq!(super::current_position(&id, None, &members), None);
+}

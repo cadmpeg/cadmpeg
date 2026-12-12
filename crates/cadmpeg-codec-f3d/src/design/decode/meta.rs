@@ -121,7 +121,7 @@ struct BindingSite {
 }
 
 fn insert_component_naming_space(
-    by_component: &mut ComponentBindings,
+    state: (&mut ComponentBindings, &mut usize),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
@@ -129,6 +129,7 @@ fn insert_component_naming_space(
     context_uuid_offset: usize,
     name: Option<(String, usize)>,
 ) -> Result<(), CodecError> {
+    let (by_component, reference_contexts) = state;
     let BindingSite { marker, record } = site;
     let name_offset = name
         .as_ref()
@@ -157,9 +158,16 @@ fn insert_component_naming_space(
         }
         return Ok(());
     }
-    // A component definition stored as revisions, in different records that
-    // repeat one record index and each carry the component's name, binds one
-    // context UUID in each. Any other second UUID conflicts.
+    if name.is_some() {
+        *reference_contexts += bindings
+            .iter()
+            .filter(|(binding, _)| binding.name.is_none())
+            .count();
+        bindings.retain(|(binding, _)| binding.name.is_some());
+    } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
+        *reference_contexts += 1;
+        return Ok(());
+    }
     let new_name = name.as_ref().map(|(name, _)| name);
     let revision = |binding: &(DesignComponentNamingSpace, Option<(usize, u32)>)| {
         binding.0.name.as_ref() == new_name
@@ -312,6 +320,7 @@ pub(crate) fn unindexed_record_run(
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
     pub(crate) unbound: usize,
+    pub(crate) reference_contexts: usize,
 }
 
 /// Return whether a type-table row registers component naming-space entities.
@@ -330,6 +339,7 @@ pub(crate) fn decode_component_naming_spaces(
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
     let mut unbound = 0;
+    let mut reference_contexts = 0;
     for meta_entry in scan
         .entries
         .iter()
@@ -386,7 +396,7 @@ pub(crate) fn decode_component_naming_spaces(
                     continue;
                 };
                 insert_component_naming_space(
-                    &mut by_component,
+                    (&mut by_component, &mut reference_contexts),
                     bulk_name,
                     BindingSite {
                         marker,
@@ -435,7 +445,7 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             insert_component_naming_space(
-                &mut by_component,
+                (&mut by_component, &mut reference_contexts),
                 bulk_name,
                 BindingSite {
                     marker,
@@ -492,7 +502,7 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             insert_component_naming_space(
-                &mut by_component,
+                (&mut by_component, &mut reference_contexts),
                 bulk_name,
                 BindingSite {
                     marker,
@@ -514,6 +524,7 @@ pub(crate) fn decode_component_naming_spaces(
     Ok(DecodedComponentNamingSpaces {
         spaces: out,
         unbound,
+        reference_contexts,
     })
 }
 

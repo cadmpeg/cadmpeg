@@ -14,6 +14,8 @@ use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput, Ta
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::Exactness;
 
 use super::body::{construction, input, output, Source};
 use crate::design::datum::Frame;
@@ -106,13 +108,14 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
     if hand.is_none() {
         source.unstated("the turning sense");
     }
+    let (shape, reversed) = shape(source);
     let helix = Helix {
-        placement: placement(stored, source),
+        placement: placement(stored, reversed, source),
         start: Some(HelixStart::Radius {
             radius: diameter.map(|id| RadialDimension::Diameter(Dimension::Parameter(id))),
             angle: None,
         }),
-        shape: shape(source),
+        shape,
         hand,
     };
     let output = result(source);
@@ -128,7 +131,13 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
     }))
 }
 
-fn placement(stored: &DesignCoilScope, source: &mut Source<'_>) -> Construction<kinds::Frame> {
+/// The stored frame, turned a half turn about its x axis where the helix
+/// advances against the stored axis.
+fn placement(
+    stored: &DesignCoilScope,
+    reversed: bool,
+    source: &mut Source<'_>,
+) -> Construction<kinds::Frame> {
     let support = stored
         .placement
         .as_ref()
@@ -138,7 +147,17 @@ fn placement(stored: &DesignCoilScope, source: &mut Source<'_>) -> Construction<
         .as_ref()
         .map(|placement| *placement.transform())
         .or_else(|| stored.transform.as_ref().map(|stored| stored.transform))
-        .and_then(|matrix| Frame::from(matrix).coordinate_system());
+        .and_then(|matrix| {
+            let frame = Frame::from(matrix);
+            if reversed {
+                frame.turned_about_x().coordinate_system()
+            } else {
+                frame.coordinate_system()
+            }
+        });
+    if reversed && resolved.is_some() {
+        source.mark("value.helix.placement.resolved", Exactness::Derived);
+    }
     let reference = match (support, &resolved) {
         (Some(support), _) => Some(source.records([support], "the placement")),
         (None, Some(_)) => None,
@@ -153,12 +172,67 @@ fn placement(stored: &DesignCoilScope, source: &mut Source<'_>) -> Construction<
     )
 }
 
-/// The path that the two driving dimensions state. A coil travels along the
-/// axis of its frame, so a driving length that is not positive states no size.
-fn shape(source: &mut Source<'_>) -> HelixShape {
-    let length = |role, operand, source: &mut Source<'_>| {
-        parameter(role, Quantity::LENGTH, positive, operand, source).map(Dimension::Parameter)
-    };
+/// A driving length of the helix: the parameter of a positive value, else the
+/// magnitude of a negative value, which advances the helix against the axis of
+/// its stored frame.
+struct Driving {
+    length: Dimension<PositiveLength>,
+    reversed: bool,
+}
+
+fn driving(role: &str, operand: &'static str, source: &mut Source<'_>) -> Option<Driving> {
+    let found = source
+        .role(role, &ValueKind::Quantity(Quantity::LENGTH))
+        .and_then(|parameter| match &parameter.value {
+            Some(ParameterValue::Number(value)) if value.get() > 0.0 => Some(Driving {
+                length: Dimension::Parameter(parameter.id.clone()),
+                reversed: false,
+            }),
+            Some(ParameterValue::Number(value)) => Some(Driving {
+                length: Dimension::Literal(PositiveLength::new(-value.get())?),
+                reversed: true,
+            }),
+            _ => None,
+        });
+    if found.is_none() {
+        source.unstated(operand);
+    }
+    found
+}
+
+/// The driving lengths of one law, where they advance the same way along the
+/// stored axis, and whether that way is against it.
+fn agreeing<const N: usize>(
+    lengths: [(Option<Driving>, &'static str, &'static str); N],
+    source: &mut Source<'_>,
+) -> ([Option<Dimension<PositiveLength>>; N], bool) {
+    let reversed = lengths
+        .iter()
+        .filter_map(|(length, _, _)| length.as_ref().map(|length| length.reversed));
+    let (any, all) = reversed.fold((false, true), |(any, all), reversed| {
+        (any || reversed, all && reversed)
+    });
+    let agree = !any || all;
+    let lengths = lengths.map(|(length, operand, field)| {
+        let length = length?;
+        if !agree {
+            source.unstated(operand);
+            return None;
+        }
+        if length.reversed {
+            source.mark(field, Exactness::Derived);
+        }
+        Some(length.length)
+    });
+    (lengths, any && agree)
+}
+
+const HEIGHT: &str = "value.helix.shape.value.law.value.height";
+const PITCH: &str = "value.helix.shape.value.law.value.pitch";
+
+/// The path that the two driving dimensions state, and whether the helix
+/// advances against the axis of its stored frame.
+fn shape(source: &mut Source<'_>) -> (HelixShape, bool) {
     let turns = |source: &mut Source<'_>| {
         parameter(
             "Revolutions",
@@ -169,21 +243,30 @@ fn shape(source: &mut Source<'_>) -> HelixShape {
         )
         .map(Dimension::Parameter)
     };
-    let law = match source.scope.coil_extent() {
-        Some(DesignCoilExtent::RevolutionsHeight) => HelixLaw::HeightTurns {
-            height: length("Height", "the height", source),
-            turns: turns(source),
-        },
-        Some(DesignCoilExtent::RevolutionsPitch) => HelixLaw::PitchTurns {
-            pitch: length("Pitch", "the pitch", source),
-            turns: turns(source),
-        },
-        Some(DesignCoilExtent::HeightPitch) => HelixLaw::PitchHeight {
-            pitch: length("Pitch", "the pitch", source),
-            height: length("Height", "the height", source),
-        },
+    let (law, reversed) = match source.scope.coil_extent() {
+        Some(DesignCoilExtent::RevolutionsHeight) => {
+            let height = driving("Height", "the height", source);
+            let ([height], reversed) = agreeing([(height, "the height", HEIGHT)], source);
+            let turns = turns(source);
+            (HelixLaw::HeightTurns { height, turns }, reversed)
+        }
+        Some(DesignCoilExtent::RevolutionsPitch) => {
+            let pitch = driving("Pitch", "the pitch", source);
+            let ([pitch], reversed) = agreeing([(pitch, "the pitch", PITCH)], source);
+            let turns = turns(source);
+            (HelixLaw::PitchTurns { pitch, turns }, reversed)
+        }
+        Some(DesignCoilExtent::HeightPitch) => {
+            let pitch = driving("Pitch", "the pitch", source);
+            let height = driving("Height", "the height", source);
+            let ([pitch, height], reversed) = agreeing(
+                [(pitch, "the pitch", PITCH), (height, "the height", HEIGHT)],
+                source,
+            );
+            (HelixLaw::PitchHeight { pitch, height }, reversed)
+        }
         Some(DesignCoilExtent::Spiral) => {
-            return HelixShape::Spiral {
+            let shape = HelixShape::Spiral {
                 law: Some(SpiralLaw::PitchTurns {
                     pitch: parameter(
                         "Pitch",
@@ -196,20 +279,23 @@ fn shape(source: &mut Source<'_>) -> HelixShape {
                     turns: turns(source),
                 }),
             };
+            return (shape, false);
         }
         None => {
             source.unstated("the driving dimensions");
-            return HelixShape::Helix {
+            let shape = HelixShape::Helix {
                 law: None,
                 taper: None,
             };
+            return (shape, false);
         }
     };
     let taper = parameter("TaperAngle", Quantity::ANGLE, |_| true, "the taper", source);
-    HelixShape::Helix {
+    let shape = HelixShape::Helix {
         law: Some(law),
         taper: taper.map(|id| HelixTaper::Angle(Dimension::Parameter(id))),
-    }
+    };
+    (shape, reversed)
 }
 
 fn result(source: &mut Source<'_>) -> SolidOutput {

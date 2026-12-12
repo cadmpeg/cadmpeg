@@ -285,6 +285,11 @@ pub(super) fn project(
         return Some(Err(error));
     }
     if matches!(operation, Operation::SplitFace { .. }) {
+        if face::controls_assumed(source) {
+            losses.push(crate::loss::InventorLossCode::FeatureSplitFaceControlsAssumed.note(
+                "Applied the segment-major-19 Split face-control reading: retain every resulting face region.",
+            ));
+        }
         losses.push(crate::loss::InventorLossCode::FeatureSplitFaceSelectionNative.note(
             "Retained Split target faces as a native collection with historical face selectors.",
         ));

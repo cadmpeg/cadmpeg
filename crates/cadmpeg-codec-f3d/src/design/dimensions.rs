@@ -508,9 +508,13 @@ fn project_all_dimension_constraints(
                 );
             }
             let copied = parameter.clone();
-            if let Some(definition) =
-                directional_point_dimension(&entities, evaluated_mm, copied, linear_tolerance)
-            {
+            if let Some(definition) = directional_point_dimension(
+                &entities,
+                evaluated_mm,
+                copied,
+                linear_tolerance,
+                kind_mask,
+            ) {
                 return Some(definition);
             }
             if point_line_separation(entities[0], entities[1], evaluated_mm, linear_tolerance)
@@ -662,6 +666,7 @@ fn project_all_dimension_constraints(
                 parameter.evaluated_value().get() * 10.0,
                 copied,
                 linear_tolerance,
+                None,
             ) {
                 return Some(definition);
             }
@@ -791,6 +796,7 @@ fn project_all_dimension_constraints(
     }
 
     let mut group_constraints = Vec::new();
+    let mut offset_group_companions = HashSet::new();
     for group in groups {
         let projected = (|| {
             let scope = native_stream(&group.id)?;
@@ -851,6 +857,17 @@ fn project_all_dimension_constraints(
             ))
         })();
         if let Some(result) = projected {
+            if let (Some(scope), Definition::Offset { pairs, .. }) =
+                (native_stream(&group.id), &result.definition)
+            {
+                // The IR offset states one side for all of its pairs.
+                if pairs
+                    .windows(2)
+                    .all(|pair| pair[0].source_reversed == pair[1].source_reversed)
+                {
+                    offset_group_companions.insert((scope, group.companion_record_index));
+                }
+            }
             group_constraints.push(result);
         }
     }
@@ -933,6 +950,8 @@ fn project_all_dimension_constraints(
                         curves,
                         &projected,
                         linear_tolerance,
+                        offset_group_companions
+                            .contains(&(scope, frame.governing_companion_record_index)),
                     )
                 })
                 .or_else(|| {
@@ -1771,6 +1790,7 @@ fn explicit_linear_dimension_definition(
         expected,
         parameter_id.clone(),
         linear_tolerance,
+        None,
     ) {
         return Some(definition);
     }
@@ -3876,7 +3896,11 @@ fn annotation_ellipse_radius_definition(
 ///
 /// Fusion stores this form without a generic sketch-relation record. The
 /// explicit form returns both curves; the single-source form returns the
-/// source and requires a unique generated result. In both forms, the source
+/// source and requires a unique generated result. A frame with one curve
+/// operand of role `1`, `2`, or `6` and no null locus is read as the
+/// single-source form when no locus group of its parameter projects as an
+/// offset, no length, chord, or radius of the source equals the parameter,
+/// and every candidate result is projected. In all forms, the source
 /// curve has a null secondary identity, the generated result has a non-null
 /// secondary identity, and the annotation's evaluated parameter selects the
 /// parallel or concentric offset. Requiring all three facts avoids assigning
@@ -3888,6 +3912,7 @@ fn annotation_offset_dimension_definition(
     curves: &[SketchCurveIdentity],
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     linear_tolerance: f64,
+    governed_by_offset_group: bool,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use cadmpeg_ir::scalar::Length;
 
@@ -3925,6 +3950,14 @@ fn annotation_offset_dimension_definition(
         .iter()
         .filter(|operand| operand.geometry_record_index.is_none())
         .count();
+    let one_operand = match frame.operands() {
+        [operand] => {
+            operand.geometry_record_index.is_some()
+                && ONE_OPERAND_OFFSET_ROLES.contains(&operand.role)
+                && !governed_by_offset_group
+        }
+        _ => false,
+    };
 
     let explicit_pair = match non_null_indices.as_slice() {
         [first_index, second_index]
@@ -3950,7 +3983,9 @@ fn annotation_offset_dimension_definition(
         pair
     } else {
         match non_null_indices.as_slice() {
-            [source_record_index] if frame.operands().len() == 2 && null_locus_count == 1 => {
+            [source_record_index]
+                if (frame.operands().len() == 2 && null_locus_count == 1) || one_operand =>
+            {
                 let source_curve = curve_for_index(*source_record_index)?;
                 (source_curve.secondary_id == 0).then_some((*source_record_index, None))?
             }
@@ -3961,6 +3996,17 @@ fn annotation_offset_dimension_definition(
     let source = projected.get(&(scope, source_record_index))?;
     let expected = parameter.evaluated_value().get() * 10.0;
     if !expected.is_finite() {
+        return None;
+    }
+    if one_operand
+        && curve_measures(&source.geometry).into_iter().any(|measure| {
+            (measure - expected.abs()).abs()
+                <= linear_tolerance.max(
+                    EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
+                        * (1.0 + measure.max(expected.abs())),
+                )
+        })
+    {
         return None;
     }
 
@@ -3979,14 +4025,22 @@ fn annotation_offset_dimension_definition(
             && (distance.abs() - expected.abs()).abs() <= tolerance)
             .then_some((result, distance))?
     } else {
+        let is_candidate = |curve: &SketchCurveIdentity| {
+            native_stream(&curve.id) == Some(scope)
+                && curve.record_index != source_record_index
+                && curve.owner_reference == Some(frame.owner_reference)
+                && curve.secondary_id != 0
+        };
+        if one_operand
+            && curves.iter().any(|curve| {
+                is_candidate(curve) && !projected.contains_key(&(scope, curve.record_index))
+            })
+        {
+            return None;
+        }
         let mut matches = curves
             .iter()
-            .filter(|curve| {
-                native_stream(&curve.id) == Some(scope)
-                    && curve.record_index != source_record_index
-                    && curve.owner_reference == Some(frame.owner_reference)
-                    && curve.secondary_id != 0
-            })
+            .filter(|curve| is_candidate(curve))
             .filter_map(|curve| {
                 let result = projected.get(&(scope, curve.record_index))?;
                 let distance = sketch_curve_offset(&source.geometry, &result.geometry)?;
@@ -4017,6 +4071,35 @@ fn annotation_offset_dimension_definition(
             negated: parameter_factor.is_sign_negative(),
         }),
     })
+}
+
+const ONE_OPERAND_OFFSET_ROLES: [u32; 3] = [1, 2, 6];
+
+/// Length, chord, and radius values of a line, circle, or arc.
+fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
+    use std::f64::consts::TAU;
+
+    match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
+            vec![(end.u - start.u).hypot(end.v - start.v)]
+        }
+        SketchGeometry::Curve(PlanarCurve::Circle { radius, .. }) => {
+            vec![radius.get(), TAU * radius.get()]
+        }
+        SketchGeometry::Curve(PlanarCurve::Arc {
+            radius, start, end, ..
+        }) => {
+            let radius = radius.get();
+            let sweep = (end.get() - start.get()).rem_euclid(TAU);
+            vec![
+                radius,
+                2.0 * radius * (sweep / 2.0).sin().abs(),
+                radius * sweep,
+                radius * (TAU - sweep),
+            ]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Resolve a radial locus group from its selected circular entity or from a
@@ -4843,11 +4926,15 @@ fn oriented_annotation_point_dimension(
     }
 }
 
+/// The horizontal or vertical distance between two points that measures
+/// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
+/// selects one.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
     parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
+    kind_mask: Option<u64>,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -4872,6 +4959,11 @@ fn directional_point_dimension(
         evaluated_mm,
         linear_tolerance,
     );
+    let (horizontal, vertical) = match (horizontal, vertical, kind_mask) {
+        (true, true, Some(HORIZONTAL_KIND)) => (true, false),
+        (true, true, Some(VERTICAL_KIND)) => (false, true),
+        measured => (measured.0, measured.1),
+    };
     match (horizontal, vertical) {
         (true, false) => Some(Definition::HorizontalDistance {
             first: first_locus,
@@ -4963,6 +5055,7 @@ fn recipe_linear_dimension_candidates(
                 evaluated_mm,
                 parameter.clone(),
                 0.0,
+                None,
             ) {
                 candidates.push(definition);
             }
@@ -5542,6 +5635,11 @@ fn circular_entity_contains_point(
 const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
 const ELLIPSE_MAJOR_RADIUS_KIND: u64 = 0x100_0000;
 const ELLIPSE_MINOR_RADIUS_KIND: u64 = 0x200_0000;
+
+/// The kind masks of a horizontal and a vertical linear dimension (f3d.md
+/// §3.1, Sketch dimensions).
+const HORIZONTAL_KIND: u64 = 0x40_0000;
+const VERTICAL_KIND: u64 = 0x80_0000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;

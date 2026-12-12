@@ -340,6 +340,20 @@ impl<'a> OperandSlots<'a> {
             }
         }
 
+        for scope in &records.design_parameter_scopes {
+            if let (Some(stream), Some((record, slot))) = (
+                native_stream(&scope.id),
+                crate::history::input_states::direct_hole_start_face(
+                    scope,
+                    &records.design_face_operands,
+                ),
+            ) {
+                faces
+                    .entry((stream, scope.record_index, record))
+                    .or_insert(Some((vec![slot], true)));
+            }
+        }
+
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_selected: HashMap<OperandKey<'a>, GroupSelected> = HashMap::new();

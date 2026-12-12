@@ -44,7 +44,7 @@ use crate::xt::carrier::geometry_work::{
     MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK,
 };
 use crate::xt::carrier::intersection::{
-    IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
+    AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
 use crate::xt::carrier::nurbs::{CarrierRefusal, Parsed, UnresolvedControls};
@@ -98,7 +98,7 @@ use crate::xt::project::{
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
-use crate::xt::transfer::extras::primary_extras;
+use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
 use crate::xt::{project, XtDecode, XtKind, XtRefused, XtStream};
 
@@ -239,10 +239,37 @@ pub trait XtHostHooks {
         false
     }
 
+    /// Whether the host completes the decoded boundary
+    /// ([`crate::xt::emitted::project::site::complete_boundaries`]) and then
+    /// states the uncached blend supports in rail order
+    /// ([`crate::xt::carrier::blend::state_blend_supports_in_rail_order`]).
+    /// Otherwise the decode states them in rail order.
+    fn completes_boundaries(&self) -> bool {
+        false
+    }
+
     /// Whether a vertexless ring edge requires a partner FIN that names its
     /// FIN back and has the opposite sense.
     fn ring_partners(&self) -> RingPartners {
         RingPartners::Optional
+    }
+
+    /// How the end of a sheet-boundary dummy FIN whose vertex is null is
+    /// read.
+    fn dummy_fin_end(&self) -> crate::xt::topology::DummyFinEnd {
+        crate::xt::topology::DummyFinEnd::Unread
+    }
+
+    /// How a LOOP whose FINs all state a forward link but whose forward links
+    /// are not all reciprocal is read.
+    fn unpaired_fin_link(&self) -> crate::xt::topology::UnpairedFinLink {
+        crate::xt::topology::UnpairedFinLink::Refused
+    }
+
+    /// How an open intersection chart end whose LIMIT is absent and that no
+    /// unique EDGE endpoint pair witnesses is read.
+    fn absent_limit(&self) -> AbsentLimit {
+        AbsentLimit::Refused
     }
 
     /// Whether the decode derives the intersection pcurves and support-UV
@@ -266,6 +293,17 @@ pub trait XtHostHooks {
 
     /// The source stream name this host states, when it states one.
     fn stream_name(
+        &self,
+        _stream_index: usize,
+        _stream: &XtStream<'_>,
+    ) -> Option<cadmpeg_ir::StreamName> {
+        None
+    }
+
+    /// The name of the XT stream alone that its given-up parts name, when
+    /// the stream that [`Self::stream_name`] states holds more than this XT
+    /// stream.
+    fn part_stream_name(
         &self,
         _stream_index: usize,
         _stream: &XtStream<'_>,
@@ -489,6 +527,10 @@ struct DecodeState {
     completion_streams: Vec<(usize, usize, StreamHandle)>,
     model_endpoint_witnesses: EndpointWitnesses,
     support_uv_lane_geometry_exhausted: bool,
+    /// The edges whose tolerance their intersection chart raised, with the
+    /// tolerance each EDGE record states.
+    chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
+    completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders,
 }
 
 /// The host facts and per-stream values every phase of one stream reads.
@@ -570,7 +612,8 @@ pub fn decode(
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut parsed = ParsedStreams::parse(streams, host.profile)?;
+    let mut parsed =
+        ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
     let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
@@ -589,6 +632,8 @@ pub fn decode(
         completion_streams: Vec::new(),
         model_endpoint_witnesses: EndpointWitnesses::new(),
         support_uv_lane_geometry_exhausted: false,
+        chart_edges: BTreeMap::new(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
     };
     let part_streams = part_streams(host, streams)?;
     give_up_unread(
@@ -628,6 +673,8 @@ pub fn decode(
             container_stream: host.container_stream.clone(),
             chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
             ring_partners: host.hooks.ring_partners(),
+            unpaired_fin_link: host.hooks.unpaired_fin_link(),
+            dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
         };
@@ -954,6 +1001,8 @@ fn decode_stream(
         SupportPass::Final,
     );
     settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
+    let stated_lanes =
+        crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
     let (topology_projection, intersection_starts) = project_stream_topology(
         ctx,
         state,
@@ -970,7 +1019,7 @@ fn decode_stream(
         &carriers,
         budgets,
         topology_projection,
-        intersection_starts,
+        (intersection_starts, &stated_lanes),
     )?;
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
@@ -1462,7 +1511,11 @@ fn emit_curves(
         }
     }
 
-    let polylines = polyline::parse(view.source);
+    let polylines = view
+        .primary
+        .as_ref()
+        .map(polyline::parse)
+        .unwrap_or_default();
     for refusal in polylines.refusals {
         native_facts.push(XtLoss::CarrierPolylineNotTransferred {
             stream: si,
@@ -1583,6 +1636,12 @@ fn scan_intersections(
         }
         if curve.terminator_extended.contains(&true) {
             native_facts.push(XtLoss::IntersectionTerminatorChordAssumed {
+                stream: si,
+                offset: curve.pos,
+            });
+        }
+        if curve.limit_absent {
+            native_facts.push(XtLoss::IntersectionLimitAbsent {
                 stream: si,
                 offset: curve.pos,
             });
@@ -2251,7 +2310,11 @@ fn emit_meshes(
     let StreamCarriers {
         surfaces_by_xmt, ..
     } = carriers;
-    let meshes = mesh::parse(view.source, stream.mesh_file);
+    let meshes = view
+        .primary
+        .as_ref()
+        .map(|records| mesh::parse(records, stream.mesh_file))
+        .unwrap_or_default();
     for refusal in meshes.refusals {
         native_facts.push(XtLoss::CarrierMeshNotTransferred {
             stream: si,
@@ -2477,9 +2540,8 @@ fn project_stream_topology(
     adaptive_geometry_budget.clear_blend_frame_cache();
     completion_geometry_budget.clear_blend_frame_cache();
     let framed: BTreeSet<u32> = if projection_host.stored_ownership {
-        crate::records::PrimaryRecords::read(view.source)
-            .ok()
-            .flatten()
+        view.primary
+            .as_ref()
             .map(|records| records.nodes().map(|node| node.index()).collect())
             .unwrap_or_default()
     } else {
@@ -2529,7 +2591,8 @@ fn project_stream_topology(
 
 /// Validate and complete the stream's support-UV lanes and intersection
 /// pcurves, attach its deferred FIN pcurves, and record the facts of its
-/// topology projection.
+/// topology projection. `stated_lanes` holds the lanes that the stream's
+/// carriers state before its topology projection.
 fn complete_stream_lanes(
     ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
@@ -2537,7 +2600,7 @@ fn complete_stream_lanes(
     carriers: &StreamCarriers,
     budgets: &DecodeBudgets<'_>,
     topology_projection: TopologyProjection,
-    intersection_starts: IntersectionEntityStarts,
+    (intersection_starts, stated_lanes): (IntersectionEntityStarts, &BTreeSet<(usize, usize)>),
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
@@ -2546,6 +2609,8 @@ fn complete_stream_lanes(
         derived_bodies,
         model_endpoint_witnesses,
         support_uv_lane_geometry_exhausted,
+        chart_edges,
+        completed_rail_orders,
         ..
     } = state;
     let si = pass.si;
@@ -2587,11 +2652,23 @@ fn complete_stream_lanes(
     *support_uv_lane_geometry_exhausted |= support_uv_validation.lane_geometry_exhausted;
     let newly_validated_endpoint_witnesses = support_uv_validation.endpoint_witnesses;
     serialized_support_uv_geometry_budget.clear_blend_frame_cache();
+    let before_serialized = crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(
+        ir,
+        intersection_starts.procedural_curves,
+    );
     complete_ext11_support_uv_with_budget(
         ir,
         pending_ext11_support_uv,
         serialized_support_uv_geometry_budget,
     )?;
+    let mut stated_lanes = stated_lanes.clone();
+    stated_lanes.extend(
+        crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(
+            ir,
+            intersection_starts.procedural_curves,
+        )
+        .difference(&before_serialized),
+    );
     support_uv_geometry_budget.clear_blend_frame_cache();
     coupled_support_uv_geometry_budget.clear_blend_frame_cache();
     complete_parameterization_equivalent_support_uv(ir)?;
@@ -2692,6 +2769,7 @@ fn complete_stream_lanes(
     if let Some(body) = topology_projection.derived_body {
         derived_bodies.push((body, derived_body_kind(graph)));
     }
+    chart_edges.extend(topology_projection.chart_edges);
     let assumed_section_orders: BTreeSet<String> = [
         adaptive_geometry_budget,
         completion_geometry_budget,
@@ -2723,6 +2801,34 @@ fn complete_stream_lanes(
         annotations,
         attachment_geometry_budget,
     )?;
+    let completion_budgets = [
+        adaptive_geometry_budget,
+        completion_geometry_budget,
+        support_uv_geometry_budget,
+        coupled_support_uv_geometry_budget,
+        serialized_support_uv_geometry_budget,
+        attachment_geometry_budget,
+    ];
+    let mut read = BTreeMap::new();
+    for budget in completion_budgets {
+        for (surface, starts) in budget.take_blend_section_orders_read() {
+            read.entry(surface)
+                .or_insert_with(BTreeSet::new)
+                .extend(starts);
+        }
+    }
+    let mut assumed = assumed_section_orders;
+    assumed.extend(attachment_geometry_budget.take_blend_section_orders_assumed());
+    completed_rail_orders.record(
+        ir,
+        (
+            intersection_starts.procedural_curves,
+            &stated_lanes,
+            intersection_starts.pcurves,
+        ),
+        &assumed,
+        &read,
+    );
     Ok(())
 }
 
@@ -2883,6 +2989,8 @@ fn finish_decode(
         completion_streams,
         model_endpoint_witnesses: _,
         support_uv_lane_geometry_exhausted,
+        chart_edges,
+        completed_rail_orders,
     } = state;
     let DecodeBudgets {
         transfer_limit,
@@ -2911,6 +3019,14 @@ fn finish_decode(
         && ir.geometry.edges.is_empty()
     {
         return Ok(Err(XtRefused { given_up }));
+    }
+    if !host.hooks.completes_boundaries() {
+        crate::xt::carrier::blend::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &completed_rail_orders,
+        )
+        .map_err(CodecError::from)?;
     }
     let transfer_facts = transfer_stream_extras(
         &mut ir,
@@ -2956,6 +3072,8 @@ fn finish_decode(
             container_stream: host.container_stream.clone(),
             chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
             ring_partners: host.hooks.ring_partners(),
+            unpaired_fin_link: host.hooks.unpaired_fin_link(),
+            dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
         };
@@ -3031,6 +3149,8 @@ fn finish_decode(
         stats,
         given_up,
         parts: Some(parts),
+        chart_edges,
+        completed_rail_orders,
     }))
 }
 
@@ -3094,10 +3214,15 @@ pub(crate) fn part_streams(
                 .name()
                 .clone(),
         };
+        let part_name = host
+            .hooks
+            .part_stream_name(index, stream)
+            .unwrap_or_else(|| name.clone());
         named.push(PartStream {
             index,
             ordinal,
             name,
+            part_name,
             holder: container_scope.id_from_display_kind(
                 host.profiles.identity.kind(XtIdentityKind::RetainedStream),
                 ordinal,
@@ -3127,7 +3252,10 @@ fn transfer_stream_extras(
     let mut wires = Vec::new();
     let mut local_curves = Vec::new();
     for (si, ordinal, source_stream) in streams {
-        let extras = primary_extras(parsed.stream(*si).source);
+        let extras = parsed
+            .primary(*si)
+            .map(extras_from_records)
+            .unwrap_or_default();
         attach_faceless_solid_regions(ir, profiles, *ordinal, &extras.faceless_solid_regions)?;
         if let Some(wire) = stream_wire(parsed, *si, *ordinal, &extras, profiles, layout)? {
             wires.push((source_stream.clone(), wire));

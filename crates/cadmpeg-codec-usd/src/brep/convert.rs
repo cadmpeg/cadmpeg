@@ -1619,7 +1619,7 @@ fn on_edge(
         else {
             return false;
         };
-        seeds.distance(point).is_some_and(|gap| gap <= tolerance)
+        seeds.within(point, tolerance)
     })
 }
 

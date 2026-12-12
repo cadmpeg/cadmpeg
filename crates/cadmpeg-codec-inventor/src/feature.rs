@@ -222,6 +222,8 @@ pub(crate) struct FeatureInventory {
     pub(crate) sheet_metal_unfold_selections: Vec<sheet_metal::unfold::Selection>,
     pub(crate) sheet_metal_styles: Vec<sheet_metal::style::Style>,
     pub(crate) sheet_metal_flanges: Vec<sheet_metal::flange::Flange>,
+    /// Sheet-metal face records that a Mirror lists as participants.
+    pub(crate) sheet_metal_faces: Vec<sheet_metal::flange::Flange>,
     /// Segment major versions of sheet-metal style records without a field layout.
     pub(crate) unread_style_versions: std::collections::BTreeSet<u8>,
     pub(crate) dimensions: Vec<revolve::Dimension>,
@@ -1035,6 +1037,7 @@ pub(crate) fn inventory(
     )?;
     mirror::admit_operands(ctx, document, &mut inventory)?;
     sheet_metal::contour::read_attachments(ctx, document, &mut inventory)?;
+    sheet_metal::plate_inputs::read(ctx, document, &mut inventory)?;
     Ok(inventory)
 }
 
@@ -2789,7 +2792,13 @@ pub(crate) fn project(
                 &sketch.transforms,
                 &inventory.work_planes,
             )
-            .with_generated_nodes(&inventory.features, &inventory.labels);
+            .with_generated_nodes(&inventory.features, &inventory.labels)
+            .with_sheet_metal_parents(
+                inventory
+                    .sheet_metal_flanges
+                    .iter()
+                    .chain(&inventory.sheet_metal_faces),
+            );
             let seeds = unique_index(
                 inventory
                     .features
@@ -2936,13 +2945,6 @@ pub(crate) fn project(
             item.neutral && matches!(item.operation(&operations), Some(Operation::Contour { .. }))
         })
         .count();
-    neutral -= sheet_metal::projection::reject_unresolved_inputs(
-        ctx,
-        &mut projected,
-        &mut operations,
-        inventory,
-        &mut plate_refusals,
-    )?;
     neutral += sheet_metal::projection::project_bends(
         ctx,
         &mut projected,

@@ -145,7 +145,11 @@ pub(crate) fn stream_wire(
             )?;
             curves.insert(node.xmt(), id);
         }
-        for polyline in crate::xt::carrier::polyline::parse(stream.source).curves {
+        for polyline in parsed
+            .primary(index)
+            .into_iter()
+            .flat_map(|records| crate::xt::carrier::polyline::parse(records).curves)
+        {
             let id: CurveId = scope.id_from_display_kind(
                 profiles.identity.kind(XtIdentityKind::PolylineCurve),
                 polyline.xmt,

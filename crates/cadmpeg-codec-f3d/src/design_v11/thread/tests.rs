@@ -235,3 +235,30 @@ fn a_thread_notes_its_native_detail_and_its_start() {
     ]);
     assert!(detail(&hole.stated()).contains("40"));
 }
+
+#[test]
+fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
+    let mut stored = construction();
+    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let mut hole = scope(DesignFeatureKind::Hole);
+    let mut thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
+    for (scope, previous, state) in [(&mut hole, 1, 2), (&mut thread, 2, 3)] {
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
+    }
+    let scopes = [hole.clone(), thread.clone()];
+    assert_eq!(result_scope(&hole, &scopes).unwrap().record_index, 40);
+    let scopes = [hole.clone(), thread.clone(), thread.clone()];
+    assert!(result_scope(&hole, &scopes).is_none());
+    thread.output_bodies.clear();
+    assert!(result_scope(&hole, &[hole.clone(), thread]).is_none());
+}

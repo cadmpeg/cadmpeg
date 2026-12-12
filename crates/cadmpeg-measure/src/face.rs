@@ -49,14 +49,16 @@ use readings::{face_area, AreaInput, Readings};
 
 /// Everything measured about one face.
 pub(crate) struct FaceResult<'ir> {
-    pub(crate) row: FaceMeasures,
+    // Move the row and both readings by pointer through the worker results,
+    // their ordered collection and the face index.
+    pub(crate) row: Box<FaceMeasures>,
     /// The face's box under its reported reading, when measured.
     pub(crate) aabb: Option<Aabb>,
     /// The face's box under the declared and the complement reading.
     aabbs: [Option<Aabb>; 2],
     /// The values that depend on the reading of a declared-orientation
     /// face, under both readings.
-    readings: FaceReadings,
+    readings: Box<FaceReadings>,
     /// The face's chart, when it resolves.
     pub(crate) chart: Option<Chart<'ir>>,
     /// The allowance of the face's boundary.
@@ -751,10 +753,10 @@ impl<'ir> FaceInput<'_, 'ir> {
             if region.rule == RegionRule::WholeSurface && nurbs.closed_domain(tau));
         let natural = region.as_ref().is_ok_and(|region| region.exterior != 0.0) && !closed_domain;
         let mut result = FaceResult {
-            row,
+            row: Box::new(row),
             aabb: aabbs[0],
             aabbs,
-            readings,
+            readings: Box::new(readings),
             chart: chart.as_ref().ok().cloned(),
             alpha,
             tau,
@@ -1428,13 +1430,21 @@ fn extent_quantities(
                 )? {
                     Ok(ranges) => {
                         let [u, v] = ranges.map(|range| {
-                            measured(
-                                Range::new(range.min, range.max),
-                                Unit::One,
-                                Method::BoundaryExtremum,
-                                Errors::new(range.numeric_error, 0.0),
-                                id,
-                            )
+                            if range.numeric_error.is_finite() {
+                                measured(
+                                    Range::new(range.min, range.max),
+                                    Unit::One,
+                                    Method::BoundaryExtremum,
+                                    Errors::new(range.numeric_error, 0.0),
+                                    id,
+                                )
+                            } else {
+                                Quantity::Unavailable(Unavailable::new(
+                                    UnavailableReason::EvaluationNoValue,
+                                    Some(id),
+                                    "a boundary point's parameter is not determined where its section degenerates",
+                                ))
+                            }
                         });
                         extents.u_range = Some(u);
                         extents.v_range = Some(v);

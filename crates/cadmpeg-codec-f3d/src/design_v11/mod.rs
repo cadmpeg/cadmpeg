@@ -805,10 +805,18 @@ pub(crate) fn state_tails<'a>(
                 crate::ids::native_stream(&scope.id)?,
                 u64::from(scope.record_index),
             );
+            let result = thread::result_scope(scope, &records.design_parameter_scopes)
+                .filter(|result| {
+                    histories.is_some_and(|histories| {
+                        histories.contains_key(&scope.id)
+                            && histories.get(&scope.id) == histories.get(&result.id)
+                    })
+                })
+                .unwrap_or(scope);
             Some((
                 key,
                 states::Tail {
-                    state: scope.history_state_id(),
+                    state: result.history_state_id(),
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
                     history: histories

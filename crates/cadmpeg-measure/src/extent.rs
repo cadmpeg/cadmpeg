@@ -126,8 +126,12 @@ fn piece_ranges(
         }));
     }
     let mut charge = |units| eval.charge(units);
+    let mut uncertainty = [0.0_f64; 2];
     let mut f = |t: f64| -> Measure<([f64; 2], [f64; 2])> {
         let sample = piece.sample(eval, chart, t)?;
+        for (bound, sampled) in uncertainty.iter_mut().zip(sample.uncertainty) {
+            *bound = bound.max(sampled);
+        }
         Ok((sample.uv, sample.duv))
     };
     let found = extrema(
@@ -138,7 +142,11 @@ fn piece_ranges(
         &piece.breaks(),
         parameter_precision(chart)?,
     )?;
-    Ok(found.map(|found| ([found.min, found.max], found.error)))
+    let [u, v] = found;
+    Ok([
+        ([u.min, u.max], u.error + uncertainty[0]),
+        ([v.min, v.max], v.error + uncertainty[1]),
+    ])
 }
 
 /// The precision of a piece's lifted parameters: the inversion resolution

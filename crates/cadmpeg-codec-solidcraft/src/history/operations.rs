@@ -4,15 +4,18 @@
 //! A fillet, chamfer, shell, move, remove, combine, scale, pattern, mirror,
 //! sweep, loft, coil, hole, split, draft, thread, face offset, and face
 //! deletion carry their operation semantics. A construction plane is a datum
-//! plane. A pick is a model point that snaps to the nearest edge or face; an
-//! edge or face operand keeps its picks and their persistent names as its
-//! native selection, and a body operand keeps the body names.
+//! plane. A pick is a model point that snaps to the nearest edge or face. A
+//! split face whose name parses is that face; every other edge or face operand
+//! keeps its picks and their persistent names as its native selection, and a
+//! body operand keeps the body names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::design::construction::{kinds, Construction};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, InputRole, Relation, ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{
@@ -36,10 +39,10 @@ use cadmpeg_ir::design::ops::swept::{
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    Boolean, Hand, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
+    Hand, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, NativeOwner, Ordered, PickTarget, Selection, Unordered,
+    Anchor, NativeOwner, Ordered, PickTarget, PrincipalEntity, Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroReal, PositiveReal, SlopeAngle};
@@ -47,6 +50,7 @@ use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
+use super::names;
 use super::sketch::{self, Frame, V3};
 use super::SketchUse;
 
@@ -68,6 +72,14 @@ pub(super) struct Inputs<'i> {
     pub(super) planes: &'i BTreeMap<u64, Frame>,
     /// The resolved sketches, by feature id.
     pub(super) sketches: &'i BTreeMap<u64, SketchUse>,
+    /// Face-name flags of the extrudes decoded so far, with timeline order.
+    pub(super) faces: super::names::FaceCatalog<'i>,
+    /// Count parameters stored as integers.
+    pub(super) integers: &'i BTreeSet<String>,
+    /// Replay class of each feature decoded so far.
+    pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
+    /// The feature that creates each body name.
+    pub(super) bodies: &'i BTreeMap<String, u64>,
 }
 
 /// The selection of picked edges or faces: the picks and their persistent
@@ -164,7 +176,13 @@ impl Inputs<'_> {
             "coil" => self.coil(record),
             "hole" => self.hole(record),
             "split_body" => self.split(bodies(record.get("body")?)?, record),
-            "split_face" => self.split(picked(record, "faces", "face_names")?, record),
+            "split_face" => self.split(
+                record
+                    .get("face_names")
+                    .and_then(|names| names::face_picks(names, record.get("faces")?, self.faces))
+                    .or_else(|| picked(record, "faces", "face_names"))?,
+                record,
+            ),
             "delete_face" => Some(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
                 faces: picked(record, "faces", "face_names")?,
                 heal: Some(
@@ -181,15 +199,12 @@ impl Inputs<'_> {
             "loft" => self.loft(record),
             "draft" => self.draft(record),
             "thread" => Self::thread(record),
-            "construction_plane" => {
-                let frame = sketch::plane(record.get("plane")?, self.scope, self.planes, 0)?;
-                Some(FeatureOperation::Datum(Box::new(Datum {
-                    element: DatumElement::Plane(make::plane(&frame)?),
-                    link: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                })))
-            }
+            "construction_plane" => Some(FeatureOperation::Datum(Box::new(Datum {
+                element: DatumElement::Plane(self.built_plane(record.get("plane")?)?),
+                link: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            }))),
             _ => None,
         }
     }
@@ -274,19 +289,67 @@ impl Inputs<'_> {
         })))
     }
 
-    /// The plane of the construction plane `reference` names, with the datum
-    /// as its input.
-    fn datum_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
-        if reference.get("type")?.as_str()? != "construction" {
-            return None;
+    /// The resolved plane of `reference`, with one live input when the writer
+    /// would emit that reference unchanged.
+    fn built_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
+        let frame = sketch::plane(reference, self.scope, self.planes, 0)?;
+        let mut plane = make::plane(&frame)?;
+        if let Some(input) = self.plane_input(reference) {
+            plane.inputs = vec![input];
         }
-        let feature = reference.get("feature")?.as_u64()?;
-        let mut plane = make::plane(self.planes.get(&feature)?)?;
-        plane.inputs = vec![make::coincident(make::named(vec![PickTarget::Datum {
-            feature: make::feature_id(&feature.to_string()),
-            part: None,
-        }])?)];
         Some(plane)
+    }
+
+    /// The plane a split or mirror can name. A resolved-only frame has no
+    /// input, so the split stays native and the mirror keeps the frame.
+    fn datum_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
+        let plane = self.built_plane(reference)?;
+        (!plane.inputs.is_empty()).then_some(plane)
+    }
+
+    /// One input the plane writer reproduces: an XY, XZ, or YZ origin or a
+    /// datum, that plane flipped, or an offset of either. A flip about Y
+    /// reverses X, and the written flip reverses Y, so it stays resolved.
+    /// A named view and a deeper plane stay resolved for the same reason.
+    fn plane_input(&self, reference: &Value) -> Option<ConstructionInput> {
+        match reference.get("type")?.as_str()? {
+            "origin" => origin_input(reference.get("name")?.as_str()?),
+            "construction" => {
+                let feature = reference.get("feature")?.as_u64()?;
+                self.planes.contains_key(&feature).then_some(())?;
+                Some(make::coincident(make::named(vec![PickTarget::Datum {
+                    feature: make::feature_id(&feature.to_string()),
+                    part: None,
+                }])?))
+            }
+            "flipped" => {
+                if reference.get("about_y").and_then(Value::as_bool) == Some(true) {
+                    return None;
+                }
+                let mut input = self.plane_input(reference.get("base")?)?;
+                if !open_coincident(&input) {
+                    return None;
+                }
+                input.reversed = Some(true);
+                Some(input)
+            }
+            "offset" => {
+                let mut input = self.plane_input(reference.get("base")?)?;
+                if !open_coincident(&input) {
+                    return None;
+                }
+                let distance = reference.get("distance")?;
+                let length = super::bind::signed_length(self.scope, distance)
+                    .or_else(|| make::length(self.scope.eval_json(distance, Kind::Length)?))?;
+                input.role = Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Offset,
+                });
+                input.value = Some(ScalarDimension::Length(length));
+                Some(input)
+            }
+            _ => None,
+        }
     }
 
     /// A split by a construction plane. A tool given by faces or a point has
@@ -398,7 +461,11 @@ impl Inputs<'_> {
 
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
         let radius = make::positive(length(self.scope, record.get("radius"))?)?;
-        let size = match record.get("style").and_then(Value::as_str) {
+        let size = match record.get("style").and_then(|style| {
+            style
+                .as_str()
+                .or_else(|| style.get("type").and_then(Value::as_str))
+        }) {
             None | Some("constant") => FilletSize::Radius(radius),
             Some("chord") => FilletSize::Chord(radius),
             Some(_) => return None,
@@ -574,7 +641,7 @@ impl Inputs<'_> {
     }
 
     /// The seeds of a pattern or mirror: its features, or its bodies.
-    fn seeds(record: &Value) -> Option<PatternSeeds> {
+    fn seeds(&self, record: &Value) -> Option<PatternSeeds> {
         if let Some(names) = record
             .get("bodies")
             .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
@@ -584,26 +651,30 @@ impl Inputs<'_> {
                 join: None,
             });
         }
-        let features = record
-            .get("features")?
-            .as_array()?
-            .iter()
-            .map(|feature| {
-                Some(PickTarget::FeatureResult(make::feature_id(
-                    &feature.as_u64()?.to_string(),
-                )))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        (!features.is_empty()).then_some(())?;
+        let mut features = Vec::new();
+        let mut replays = Vec::new();
+        for feature in record.get("features")?.as_array()? {
+            let id = feature.as_u64()?;
+            replays.push(
+                self.replays
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(crate::seed_replay::SeedReplay::Other),
+            );
+            features.push(PickTarget::FeatureResult(make::feature_id(&id.to_string())));
+        }
+        if features.is_empty() {
+            return None;
+        }
         Some(PatternSeeds::Features {
             features: make::named(features)?,
-            method: None,
+            method: crate::seed_replay::decoded_method(&replays),
         })
     }
 
-    fn patterned(record: &Value, layout: PatternLayout) -> Option<FeatureOperation> {
+    fn patterned(&self, record: &Value, layout: PatternLayout) -> Option<FeatureOperation> {
         Some(FeatureOperation::Pattern(Box::new(Pattern {
-            seeds: Self::seeds(record)?,
+            seeds: self.seeds(record)?,
             layout,
             instances: PatternInstances::Implicit(Vec::new()),
             native_options: NativeOptions::new(),
@@ -619,7 +690,7 @@ impl Inputs<'_> {
             "path" => self.path(kind)?,
             _ => return None,
         };
-        Self::patterned(record, layout)
+        self.patterned(record, layout)
     }
 
     /// One direction of a rectangular pattern: its direction, count,
@@ -632,10 +703,9 @@ impl Inputs<'_> {
         reversed: &str,
     ) -> Option<LinearRun> {
         let mut direction = unit(sketch::direction(pattern.get(format!("dir{suffix}")))?)?;
-        let count = count(self.scope, pattern.get(format!("count{suffix}")))?;
-        let spacing = self
-            .scope
-            .eval_json(pattern.get(format!("spacing{suffix}"))?, Kind::Length)?;
+        let count_expr = pattern.get(format!("count{suffix}"))?;
+        let spacing_expr = pattern.get(format!("spacing{suffix}"))?;
+        let spacing = self.scope.eval_json(spacing_expr, Kind::Length)?;
         let alignment = pattern
             .get(alignment)
             .and_then(Value::as_str)
@@ -646,12 +716,24 @@ impl Inputs<'_> {
         if signed < 0.0 {
             direction = direction.map(|component| -component);
         }
+        // A negative spacing is carried by the direction. Binding the name
+        // would keep that flip and also emit the negative expression.
+        let pitch = if spacing >= 0.0 {
+            super::bind::length_link(self.scope, spacing_expr, spacing)
+                .or_else(|| make::length(spacing))?
+        } else {
+            make::length(signed.abs())?
+        };
         Some(LinearRun {
             direction: make::direction(direction)?,
             run: PatternRun {
                 spacing: Spacing::Pitch {
-                    count: Some(Dimension::Literal(count)),
-                    pitch: Some(make::length(signed.abs())?),
+                    count: Some(super::bind::count_dimension(
+                        self.scope,
+                        count_expr,
+                        self.integers,
+                    )?),
+                    pitch: Some(pitch),
                 },
                 sides: Some(if alignment == "center" {
                     RunSides::Symmetric {
@@ -701,7 +783,7 @@ impl Inputs<'_> {
             0.0
         };
         let reversed = pattern.get("reversed").and_then(Value::as_bool) == Some(true);
-        let (spacing, sides) = match pattern.get("alignment").and_then(Value::as_str) {
+        let (mut spacing, sides) = match pattern.get("alignment").and_then(Value::as_str) {
             None | Some("right" | "left") => {
                 let left = pattern.get("alignment").and_then(Value::as_str) == Some("left");
                 if (step < 0.0) != (left != reversed) {
@@ -734,6 +816,29 @@ impl Inputs<'_> {
             }
             Some(_) => return None,
         };
+        // The writer emits a parameter from a span or a full-turn fit. A
+        // pitch is only written when both the count and the angle are literals,
+        // which is the form a literal pattern already has. A centered run is
+        // not one-sided, so it keeps that pitch.
+        if matches!(sides, RunSides::One) && total >= 0.0 {
+            if let Some(count_dim) =
+                super::bind::count_dimension(self.scope, pattern.get("count")?, self.integers)
+            {
+                let angle = super::bind::angle_link(self.scope, pattern.get("angle")?);
+                if matches!(count_dim, Dimension::Parameter(_)) || angle.is_some() {
+                    spacing = if angle.is_none() && full {
+                        Spacing::Fit {
+                            count: Some(count_dim),
+                        }
+                    } else {
+                        Spacing::Span {
+                            count: Some(count_dim),
+                            span: Some(angle.or_else(|| make::angle(total))?),
+                        }
+                    };
+                }
+            }
+        }
         Some(PatternLayout::Circular(CircularLayout {
             axis: make::axis(origin, axis)?,
             angular: PatternRun {
@@ -778,9 +883,16 @@ impl Inputs<'_> {
         {
             return None;
         }
-        let count = count(self.scope, pattern.get("count"))?;
-        let distance = make::length(length(self.scope, pattern.get("spacing"))?)?;
-        let count = Some(Dimension::Literal(count));
+        let count_expr = pattern.get("count")?;
+        let spacing_expr = pattern.get("spacing")?;
+        let distance = length(self.scope, Some(spacing_expr))?;
+        let distance = super::bind::length_link(self.scope, spacing_expr, distance)
+            .or_else(|| make::length(distance))?;
+        let count = Some(super::bind::count_dimension(
+            self.scope,
+            count_expr,
+            self.integers,
+        )?);
         let spacing = if pattern.get("extent").and_then(Value::as_bool) == Some(true) {
             Spacing::Span {
                 count,
@@ -813,7 +925,7 @@ impl Inputs<'_> {
             Some(plane) => plane,
             None => make::plane(&sketch::plane(reference, self.scope, self.planes, 0)?)?,
         };
-        Self::patterned(
+        self.patterned(
             record,
             PatternLayout::Mirror(MirrorLayout {
                 plane,
@@ -887,7 +999,7 @@ impl Inputs<'_> {
                 end: None,
             },
             transition: None,
-            output: make::output(record),
+            output: make::output(record, self.bodies),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })))
@@ -947,13 +1059,7 @@ impl Inputs<'_> {
         } else {
             Hand::Right
         };
-        let mut output = make::output(record);
-        if let (Some(Boolean::Apply { targets, .. }), Some(selected)) = (
-            &mut output.boolean,
-            record.get("targets").and_then(bodies::<Unordered>),
-        ) {
-            *targets = Some(Targets::Selected(selected));
-        }
+        let output = make::output(record, self.bodies);
         // The helix starts on the frame's x axis.
         let placed = make::frame(make::frame_of(base, radial, axis)?);
         Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
@@ -1052,11 +1158,33 @@ impl Inputs<'_> {
                 smoothing: None,
                 section_law: None,
             },
-            output: make::output(record),
+            output: make::output(record, self.bodies),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })))
     }
+}
+
+fn origin_input(name: &str) -> Option<ConstructionInput> {
+    let entity = match name.to_ascii_uppercase().as_str() {
+        "XY" => PrincipalEntity::XyPlane,
+        "XZ" => PrincipalEntity::XzPlane,
+        "YZ" => PrincipalEntity::YzPlane,
+        _ => return None,
+    };
+    Some(make::coincident(make::named(vec![
+        PickTarget::Principal {
+            entity,
+            container: None,
+        },
+    ])?))
+}
+
+fn open_coincident(input: &ConstructionInput) -> bool {
+    input.reversed != Some(true)
+        && input.role.as_ref().is_some_and(|role| {
+            role.subject == Subject::Whole && role.relation == Relation::Coincident
+        })
 }
 
 /// The profile of an operation on the sketch of `sketch`: the whole sketch,

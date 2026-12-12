@@ -66,6 +66,8 @@ pub(crate) enum SolidcraftLossCode {
     /// A blend face keeps its net as its carrier; its definition stays in
     /// the retained cache.
     BlendReduced,
+    /// A sweep face keeps its net as its carrier; its definition stays in the cache.
+    SweepReduced,
     /// A face that two shells use is written in the first shell only.
     FaceShared,
     /// A sketch curve has no neutral sketch entity.
@@ -83,6 +85,11 @@ pub(crate) enum SolidcraftLossCode {
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
     PendingChangeUnread,
+    /// A split piece named a side that was read from its saved witness point.
+    SplitSideInferred,
+    /// A feature could not be written, so the writer replaced a timeline
+    /// prefix with a STEP import and kept the features after that prefix.
+    WriterHistoryStepFallback,
 }
 
 impl SolidcraftLossCode {
@@ -111,6 +118,7 @@ impl SolidcraftLossCode {
         Self::SurfaceUntyped,
         Self::PcurveOmitted,
         Self::BlendReduced,
+        Self::SweepReduced,
         Self::FaceShared,
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
@@ -119,6 +127,8 @@ impl SolidcraftLossCode {
         Self::AssemblyOccurrenceUnplaced,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
+        Self::SplitSideInferred,
+        Self::WriterHistoryStepFallback,
     ];
 
     #[must_use]
@@ -147,6 +157,7 @@ impl SolidcraftLossCode {
             Self::SurfaceUntyped => "geometry.surface-untyped",
             Self::PcurveOmitted => "geometry.pcurve-omitted",
             Self::BlendReduced => "geometry.blend-reduced",
+            Self::SweepReduced => "geometry.sweep-reduced",
             Self::FaceShared => "topology.face-shared",
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
@@ -155,6 +166,8 @@ impl SolidcraftLossCode {
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
+            Self::SplitSideInferred => "history.split-side-inferred",
+            Self::WriterHistoryStepFallback => "writer.history-step-fallback",
         }
     }
 
@@ -165,7 +178,9 @@ impl SolidcraftLossCode {
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::PcurveOmitted
-            | Self::BlendReduced => Severity::Info,
+            | Self::BlendReduced
+            | Self::SweepReduced
+            | Self::SplitSideInferred => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -190,7 +205,8 @@ impl SolidcraftLossCode {
             | Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyLinksUndecoded
-            | Self::PendingChangeUnread => Severity::Warning,
+            | Self::PendingChangeUnread
+            | Self::WriterHistoryStepFallback => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -206,9 +222,12 @@ impl SolidcraftLossCode {
                 LossTaxonomy::AssetNotTransferred
             }
             Self::HistoryUndecoded
+            | Self::ModelCacheUndecoded
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
-            | Self::SketchConstraintNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::SketchConstraintNative
+            | Self::SplitSideInferred
+            | Self::WriterHistoryStepFallback => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -219,13 +238,14 @@ impl SolidcraftLossCode {
             | Self::EntryRetained
             | Self::DrawingUndecoded
             | Self::DocumentUnreadable => LossTaxonomy::RecordNotTyped,
-            Self::ModelCacheUndecoded
-            | Self::ModelCacheStale
+            Self::ModelCacheStale
             | Self::ModelCacheMalformed
             | Self::BodyUndecoded
             | Self::CurveUntyped
             | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
-            Self::CurveApproximated | Self::BlendReduced => LossTaxonomy::ProceduralReduced,
+            Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -250,6 +270,27 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::SolidcraftLossCode;
+
+    #[test]
+    fn intermediate_model_cache_is_feature_history_loss() {
+        use cadmpeg_ir::report::loss::LossTaxonomy;
+        assert_eq!(
+            SolidcraftLossCode::ModelCacheUndecoded.shared_taxonomy(),
+            LossTaxonomy::FeatureHistoryRetained
+        );
+        assert_eq!(
+            SolidcraftLossCode::ModelCacheStale.shared_taxonomy(),
+            LossTaxonomy::GeometryNotTransferred
+        );
+        assert_eq!(
+            SolidcraftLossCode::ModelCacheMalformed.shared_taxonomy(),
+            LossTaxonomy::GeometryNotTransferred
+        );
+        assert_eq!(
+            SolidcraftLossCode::BodyUndecoded.shared_taxonomy(),
+            LossTaxonomy::GeometryNotTransferred
+        );
+    }
 
     #[test]
     fn code_strings_are_pinned() {
@@ -282,6 +323,7 @@ mod tests {
                 "geometry.surface-untyped",
                 "geometry.pcurve-omitted",
                 "geometry.blend-reduced",
+                "geometry.sweep-reduced",
                 "topology.face-shared",
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",
@@ -290,6 +332,8 @@ mod tests {
                 "assembly.occurrence-unplaced",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
+                "history.split-side-inferred",
+                "writer.history-step-fallback",
             ]
         );
     }

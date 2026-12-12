@@ -6,6 +6,7 @@ mod approximations;
 mod cages;
 mod collapsed_edges;
 mod cones;
+mod construction_carriers;
 mod drawings;
 mod helix;
 mod item_names;

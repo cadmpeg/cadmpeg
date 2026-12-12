@@ -16,6 +16,7 @@
 //! the tolerance stays where it is stored and takes the tangent of the
 //! circular arc through its neighbour.
 
+use crate::xt::emitted::blend_fit::BlendGeometry;
 use crate::xt::emitted::evaluate;
 use std::cell::RefCell;
 
@@ -33,7 +34,6 @@ pub(crate) const REFINED_CHORD_TOLERANCE_MM: f64 =
 /// Departure a piece at the split depth limit may keep; the chart's edges
 /// carry it as their tolerance.
 const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
-/// Points a trace may hold.
 /// Distance between successive Newton iterates at which a point has converged.
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 /// Newton iterations allowed for one point.
@@ -82,7 +82,7 @@ struct Node {
 /// Propagates an evaluator's resource refusal.
 pub(crate) fn refine(
     chart: &CurveGeometry,
-    supports: [Support<'_>; 2],
+    supports: [Support<'_, '_, '_>; 2],
 ) -> Result<Option<RefinedChart>, CodecError> {
     let refiner = Refiner {
         supports,
@@ -92,11 +92,18 @@ pub(crate) fn refine(
     finish(refiner, refined)
 }
 
-/// `result`, or the first refusal the refiner met.
+/// `result`, or the first refusal the refiner or a rolling-ball support met.
 fn finish(
-    refiner: Refiner<'_>,
+    refiner: Refiner<'_, '_>,
     result: Option<RefinedChart>,
 ) -> Result<Option<RefinedChart>, CodecError> {
+    for support in refiner.supports {
+        if let Support::Pipe(blend) | Support::Track(blend, _) = support {
+            if let Some(error) = blend.take_refusal() {
+                refiner.refusal.borrow_mut().get_or_insert(error);
+            }
+        }
+    }
     match refiner.refusal.into_inner() {
         Some(error) => Err(error),
         None => Ok(result),
@@ -105,19 +112,25 @@ fn finish(
 
 /// The evaluation context and supports of one refinement, and the first
 /// resource refusal an evaluation met.
-struct Refiner<'a> {
-    supports: [Support<'a>; 2],
+struct Refiner<'a, 'ctx> {
+    supports: [Support<'a, 'a, 'ctx>; 2],
     refusal: RefCell<Option<CodecError>>,
 }
 
-/// One support of a chart: an analytic surface.
+/// One support of a chart: an analytic surface, the pipe surface of a
+/// rolling-ball blend, or the contact track a rolling ball leaves on one of
+/// its supports, where the chart meets that support.
 #[derive(Clone, Copy)]
-pub(crate) enum Support<'a> {
+pub(crate) enum Support<'a, 'g, 'ctx> {
     /// An analytic surface.
     Analytic(&'a SurfaceGeometry),
+    /// The pipe surface of a rolling ball.
+    Pipe(&'a BlendGeometry<'g, 'ctx>),
+    /// The contact track of a rolling ball on its support of this index.
+    Track(&'a BlendGeometry<'g, 'ctx>, usize),
 }
 
-fn refine_with(refiner: &Refiner<'_>, chart: &CurveGeometry) -> Option<RefinedChart> {
+fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<RefinedChart> {
     let supports = refiner.supports;
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = chart else {
         return None;
@@ -271,7 +284,7 @@ fn bezier(control: &[Point3; 4], fraction: f64) -> Point3 {
 
 /// The largest distance of a checked interior point of the piece between two
 /// nodes from the intersection.
-fn departure(refiner: &Refiner<'_>, start: Node, end: Node) -> Option<Departure> {
+fn departure(refiner: &Refiner<'_, '_>, start: Node, end: Node) -> Option<Departure> {
     let control = piece(start, end)?;
     let mut departure: f64 = 0.0;
     let mut measured_on_supports = false;
@@ -301,11 +314,12 @@ struct Departure {
 }
 
 /// The larger distance of `point` from the two supports' surfaces.
-fn on_supports(refiner: &Refiner<'_>, point: Point3) -> Option<f64> {
+fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     let mut distance: f64 = 0.0;
     for support in refiner.supports {
         let (foot, _) = match support {
             Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point)?,
+            Support::Pipe(blend) | Support::Track(blend, _) => blend.pipe_foot(point)?,
         };
         distance = distance.max(foot.distance(point));
     }
@@ -337,7 +351,7 @@ fn arc_tangent(point: Point3, neighbour: Point3, tangent: Option<Vector3>) -> Op
 /// Append the nodes after `start` up to and including `end`. `parent` is the
 /// departure of the piece this one halves.
 fn split(
-    refiner: &Refiner<'_>,
+    refiner: &Refiner<'_, '_>,
     start: Node,
     end: Node,
     depth: usize,
@@ -432,7 +446,12 @@ const fn analytic(surface: &SurfaceGeometry) -> bool {
 
 /// The point of the supports' intersection nearest `point`, and the unit
 /// tangent of the intersection there.
-fn project(refiner: &Refiner<'_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+    for support in refiner.supports {
+        if let Support::Track(blend, side) = support {
+            return blend.track_point(side, point);
+        }
+    }
     let mut current = point;
     for _ in 0..MAX_NEWTON_STEPS {
         let (a, na) = support_foot(refiner.supports[0], current)?;
@@ -471,9 +490,11 @@ fn project(refiner: &Refiner<'_>, point: Point3) -> Option<(Point3, Vector3)> {
 }
 
 /// The point of `support` at or nearest `point` and its unit normal there.
-fn support_foot(support: Support<'_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn support_foot(support: Support<'_, '_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
     match support {
         Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point),
+        Support::Pipe(blend) => blend.pipe_foot(point),
+        Support::Track(..) => None,
     }
 }
 

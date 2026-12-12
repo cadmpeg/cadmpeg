@@ -960,6 +960,7 @@ mod synthetic {
                 ),
             ],
             indexed: std::collections::BTreeMap::new(),
+            first_unread: None,
             losses: Vec::new(),
         }
     }
@@ -1099,6 +1100,120 @@ mod synthetic {
         }
     }
 
+    #[test]
+    fn the_initial_extrusion_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.features.push(feature(
+            30,
+            "E",
+            Operation::Extrude {
+                sketch: 1,
+                end: End::Blind(0),
+                reversed: false,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+            panic!("extrusion");
+        };
+        assert_eq!(
+            extrude.output.boolean,
+            Some(cadmpeg_ir::design::options::Boolean::NewBody)
+        );
+    }
+
+    #[test]
+    fn an_extrusion_after_an_unread_state_states_no_boolean() {
+        let mut h = history();
+        h.features.truncate(2);
+        // A state between the sketch and the extrusion did not read: it may
+        // have made the body that the extrusion joins or cuts.
+        h.first_unread = Some(2);
+        h.features.push(feature(
+            30,
+            "E",
+            Operation::Extrude {
+                sketch: 1,
+                end: End::Blind(0),
+                reversed: false,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+            panic!("extrusion");
+        };
+        assert_eq!(extrude.output.boolean, None);
+    }
+
+    #[test]
+    fn the_initial_revolution_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.parameters[0].kind = ParameterKind::Angle;
+        h.features.push(feature(
+            30,
+            "R",
+            Operation::Revolve {
+                sketch: 1,
+                axis_origin: [0.0; 3],
+                axis_direction: [0.0, 0.0, 1.0],
+                axis_feature: None,
+                angle: 0,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Revolve(revolve) = operation(&ir, "R") else {
+            panic!("revolution");
+        };
+        assert_eq!(
+            revolve.output.boolean,
+            Some(cadmpeg_ir::design::options::Boolean::NewBody)
+        );
+    }
+
+    #[test]
+    fn chamfer_distance_forms_keep_parameters_and_native_controls() {
+        use cadmpeg_ir::design::ops::dressup::ChamferSize;
+        for (second, angle, form) in [("$", "$", 0), ("#11", "$", 1), ("$", "#12", 2)] {
+            let text = format!(
+                "HEADER; FILE_SCHEMA(('ALIBRE_SCHEMA')); ENDSEC; DATA;
+                #1=DESIGNPARTSTATECONTEXT((#2),#2);
+                #2=DESIGNSTATE('C',1,#3,.T.,$,$,$,$,$);
+                #3=CHAMFERDDOPERATION((),(#4),#10,{second},{angle},.F.,.F.,3);
+                #4=OPERATIONTARGETPROXY($,#5,0,0,3,0);
+                #5=TOPOLOGYSIGNATURE('#0');
+                #10=DOUBLEPARAMETER('A','',$,$,$,0,$,$,$,$,$,0.4);
+                #11=DOUBLEPARAMETER('B','',$,$,$,0,$,$,$,$,$,0.2);
+                #12=ANGLEPARAMETER('T','',$,$,$,0,$,$,$,$,$,#13);
+                #13=ANGLEUV(0.6); ENDSEC;"
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let h = crate::history::read(&part).unwrap().unwrap();
+            let (ir, losses) = project_of(&h);
+            let FeatureOperation::Chamfer(chamfer) = operation(&ir, "C") else {
+                panic!("chamfer");
+            };
+            let size = chamfer.sets[0].size.as_ref().unwrap();
+            assert!(matches!(
+                (form, size),
+                (0, ChamferSize::Distance(_))
+                    | (1, ChamferSize::Distances { .. })
+                    | (2, ChamferSize::DistanceAngle { .. })
+            ));
+            assert_eq!(h.parameters[0].value, 4.0);
+            assert!(chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("alibre:step-data-attributes")));
+            assert!(losses
+                .iter()
+                .any(|loss| loss.code == AlibreLossCode::HistoryChamferSettingsUnmapped.kind()));
+        }
+    }
+
     fn project() -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
         project_of(&history())
     }
@@ -1221,5 +1336,100 @@ mod synthetic {
         };
         assert_eq!(note.severity, Severity::Warning);
         assert!(note.message.contains("H1"), "{}", note.message);
+    }
+    #[test]
+    fn spatial_sketch_records_project_in_three_dimensions() {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
+        let text = b"HEADER; FILE_SCHEMA(('ALIBRE_SCHEMA')); ENDSEC; DATA;
+#1=DESIGNPARTSTATECONTEXT((#2),#2);
+#2=DESIGNSTATE('spatial',1,#3,.T.,$,$,$,$,$);
+#3=DEFINESKETCHXYZOPERATION((),#4);
+#4=DESIGNSKETCHXYZ('path',#5,0);
+#5=SKETCHXYZ('',(#6),(),(),#7);
+#6=FIGUREPRIMITIVEXYZ((),(#8,#9),#10,$,0,$,.F.);
+#7=CONSTRAINTCONTEXTXYZ((),());
+#8=REFERENCEPOINTXYZ(.F.,#7,#11,());
+#9=REFERENCEPOINTXYZ(.F.,#7,#12,());
+#10=LINEXYZ($,#11,#13);
+#11=CARTESIAN_POINT($,(1.,2.,3.));
+#12=CARTESIAN_POINT($,(1.,2.,7.));
+#13=VECTOR($,#14,4.);
+#14=DIRECTION($,(0.,0.,1.)); ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        assert!(history.losses.is_empty());
+        let (ir, losses) = project_of(&history);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == AlibreLossCode::HistoryPresentationUnmapped.kind()));
+        assert_eq!(ir.design.spatial_sketches.len(), 1);
+        assert!(ir.design.spatial_sketches[0].name.is_none());
+        assert!(ir.design.spatial_sketches[0]
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("alibre:sketch-name")));
+        assert!(matches!(
+            ir.design.features[0].definition.operation,
+            FeatureOperation::SpatialSketch(_)
+        ));
+        assert_eq!(ir.design.spatial_sketch_entities.len(), 3);
+        let EntityDefinition::Free(SpatialCurve::Bounded(line)) =
+            &ir.design.spatial_sketch_entities[0].definition
+        else {
+            panic!("line");
+        };
+        assert_eq!(line.range.unwrap().endpoints(), [0.0, 40.0]);
+        let cadmpeg_ir::geometry::InlineCurve::Line(carrier) = &line.carrier else {
+            panic!("line carrier");
+        };
+        assert_eq!(
+            carrier.origin().get(),
+            cadmpeg_ir::math::Point3 {
+                x: 10.0,
+                y: 20.0,
+                z: 30.0
+            }
+        );
+        for (entity, expected_z) in ir.design.spatial_sketch_entities[1..]
+            .iter()
+            .zip([30.0, 70.0])
+        {
+            let EntityDefinition::Free(SpatialCurve::Point(at)) = &entity.definition else {
+                panic!("point");
+            };
+            assert_eq!(
+                at.get(),
+                cadmpeg_ir::math::Point3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: expected_z
+                }
+            );
+        }
+        let unknown = String::from_utf8(text.to_vec())
+            .unwrap()
+            .replace("LINEXYZ", "UNKNOWNXYZ")
+            .replace(
+                "CONSTRAINTCONTEXTXYZ((),())",
+                "CONSTRAINTCONTEXTXYZ((#15),())",
+            )
+            .replace(
+                "#14=DIRECTION($,(0.,0.,1.));",
+                "#14=DIRECTION($,(0.,0.,1.)); #15=CONSTRAINTPAIRXYZ((),#7,99);",
+            );
+        let part = crate::part21::parse(&ctx, unknown.as_bytes()).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        assert!(history.losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySpatialGeometryUnmapped.kind()
+            && loss.message.contains("UNKNOWNXYZ")));
+        assert!(history.losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySpatialConstraintUnmapped.kind()
+            && loss.message.contains("CONSTRAINTPAIRXYZ")));
+        assert!(!history
+            .losses
+            .iter()
+            .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
     }
 }

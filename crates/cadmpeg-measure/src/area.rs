@@ -10,6 +10,7 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
+use crate::boundary::piece::Piece;
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::Column;
 use crate::canonical::surface::Chart;
@@ -95,15 +96,20 @@ fn cut_loop_integral(
     scale: f64,
 ) -> Measure<LoopIntegral> {
     let g0 = antiderivative(chart, base)?;
-    let target = Target::outer([scale * scale]);
+    let target = Target::outer([scale * scale; 2]).with_active([true, false]);
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
+    let mut swept = 0.0_f64;
     for (position, piece) in resolved.pieces.iter().enumerate() {
+        let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
         let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| -> Measure<[f64; 1]> {
+        let mut integrand = |t: f64| -> Measure<[f64; 2]> {
             let sample = piece.sample(eval, chart, t)?;
             let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-            Ok([(antiderivative(chart, v)? - g0) * sample.duv[0]])
+            Ok([
+                (antiderivative(chart, v)? - g0) * sample.duv[0],
+                bridge.swept(eval, chart, t, sample.uv, sample.swept)?,
+            ])
         };
         let integral = integrate(
             &mut charge,
@@ -115,9 +121,168 @@ fn cut_loop_integral(
         )?;
         value += integral.value[0];
         error += integral.error[0];
+        swept += integral.value[1].abs()
+            + bridge.ends(0, |[_, v]| {
+                let v = cut.map_or(v, |cut| cut.wrap(base, v));
+                antiderivative(chart, v).map(|g| g - g0)
+            })?;
     }
     accept(error, scale)?;
-    Ok(LoopIntegral { value, error, base })
+    Ok(LoopIntegral {
+        value,
+        error: error + settled(swept)?,
+        base,
+    })
+}
+
+/// A synthesized segment's ends, taken from the inverted ends of the pieces
+/// it joins, and the remaining inversion steps of those ends. The joined
+/// pieces carry the curve's own parameter velocity, so their integrals end
+/// where the exact ends are, while the segment runs between the inverted
+/// ends: an end off by a step `δ` moves the loop integral by the inner
+/// integral there times `δ` along the integration axis, and moves the
+/// segment itself across the surface.
+struct Bridge {
+    ends: Option<[([f64; 2], [f64; 2]); 2]>,
+}
+
+impl Bridge {
+    fn of(
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        pieces: &[Piece<'_>],
+        position: usize,
+    ) -> Measure<Self> {
+        let piece = &pieces[position];
+        if !piece.synthesized() || pieces.len() < 2 {
+            return Ok(Self { ends: None });
+        }
+        let before = &pieces[(position + pieces.len() - 1) % pieces.len()];
+        let after = &pieces[(position + 1) % pieces.len()];
+        let steps = [
+            before.inversion_step(eval, chart, before.t1)?,
+            after.inversion_step(eval, chart, after.t0)?,
+        ];
+        if steps.iter().flatten().all(|step| *step == 0.0) {
+            return Ok(Self { ends: None });
+        }
+        let ends = [
+            (piece.sample(eval, chart, piece.t0)?.uv, steps[0]),
+            (piece.sample(eval, chart, piece.t1)?.uv, steps[1]),
+        ];
+        Ok(Self { ends: Some(ends) })
+    }
+
+    /// The area per unit of the piece parameter that the piece sweeps at
+    /// `t`: on a bridged segment, `|N|` times a bound on the parameter-plane
+    /// area the step interpolated between its ends spans with the segment;
+    /// elsewhere the sample's own `swept`.
+    fn swept(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        t: f64,
+        uv: [f64; 2],
+        swept: f64,
+    ) -> Measure<f64> {
+        let Some([(from, start), (to, end)]) = self.ends else {
+            return Ok(swept);
+        };
+        let partials = chart.partials(eval, uv[0], uv[1])?;
+        let across =
+            |step: [f64; 2]| step[0] * (to[1] - from[1]).abs() + step[1] * (to[0] - from[0]).abs();
+        Ok(swept
+            + partials.du.cross(partials.dv).norm() * ((1.0 - t) * across(start) + t * across(end)))
+    }
+
+    /// `|inner(from)|·δ_from + |inner(to)|·δ_to` along `axis`, the
+    /// integration axis of the loop integral.
+    fn ends(&self, axis: usize, inner: impl Fn([f64; 2]) -> Measure<f64>) -> Measure<f64> {
+        let Some(ends) = self.ends else {
+            return Ok(0.0);
+        };
+        let mut moved = 0.0;
+        for (uv, step) in ends {
+            if step[axis] != 0.0 {
+                moved += inner(uv)?.abs() * step[axis];
+            }
+        }
+        Ok(moved)
+    }
+}
+
+/// The area by which the breaks at a piece's crease crossings may stand off
+/// the exact crossings. Across a knot line where a NURBS surface is only C0
+/// the integrand jumps, and the break found there is off the line by its
+/// own distance to it plus the remaining inversion step: over the piece
+/// parameter that covers, the quadrature integrates the wrong side's
+/// values, so the jump times that parameter span.
+fn crease_shift(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    piece: &Piece<'_>,
+    density: impl Fn(f64) -> Measure<f64>,
+) -> Measure<f64> {
+    let Chart::Nurbs(nurbs) = chart else {
+        return Ok(0.0);
+    };
+    let (low, high) = (piece.t0.min(piece.t1), piece.t0.max(piece.t1));
+    let mut shift = 0.0;
+    for axis in 0..2 {
+        let creases = nurbs.creases(axis);
+        if creases.is_empty() {
+            continue;
+        }
+        let knots = if axis == 0 {
+            nurbs.u_breaks()
+        } else {
+            nurbs.v_breaks()
+        };
+        let period = nurbs.periods[axis];
+        let distance = |values: &[f64], x: f64| {
+            values
+                .iter()
+                .map(|value| {
+                    let offset = x - value;
+                    period
+                        .map_or(offset, |period| offset - period * (offset / period).round())
+                        .abs()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        for t in piece.knot_crossings(eval, chart, axis)? {
+            let sample = piece.sample(eval, chart, t)?;
+            let off = distance(&creases, sample.uv[axis]);
+            if off > distance(&knots, sample.uv[axis]) {
+                continue;
+            }
+            let offset = off + sample.uncertainty[axis];
+            if !offset.is_finite() {
+                return Ok(f64::INFINITY);
+            }
+            if offset == 0.0 {
+                continue;
+            }
+            let span = (offset / sample.duv[axis].abs()).min(high - low);
+            let jump = density((t + span).min(high))? - density((t - span).max(low))?;
+            shift += jump.abs() * span;
+        }
+    }
+    Ok(shift)
+}
+
+/// The area error the boundary's remaining inversion steps leave, where
+/// every boundary point's step is determined.
+fn settled(swept: f64) -> Measure<f64> {
+    if swept.is_finite() {
+        Ok(swept)
+    } else {
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationNoValue,
+            None,
+            "a boundary point's remaining inversion step is not determined",
+        ))
+    }
 }
 
 fn accept(error: f64, scale: f64) -> Measure<()> {
@@ -140,15 +305,15 @@ fn inner(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let column = Column::new(eval, chart, u)?;
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
+    }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
         _ => (Vec::new(), 1.0),
     };
     let mut charge = |units| eval.charge(units);
-    let mut density = |s: f64| -> Measure<[f64; 1]> {
-        let partials = column.partials(eval, s)?;
-        Ok([partials.du.cross(partials.dv).norm()])
-    };
+    let mut density = |s: f64| -> Measure<[f64; 1]> { Ok([column.normal(eval, s)?.norm()]) };
     let integral = integrate(
         &mut charge,
         &mut density,
@@ -177,15 +342,15 @@ fn inner_across(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let row = Column::across(eval, chart, v)?;
+    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
+    }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
         _ => (Vec::new(), 1.0),
     };
     let mut charge = |units| eval.charge(units);
-    let mut density = |s: f64| -> Measure<[f64; 1]> {
-        let partials = row.partials(eval, s)?;
-        Ok([partials.du.cross(partials.dv).norm()])
-    };
+    let mut density = |s: f64| -> Measure<[f64; 1]> { Ok([row.normal(eval, s)?.norm()]) };
     let integral = integrate(
         &mut charge,
         &mut density,
@@ -211,35 +376,42 @@ fn generic_loop_integral(
     base: f64,
     scale: f64,
 ) -> Measure<LoopIntegral> {
-    let target = Target::outer([scale * scale, scale * scale]);
+    let target = Target::outer([scale * scale; 3]).with_active([true, true, false]);
     let along_u = match chart {
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
-    for piece in &resolved.pieces {
+    let mut swept = 0.0_f64;
+    for (position, piece) in resolved.pieces.iter().enumerate() {
+        let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
         let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| -> Measure<[f64; 2]> {
+        let mut density = |t: f64| -> Measure<[f64; 3]> {
             let sample = piece.sample(eval, chart, t)?;
+            let swept = bridge.swept(eval, chart, t, sample.uv, sample.swept)?;
             if let Some(u0) = along_u {
                 if sample.duv[1] == 0.0 {
-                    return Ok([0.0; 2]);
+                    return Ok([0.0, 0.0, swept]);
                 }
                 let (row, row_error) =
                     inner_across(eval, chart, sample.uv[1], [u0, sample.uv[0]], scale)?;
-                return Ok([row * sample.duv[1], row_error * sample.duv[1].abs()]);
+                return Ok([row * sample.duv[1], row_error * sample.duv[1].abs(), swept]);
             }
             if sample.duv[0] == 0.0 {
-                return Ok([0.0; 2]);
+                return Ok([0.0, 0.0, swept]);
             }
             let (column, column_error) =
                 inner(eval, chart, sample.uv[0], [base, sample.uv[1]], scale)?;
-            Ok([-column * sample.duv[0], column_error * sample.duv[0].abs()])
+            Ok([
+                -column * sample.duv[0],
+                column_error * sample.duv[0].abs(),
+                swept,
+            ])
         };
         let integral = integrate(
             &mut charge,
-            &mut integrand,
+            &mut density,
             piece.t0,
             piece.t1,
             &crate::flux::outer_breaks(eval, chart, piece)?,
@@ -254,9 +426,23 @@ fn generic_loop_integral(
         }
         value += integral.value[0];
         error += integral.error[0] + integral.value[1].abs();
+        swept += integral.value[2].abs()
+            + crease_shift(eval, chart, piece, |t| density(t).map(|[value, ..]| value))?
+            + match along_u {
+                Some(u0) => bridge.ends(1, |[u, v]| {
+                    inner_across(eval, chart, v, [u0, u], scale).map(|(row, _)| row)
+                })?,
+                None => bridge.ends(0, |[u, v]| {
+                    inner(eval, chart, u, [base, v], scale).map(|(column, _)| column)
+                })?,
+            };
     }
     accept(error, scale)?;
-    Ok(LoopIntegral { value, error, base })
+    Ok(LoopIntegral {
+        value,
+        error: error + settled(swept)?,
+        base,
+    })
 }
 
 /// The area of a chart's whole domain, `∫∫ |N| du dv`: closed forms on a

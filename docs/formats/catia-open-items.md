@@ -659,6 +659,12 @@ rectangle. This union can extend the extrusion axis even when the source and
 result directrix intervals agree. This ring contribution charges
 `geometry.parameter-map-accuracy-inferred`.
 
+The result-to-source affine reading and the identity continuation reading
+retain the two native intervals separately. When the affine lift leaves the
+base surface, identity continuation can remain inside the stored directrix
+knot domain and base surface chart. The selected reading and any use of the
+extended base chart charge `geometry.parameter-map-accuracy-inferred`.
+
 **Need.** Save an extrusion of a curved offset directrix with shifted and
 rescaled parameter intervals, then change its trim bounds. Compare the
 class-`14` intervals, source pcurve, base surface limits, ring curves and
@@ -666,9 +672,9 @@ model-space vertices to identify the map and permitted continuation.
 
 ### RU-01. Ruled offset result-window continuation
 
-**Question.** Which native incidence permits a ruled offset face trim to extend beyond the result V window confirmed by its outer class-`30` reference?
+**Question.** Which native incidence permits a ruled offset face trim without a stated outer-loop rectangle to extend beyond the result V window confirmed by its outer class-`30` reference?
 
-**Known.** A class-`31` offset cache can name an A-family class-`39` guide. The outer class-`30` reference confirms the cached result U and V intervals. Ruled V measures distance along the unit ruling. Shared shell edges can supply a face boundary beyond that stored V window. The decoder samples each trim at 65 stations and admits a widened V window only when both the V overrun and the measured model-space displacement from its stored-window boundary are at most 0.005 mm at every admitted station. An emitted face reports `geometry.ruled-sheet-extended` with its source offset, stored and recovered V windows, and largest extension. The stored interval remains native data.
+**Known.** A class-`31` offset cache can name an A-family class-`39` guide. The outer class-`30` reference confirms the cached result U and V intervals. Ruled V measures distance along the unit ruling. The outer-loop numeric tail can state a separate face parameter rectangle and model-space bounds. That face rectangle supplies a window beyond the cached result when its U interval remains within the guide knot interval and the shared shell boundary fits the chart and model bounds. Without this confirmation, the numeric continuation allowance remains 0.005 mm for both V overrun and measured model-space displacement, sampled at 65 stations per trim. An emitted face reports `geometry.ruled-sheet-extended` with its source offset, stored and selected V windows, largest extension, and whether the outer-loop rectangle supplied the window. The stored intervals remain native data.
 
 **Need.** Save a ruled offset face with a trim at each V limit, move one trim beyond its limit, and compare the class-`30` intervals, class-`31` cache and trim incidences to establish the continuation relation.
 
@@ -679,3 +685,43 @@ model-space vertices to identify the map and permitted continuation.
 **Known.** A forward owned-child or tagged reference supplies a slot offset from the first slot after the referencing frame. Slot-start addressing selects a frame that starts at that slot. Allocation-end addressing selects a frame whose last slot equals it. A multi-slot frame can have a valid start reading and no end reading, or a valid end reading and no start reading. A one-slot frame has the same target under both readings. The decoder prefers allocation ends for governing forward groups whose member supports precede the group, retaining a valid slot-start reading when no end target exists. It reports `source.allocation-reference-reading-inferred` for each distinct record, operand and pair of disagreeing readings, naming the logical source and both targets.
 
 **Need.** Save a governing sheet with a support before the group and a nested multi-slot geometry frame, change the frame allocation width, and compare the roster, nested reference operands and frame ends to identify the addressing selector.
+
+### RC-01. Reference-closed rolling construction controls
+
+**Question.** What do the two control bytes and the seven non-carrier references of the reference-closed eight-reference rolling construction select?
+
+**Known.** The class-`37` payload is `88 <allocation_ref[8]> <tail:14B>`. The tail is `11 09 <control0:u8> <control1:u8> <zero:bytes[8]> 01 05`. Each control is `03` or `05`, independently. Reference zero names an A-family class-`32` extended rolling carrier with equal explicit and chart V ends. The next seven resolved target types are `B:30|B:37`, `A:34`, `A:20|B:20`, `A:20|B:20`, `A:15`, `B:48`, and `A:48`. Target types establish reference closure. The references and control bytes remain native fields. The selected rolling-chart reading charges `geometry.rolling-construction-reading-inferred`.
+
+**Need.** Save an extended rolling construction, change each construction orientation control separately, and compare the two control bytes, target identities, and resulting chart directions.
+
+### RO-01. Normal parity across nested rolling offsets
+
+**Question.** Which native incidence supplies normal parity between successive rolling-offset support layers?
+
+**Known.** A class-`30` offset record names its result and support, stores a signed binary64 distance, kind `19`, and four chart limits. Its result is an A-family class-`32` rolling jet with center and rail values. A support can be another kind-`19` offset. Each result jet supplies the local rail geometry for that layer. When whole-chain distance propagation does not admit the final result, the rail-confirmed reading selects each intermediate radius from the two signed-distance candidates and reports `geometry.rolling-offset-reading-inferred`. The native distances and result jets remain retained.
+
+**Need.** Save two nested rolling offsets, reverse each support's orientation separately while keeping the resulting radii fixed, and compare the distance signs, support incidences, controls, and result rail values.
+
+### PT-01. Padded single-span pcurve terminal control
+
+**Question.** What does terminal control 2 select in the padded `0x7e` pcurve form?
+
+**Known.** A compact class-`21` pcurve stores a support reference, form `7e`, a binary64 span length, compact degree 5, a distinct-knot count, the knot lane, degree-5 poles, a trailing-span count, and a compact terminal control. Marker `0c` gives zero leading spans; marker `08` supplies a compact leading-span count. Leading, one active, and trailing spans exhaust the distinct knot intervals. The terminal control is 1 in the ordinary form. The padded form carries control 2 with leading or trailing knot intervals. The stored knots and poles define its curve. The selected reading reports `geometry.pcurve-terminal-reading-inferred`; the control remains native and unassigned.
+
+**Need.** Save a quintic pcurve with one active span, vary the leading and trailing continuation spans and endpoint orientation separately, and compare the terminal control, knot lane, poles, and active interval.
+
+### SS-01. Reflected sphere split stations
+
+**Question.** Which incidence or parameter-map relation distinguishes a split vertex from an indirect endpoint of the complete reflected-circle interval?
+
+**Known.** Section 6.7 of `catia.md` defines the reflected expression and its intrinsic-to-chart map. A non-primary station can name an interval endpoint even when neighboring native faces establish a split inside the same circle. The decoder can select that split only when its lifted point agrees with an independently established body-local vertex within 0.001 mm. Explicit primary stations remain mandatory. The complete circle expression and station records remain native data. An emitted face reports `geometry.spherical-station-reading-inferred` and the largest displacement from an indirect station.
+
+**Need.** Establish the serialized split-selector relation independently before replacing the geometric witness requirement or extending this reading to other station kinds.
+
+### SJ-01. Primary stations beside mapped spline endpoints
+
+**Question.** Which native relation selects the common vertex when a primary spline station and a neighboring mapped full-domain endpoint have distinct lifts?
+
+**Known.** The decoder retains both lifts. It can form their midpoint only when the neighboring non-primary station equals an endpoint of both its full spline interval and its mapped interval, and each lifted endpoint is within 0.001 mm of the midpoint. Interior stations, contradictory primary stations, and larger gaps remain unresolved. An emitted face reports `geometry.spline-endpoint-reading-inferred`. The native intervals and station records remain unchanged.
+
+**Need.** Establish the incidence semantics independently before admitting other station combinations or choosing one lift as exact.
