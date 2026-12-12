@@ -59,6 +59,7 @@ pub mod helix_nurbs;
 mod analytic_partials;
 mod basis;
 mod bezier;
+pub(crate) mod composition_bounds;
 mod depth;
 mod model_surface_point;
 mod near_point;

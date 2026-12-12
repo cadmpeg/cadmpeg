@@ -523,3 +523,282 @@ fn certified_helix_refuses_at_the_subdivision_cap() {
         EdgeCarrier::Free
     );
 }
+
+const CURVED_TOLERANCE: f64 = 1.0e-4;
+
+/// Put `geometry` on the surface of the first edge's first face and move that
+/// edge's ends to the ends of the composition.
+fn curved_edge(
+    surface: SolvedSurfaceGeometry,
+    geometry: PcurveGeometry,
+    range: [f64; 2],
+    tolerance: f64,
+) -> CadIr {
+    use crate::geometry::SurfaceGeometry;
+
+    let mut ir = unit_cube().unwrap();
+    let coedge = coedges_for_first_edge(&ir)[0];
+    let lp = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|lp| lp.id == ir.geometry.coedges[coedge].owner_loop)
+        .unwrap();
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.id == lp.face)
+        .unwrap();
+    let surface_id = face.surface.clone();
+    for (point, parameter) in range.into_iter().enumerate() {
+        let position = composed_point(&surface, &geometry, parameter);
+        ir.geometry.points[point].set_position(crate::units::FinitePoint3::new(position).unwrap());
+    }
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == surface_id)
+        .unwrap()
+        .geometry = SurfaceGeometry::Solved(surface);
+    let id = PcurveId::mint("test:recovery:pcurve#curved").unwrap();
+    ir.geometry.pcurves.push(Pcurve {
+        id: id.clone(),
+        geometry,
+        metadata: PcurveMetadata::default(),
+    });
+    ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
+        pcurve: id,
+        isoparametric: None,
+        parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+    });
+    ir.geometry.edges[0].carrier = EdgeCarrier::Free;
+    ir.geometry.edges[0].tolerance = crate::scalar::PositiveLength::new(tolerance);
+    ir
+}
+
+fn composed_point(
+    surface: &SolvedSurfaceGeometry,
+    geometry: &PcurveGeometry,
+    parameter: f64,
+) -> Point3 {
+    let uv = decode::pcurve_uv(EvaluationAdmission::Standard, geometry, parameter)
+        .unwrap()
+        .get();
+    decode::surface_point_solved(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+        .unwrap()
+        .get()
+}
+
+fn assert_certified(surface: SolvedSurfaceGeometry, geometry: PcurveGeometry, range: [f64; 2]) {
+    let ir = curved_edge(surface.clone(), geometry.clone(), range, CURVED_TOLERANCE);
+    let recovered = recover(&ir);
+    assert!(recovered.sampled_fits.is_empty());
+    let edge = &recovered.document.geometry.edges[0];
+    let curve = recovered
+        .document
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .expect("certified carrier");
+    let [start, end] = edge.param_range().unwrap().get();
+    for index in 0..=2000 {
+        let fraction = f64::from(index) / 2000.0;
+        let fitted = decode::curve_point(
+            EvaluationAdmission::Standard,
+            &curve.geometry,
+            start + fraction * (end - start),
+        )
+        .unwrap()
+        .get();
+        let parameter = range[0] + fraction * (range[1] - range[0]);
+        let source = composed_point(&surface, &geometry, parameter);
+        assert!(fitted.distance(source) <= CURVED_TOLERANCE);
+    }
+}
+
+fn parameter_circle() -> PcurveGeometry {
+    PcurveGeometry::Circle(
+        crate::geometry::pcurve::CirclePcurve::try_new(
+            Point2::new(0.3, 0.2),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            0.4,
+        )
+        .unwrap(),
+    )
+}
+
+fn parameter_spline(points: [Point2; 3], weights: Option<Vec<f64>>) -> PcurveGeometry {
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            points.to_vec(),
+            weights,
+            false,
+        )
+        .unwrap(),
+    }
+}
+
+fn frame() -> (Point3, Vector3, Vector3) {
+    (
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+}
+
+fn sphere() -> SolvedSurfaceGeometry {
+    let (center, axis, reference) = frame();
+    SolvedSurfaceGeometry::Sphere(
+        crate::geometry::analytic::SphereSurface::try_new(center, axis, reference, 2.0).unwrap(),
+    )
+}
+
+#[test]
+fn conic_pcurves_on_a_plane_recover_within_the_edge_tolerance() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::pcurve::{EllipsePcurve, HyperbolaPcurve, ParabolaPcurve};
+
+    let (origin, axis, reference) = frame();
+    let plane =
+        SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, axis, reference).unwrap());
+    let center = Point2::new(0.0, 0.0);
+    let x = Point2::new(1.0, 0.0);
+    let y = Point2::new(0.0, 1.0);
+    for (geometry, range) in [
+        (
+            PcurveGeometry::Ellipse(EllipsePcurve::try_new(center, x, y, 3.0, 1.0).unwrap()),
+            [0.0, std::f64::consts::FRAC_PI_2],
+        ),
+        (
+            PcurveGeometry::Parabola(ParabolaPcurve::try_new(center, x, y, 0.5).unwrap()),
+            [1.0, -1.0],
+        ),
+        (
+            PcurveGeometry::Hyperbola(HyperbolaPcurve::try_new(center, x, y, 1.0, 2.0).unwrap()),
+            [0.0, 1.0],
+        ),
+    ] {
+        assert_certified(plane.clone(), geometry, range);
+    }
+}
+
+#[test]
+fn curved_pcurves_on_a_cylinder_recover_within_the_edge_tolerance() {
+    let (origin, axis, reference) = frame();
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        crate::geometry::analytic::CylinderSurface::try_new(origin, axis, reference, 3.0).unwrap(),
+    );
+    assert_certified(cylinder.clone(), parameter_circle(), [0.0, 2.0]);
+    assert_certified(
+        cylinder,
+        parameter_spline(
+            [
+                Point2::new(0.0, 0.0),
+                Point2::new(2.0, 0.1),
+                Point2::new(2.5, 2.0),
+            ],
+            None,
+        ),
+        [0.0, 1.0],
+    );
+}
+
+#[test]
+fn curved_pcurves_on_a_cone_recover_within_the_edge_tolerance() {
+    let (origin, axis, reference) = frame();
+    let cone = SolvedSurfaceGeometry::Cone(
+        crate::geometry::analytic::ConeSurface::try_new(origin, axis, reference, 1.0, 0.5, 0.3)
+            .unwrap(),
+    );
+    assert_certified(
+        cone,
+        parameter_spline(
+            [
+                Point2::new(0.0, 0.0),
+                Point2::new(0.8, 0.2),
+                Point2::new(1.2, 1.0),
+            ],
+            Some(vec![1.0, 0.6, 1.0]),
+        ),
+        [0.0, 1.0],
+    );
+}
+
+#[test]
+fn curved_pcurves_on_a_sphere_recover_within_the_edge_tolerance() {
+    assert_certified(sphere(), parameter_circle(), [0.0, 2.0]);
+    assert_certified(sphere(), parameter_circle(), [2.0, 0.0]);
+}
+
+#[test]
+fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    let net = |heights: [[f64; 3]; 3]| {
+        [0.0, 1.0, 2.0]
+            .into_iter()
+            .zip(heights)
+            .map(|(x, column)| {
+                [0.0, 1.0, 2.0]
+                    .into_iter()
+                    .zip(column)
+                    .map(|(y, z)| Point3::new(x, y, z))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let surface = |degree: u32, knots: Vec<f64>, weights: Option<Vec<Vec<f64>>>| {
+        SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(degree, knots.clone(), false),
+                NurbsSurfaceAxis::new(degree, knots, false),
+                NurbsSurfaceLanes::new(
+                    net([[0.0, 0.2, 0.0], [0.3, 1.0, 0.1], [0.0, 0.4, 0.0]]),
+                    weights,
+                ),
+                false,
+            )
+            .unwrap(),
+        )
+    };
+    let pcurve = parameter_spline(
+        [
+            Point2::new(0.1, 0.1),
+            Point2::new(0.9, 0.2),
+            Point2::new(0.8, 0.9),
+        ],
+        Some(vec![1.0, 0.7, 1.0]),
+    );
+    let quadratic = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let weights = vec![
+        vec![1.0, 0.8, 1.0],
+        vec![0.8, 1.5, 0.8],
+        vec![1.0, 0.8, 1.0],
+    ];
+    assert_certified(
+        surface(2, quadratic, Some(weights)),
+        pcurve.clone(),
+        [0.0, 1.0],
+    );
+    // Degree one with an interior knot creases the surface under the pcurve.
+    assert_certified(
+        surface(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], None),
+        pcurve,
+        [0.0, 1.0],
+    );
+}
+
+#[test]
+fn a_curved_pcurve_refuses_at_the_subdivision_cap() {
+    let ir = curved_edge(sphere(), parameter_circle(), [0.0, 2.0], 1.0e-13);
+    let recovered = recover(&ir);
+    assert_eq!(
+        recovered.document.geometry.edges[0].carrier,
+        EdgeCarrier::Free
+    );
+}

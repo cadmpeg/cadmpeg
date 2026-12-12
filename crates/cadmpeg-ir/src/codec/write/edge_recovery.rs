@@ -10,6 +10,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use super::approximation::Approximator;
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
+use crate::eval::composition_bounds::CompositionBound;
 use crate::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
     nurbs_pcurve_parameter_domain, EvaluationFailure,
@@ -164,28 +165,18 @@ pub fn recover_edge_curves<'a>(
             }
             sampled = true;
         }
-        if let Some((geometry, range)) = exact_curve(&candidate, &index, &work).or_else(|| {
-            bounded_line_composition(
-                &candidate,
-                edge.tolerance
-                    .map_or(residual_limit, crate::scalar::PositiveLength::get),
-                &index,
-                &work,
-            )
-        }) {
-            recovered.push((ordinal, sampled, Recovery::Solved { geometry, range }));
-        } else if !(matches!(candidate.geometry, PcurveGeometry::Line(_))
-            && index
-                .surfaces(candidate.surface.as_str(), StandardIndex)
-                .and_then(|s| s.geometry.solved())
-                .is_some_and(|s| {
-                    matches!(
-                        s,
-                        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Nurbs(_)
-                    )
-                }))
-        {
-            recovered.push((
+        let fit_limit = edge
+            .tolerance
+            .map_or(residual_limit, crate::scalar::PositiveLength::get);
+        let composition = match exact_curve(&candidate, &index, &work) {
+            Some((geometry, range)) => Composition::Solved(geometry, range),
+            None => certified_composition(&candidate, fit_limit, &index, &work),
+        };
+        match composition {
+            Composition::Solved(geometry, range) => {
+                recovered.push((ordinal, sampled, Recovery::Solved { geometry, range }));
+            }
+            Composition::Unbounded => recovered.push((
                 ordinal,
                 sampled,
                 Recovery::Procedural {
@@ -193,7 +184,8 @@ pub fn recover_edge_curves<'a>(
                     surface: candidate.surface,
                     range: candidate.range,
                 },
-            ));
+            )),
+            Composition::Refused => {}
         }
     }
     if let Some(limit) = work.refusal.get() {
@@ -677,68 +669,126 @@ fn planar_line_range(
 // resource-cap: MAX_CERTIFIED_SPANS = N
 const MAX_CERTIFIED_SPANS: usize = 4096;
 
-fn bounded_line_composition(
+/// A pcurve lifted onto its surface as an edge carrier.
+enum Composition {
+    /// A carrier that is exact or within the fit limit everywhere.
+    Solved(SolvedCurveGeometry, [f64; 2]),
+    /// No spline within the fit limit fits the span or work caps.
+    Refused,
+    /// No continuous bound exists for this composition.
+    Unbounded,
+}
+
+fn certified_composition(
     candidate: &PcurveCandidate<'_>,
     tolerance: f64,
     index: &ModelIndex<'_>,
     work: &RecoveryEvaluation<'_>,
-) -> Option<(SolvedCurveGeometry, [f64; 2])> {
-    let PcurveGeometry::Line(line) = candidate.geometry else {
-        return None;
+) -> Composition {
+    let Some(surface) = index
+        .surfaces(candidate.surface.as_str(), StandardIndex)
+        .and_then(|surface| surface.geometry.solved())
+    else {
+        return Composition::Unbounded;
     };
-    let surface = index
-        .surfaces(candidate.surface.as_str(), StandardIndex)?
-        .geometry
-        .solved()?;
+    // A straight segment on a NURBS surface has a tighter residual hull bound.
+    let segment = match (candidate.geometry, surface) {
+        (PcurveGeometry::Line(line), SolvedSurfaceGeometry::Nurbs(nurbs)) => Some((line, nurbs)),
+        _ => None,
+    };
+    let bound = if segment.is_some() {
+        None
+    } else {
+        match CompositionBound::new(candidate.geometry, surface, candidate.range, &work.work) {
+            Some(bound) => Some(bound),
+            None if work.work.exhausted() => return Composition::Refused,
+            None => return Composition::Unbounded,
+        }
+    };
+    let parameter =
+        |fraction: f64| candidate.range[0] * (1.0 - fraction) + candidate.range[1] * fraction;
     let uv = |fraction: f64| {
-        let t = candidate.range[0] * (1.0 - fraction) + candidate.range[1] * fraction;
-        let origin = line.origin().as_raw();
-        let direction = line.direction().as_raw();
-        Point2::new(origin.u + t * direction.u, origin.v + t * direction.v)
+        work.evaluate(|admission| {
+            decode::pcurve_uv(admission, candidate.geometry, parameter(fraction))
+        })
+        .map(crate::units::FinitePoint2::get)
     };
-    let mut pending = vec![(0.0, 1.0)];
-    let mut points = vec![candidate_point(candidate, 0.0, index, work)?];
-    let mut parameters = vec![0.0];
-    let mut spans = 1;
+    let mut breaks = vec![0.0];
+    if let Some(bound) = &bound {
+        let [first, last] = candidate.range;
+        breaks.extend(
+            bound
+                .breakpoints(candidate.range)
+                .into_iter()
+                .map(|knot| (knot - first) / (last - first)),
+        );
+        breaks.sort_unstable_by(f64::total_cmp);
+    }
+    breaks.push(1.0);
+    let mut spans = breaks.len() - 1;
+    if spans > MAX_CERTIFIED_SPANS {
+        return Composition::Refused;
+    }
+    let mut pending: Vec<_> = breaks
+        .windows(2)
+        .rev()
+        .map(|span| (span[0], span[1]))
+        .collect();
+    let Some(start) = candidate_point(candidate, 0.0, index, work) else {
+        return Composition::Refused;
+    };
+    let mut points = vec![start];
+    let mut knots = vec![0.0, 0.0];
     while let Some((a, b)) = pending.pop() {
-        let first = candidate_point(candidate, a, index, work)?;
-        let last = candidate_point(candidate, b, index, work)?;
-        let bound = match surface {
-            SolvedSurfaceGeometry::Cylinder(cylinder) => {
-                let angle = (uv(b).u - uv(a).u).abs();
-                cylinder.radius().get() * angle * angle / 8.0
-            }
-            SolvedSurfaceGeometry::Nurbs(nurbs) => {
-                crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
-                    work.context,
-                    nurbs,
-                    [uv(a), uv(b)],
-                    [first, last],
-                    &work.work,
-                )
-                .ok()??
-            }
-            _ => return None,
+        let Some(last) = candidate_point(candidate, b, index, work) else {
+            return Composition::Refused;
         };
-        if bound.is_finite() && bound <= tolerance * (1.0 - 64.0 * f64::EPSILON) {
+        let deviation = match (&bound, segment) {
+            (Some(bound), _) => uv(f64::midpoint(a, b)).and_then(|middle| {
+                bound.chord_bound([parameter(a), parameter(b)], middle, &work.work)
+            }),
+            (None, Some((line, nurbs))) => {
+                let origin = line.origin().as_raw();
+                let direction = line.direction().as_raw();
+                let at = |fraction: f64| {
+                    let t = parameter(fraction);
+                    Point2::new(origin.u + t * direction.u, origin.v + t * direction.v)
+                };
+                candidate_point(candidate, a, index, work).and_then(|first| {
+                    crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
+                        work.context,
+                        nurbs,
+                        [at(a), at(b)],
+                        [first, last],
+                        &work.work,
+                    )
+                    .ok()
+                    .flatten()
+                })
+            }
+            (None, None) => None,
+        };
+        let Some(deviation) = deviation else {
+            return Composition::Refused;
+        };
+        if deviation <= tolerance * (1.0 - 64.0 * f64::EPSILON) {
             points.push(last);
-            parameters.push(b);
+            knots.push(b);
         } else {
             if spans >= MAX_CERTIFIED_SPANS {
-                return None;
+                return Composition::Refused;
             }
             spans += 1;
-            let middle = (a + b) * 0.5;
+            let middle = f64::midpoint(a, b);
             pending.push((middle, b));
             pending.push((a, middle));
         }
     }
-    let knots = std::iter::once(0.0)
-        .chain(parameters)
-        .chain(std::iter::once(1.0))
-        .collect::<Vec<_>>();
-    let curve = NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
-    Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]))
+    knots.push(1.0);
+    match NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false) {
+        Ok(curve) => Composition::Solved(SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]),
+        Err(_) => Composition::Refused,
+    }
 }
 
 fn exact_curve(
