@@ -841,6 +841,18 @@ fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a st
     out
 }
 
+/// The number of records of `topology`.
+fn record_count(topology: &Topology) -> usize {
+    let mut count = 0;
+    macro_rules! count {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
+            count += topology.$arena.len();
+        )*};
+    }
+    with_arenas!(count);
+    count
+}
+
 /// The id of every record of `topology`.
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
     let mut ids = HashSet::default();
@@ -978,8 +990,8 @@ impl<S: Serialize, G: Serialize> Serialize for Shown<'_, S, G> {
 /// the carrier whose geometry names it.
 #[derive(Default)]
 struct Owners {
-    surfaces: HashMap<String, String>,
-    curves: HashMap<String, String>,
+    surfaces: HashMap<String, String, FastBuildHasher>,
+    curves: HashMap<String, String, FastBuildHasher>,
 }
 
 impl Owners {
@@ -1469,10 +1481,10 @@ impl Carrier for ProceduralCurve {
 /// construction and the construction of each carrier.
 struct Side<'a> {
     records: &'a Topology,
-    surface_owners: HashMap<&'a str, &'a str>,
-    curve_owners: HashMap<&'a str, &'a str>,
-    surface_producers: HashMap<&'a str, &'a ProceduralSurface>,
-    curve_producers: HashMap<&'a str, &'a ProceduralCurve>,
+    surface_owners: HashMap<&'a str, &'a str, FastBuildHasher>,
+    curve_owners: HashMap<&'a str, &'a str, FastBuildHasher>,
+    surface_producers: HashMap<&'a str, &'a ProceduralSurface, FastBuildHasher>,
+    curve_producers: HashMap<&'a str, &'a ProceduralCurve, FastBuildHasher>,
 }
 
 impl<'a> Side<'a> {
@@ -1486,7 +1498,7 @@ impl<'a> Side<'a> {
                     carrier.id.as_str(),
                 ))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<HashMap<_, _, FastBuildHasher>>();
         let curve_owners = records
             .curves
             .iter()
@@ -1496,7 +1508,7 @@ impl<'a> Side<'a> {
                     carrier.id.as_str(),
                 ))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<HashMap<_, _, FastBuildHasher>>();
         let surface_producers = records
             .procedural_surfaces
             .iter()
@@ -1522,23 +1534,29 @@ impl<'a> Side<'a> {
 }
 
 /// The unused base records of one carrier arena by content, each in id order.
-type ByContent<'a> = HashMap<Vec<u8>, VecDeque<&'a str>>;
+type ByContent<'a> = HashMap<Vec<u8>, VecDeque<&'a str>, FastBuildHasher>;
 
-fn by_content<'a, T: Carrier>(
+fn by_content<'a, T: Carrier + Sync>(
     rows: &'a [T],
     side: &Side<'_>,
     used: &RecordIds<'_>,
 ) -> Result<ByContent<'a>, CodecError> {
     let unmapped = IdMap::default();
-    let mut by_content = ByContent::with_capacity(rows.len());
-    for row in rows {
-        let id = row.record_identity();
-        if used.contains(id) {
-            continue;
-        }
+    let unused = rows
+        .iter()
+        .filter(|row| !used.contains(row.record_identity()))
+        .collect::<Vec<_>>();
+    let keys = crate::parallel::ordered_fine(&unused, |row| {
         let mut key = Key::new(&unmapped, None);
-        row.content(side, &mut key)?;
-        by_content.entry(key.finish().0).or_default().push_back(id);
+        row.content(side, &mut key).map(|()| key.finish().0)
+    });
+    let mut by_content =
+        ByContent::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
+    for (row, key) in unused.into_iter().zip(keys) {
+        by_content
+            .entry(key?)
+            .or_default()
+            .push_back(row.record_identity());
     }
     Ok(by_content)
 }
@@ -1548,7 +1566,7 @@ fn by_content<'a, T: Carrier>(
 /// `missed` holds, for each row keyed before, the strings its key found no
 /// image for in `map`. A row none of whose missed strings `map` has gained an
 /// image for since keeps the key that found no pair, and is not keyed again.
-fn pair_by_content<'a, T: Carrier>(
+fn pair_by_content<'a, T: Carrier + Sync>(
     rows: &[T],
     side: &Side<'_>,
     by_content: &mut ByContent<'a>,
@@ -1556,19 +1574,52 @@ fn pair_by_content<'a, T: Carrier>(
     used: &mut RecordIds<'a>,
     missed: &mut [Option<Vec<String>>],
 ) -> Result<bool, CodecError> {
-    let mut matched = false;
-    for (row, missed) in rows.iter().zip(missed) {
-        let id = row.record_identity();
-        if map.contains_key(id)
-            || missed
+    let due = |map: &IdMap, id: &str, missed: &Option<Vec<String>>| {
+        !map.contains_key(id)
+            && missed
                 .as_ref()
-                .is_some_and(|names| !names.iter().any(|name| map.contains_key(name)))
-        {
+                .is_none_or(|names| names.iter().any(|name| map.contains_key(name)))
+    };
+    // Each row due before this pass pairs anything is keyed under the map as
+    // it stands; a row stays keyed so until the pass pairs a row its key
+    // found no image for.
+    let due_now = rows
+        .iter()
+        .zip(missed.iter())
+        .enumerate()
+        .filter(|(_, (row, missed))| due(map, row.record_identity(), missed))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let keyed = {
+        let map = &*map;
+        crate::parallel::ordered_fine(&due_now, |&index| {
+            let mut key = Key::recording_misses(map);
+            rows[index]
+                .content(side, &mut key)
+                .map(|()| key.finish_with_misses())
+        })
+    };
+    let mut keyed = due_now.into_iter().zip(keyed).peekable();
+    let mut paired = HashSet::<&str, FastBuildHasher>::default();
+    let mut matched = false;
+    for (index, (row, missed)) in rows.iter().zip(missed).enumerate() {
+        let id = row.record_identity();
+        let early = keyed
+            .next_if(|(at, _)| *at == index)
+            .map(|(_, keyed)| keyed);
+        if !due(map, id, missed) {
             continue;
         }
-        let mut key = Key::recording_misses(map);
-        row.content(side, &mut key)?;
-        let (key, names) = key.finish_with_misses();
+        let (key, names) = match early {
+            Some(Ok((key, names))) if !names.iter().any(|name| paired.contains(name.as_str())) => {
+                (key, names)
+            }
+            _ => {
+                let mut key = Key::recording_misses(map);
+                row.content(side, &mut key)?;
+                key.finish_with_misses()
+            }
+        };
         *missed = Some(names);
         let Some(old) = by_content.get_mut(&key).and_then(|candidates| {
             while candidates
@@ -1583,6 +1634,7 @@ fn pair_by_content<'a, T: Carrier>(
         };
         used.insert(old);
         map.insert(id.to_owned(), old.to_owned());
+        paired.insert(id);
         matched = true;
     }
     Ok(matched)
@@ -1597,8 +1649,9 @@ fn matches(topology: &Topology, base: &Resolved) -> Result<IdMap, CodecError> {
         }
     }
 
-    let mut map = IdMap::default();
-    let mut used = RecordIds::default();
+    let records = record_count(topology);
+    let mut map = IdMap::with_capacity_and_hasher(records, FastBuildHasher::default());
+    let mut used = RecordIds::with_capacity_and_hasher(records, FastBuildHasher::default());
 
     // Bodies, their regions, and those regions' shells, by position.
     for (body, base_body) in topology
@@ -1686,15 +1739,17 @@ impl<T: Serialize> Coupled for T {
 }
 
 /// The records of one coupled arena, each as its id and its wire value.
-type Rows<'a> = (&'static str, Vec<(&'a str, &'a dyn Coupled)>);
+type Rows<'a> = (&'static str, Vec<(&'a str, &'a (dyn Coupled + Sync))>);
 
 /// The loops, coedges, and faces of `records`.
 fn coupled(records: &Topology) -> [Rows<'_>; 3] {
-    fn rows<T: ArenaRecord + Serialize>(records: &[T]) -> Vec<(&str, &dyn Coupled)> {
+    fn rows<T: ArenaRecord + Serialize + Sync>(
+        records: &[T],
+    ) -> Vec<(&str, &(dyn Coupled + Sync))> {
         records
             .iter()
             .map(|record| {
-                let value: &dyn Coupled = record;
+                let value: &(dyn Coupled + Sync) = record;
                 (record.record_identity(), value)
             })
             .collect()
@@ -1724,7 +1779,7 @@ fn couple<'a>(
     used: &RecordIds<'_>,
 ) -> Result<Vec<(&'a str, &'a str)>, CodecError> {
     let unmapped = IdMap::default();
-    let mut nodes = Vec::<(&str, &str, &dyn Coupled, bool)>::new();
+    let mut nodes = Vec::<(&str, &str, &(dyn Coupled + Sync), bool)>::new();
     for ((arena, base), (_, new)) in base.iter().zip(records) {
         nodes.extend(base.iter().map(|&(id, value)| (*arena, id, value, false)));
         nodes.extend(new.iter().map(|&(id, value)| (*arena, id, value, true)));
@@ -1739,8 +1794,7 @@ fn couple<'a>(
     let sinks = [nodes.len(), nodes.len() + 1];
     let mut colors = Vec::with_capacity(nodes.len() + 2);
     let mut successors = Vec::with_capacity(nodes.len() + 2);
-    let mut labels = HashMap::<(&str, Vec<u8>), usize>::new();
-    for &(arena, _, value, new) in &nodes {
+    let keyed = crate::parallel::ordered_fine(&nodes, |&(_, _, value, new)| {
         let open = |id: &str| {
             place.get(&(new, id)).copied().or_else(|| {
                 place
@@ -1749,8 +1803,11 @@ fn couple<'a>(
             })
         };
         let mut key = Key::new(if new { map } else { &unmapped }, Some(&open));
-        value.label(&mut key)?;
-        let (shape, held) = key.finish();
+        value.label(&mut key).map(|()| key.finish())
+    });
+    let mut labels = HashMap::<(&str, Vec<u8>), usize, FastBuildHasher>::default();
+    for (&(arena, ..), keyed) in nodes.iter().zip(keyed) {
+        let (shape, held) = keyed?;
         let fresh = labels.len();
         colors.push(*labels.entry((arena, shape)).or_insert(fresh));
         successors.push(held);
@@ -1761,7 +1818,11 @@ fn couple<'a>(
     let mut count = labels.len() + 2;
     drop(place);
     drop(labels);
-    let mut signatures = HashMap::<(usize, Vec<usize>), usize>::with_capacity(count);
+    let mut signatures =
+        HashMap::<(usize, Vec<usize>), usize, FastBuildHasher>::with_capacity_and_hasher(
+            count,
+            FastBuildHasher::default(),
+        );
     loop {
         signatures.clear();
         let refined = colors

@@ -112,7 +112,7 @@ pub(crate) fn entry_record(
     role: cadmpeg_core::container::ContainerRole,
     references: Vec<String>,
     data: Vec<u8>,
-) -> crate::native::EntryRecord {
+) -> crate::native::EntryRecord<'static> {
     crate::native::EntryRecord::new(id, name, role, references, data).expect("valid entry fixture")
 }
 

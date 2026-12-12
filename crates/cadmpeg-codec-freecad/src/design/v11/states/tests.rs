@@ -263,7 +263,7 @@ fn rows<'a>(arenas: &'a [(&'static str, Vec<(String, serde_json::Value)>)]) -> V
             let rows = rows
                 .iter()
                 .map(|(id, value)| {
-                    let value: &dyn super::Coupled = value;
+                    let value: &(dyn super::Coupled + Sync) = value;
                     (id.as_str(), value)
                 })
                 .collect();

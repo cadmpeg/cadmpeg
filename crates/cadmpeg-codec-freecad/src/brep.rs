@@ -2176,7 +2176,7 @@ pub(crate) fn parsed_carrier_census(
 struct PayloadJob<'p, 'e> {
     property: &'p PropertyRecord,
     name: String,
-    entry: &'e EntryRecord,
+    entry: &'e EntryRecord<'e>,
 }
 
 impl PayloadJob<'_, '_> {

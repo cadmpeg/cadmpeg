@@ -3185,12 +3185,12 @@ pub(crate) enum PropertyFamily {
 /// One logical archive entry and its graph ownership.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "EntryRecordWire")]
-pub(crate) struct EntryRecord {
+pub(crate) struct EntryRecord<'a> {
     id: cadmpeg_ir::ids::Identity,
     name: ArchiveEntryName,
     pub(crate) role: cadmpeg_core::container::ContainerRole,
     referenced_by: EntryReferences,
-    data: NativeBytes,
+    data: std::borrow::Cow<'a, [u8]>,
     sha256: String,
 }
 
@@ -3233,14 +3233,15 @@ pub(crate) fn is_safe_entry_name(name: &str) -> bool {
             .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
-impl EntryRecord {
+impl<'a> EntryRecord<'a> {
     pub(crate) fn new(
         id: String,
         name: String,
         role: cadmpeg_core::container::ContainerRole,
         referenced_by: Vec<String>,
-        data: Vec<u8>,
+        data: impl Into<std::borrow::Cow<'a, [u8]>>,
     ) -> Result<Self, CodecError> {
+        let data = data.into();
         let id = cadmpeg_ir::ids::Identity::new(id).map_err(CodecError::malformed)?;
         let name = ArchiveEntryName::try_from(name).map_err(CodecError::malformed)?;
         let referenced_by =
@@ -3251,7 +3252,7 @@ impl EntryRecord {
             name,
             role,
             referenced_by,
-            data: data.into(),
+            data,
             sha256,
         })
     }
@@ -3293,7 +3294,7 @@ impl EntryRecord {
     #[cfg(test)]
     pub(crate) fn replace_data(&mut self, bytes: Vec<u8>) {
         self.sha256 = sha256_hex(&bytes);
-        self.data = bytes.into();
+        self.data = std::borrow::Cow::Owned(bytes);
     }
 }
 
@@ -3333,7 +3334,7 @@ struct EntryRecordOut<'a> {
     sha256: &'a str,
 }
 
-impl Serialize for EntryRecord {
+impl Serialize for EntryRecord<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         EntryRecordOut {
             id: self.id(),
@@ -3348,7 +3349,7 @@ impl Serialize for EntryRecord {
     }
 }
 
-impl TryFrom<EntryRecordWire> for EntryRecord {
+impl TryFrom<EntryRecordWire> for EntryRecord<'_> {
     type Error = String;
 
     fn try_from(wire: EntryRecordWire) -> Result<Self, Self::Error> {
@@ -3366,7 +3367,7 @@ impl TryFrom<EntryRecordWire> for EntryRecord {
             role: json::from_value(serde_json::Value::String(wire.role))
                 .map_err(|error| format!("entry role: {error}"))?,
             referenced_by,
-            data: wire.data,
+            data: std::borrow::Cow::Owned(wire.data.into_inner()),
             sha256: wire.sha256,
         };
         Ok(record)

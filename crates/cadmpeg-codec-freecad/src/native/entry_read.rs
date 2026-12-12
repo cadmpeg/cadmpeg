@@ -21,10 +21,10 @@ const HEX_CHUNK: usize = 1 << 22;
 pub(crate) fn read_entries(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
-) -> Result<Vec<EntryRecord>, NativeConvertError> {
+) -> Result<Vec<EntryRecord<'static>>, NativeConvertError> {
     let entries = namespace
         .arena_iter_as_for_decode_fast(ctx, "entries", |text| Canonical::new(text).entry())
-        .collect::<Result<Vec<EntryRecord>, _>>()?;
+        .collect::<Result<Vec<EntryRecord<'static>>, _>>()?;
     let digests =
         crate::parallel::ordered(&entries, |entry| sha256_hex(entry.data()) == entry.sha256);
     if digests.into_iter().all(|matches| matches) {
@@ -47,13 +47,13 @@ impl<'a> Canonical<'a> {
     }
 
     /// The entry the text states, with its digest not yet checked.
-    fn entry(mut self) -> Option<EntryRecord> {
+    fn entry(mut self) -> Option<EntryRecord<'static>> {
         self.literal("{\"id\":")?;
         let id = self.string()?;
         self.literal(",\"byte_len\":")?;
         let byte_len = self.integer()?;
-        self.literal(",\"data\":")?;
-        let hex = self.string()?;
+        self.literal(",\"data\":\"")?;
+        let hex = self.hex(byte_len)?;
         self.literal(",\"name\":")?;
         let name = self.string()?;
         self.literal(",\"referenced_by\":[")?;
@@ -75,16 +75,13 @@ impl<'a> Canonical<'a> {
         if !self.text.is_empty() {
             return None;
         }
-        let data = decode_lower_hex(hex.as_bytes())?;
-        if u64::try_from(data.len()).ok()? != byte_len {
-            return None;
-        }
+        let data = decode_lower_hex(hex)?;
         Some(EntryRecord {
             id: cadmpeg_ir::ids::Identity::new(id).ok()?,
             name: ArchiveEntryName::try_from(name.to_owned()).ok()?,
             role: super::json::from_value(serde_json::Value::String(role.to_owned())).ok()?,
             referenced_by: EntryReferences::try_from(referenced_by).ok()?,
-            data: data.into(),
+            data: std::borrow::Cow::Owned(data),
             sha256: sha256.to_owned(),
         })
     }
@@ -101,6 +98,16 @@ impl<'a> Canonical<'a> {
             }
             None => false,
         }
+    }
+
+    /// The hex digits of `byte_len` bytes and the closing quote of their
+    /// string; the digits are checked as they are decoded.
+    fn hex(&mut self, byte_len: u64) -> Option<&'a [u8]> {
+        let digits = usize::try_from(byte_len).ok()?.checked_mul(2)?;
+        let rest = self.text.get(digits..)?.strip_prefix('"')?;
+        let hex = &self.text.as_bytes()[..digits];
+        self.text = rest;
+        Some(hex)
     }
 
     /// A string with no escape and no control character.
