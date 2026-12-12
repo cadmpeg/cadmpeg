@@ -3190,7 +3190,7 @@ pub(crate) struct EntryRecord<'a> {
     name: ArchiveEntryName,
     pub(crate) role: cadmpeg_core::container::ContainerRole,
     referenced_by: EntryReferences,
-    data: std::borrow::Cow<'a, [u8]>,
+    data: NativeBytes<std::borrow::Cow<'a, [u8]>>,
     sha256: String,
 }
 
@@ -3252,7 +3252,7 @@ impl<'a> EntryRecord<'a> {
             name,
             role,
             referenced_by,
-            data,
+            data: NativeBytes::new(data),
             sha256,
         })
     }
@@ -3294,7 +3294,7 @@ impl<'a> EntryRecord<'a> {
     #[cfg(test)]
     pub(crate) fn replace_data(&mut self, bytes: Vec<u8>) {
         self.sha256 = sha256_hex(&bytes);
-        self.data = std::borrow::Cow::Owned(bytes);
+        self.data = NativeBytes::new(std::borrow::Cow::Owned(bytes));
     }
 }
 
@@ -3367,7 +3367,7 @@ impl TryFrom<EntryRecordWire> for EntryRecord<'_> {
             role: json::from_value(serde_json::Value::String(wire.role))
                 .map_err(|error| format!("entry role: {error}"))?,
             referenced_by,
-            data: std::borrow::Cow::Owned(wire.data.into_inner()),
+            data: NativeBytes::new(std::borrow::Cow::Owned(wire.data.into_inner())),
             sha256: wire.sha256,
         };
         Ok(record)

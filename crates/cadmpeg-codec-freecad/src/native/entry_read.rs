@@ -10,6 +10,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::hash::sha256_hex;
+use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 
 use super::{ArchiveEntryName, EntryRecord, EntryReferences};
@@ -23,7 +24,7 @@ pub(crate) fn read_entries(
     namespace: &NativeNamespace,
 ) -> Result<Vec<EntryRecord<'static>>, NativeConvertError> {
     let entries = namespace
-        .arena_iter_as_for_decode_fast(ctx, "entries", |text| Canonical::new(text).entry())
+        .arena_iter_as_for_decode_fast(ctx, "entries", |text| Canonical::new(text).entry(ctx))
         .collect::<Result<Vec<EntryRecord<'static>>, _>>()?;
     let digests =
         crate::parallel::ordered(&entries, |entry| sha256_hex(entry.data()) == entry.sha256);
@@ -47,7 +48,7 @@ impl<'a> Canonical<'a> {
     }
 
     /// The entry the text states, with its digest not yet checked.
-    fn entry(mut self) -> Option<EntryRecord<'static>> {
+    fn entry(mut self, ctx: &DecodeContext<'_>) -> Option<EntryRecord<'static>> {
         self.literal("{\"id\":")?;
         let id = self.string()?;
         self.literal(",\"byte_len\":")?;
@@ -75,13 +76,13 @@ impl<'a> Canonical<'a> {
         if !self.text.is_empty() {
             return None;
         }
-        let data = decode_lower_hex(hex)?;
+        let data = decode_lower_hex(ctx, hex)?;
         Some(EntryRecord {
             id: cadmpeg_ir::ids::Identity::new(id).ok()?,
             name: ArchiveEntryName::try_from(name.to_owned()).ok()?,
             role: super::json::from_value(serde_json::Value::String(role.to_owned())).ok()?,
             referenced_by: EntryReferences::try_from(referenced_by).ok()?,
-            data: std::borrow::Cow::Owned(data),
+            data: NativeBytes::new(std::borrow::Cow::Owned(data)),
             sha256: sha256.to_owned(),
         })
     }
@@ -137,11 +138,13 @@ impl<'a> Canonical<'a> {
 }
 
 /// The bytes lowercase hex `hex` spells, decoded in chunks on worker threads.
-fn decode_lower_hex(hex: &[u8]) -> Option<Vec<u8>> {
+fn decode_lower_hex(ctx: &DecodeContext<'_>, hex: &[u8]) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return None;
     }
-    let mut bytes = vec![0_u8; hex.len() / 2];
+    let mut bytes = ctx
+        .alloc_filled(hex.len() / 2, 0_u8, "decode FCStd entry hex")
+        .ok()?;
     let chunks = hex
         .chunks(HEX_CHUNK)
         .zip(bytes.chunks_mut(HEX_CHUNK / 2))
@@ -211,6 +214,7 @@ fn digit(byte: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{decode_lower_hex, Canonical};
+    use cadmpeg_core::decode::test_support::desktop_decode_context;
 
     #[test]
     fn canonical_entry_text_reads_as_the_typed_reader_reads_it() {
@@ -222,7 +226,10 @@ mod tests {
             (0..=255).cycle().take(3000).collect(),
         );
         let text = cadmpeg_core::serde_erase::json::to_string(&record).unwrap();
-        assert_eq!(Canonical::new(&text).entry(), Some(record));
+        assert_eq!(
+            Canonical::new(&text).entry(&desktop_decode_context()),
+            Some(record)
+        );
     }
 
     #[test]
@@ -234,17 +241,22 @@ mod tests {
             r#"{"id":"fcstd:native:entry#A","byte_len":2,"data":"ab","name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
             r#"{"id":"fcstd:native:entry#A","byte_len":1,"data":"ab","extra":1,"name":"A","referenced_by":[],"role":"auxiliary","sha256":"x"}"#,
         ] {
-            assert_eq!(Canonical::new(text).entry(), None, "{text}");
+            assert_eq!(
+                Canonical::new(text).entry(&desktop_decode_context()),
+                None,
+                "{text}"
+            );
         }
     }
 
     #[test]
     fn hex_decodes_across_chunk_boundaries() {
+        let ctx = desktop_decode_context();
         let bytes = (0..=255_u8).cycle().take(7 << 20).collect::<Vec<_>>();
         let hex = cadmpeg_ir::native::bytes::NativeBytes::new(&bytes[..]).to_string();
-        assert_eq!(decode_lower_hex(hex.as_bytes()), Some(bytes));
+        assert_eq!(decode_lower_hex(&ctx, hex.as_bytes()), Some(bytes));
         let mut odd = hex.into_bytes();
         odd[(3 << 22) + 1] = b'G';
-        assert_eq!(decode_lower_hex(&odd), None);
+        assert_eq!(decode_lower_hex(&ctx, &odd), None);
     }
 }
