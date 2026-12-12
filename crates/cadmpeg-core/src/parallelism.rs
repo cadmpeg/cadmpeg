@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The number of worker threads one decode, measurement or digest may use,
 //! and a schedule that runs independent items on them in item order. The
-//! workers start once per process and serve every call.
+//! worker threads stay between calls while calls keep coming.
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};

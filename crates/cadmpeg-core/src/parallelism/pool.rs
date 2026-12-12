@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Worker threads that start once per process and run the helper part of
-//! each parallel call, so that a call starts no thread of its own.
+//! Worker threads that run the helper part of each parallel call and stay
+//! for the calls that follow, so that a call seldom starts a thread.
 //!
 //! A call offers copies of one task to the pool and runs its own part on
 //! the calling thread. Idle workers take copies while the call runs, and
 //! the call starts workers, up to the pool's size, for the copies that no
-//! idle worker can take. A worker that finds no copy for the pool's idle
-//! period ends, so that between busy phases no thread holds memory that
-//! the allocator frees only while its thread allocates. When
-//! the calling thread's part returns, the call withdraws the copies that no
-//! worker took and waits only for those that started. A call therefore
-//! never waits for a copy that no thread runs, and a call made on a worker
-//! thread cannot wait for itself.
+//! idle worker can take. When the calling thread's part returns, the call
+//! withdraws the copies that no worker took and waits only for those that
+//! started. A call therefore never waits for a copy that no thread runs,
+//! and a call made on a worker thread cannot wait for itself.
+//!
+//! A worker that finds no copy for the pool's idle period ends, so that
+//! between busy phases no thread holds memory that the allocator frees
+//! only while its thread allocates.
 
 use std::any::Any;
 use std::collections::VecDeque;
