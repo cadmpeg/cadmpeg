@@ -552,7 +552,7 @@ fn curved_edge(
         .unwrap();
     let surface_id = face.surface.clone();
     for (point, parameter) in range.into_iter().enumerate() {
-        let position = composed_point(surface, geometry, parameter);
+        let position = composed_point(&surface, &geometry, parameter);
         ir.geometry.points[point].set_position(crate::units::FinitePoint3::new(position).unwrap());
     }
     ir.geometry
@@ -613,7 +613,7 @@ fn assert_certified(surface: &SolvedSurfaceGeometry, geometry: &PcurveGeometry, 
         .unwrap()
         .get();
         let parameter = range[0] + fraction * (range[1] - range[0]);
-        let source = composed_point(&surface, &geometry, parameter);
+        let source = composed_point(surface, geometry, parameter);
         assert!(fitted.distance(source) <= CURVED_TOLERANCE);
     }
 }
