@@ -349,6 +349,20 @@ fn feature(
     Ok(Value::Object(fields))
 }
 
+fn is_omitted_presentation(operation: &FeatureOperation) -> bool {
+    matches!(operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Canvas")
+}
+
+struct BuiltDocument {
+    document: Value,
+    blob: Vec<super::import::Blob>,
+    imported: bool,
+    cut: usize,
+    sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+#[cfg(test)]
 type GeneratedDocument = (
     Value,
     Vec<super::import::Blob>,
@@ -372,6 +386,22 @@ fn serialize_features(
         .enumerate()
         .skip(start)
         .filter_map(|(index, item)| {
+            if is_omitted_presentation(&item.feature.definition.operation) {
+                lowered.lineage.features.remove(&item.feature.id);
+                lowered
+                    .lineage
+                    .unavailable_features
+                    .insert(item.feature.id.clone());
+                lowered.lineage.losses.borrow_mut().push(
+                    crate::loss::SolidcraftLossCode::WriterPresentationFeatureOmitted.note(
+                        format!(
+                            "The writer omits feature {}. The operation f3d:Canvas is a reference image.",
+                            item.feature.id
+                        ),
+                    ),
+                );
+                return None;
+            }
             if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
                 return match super::assembly::joint_record(joint, item.id, item.feature.name.as_deref().unwrap_or("Joint"), assembly) {
                     Ok(mut record) => { record["suppressed"] = json!(item.suppressed); joints.push(record); None },
@@ -726,11 +756,28 @@ fn serialize_features(
 }
 
 /// The document of `ir`.
+#[cfg(test)]
 fn document(
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<GeneratedDocument, CodecError> {
+    let built = build_document(ir, encoding, step_exporter)?;
+    Ok((
+        built.document,
+        built.blob,
+        built.imported,
+        built.sketches,
+        built.losses,
+    ))
+}
+
+/// The document and cut boundary of `ir`.
+fn build_document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<BuiltDocument, CodecError> {
     let assembly = super::assembly::AssemblyPlan::build(ir)?;
     let mut joints = Vec::new();
     let mut body_components = std::collections::BTreeMap::new();
@@ -788,17 +835,19 @@ fn document(
             .as_ref()
             .and_then(|source| source.attributes.get("document_name"))
             .map_or(DEFAULT_NAME, String::as_str);
-        return Ok((
-            json!({
+        let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+        return Ok(BuiltDocument {
+            document: json!({
                 "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
                 "name": name, "units": "mm", "params": params, "features": [record],
                 "marker": null, "appearances": {"bodies": {}}
             }),
-            blob.into_iter().collect(),
-            true,
-            std::collections::BTreeSet::new(),
-            Vec::new(),
-        ));
+            blob: blob.into_iter().collect(),
+            imported: true,
+            cut: 0,
+            sketches: std::collections::BTreeSet::new(),
+            losses,
+        });
     }
     let failed_at = std::cell::Cell::new(0);
     let (records, blob, imported, cut) = match serialize_features(
@@ -902,8 +951,10 @@ fn document(
                         continue;
                     };
                     let parameters = std::mem::take(&mut trial.lineage.parameters);
+                    let losses = std::mem::take(&mut trial.lineage.losses);
                     trial.lineage = super::lower::Lineage {
                         parameters,
+                        losses,
                         body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
                         active_bodies: names.clone(),
                         ..Default::default()
@@ -962,7 +1013,7 @@ fn document(
             !matches!(
                 item.feature.definition.operation,
                 FeatureOperation::Joint(_)
-            )
+            ) && !is_omitted_presentation(&item.feature.definition.operation)
         })
         .position(|item| item.rolled_back)
         .map(|index| index + usize::from(imported));
@@ -993,13 +1044,14 @@ fn document(
         document["assembly"] = json!({"joints": joints});
     }
     let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
-    Ok((
+    Ok(BuiltDocument {
         document,
         blob,
         imported,
-        lowered.lineage.sketches.keys().cloned().collect(),
+        cut,
+        sketches: lowered.lineage.sketches.keys().cloned().collect(),
         losses,
-    ))
+    })
 }
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
@@ -1118,7 +1170,14 @@ pub(super) fn write(
     consumption: Consumption,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
-    let (document, blob, imported, sketches, losses) = document(input.ir, encoding, step_exporter)?;
+    let BuiltDocument {
+        document,
+        blob,
+        imported,
+        cut,
+        sketches,
+        losses,
+    } = build_document(input.ir, encoding, step_exporter)?;
     let features = if imported {
         Some(super::lower::lower(input.ir)?.features)
     } else {
@@ -1126,20 +1185,15 @@ pub(super) fn write(
     };
     let feature_outcomes =
         if let Some(features) = features.as_ref().filter(|features| !features.is_empty()) {
-            let live = document["features"]
-                .as_array()
-                .and_then(|features| features.len().checked_sub(1))
-                .ok_or_else(|| refuse("import timeline is missing"))?;
-            let joints = document["assembly"]["joints"]
-                .as_array()
-                .map_or(0, Vec::len);
-            let cut = features
-                .len()
-                .checked_sub(live + joints)
-                .ok_or_else(|| refuse("invalid feature outcome count"))?;
-            let live = features[cut..]
+            let live = features
+                .get(cut..)
+                .ok_or_else(|| refuse("invalid feature outcome count"))?
                 .iter()
-                .filter(|feature| !feature.rolled_back && !feature.suppressed)
+                .filter(|feature| {
+                    !feature.rolled_back
+                        && !feature.suppressed
+                        && !is_omitted_presentation(&feature.feature.definition.operation)
+                })
                 .count();
             Some(format!(
                 "feature outcomes: {live} live native, 1 frozen import ({cut} subsumed)"
@@ -2763,5 +2817,6 @@ mod tests {
         }));
     }
 
+    mod native_unlock;
     mod split_face_pattern;
 }
