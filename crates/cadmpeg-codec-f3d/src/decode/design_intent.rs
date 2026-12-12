@@ -566,9 +566,7 @@ fn history_workers(count: usize) -> usize {
         return 1;
     }
     // The sketch decode holds one thread of the phase.
-    cadmpeg_core::parallelism()
-        .saturating_sub(1)
-        .clamp(1, count)
+    (cadmpeg_core::parallelism() - 1).clamp(1, count)
 }
 
 /// Decode every history stream on several threads, each from `retained` and
