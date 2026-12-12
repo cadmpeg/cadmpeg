@@ -7,6 +7,7 @@
 //! the rest of the codec reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -16,6 +17,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
+use cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
@@ -144,8 +146,8 @@ pub(crate) fn decode_records_with_solves(
     })
 }
 
-/// Decode one site's body streams through the shared XT driver, reusing the
-/// solves of `solves` where the site's saved states repeat them.
+/// Share repeated support projections within this site. Only a site with
+/// saved states keeps its solves for replay.
 ///
 /// # Errors
 ///
@@ -159,7 +161,7 @@ pub(crate) fn decode_bodies_with_solves(
     let decode = || decode_site(ctx, bodies, stream, solves, SiteRead::Current);
     match solves {
         Some(solves) => solves.with_projections(decode),
-        None => decode(),
+        None => Arc::new(Projections::default()).scope(decode),
     }
 }
 
