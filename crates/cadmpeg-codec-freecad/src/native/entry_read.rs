@@ -11,6 +11,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 
 use super::{EntryRecord, StoredEntry};
@@ -88,16 +89,16 @@ impl<'a> Canonical<'a> {
             return None;
         }
         let data = decode_lower_hex(ctx, hex)?;
-        StoredEntry::read(
-            id,
-            name,
-            role,
-            referenced_by,
+        StoredEntry::try_from(super::EntryRecordWire {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            role: role.to_owned(),
             byte_len,
-            sha256,
-            data,
-            encoding,
-        )
+            sha256: sha256.to_owned(),
+            referenced_by,
+            data: NativeBytes::new(data),
+            encoding: encoding.map(str::to_owned),
+        })
         .ok()
     }
 

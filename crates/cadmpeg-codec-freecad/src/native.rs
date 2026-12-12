@@ -3154,9 +3154,9 @@ pub(crate) struct EntryRecord<'a> {
     name: ArchiveEntryName,
     pub(crate) role: cadmpeg_core::container::ContainerRole,
     referenced_by: EntryReferences,
-    data: std::borrow::Cow<'a, [u8]>,
+    data: NativeBytes<std::borrow::Cow<'a, [u8]>>,
     /// The raw-DEFLATE stream that stores `data` in the source archive.
-    deflated: Option<std::borrow::Cow<'a, [u8]>>,
+    deflated: Option<NativeBytes<std::borrow::Cow<'a, [u8]>>>,
     sha256: String,
 }
 
@@ -3226,7 +3226,7 @@ impl<'a> EntryRecord<'a> {
             name,
             role,
             referenced_by,
-            data,
+            data: NativeBytes::new(data),
             deflated: None,
             sha256,
         })
@@ -3235,7 +3235,7 @@ impl<'a> EntryRecord<'a> {
     /// This record, stated by the raw-DEFLATE `stream` that expands to its
     /// bytes.
     pub(crate) fn deflated_as(mut self, stream: impl Into<std::borrow::Cow<'a, [u8]>>) -> Self {
-        self.deflated = Some(stream.into());
+        self.deflated = Some(NativeBytes::new(stream.into()));
         self
     }
 
@@ -3249,10 +3249,10 @@ impl<'a> EntryRecord<'a> {
         &self.referenced_by.0
     }
     pub(crate) fn data(&self) -> &[u8] {
-        &self.data
+        self.data.as_ref()
     }
     pub(crate) fn byte_len(&self) -> u64 {
-        cadmpeg_core::decode::u64_from_index(self.data.len())
+        cadmpeg_core::decode::u64_from_index(self.data().len())
     }
     pub(crate) fn sha256(&self) -> &str {
         &self.sha256
@@ -3276,7 +3276,7 @@ impl<'a> EntryRecord<'a> {
     #[cfg(test)]
     pub(crate) fn replace_data(&mut self, bytes: Vec<u8>) {
         self.sha256 = sha256_hex(&bytes);
-        self.data = std::borrow::Cow::Owned(bytes);
+        self.data = NativeBytes::new(std::borrow::Cow::Owned(bytes));
         self.deflated = None;
     }
 }
@@ -3340,9 +3340,11 @@ struct EntryRecordWire {
     referenced_by: Vec<String>,
     #[serde(deserialize_with = "deserialize_lowercase_native_bytes")]
     data: NativeBytes,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_entry_encoding")]
     encoding: Option<String>,
 }
+
+cadmpeg_core::named_optional_field!(deserialize_entry_encoding, String, "encoding");
 
 #[derive(Serialize)]
 struct EntryRecordOut<'a> {
@@ -3360,7 +3362,7 @@ struct EntryRecordOut<'a> {
 impl Serialize for EntryRecord<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (data, encoding) = match &self.deflated {
-            Some(stream) => (&**stream, Some(EntryEncoding::DEFLATE)),
+            Some(stream) => (stream.as_ref(), Some(EntryEncoding::DEFLATE)),
             None => (self.data(), None),
         };
         EntryRecordOut {
@@ -3393,30 +3395,6 @@ pub(crate) struct StoredEntry {
 }
 
 impl StoredEntry {
-    #[allow(clippy::too_many_arguments)]
-    fn read(
-        id: &str,
-        name: &str,
-        role: &str,
-        referenced_by: Vec<String>,
-        byte_len: u64,
-        sha256: &str,
-        data: Vec<u8>,
-        encoding: Option<&str>,
-    ) -> Result<Self, String> {
-        Ok(Self {
-            id: cadmpeg_ir::ids::Identity::new(id.to_owned()).map_err(|error| error.to_string())?,
-            name: ArchiveEntryName::try_from(name.to_owned()).map_err(str::to_owned)?,
-            role: json::from_value(serde_json::Value::String(role.to_owned()))
-                .map_err(|error| format!("entry role: {error}"))?,
-            referenced_by: EntryReferences::try_from(referenced_by)?,
-            byte_len,
-            sha256: sha256.to_owned(),
-            data,
-            encoding: EntryEncoding::named(encoding)?,
-        })
-    }
-
     pub(crate) fn referenced_by(&self) -> &[String] {
         &self.referenced_by.0
     }
@@ -3464,7 +3442,10 @@ impl StoredEntry {
                 digest
                     .matches(self.byte_len, &self.sha256)
                     .ok_or_else(disagrees)?;
-                (expanded, Some(std::borrow::Cow::Owned(self.data)))
+                (
+                    expanded,
+                    Some(NativeBytes::new(std::borrow::Cow::Owned(self.data))),
+                )
             }
         };
         Ok(EntryRecord {
@@ -3472,7 +3453,7 @@ impl StoredEntry {
             name: self.name,
             role: self.role,
             referenced_by: self.referenced_by,
-            data: std::borrow::Cow::Owned(data),
+            data: NativeBytes::new(std::borrow::Cow::Owned(data)),
             deflated,
             sha256: self.sha256,
         })
@@ -3498,16 +3479,17 @@ impl TryFrom<EntryRecordWire> for StoredEntry {
     type Error = String;
 
     fn try_from(wire: EntryRecordWire) -> Result<Self, Self::Error> {
-        Self::read(
-            &wire.id,
-            &wire.name,
-            &wire.role,
-            wire.referenced_by,
-            wire.byte_len,
-            &wire.sha256,
-            wire.data.into_inner(),
-            wire.encoding.as_deref(),
-        )
+        Ok(Self {
+            id: cadmpeg_ir::ids::Identity::new(wire.id).map_err(|error| error.to_string())?,
+            name: ArchiveEntryName::try_from(wire.name).map_err(str::to_owned)?,
+            role: json::from_value(serde_json::Value::String(wire.role))
+                .map_err(|error| format!("entry role: {error}"))?,
+            referenced_by: EntryReferences::try_from(wire.referenced_by)?,
+            byte_len: wire.byte_len,
+            sha256: wire.sha256,
+            data: wire.data.into_inner(),
+            encoding: EntryEncoding::named(wire.encoding.as_deref())?,
+        })
     }
 }
 

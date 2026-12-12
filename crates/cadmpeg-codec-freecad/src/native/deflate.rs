@@ -4,7 +4,7 @@
 use flate2::{Decompress, FlushDecompress, Status};
 
 /// Bytes expanded at a time.
-const CHUNK: usize = 1 << 15;
+const CHUNK: usize = 1 << 14;
 
 /// Give the bytes raw-DEFLATE `stream` expands to to `sink`, in order and in
 /// chunks. The stream must end at its last byte and expand to no more than
@@ -15,7 +15,7 @@ pub(crate) fn expand(
     mut sink: impl FnMut(&[u8]),
 ) -> Result<(), String> {
     let mut decoder = Decompress::new(false);
-    let mut chunk = vec![0_u8; CHUNK];
+    let mut chunk = [0_u8; CHUNK];
     loop {
         let consumed = usize::try_from(decoder.total_in())
             .map_err(|_| "entry data stream offset does not fit memory".to_owned())?;

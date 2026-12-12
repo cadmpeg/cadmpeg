@@ -95,7 +95,9 @@ impl FcstdCodec {
         let entries = namespace.arena_as_for_decode::<native::EntryRecord>(ctx, "entries")?;
         brep::parsed_carrier_census(ctx, &properties, &entries)??
             .iter()
-            .map(|record| serde_json::to_value(record).map_err(CodecError::malformed))
+            .map(|record| {
+                cadmpeg_core::serde_erase::json::to_value(record).map_err(CodecError::malformed)
+            })
             .collect()
     }
 
