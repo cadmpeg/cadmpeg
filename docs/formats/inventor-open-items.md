@@ -556,6 +556,14 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** Save a body trimmed by the same oriented work plane with each side selected in each segment version. Compare the work-plane frame, side Boolean, and retained body against the settled pairs.
 
+### DE-47. Selected-face Split controls across segment versions
+
+**Question.** Do the selected-face Split Boolean controls retain every resulting face region outside segment major version 19?
+
+**Known.** Section 13.3 defines the ten-slot selected-face operand grammar, the work-plane tool, the native face selector, and the persistent result-body wrapper. In segment major version 19, both values of the side control retain every resulting face region. For the same operand grammar in other segment versions, the decoder applies that reading and reports `feature.split-face-controls-assumed`. Historical face selectors remain native with `feature.split-face-selection-native`.
+
+**Need.** Save a body with a work-plane split of one selected face in each segment version. Change each Boolean separately with the face selection and plane held constant. Compare the selected face regions and result-body wrapper.
+
 ## 5. Adjacent envelopes
 
 ### EN-01. Other CFB and RSe versions
