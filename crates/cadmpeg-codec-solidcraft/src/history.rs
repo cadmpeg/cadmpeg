@@ -1002,7 +1002,21 @@ fn extrude(
         }
         Some(distance)
     };
-    if distance.is_some_and(|distance| distance < 0.0) && !symmetric {
+    let signed_through_all = through_all
+        && !to_object
+        && extent
+            .get("through_all_by_direction")
+            .and_then(Value::as_bool)
+            != Some(true);
+    let signed_distance = if signed_through_all {
+        match extent.get("distance") {
+            Some(value) if !value.is_null() => Some(scope.eval_json(value, Kind::Length)?),
+            _ => None,
+        }
+    } else {
+        distance
+    };
+    if signed_distance.is_some_and(|distance| distance < 0.0) && !symmetric {
         reversed = !reversed;
     }
     let second = extent

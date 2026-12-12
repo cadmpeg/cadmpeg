@@ -73,6 +73,7 @@ struct RuledWindowExtension {
     original_v: [f64; 2],
     recovered_v: [f64; 2],
     max_extension_mm: f64,
+    from_face_bounds: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -82,9 +83,12 @@ struct SheetBoundaryRecovery {
     ruled_extension: Option<RuledWindowExtension>,
     affine_vertex_shift_mm: f64,
     endpoint_vertex_shift: f64,
+    spherical_station_shift_mm: f64,
+    spline_endpoint_shift_mm: f64,
     paired_station_vertex: Option<(usize, Point3)>,
 }
 
+#[derive(Clone)]
 struct Patch {
     recovery: SheetBoundaryRecovery,
     face: usize,

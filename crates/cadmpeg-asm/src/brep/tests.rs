@@ -8,7 +8,7 @@ use super::emit::{emit_attributes, emit_edges, CurveSenseRefs};
 use super::geometry::{
     analytic_procedural_surface, classify_body_kinds, collapsed_edges,
     edge_pcurve_parameter_ranges, faced_body_kind, is_asm_stream_delimiter, is_known_record_head,
-    pcurve_ranges_on_domain, point_vector, rational_four_arc_circle,
+    pcurve_ranges_on_domain, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records::{self, BodyNativeKey};
 use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
@@ -1644,4 +1644,46 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     });
     classify_body_kinds(&mut brep, &FastSet::default());
     assert_eq!(brep.bodies[0].kind, BodyKind::Sheet);
+}
+
+#[test]
+fn straight_parameter_scale_multiplies_direction_length_by_the_explicit_scale() {
+    let straight = |tokens: Vec<Token>| Record {
+        index: 0,
+        name: "straight".into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let head = || {
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position([0.9, 1.5, 0.0]),
+        ]
+    };
+    let with = |direction: [f64; 3], tail: Vec<Token>| {
+        let mut tokens = head();
+        tokens.push(Token::Vector3(direction));
+        tokens.extend(tail);
+        straight(tokens)
+    };
+    let near = |record: Record, expected: f64| {
+        let scale = straight_parameter_scale(&record);
+        assert!((scale - expected).abs() < 1e-12, "{scale} != {expected}");
+    };
+    // A unit direction with no scale, and with the scale 1.
+    near(with([1.0, 0.0, 0.0], Vec::new()), 1.0);
+    near(with([0.0, -1.0, 0.0], vec![Token::Double(1.0)]), 1.0);
+    // A unit direction with an explicit scale: the boundary of a
+    // variable-radius blend, where 0.2 of run meets 1 of rise.
+    let unit = [-0.196_116_135_138_184_1, 0.0, 0.980_580_675_690_920_5];
+    let scale = (0.2f64 * 0.2 + 1.0).sqrt();
+    near(with(unit, vec![Token::Double(scale)]), scale);
+    // A direction whose own length is the scale.
+    near(with([3.0, 4.0, 0.0], Vec::new()), 5.0);
+    // A present range bound is not a scale.
+    let bound = vec![Token::True, Token::Double(7.0), Token::False];
+    near(with([1.0, 0.0, 0.0], bound), 1.0);
 }

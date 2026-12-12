@@ -436,3 +436,84 @@ fn shared_sheet_aggregates_only_emitted_reconciliations() {
     assert_eq!(ir.geometry.faces.len(), 4);
     assert_reconciliation(&notes, [2, 0, 0, 0], 0.004);
 }
+
+fn point_connected_sheet(gap: f64) -> Vec<Patch> {
+    let mut patches = two_face_sheet();
+    for side in &mut patches[1].sides {
+        side.edge += 100;
+        for (id, point) in &mut side.vertices {
+            if matches!(*id, 1 | 2) {
+                point.x += gap;
+            }
+        }
+        let points = side.vertices.map(|(_, point)| point);
+        side.curve =
+            NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], points.to_vec(), None, false)
+                .expect("native boundary");
+        side.pcurve = line_pcurve([0.0, 1.0], points.map(|p| [p.x, p.y])).expect("native pcurve");
+    }
+    patches
+}
+
+#[test]
+fn point_connected_sheets_admit_a_common_vertex_within_each_endpoint_tolerance() {
+    let mut patches = point_connected_sheet(0.0015);
+    let mut records = BTreeMap::new();
+    let selected = compatible_patches(&mut patches, &mut records);
+    assert_eq!(selected.len(), 2);
+    for &index in &selected {
+        for side in &patches[index].sides {
+            for (&(vertex, point), t) in side
+                .vertices
+                .iter()
+                .zip(side.curve.full_knot_endpoints().endpoints())
+            {
+                if matches!(vertex, 1 | 2) {
+                    assert!((point.x - 1.00075).abs() < 1e-12);
+                    assert!(
+                        point.distance(curve_point(&side.curve, t).expect("curve endpoint"))
+                            <= GAP_MM
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn point_connected_sheets_keep_admitted_vertices_when_no_common_tolerance_ball_exists() {
+    let mut patches = point_connected_sheet(0.0021);
+    let before = patches[0]
+        .sides
+        .iter()
+        .map(|side| side.vertices)
+        .collect::<Vec<_>>();
+    let mut records = BTreeMap::new();
+    let selected = compatible_patches(&mut patches, &mut records);
+    assert_eq!(selected.len(), 1);
+    assert_eq!(
+        before,
+        patches[0]
+            .sides
+            .iter()
+            .map(|side| side.vertices)
+            .collect::<Vec<_>>()
+    );
+    assert!(records.is_empty());
+}
+
+#[test]
+fn rejected_candidate_retains_its_original_boundary_for_later_readings() {
+    let mut patches = two_face_sheet();
+    patches[1].sides[0].vertices[0].1.x += 0.003;
+    patches[1].sides[1].vertices[0].1.x += 0.02;
+    let before = patches[1].sides.clone();
+    let mut records = BTreeMap::new();
+    let selected = compatible_patches(&mut patches, &mut records);
+    assert_eq!(selected.len(), 1);
+    for (original, retained) in before.iter().zip(&patches[1].sides) {
+        assert_eq!(original.vertices, retained.vertices);
+        assert_eq!(original.curve, retained.curve);
+        assert_eq!(original.pcurve, retained.pcurve);
+    }
+}
