@@ -1338,6 +1338,16 @@ This codec gives an edgeuse whose pcurve is a placed pcurve its trim curve as fo
 - On a face whose surface is a plane, the trim curve is the edge curve in the frame of the plane.
 - On another face, the codec first writes the body as if the placed pcurve had no trim curve. It reads the placed pcurve as the NURBS form of its basis pcurve, with the affine map of the placement applied to each control point, only when all of these are true: the body then has no B-rep with trim curves; the linear part of the map has a finite nonzero determinant; the codec writes a trim curve for the basis; each mapped control point is finite; and with these trim curves the body has a B-rep with trim curves whose loops join. The trim curves of a loop join when the end of each trim curve lies within `1e-9` times the larger side of the parameter domain of the face surface of the start of the next trim curve, in parameter space.
 
+This codec gives the face surface of a face on a cylinder, cone, or torus the `u` domain of exactly one turn when all of these are true:
+
+- Each loop of the face is in the B-rep, each of its edgeuses has a pcurve, and the codec traces the image of each edge curve on the surface in angles, on the angle branches of its pcurve, with each traced curve joined to the one before it in its loop by whole turns.
+- A loop of the face is a seamless full-turn loop: its traced curves end within `1e-6` of the `v` where they start (relative to the larger of one and that `v`), and within `1e-6` turns of one turn from the `u` where they start.
+- No loop of the face has a pole: it is not a vertex loop, it has an edgeuse, it passes through no pole, and no traced curve starts on the axis.
+- Every `u` and `v` at which a loop's traced curves start and end, and the range of `u` over their control points, are finite.
+- Each loop of the face, moved by whole turns, has the `u` of all control points of its traced curves in the domain, within `1e-12` turns.
+
+The domain starts at the smaller `u` end of the first seamless full-turn loop, and the trim curves of each loop are moved by the whole turns that place it in the domain. Every other face on these surfaces has the `u` range of the control points of its traced curves together with the parameters of the vertex of each vertex loop, or of the control points of its pcurves where the codec traces none, widened at each end by `1e-6` times the largest of the length of that range, the magnitude of its lower end, and 1, or `[0, 2π]` when it has neither.
+
 ### 17.3 NURBS geometry
 
 A curve of a curve API has `order` (`uint[]`, one for each curve), `vertexCount` (`uint[]`, one for each curve), `controlVertices` (`point3d[]`, or `double2[]` for `BrepCurveUvNurbAPI`), `weights` (`double[]`, one for each control vertex), and `knots` (`double[]`, `vertexCount + order` for each curve). The arrays of each curve follow the arrays of the curves before it. A curve with order `p + 1`, control vertices `P`, weights `w`, and knots `k` is `C(t) = Σ N_{i,p}(t) w_i P_i / Σ N_{i,p}(t) w_i` on `t ∈ [k[p], k[n]]`, where `n` is `vertexCount`. The control vertices are not multiplied by their weights. Each weight is positive. Each order is at least 1 and at most its `vertexCount`. The knot values of each curve do not decrease.

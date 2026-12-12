@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod seamless_bands;
+
 use super::{
     elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project,
     projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
