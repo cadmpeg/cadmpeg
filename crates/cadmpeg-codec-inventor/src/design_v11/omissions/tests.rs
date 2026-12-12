@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use crate::design_v11::project_history;
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::test_support::root_part_ir;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::evaluation::{
+    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+};
+use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::topology::Body;
+
+fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNote> {
+    let mut ir = root_part_ir();
+    let nodes = ["earlier", kind, "later"].map(|key| Node {
+        id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("feature"),
+        record: format!("inventor:pmdc:feature#{key}"),
+        ordinal: if key == "earlier" {
+            0
+        } else if key == "later" {
+            2
+        } else {
+            1
+        },
+        name: None,
+        suppressed: Some(false),
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        kind: NodeKind::Feature(kind.to_owned()),
+    });
+    let reads = Reads {
+        nodes: Nodes {
+            nodes: &nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..Reads::EMPTY
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    project_history(&ctx, &mut ir, reads, false, &mut Vec::new()).expect("history");
+    let body: Body = json::from_value(cadmpeg_core::json!({
+        "id": "inventor:brep:entity#7", "kind": "solid"
+    }))
+    .expect("body");
+    let base = EvaluationId::mint("inventor:test:evaluation#later").expect("evaluation");
+    for (feature, id, state_base, holds_body) in [
+        (&nodes[2].id, base.clone(), StateBase::Empty, true),
+        (
+            &nodes[1].id,
+            EvaluationId::mint("inventor:test:evaluation#tested").expect("evaluation"),
+            StateBase::Evaluation(base),
+            delta_body,
+        ),
+    ] {
+        let mut delta = StateDelta::default();
+        if holds_body {
+            delta.records.bodies.push(body.clone());
+        }
+        ir.design.evaluations.push(Evaluation {
+            id,
+            scope: ir.model.product_definitions[0].id.clone(),
+            configuration: None,
+            of: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: state_base,
+                delta,
+            }),
+            native_ref: None,
+        });
+    }
+    let mut held = role
+        .map(|role| HeldBody {
+            id: Identity::new("inventor:history-body:nest#test").expect("identity"),
+            feature: nodes[1].id.clone(),
+            role,
+            slot: body.id.clone(),
+            ordinal: 1,
+            identifier: 1,
+        })
+        .into_iter()
+        .collect::<Vec<_>>();
+    held.push(HeldBody {
+        id: Identity::new("inventor:history-body:nest#earlier").expect("identity"),
+        feature: nodes[0].id.clone(),
+        role: Role::Result,
+        slot: body.id.clone(),
+        ordinal: 0,
+        identifier: 0,
+    });
+    let wrapper = "inventor:native:body#result";
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("pm_dc_feature_properties"),
+            vec![cadmpeg_ir::native::NativeRecord::new(
+                Identity::new(wrapper).expect("identity"),
+                serde_json::Map::new(),
+            )
+            .expect("record")],
+        );
+    let result = FeatureResult {
+        output_of: nodes[1].id.clone(),
+        bodies: vec![cadmpeg_core::text::NonBlankString::new(wrapper.to_owned()).expect("wrapper")],
+        edges: Vec::new(),
+        native_ref: wrapper.to_owned(),
+    };
+    let mut losses = Vec::new();
+    charge(
+        &ir,
+        reads,
+        &[result],
+        &HashMap::from([(wrapper.to_owned(), body.id)]),
+        &held,
+        &mut losses,
+    );
+    losses
+}
+
+#[test]
+fn inherited_body_does_not_credit_later_dressup_features() {
+    for kind in ["Fillet", "Chamfer", "Hole"] {
+        let losses = output_losses(kind, None, false);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            InventorLossCode::FeatureOutputNotStated.note("").code
+        );
+        assert_eq!(losses[0].message, format!(
+            "Feature inventor:design:feature#{kind} names output bodies inventor:brep:entity#7 that no design state identifies as its results."
+        ));
+    }
+}
+
+#[test]
+fn sole_body_result_keeps_resolved_state_credit() {
+    assert!(output_losses("Fillet", Some(Role::Result), false).is_empty());
+}
+
+#[test]
+fn delta_body_keeps_feature_credit() {
+    assert!(output_losses("Fillet", None, true).is_empty());
+}
