@@ -2,9 +2,11 @@
 //! A `Rib` or `Web` wall in the v11 design layer (f3d.md §3.1).
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::swept::{Rib, RibGrowth};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, Targets, Thickness,
 };
@@ -118,37 +120,41 @@ fn owned<T>(
     source.scalar(record, quantity, literal)
 }
 
-/// The draft angle and the root fillet radius, which the native options keep.
-/// A zero value is the wall finish that `draft: None` and `root_fillet: None`
-/// state. The neutral rib states no root fillet, so a nonzero radius is
-/// unstated.
+/// The draft angle and the root fillet radius. A zero value is the wall finish
+/// that `draft: None` and `root_fillet: None` state, so the native options keep
+/// only its parameter; they keep every other value. The neutral rib states no
+/// root fillet, so a nonzero radius is unstated.
 fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
     let mut kept = Vec::new();
     let draft = stored.draft_owner.value;
-    let draft_zero = evaluates_to_zero(source, draft);
     match owned(source, draft, "DraftAngle", Quantity::ANGLE, Angle::new) {
         Some(angle) => {
-            options.insert(
-                cadmpeg_ir::codec_name!("f3d:draft_angle"),
-                NativeOption::Angle(angle),
-            );
-            if !draft_zero {
+            let zero = states_zero(source, draft, Quantity::ANGLE, &angle);
+            if !zero {
                 kept.push(format!("the draft angle of owner record {draft}"));
+            }
+            if !zero || !matches!(angle, Dimension::Literal(_)) {
+                options.insert(
+                    cadmpeg_ir::codec_name!("f3d:draft_angle"),
+                    NativeOption::Angle(angle),
+                );
             }
         }
         None => source.unstated("the draft angle"),
     }
     let fillet = stored.fillet_owner.value;
-    let fillet_zero = evaluates_to_zero(source, fillet);
     match owned(source, fillet, "FilletRadius", Quantity::LENGTH, length) {
         Some(radius) => {
-            options.insert(
-                cadmpeg_ir::codec_name!("f3d:root_fillet_radius"),
-                NativeOption::Length(radius),
-            );
-            if !fillet_zero {
+            let zero = states_zero(source, fillet, Quantity::LENGTH, &radius);
+            if !zero {
                 kept.push(format!("the root fillet radius of owner record {fillet}"));
+            }
+            if !zero || !matches!(radius, Dimension::Literal(_)) {
+                options.insert(
+                    cadmpeg_ir::codec_name!("f3d:root_fillet_radius"),
+                    NativeOption::Length(radius),
+                );
             }
         }
         None => source.unstated("the root fillet radius"),
@@ -161,10 +167,11 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
         source.unstated("the root fillet");
     }
     if !kept.is_empty() {
+        let verb = if kept.len() == 1 { "stays" } else { "stay" };
         source.assume(
             F3dLossCode::FeatureRibWallFinishNative,
             format_args!(
-                "{} stay in the native options (DR-1250)",
+                "{} {verb} in the native options (DR-1250)",
                 kept.join(" and ")
             ),
         );
@@ -172,12 +179,37 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
     options
 }
 
-/// Whether owner record `record` of the scope stores the evaluated value 0.
-fn evaluates_to_zero(source: &Source<'_>, record: u32) -> bool {
-    source
+/// Whether `stated`, the value of owner record `record`, is 0: the owner record
+/// stores the evaluated value 0, and a parameter that states the value is the
+/// literal 0.
+fn states_zero<T>(
+    source: &Source<'_>,
+    record: u32,
+    quantity: Quantity,
+    stated: &Dimension<T>,
+) -> bool {
+    let cached = source
         .read
         .scalar_owner(source.scope, record)
-        .is_some_and(|owner| owner.evaluated_value().get() == 0.0)
+        .is_some_and(|owner| owner.evaluated_value().get() == 0.0);
+    cached
+        && match stated {
+            Dimension::Literal(_) => true,
+            Dimension::Parameter(id) => source
+                .owner(record, &ValueKind::Quantity(quantity))
+                .is_some_and(|parameter| parameter.id == *id && literal_zero(parameter)),
+            Dimension::Negated(_) => false,
+        }
+}
+
+/// Whether `parameter` is defined as the literal 0 and caches 0.
+fn literal_zero(parameter: &DesignParameter) -> bool {
+    matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
+        && matches!(
+            &parameter.definition,
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { value, .. })))
+                if value.get() == 0.0
+        )
 }
 
 fn positive(cm: f64) -> Option<PositiveLength> {

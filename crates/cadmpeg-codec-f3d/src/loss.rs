@@ -910,8 +910,8 @@ pub(crate) enum F3dLossCode {
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
-    /// A Rib or Web whose draft angle and root fillet radius stay in its
-    /// native options (DR-1250).
+    /// A Rib or Web whose nonzero or unevaluated draft angle or root fillet
+    /// radius stays in its native options (DR-1250).
     FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
     ReplaceFaceIdentityAssumed,

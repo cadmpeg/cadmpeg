@@ -6,7 +6,8 @@ use crate::design_v11::parameters::OwnerPlace;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::identity::Located;
 use crate::test_support::real;
-use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::selection::Picks;
 
 /// `document` with a parameter of `role` and `quantity` that owner record
@@ -94,14 +95,12 @@ fn a_symmetric_rib_grows_in_its_plane_to_the_next_material() {
     assert_eq!(
         rib.native_options
             .get(&cadmpeg_ir::codec_name!("f3d:draft_angle")),
-        Some(&NativeOption::Angle(Dimension::Literal(
-            Angle::new(0.0).unwrap()
-        )))
+        None
     );
     assert_eq!(
         rib.native_options
             .get(&cadmpeg_ir::codec_name!("f3d:root_fillet_radius")),
-        Some(&NativeOption::Length(length(0.0)))
+        None
     );
     assert!(!stated.noted(F3dLossCode::FeatureRibWallFinishNative));
     assert_eq!(rib.extend_profile, None);
@@ -239,12 +238,83 @@ fn a_zero_draft_angle_and_root_fillet_radius_keep_no_wall_finish_note() {
         panic!("expected a rib")
     };
     assert_eq!((rib.draft.as_ref(), rib.root_fillet.as_ref()), (None, None));
-    assert!(rib
+    assert!(!rib
         .native_options
         .contains_key(&cadmpeg_ir::codec_name!("f3d:draft_angle")));
-    assert!(rib
+    assert!(!rib
         .native_options
         .contains_key(&cadmpeg_ir::codec_name!("f3d:root_fillet_radius")));
+}
+
+/// `document` with a parameter of `role` that owner record `record` holds,
+/// defined by the literal `text` and caching `value`.
+fn literal_placed(
+    document: Document,
+    role: &str,
+    quantity: Quantity,
+    record: u32,
+    text: &str,
+    value: f64,
+) -> Document {
+    let mut document = placed(document, role, quantity, record, value);
+    let node = crate::design_v11::parameters::literal(text, Some(&ValueKind::Quantity(quantity)))
+        .expect("a literal");
+    let last = document.parameters.len() - 1;
+    document.parameters[last].definition =
+        ParameterDefinition::Expression(Expression::Neutral(Neutral(node)));
+    document
+}
+
+#[test]
+fn a_literal_zero_parameter_keeps_its_link_and_no_wall_finish_note() {
+    let stated = literal_placed(
+        literal_placed(
+            finished(Some(0.0), Some(0.0)),
+            "DraftAngle",
+            Quantity::ANGLE,
+            121,
+            "0 deg",
+            0.0,
+        ),
+        "FilletRadius",
+        Quantity::LENGTH,
+        122,
+        "0 mm",
+        0.0,
+    )
+    .stated();
+    assert_eq!(finish_note(&stated), None);
+    let FeatureOperation::Rib(rib) = &stated.operation else {
+        panic!("expected a rib")
+    };
+    assert_eq!((rib.draft.as_ref(), rib.root_fillet.as_ref()), (None, None));
+    assert!(matches!(
+        rib.native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:draft_angle")),
+        Some(NativeOption::Angle(Dimension::Parameter(_)))
+    ));
+    assert!(matches!(
+        rib.native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:root_fillet_radius")),
+        Some(NativeOption::Length(Dimension::Parameter(_)))
+    ));
+}
+
+#[test]
+fn a_parameter_that_is_not_the_literal_zero_stays_in_the_wall_finish_note() {
+    for (role, quantity, record, text, note) in [
+        ("DraftAngle", Quantity::ANGLE, 121, "3 deg", DRAFT_NOTE),
+        ("FilletRadius", Quantity::LENGTH, 122, "1 mm", FILLET_NOTE),
+    ] {
+        let nonzero =
+            literal_placed(finished(Some(0.0), Some(0.0)), role, quantity, record, text, 0.05)
+                .stated();
+        let note_text = finish_note(&nonzero).expect("the wall finish note");
+        assert!(note_text.contains(note), "{note_text}");
+        let unset = placed(finished(Some(0.0), Some(0.0)), role, quantity, record, 0.0).stated();
+        let note_text = finish_note(&unset).expect("the wall finish note");
+        assert!(note_text.contains(note), "{note_text}");
+    }
 }
 
 #[test]
