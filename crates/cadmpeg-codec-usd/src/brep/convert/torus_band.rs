@@ -11,8 +11,8 @@
 use std::f64::consts::TAU;
 
 use super::{
-    analytic_pcurve, evaluate, on_axis, projected_pcurve, shifted, span, Brep, Catalog, ParamMap,
-    Turns, FULL_TURN,
+    analytic_pcurve, evaluate, on_axis, projected_pcurve, shifted, span, whole_turns, Brep,
+    Catalog, ParamMap, Turns,
 };
 use crate::brep::{AnalyticSurface, NurbsCurveRecord, SurfaceKind};
 
@@ -100,11 +100,6 @@ fn loop_run(
         tube,
         travel: [end[0] - first[0], end[1] - first[1]],
     })
-}
-
-/// Whether `travel` is `turns` whole turns.
-fn whole_turns(travel: f64, turns: f64) -> bool {
-    (travel - turns * TAU).abs() <= FULL_TURN * TAU
 }
 
 /// The `v` range of `face` on the torus `surface`, with the whole `v` turns
