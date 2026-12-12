@@ -408,6 +408,9 @@ impl LanePass {
             [basis[0], basis[1], weight],
             [point.x, point.y, point.z, 1.0],
         );
+        if self.started && self.constant.iter().all(Option::is_none) {
+            return;
+        }
         if basis.contains(&0.0) || weight == 0.0 {
             return;
         }

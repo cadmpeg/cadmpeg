@@ -34,6 +34,44 @@ three streams is an IronCAD scene.
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
 | `SummaryInformation`, `DocumentSummaryInformation` | raw | OLE property sets. |
 
+### 1.3 Preview bitmap
+
+The `Preview` stream holds one Windows bitmap file: a 54-byte header, a colour
+table, and the pixel rows. The header fields are little-endian. Where the table
+gives a value, the decoder admits only that value; DR-1262 asks for other
+values.
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 2 | `signature` | `BM`. |
+| 2 | 4 | `file_size` | The stream length. |
+| 6 | 4 | `reserved` | Two `u16` words `0`. |
+| 10 | 4 | `pixel_offset` | Offset of the first pixel row from the start of the stream. |
+| 14 | 4 | `header_size` | `40`. |
+| 18 | 4 | `width` | Pixel columns, a signed `i32` greater than `0`. |
+| 22 | 4 | `height` | Pixel rows, a signed `i32` greater than `0`. The first stored row is the bottom row. |
+| 26 | 2 | `planes` | `1`. |
+| 28 | 2 | `bit_count` | `8` or `24`. |
+| 30 | 4 | `compression` | `0`: the pixels are not compressed. |
+| 34 | 4 | `image_size` | The byte length of the pixel rows. |
+| 38 | 4 | `x_pixels_per_metre` | |
+| 42 | 4 | `y_pixels_per_metre` | |
+| 46 | 4 | `colours_used` | `0`. |
+| 50 | 4 | `colours_important` | |
+
+An 8-bit bitmap stores a colour table of 256 four-byte entries after the header,
+and its `pixel_offset` is `1078`. A 24-bit bitmap stores no colour table, and its
+`pixel_offset` is `54`. Each pixel row holds `width × bit_count` bits, padded to
+a multiple of four bytes, and the last row ends at the end of the stream.
+
+After it has decoded the rest of the scene, the decoder states a `Preview` of
+this form as the model asset `document preview` of media type `image/bmp`, with
+the stream bytes. A `Preview` that does not open, that has another form, or
+that the retained-byte or entity budget left by the scene cannot admit stays
+undecoded with `ironcad/scene.decode-pending`, whose message names the reason or
+the first check that the stream fails. An empty `Preview` holds no bitmap and is
+not charged.
+
 ## 2. Compressed stream frame
 
 A framed stream holds a 20-byte little-endian header and one or more zlib

@@ -1235,6 +1235,33 @@ impl SketchPoint {
     pub(crate) fn closure(&self) -> Option<SketchPointClosure> {
         self.record_form.closure()
     }
+
+    /// Whether the point has the form of a fixed point: a sketch point, not a
+    /// derived one, of class version 11 with same-segment references,
+    /// `EntityGenesis` `2`, no zero bytes after the repeated companion
+    /// reference, a companion without the present-zero prefix, closure
+    /// `(2,1)`, lane 3 set, and lanes 4 and 5 clear.
+    pub(crate) fn fixed_form(&self) -> bool {
+        matches!(
+            self.record_form,
+            SketchPointRecordForm::Version11 {
+                flags,
+                closure: SketchPointClosure::Selector2State1,
+                entity_genesis: Some(2),
+                padded_paired_reference: false,
+                derived_type: false,
+                companion_prefix_present_zero: false,
+                ..
+            } if flags[3] && !flags[4] && !flags[5]
+        )
+    }
+
+    /// Whether the point sets lane 3 and clears lane 5 without the form of a
+    /// fixed point.
+    pub(crate) fn fixed_lane_outside_form(&self) -> bool {
+        let flags = self.stored_flags();
+        flags.get(3) == Some(&true) && flags.get(5) != Some(&true) && !self.fixed_form()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -2991,6 +3018,69 @@ mod tests {
         wire["companion"] = json!({"incident_curves": []});
         let point: SketchPoint = json::from_value(wire).unwrap();
         assert!(point.validate_for_write(&[]).is_ok());
+    }
+
+    #[test]
+    fn a_point_has_the_fixed_form_with_lane_three_alone_in_a_closure_two_one_version_eleven_point()
+    {
+        let point = |kind: &str, flags: &str, (selector, state): (u64, u64)| -> serde_json::Value {
+            let mut form = json!({"kind": kind});
+            if kind == "version11" {
+                form["padded_paired_reference"] = json!(false);
+            } else {
+                form["trailing_reference"] = json!(17);
+            }
+            let mut wire = native_point_wire(&form);
+            wire["flags"] = json!(flags);
+            wire["closure"] = json!({"selector": selector, "state": state});
+            wire["coordinates"] = json!({"u": 0.0, "v": 0.0});
+            if kind.starts_with("version11") {
+                wire["entity_genesis"] = json!(2);
+            }
+            wire
+        };
+        let read = |wire: serde_json::Value| -> SketchPoint { json::from_value(wire).unwrap() };
+        let fixed = point("version11", "0000000100000000", (2, 1));
+        assert!(read(fixed.clone()).fixed_form());
+        assert!(!read(fixed.clone()).fixed_lane_outside_form());
+        let mut sub_forms = Vec::new();
+        let mut no_genesis = fixed.clone();
+        no_genesis.as_object_mut().unwrap().remove("entity_genesis");
+        sub_forms.push(no_genesis);
+        let mut other_genesis = fixed.clone();
+        other_genesis["entity_genesis"] = json!(6);
+        sub_forms.push(other_genesis);
+        for key in [
+            "padded_paired_reference",
+            "derived_type",
+            "companion_prefix_present_zero",
+        ] {
+            let mut wire = fixed.clone();
+            wire["record_form"][key] = json!(true);
+            sub_forms.push(wire);
+        }
+        for wire in sub_forms {
+            let point = read(wire.clone());
+            assert!(!point.fixed_form(), "{wire}");
+            assert!(point.fixed_lane_outside_form(), "{wire}");
+        }
+        assert!(!read(point("version11", "0000000101010000", (0, 0))).fixed_lane_outside_form());
+        for (kind, flags, closure) in [
+            ("version11", "0000000000000000", (2, 1)),
+            ("version11", "0000000101000000", (2, 1)),
+            ("version11", "0000000100010000", (2, 1)),
+            ("version11", "0000000100000000", (0, 0)),
+            ("version11_inline_typed", "0000000100000000", (2, 1)),
+            ("version10_inline_typed", "0000000100000000", (2, 1)),
+        ] {
+            let point = read(point(kind, flags, closure));
+            assert!(!point.fixed_form(), "{kind} {flags} {closure:?}");
+            assert_eq!(
+                point.fixed_lane_outside_form(),
+                flags.get(6..8) == Some("01") && flags.get(10..12) != Some("01"),
+                "{kind} {flags} {closure:?}"
+            );
+        }
     }
 
     #[test]

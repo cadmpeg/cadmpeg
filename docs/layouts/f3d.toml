@@ -22677,6 +22677,38 @@ source = "spec"
 anchor = "The [word-prefixed compact Thread]"
 
 [[record]]
+name = "marked_thread_hole_companion_flags"
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs", "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs"]
+kind = "byte"
+section = "3.1"
+anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+size = 3
+note = "Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+
+[[record.field]]
+name = "suppression_flag"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+
+[[record.field]]
+name = "zero"
+offset = 2
+type = "u8"
+value = 0
+source = "spec"
+anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+
+[[record]]
 name = "thread_hole_companion_tail"
 kind = "byte"
 section = "3.1"
@@ -61038,37 +61070,38 @@ size = 167
 note = "Reference members, family name and scope tail."
 
 [[record]]
-name = "joint_origin_direct_carrier_399"
+name = "joint_origin_direct_carrier_v16"
 kind = "byte"
 section = "3.1"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-size = 399
+anchor = "The version-16 placement carrier stores 37 zero bytes"
+size = 388
+note = "The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes."
 
 [[record.gap]]
 offset = 0
 size = 48
-note = "Carrier fields outside the solved-frame prefix and backlink."
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
 
 [[record.field]]
 name = "prefix_marker"
 offset = 48
 type = "u8"
 source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+anchor = "The version-16 placement carrier stores 37 zero bytes"
 
 [[record.field]]
 name = "construction_reference"
 offset = 49
 type = "bytes[11]"
 source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+anchor = "The version-16 placement carrier stores 37 zero bytes"
 
 [[record.field]]
 name = "reference_suffix"
 offset = 60
 type = "bytes[9]"
 source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+anchor = "The version-16 placement carrier stores 37 zero bytes"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
@@ -61076,72 +61109,39 @@ name = "matrix"
 offset = 69
 type = "f64[16]"
 source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+anchor = "The version-16 placement carrier stores 37 zero bytes"
 
 [[record.gap]]
 offset = 197
-size = 191
-note = "Carrier fields outside the solved-frame prefix and backlink."
+size = 88
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
+
+[[record.field]]
+name = "input_count"
+offset = 285
+type = "u32"
+source = "spec"
+anchor = "It stores a u32 input count `C` at offset 285"
+
+[[record.field]]
+name = "first_input_reference"
+offset = 289
+type = "bytes[11]"
+source = "spec"
+anchor = "It stores a u32 input count `C` at offset 285"
+
+[[record.gap]]
+offset = 300
+size = 77
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
 
 [[record.field]]
 name = "scope_backlink"
-offset = 388
+offset = 377
 type = "bytes[11]"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-
-[[record]]
-name = "joint_origin_direct_carrier_421"
-kind = "byte"
-section = "3.1"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-size = 421
-
-[[record.gap]]
-offset = 0
-size = 48
-note = "Carrier fields outside the solved-frame prefix and backlink."
-
-[[record.field]]
-name = "prefix_marker"
-offset = 48
-type = "u8"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-
-[[record.field]]
-name = "construction_reference"
-offset = 49
-type = "bytes[11]"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-
-[[record.field]]
-name = "reference_suffix"
-offset = 60
-type = "bytes[9]"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
-
-[[record.field]]
-name = "matrix"
-offset = 69
-type = "f64[16]"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
-
-[[record.gap]]
-offset = 197
-size = 213
-note = "Carrier fields outside the solved-frame prefix and backlink."
-
-[[record.field]]
-name = "scope_backlink"
-offset = 410
-type = "bytes[11]"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+source = "derived"
+anchor = "the scope backlink is at the carrier length minus 11"
+note = "The one-input carrier length 377 + 11 minus 11."
 
 [[record]]
 name = "assembly_ownerless_as_built_scope_378"

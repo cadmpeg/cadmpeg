@@ -15,10 +15,10 @@ use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::history::resolved_features_payload;
 use crate::test_support::history::resolved_features_payload_with_names;
 use crate::test_support::native::sldprt_native;
-use crate::test_support::parasolid::entity51;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
 
 const EPS_REVOLUTION_HALF_TURN: f64 = 1.0e-12;
@@ -93,11 +93,9 @@ fn assert_sweep_path(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str) -> 
 fn native_feature_records_keep_topology_selection_names() {
     // Two bodies so the combine has disjoint operands: a body cannot be both
     // the target and the tool of its own boolean.
-    let mut body_bytes = Vec::new();
-    body_bytes.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body_bytes.extend(entity51(2, 501, 0x0017, &[701, 0, 0, 0, 0, 0]));
-    body_bytes.extend(owned_triangle(0, 700, 0.0));
-    body_bytes.extend(owned_triangle(200, 701, 10.0));
+    let body_bytes_nodes =
+        triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)]);
+    let body_bytes = body_bytes_nodes.stream_body();
     let base = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body_bytes)),

@@ -7,7 +7,8 @@
 //! the fields that the history decode reads: the appearance records, the joint
 //! flip, the participants of a component design, the frame of the XZ origin
 //! plane, the direction of a two-sided extrude, the sides of its second
-//! distance, and the feature ids of pattern seeds and construction planes.
+//! distance, the direction of an older through-all extrude, and the feature
+//! ids of pattern seeds and construction planes.
 //! The upgrade works on a copy: the retained document stays as it was read.
 //! The steps that only mark stored names (the legacy mark of a face name, the
 //! piece order of a split) are not applied.
@@ -41,9 +42,31 @@ pub(crate) fn upgrade(version: u32, object: &Map<String, Value>) -> Option<Map<S
             step(&mut value);
         }
     }
+    if version < 52 {
+        through_all_by_direction(&mut value);
+    }
     match value {
         Value::Object(map) => Some(map),
         _ => None,
+    }
+}
+
+fn through_all_by_direction(value: &mut Value) {
+    let Some(features) = value.get_mut("features").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for feature in features {
+        if feature.get("type").and_then(Value::as_str) != Some("extrude") {
+            continue;
+        }
+        let Some(extent) = feature.get_mut("extent").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if extent.get("through_all").and_then(Value::as_bool) == Some(true)
+            && extent.get("to").is_none_or(Value::is_null)
+        {
+            extent.insert("through_all_by_direction".to_owned(), Value::Bool(true));
+        }
     }
 }
 

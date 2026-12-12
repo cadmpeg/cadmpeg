@@ -13,22 +13,22 @@ use cadmpeg_ir::topology::Sense;
 /// The host maps its own null convention: `other_fin` and `edge` are `None`
 /// for a null reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FinLinks {
+pub(crate) struct FinLinks {
     /// Index of the FIN node itself.
-    pub fin: u32,
+    pub(crate) fin: u32,
     /// `forward_fin` reference.
-    pub forward_fin: u32,
+    pub(crate) forward_fin: u32,
     /// `backward_fin` reference.
-    pub backward_fin: u32,
+    pub(crate) backward_fin: u32,
     /// `other_fin` reference.
-    pub other_fin: Option<u32>,
+    pub(crate) other_fin: Option<u32>,
     /// `edge` reference.
-    pub edge: Option<u32>,
+    pub(crate) edge: Option<u32>,
 }
 
 /// The form of one FIN node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FinForm {
+pub(crate) enum FinForm {
     /// A FIN that bounds an EDGE, with its sense relative to that EDGE.
     Edge(Sense),
     /// The single FIN of a vertex loop.
@@ -42,7 +42,7 @@ impl FinForm {
     /// when both ring links name the FIN itself and the partner and EDGE
     /// references are null. Every other combination gives `None`.
     #[must_use]
-    pub fn classify(links: &FinLinks, sense: u8) -> Option<Self> {
+    pub(crate) fn classify(links: &FinLinks, sense: u8) -> Option<Self> {
         match sense {
             b'+' => Some(Self::Edge(Sense::Forward)),
             b'-' => Some(Self::Edge(Sense::Reversed)),

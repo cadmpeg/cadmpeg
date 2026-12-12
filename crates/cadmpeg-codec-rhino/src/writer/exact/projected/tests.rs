@@ -6,19 +6,113 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::super::{ArcAxis, Spline};
 use super::{
-    product, sign_changes, split, value, Built, Cylinder, Piece, Projection,
+    product, sign_changes, split, value, Built, Piece, Projection, Support,
     BREAK_PARAMETER_TOLERANCE, MAX_PROJECTED_PIECES,
 };
 
 const RADIUS: f64 = 10.0;
+/// The slope of the test cone's radius along its axis.
+const SLOPE: f64 = 0.25;
 
-fn cylinder() -> Cylinder {
-    Cylinder {
+fn cylinder() -> Support {
+    cone(0.0)
+}
+
+/// The support about the z axis of radius [`RADIUS`] at height zero whose
+/// radius grows by `slope` per unit of height.
+fn cone(slope: f64) -> Support {
+    Support {
         origin: Point3::new(0.0, 0.0, 0.0),
         x: Vector3::new(1.0, 0.0, 0.0),
         y: Vector3::new(0.0, 1.0, 0.0),
         z: Vector3::new(0.0, 0.0, 1.0),
         radius: RADIUS,
+        slope,
+    }
+}
+
+/// The cut of the cone of `slope` by the plane `z = height + tilt x` over
+/// the angles `[lo, hi]`, as rational quadratic arcs of `spans` equal spans.
+/// With `c = RADIUS + slope height` and `e = slope tilt`, its distance from
+/// the axis at the angle `φ` is `c / (1 - e cos φ)`: over the homogeneous
+/// unit arc `(C, S, W)`, its lanes are `c C`, `c S`,
+/// `height (W - e C) + tilt c C` and `W - e C`.
+fn cone_cut(slope: f64, height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline {
+    let half = (hi - lo) / (2.0 * f64::from(spans));
+    let (scale, eccentricity) = (RADIUS + slope * height, slope * tilt);
+    let point = |angle: f64, weight: f64| {
+        let (cos, sin) = (angle.cos(), angle.sin());
+        let w = weight - eccentricity * cos;
+        [scale * cos, scale * sin, height * w + tilt * scale * cos, w]
+    };
+    let mut knots = vec![lo; 3];
+    let mut poles = Vec::new();
+    for span in 0..spans {
+        let start = lo + 2.0 * half * f64::from(span);
+        poles.push(point(start, 1.0));
+        poles.push(point(start + half, half.cos()));
+        if span + 1 < spans {
+            knots.extend([start + 2.0 * half; 2]);
+        }
+    }
+    poles.push(point(hi, 1.0));
+    knots.extend([hi; 3]);
+    Spline {
+        degree: 2,
+        knots,
+        poles,
+        rational: true,
+    }
+}
+
+/// `spline`, stated in the frame of `support`, in world coordinates.
+fn placed(spline: Spline, support: &Support) -> Spline {
+    let poles = spline
+        .poles
+        .iter()
+        .map(|[x, y, z, w]| {
+            std::array::from_fn(|lane| match lane {
+                3 => *w,
+                _ => {
+                    let axis = |vector: Vector3| [vector.x, vector.y, vector.z][lane];
+                    let origin = [support.origin.x, support.origin.y, support.origin.z][lane];
+                    origin * w + axis(support.x) * x + axis(support.y) * y + axis(support.z) * z
+                }
+            })
+        })
+        .collect();
+    Spline { poles, ..spline }
+}
+
+/// Checks that the pcurve of `edge` on `support` over the angles `angles`,
+/// run through the support at each of 49 edge parameters, lands on the
+/// edge within `1e-9`.
+fn assert_on_support(edge: &Spline, support: &Support, angles: [f64; 2]) {
+    let projection = Projection::new(edge, support, 1e-9).expect("a projection");
+    let axis = ArcAxis::new(angles[0], angles[1], false).expect("an axis");
+    let pcurve = projection.pcurve(angles, false).expect("a pcurve");
+    assert_eq!(pcurve.domain(), edge.domain());
+    assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
+    let [lo, hi] = edge.domain();
+    for step in 0..=48 {
+        let parameter = lo + (hi - lo) * f64::from(step) / 48.0;
+        let point = at(edge, parameter);
+        let patch = at(&pcurve, parameter);
+        let (angle, up) = (axis.analytic(patch[0] / patch[3]), patch[1] / patch[3]);
+        let radius = support.radius + support.slope * up;
+        let on_support = |lane: usize| {
+            let axis = |vector: Vector3| [vector.x, vector.y, vector.z][lane];
+            [support.origin.x, support.origin.y, support.origin.z][lane]
+                + radius * (angle.cos() * axis(support.x) + angle.sin() * axis(support.y))
+                + up * axis(support.z)
+        };
+        let miss = Vector3::new(
+            point[0] / point[3] - on_support(0),
+            point[1] / point[3] - on_support(1),
+            point[2] / point[3] - on_support(2),
+        )
+        .norm();
+        assert!(miss < 1e-9, "{parameter}: {miss}");
     }
 }
 
@@ -151,6 +245,84 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
     }
 }
 
+/// A cut of the cone by a tilted plane over a whole turn in three spans
+/// has a pcurve at the edge's own parameter whose image on the cone patch,
+/// at its angle and height, lands on the edge.
+#[test]
+fn a_tilted_cut_of_a_cone_maps_onto_the_patch_parameters() {
+    let (height, tilt) = (5.0, 0.3);
+    let edge = cone_cut(SLOPE, height, tilt, 3, [0.0, TAU]);
+    let projection = Projection::new(&edge, &cone(SLOPE), 1e-9).expect("a projection");
+    let near = (RADIUS + SLOPE * height) / (1.0 - SLOPE * tilt);
+    let [start, end] = projection.ends();
+    assert!(
+        start.u.abs() < 1e-12 && (end.u - TAU).abs() < 1e-9,
+        "{start:?} {end:?}"
+    );
+    assert!(
+        (start.v - (height + tilt * near)).abs() < 1e-12,
+        "{start:?}"
+    );
+    assert_on_support(&edge, &cone(SLOPE), [0.0, TAU]);
+}
+
+/// On a cone whose apex lies above the edge, in a frame moved off the
+/// world axes, the pcurve of a tilted cut lands on the edge.
+#[test]
+fn a_cut_below_the_apex_in_a_moved_frame_maps_onto_the_patch_parameters() {
+    let support = Support {
+        origin: Point3::new(3.0, -2.0, 7.0),
+        x: Vector3::new(0.0, 1.0, 0.0),
+        y: Vector3::new(0.0, 0.0, 1.0),
+        z: Vector3::new(1.0, 0.0, 0.0),
+        ..cone(-SLOPE)
+    };
+    let edge = placed(cone_cut(-SLOPE, 5.0, 0.3, 3, [0.0, TAU]), &support);
+    assert_on_support(&edge, &support, [0.0, TAU]);
+}
+
+/// A quadratic on the cone whose middle control point lies past the apex
+/// while the curve stays on the near side: `x = a² - b²`, `y = 2ab`,
+/// `z = (a² + b²) / SLOPE - RADIUS / SLOPE` with `a` from `1` to `-1/2`
+/// and `b` from `0` to `√3/2`, which turns through 240 degrees. Its pieces
+/// are halved until their control points lie on the near side.
+#[test]
+fn an_edge_whose_control_point_passes_the_apex_is_halved() {
+    let apex = -RADIUS / SLOPE;
+    let root = 0.75_f64.sqrt();
+    let edge = Spline {
+        degree: 2,
+        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        poles: vec![
+            [1.0, 0.0, apex + 1.0 / SLOPE, 1.0],
+            [-0.5, root, apex - 0.5 / SLOPE, 1.0],
+            [-0.5, -root, apex + 1.0 / SLOPE, 1.0],
+        ],
+        rational: false,
+    };
+    assert_on_support(&edge, &cone(SLOPE), [0.0, 240.0_f64.to_radians()]);
+}
+
+/// An edge that reaches the apex of the cone, or passes it, has no pcurve on
+/// the cone's patch.
+#[test]
+fn an_edge_at_or_past_the_apex_is_refused() {
+    let apex = -RADIUS / SLOPE;
+    for end in [apex, apex - 1.0] {
+        let edge = Spline {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            poles: vec![[RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, end, 1.0]],
+            rational: false,
+        };
+        assert_eq!(
+            Projection::new(&edge, &cone(SLOPE), 1e-9).expect_err("a refusal"),
+            "the edge has a piece that keeps a control point at or past the apex of its cone",
+            "{end}"
+        );
+    }
+}
+
 #[test]
 fn a_reversed_use_runs_the_pcurve_backward() {
     let edge = tilted_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4]);
@@ -204,6 +376,7 @@ fn an_edge_through_the_axis_is_refused() {
 fn built(axis: &ArcAxis) -> Built<'_> {
     Built {
         radius: 1.0,
+        slope: 0.0,
         tolerance: f64::MAX,
         axis,
         joined: None,
@@ -328,6 +501,7 @@ fn an_edge_past_the_piece_limit_is_refused() {
     let mut projection = Projection {
         pieces: vec![piece.clone(); MAX_PROJECTED_PIECES],
         radius: RADIUS,
+        slope: 0.0,
         tolerance: 1e-9,
     };
     assert_eq!(
@@ -389,6 +563,7 @@ fn a_projection_without_pieces_is_refused() {
     let projection = Projection {
         pieces: Vec::new(),
         radius: RADIUS,
+        slope: 0.0,
         tolerance: 1e-9,
     };
     assert_eq!(

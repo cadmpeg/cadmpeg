@@ -169,9 +169,7 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
-/// Read the corner of each sheet-metal flange. A corner that leaves the body
-/// unchanged takes a record; the read controls of any other stay in its native
-/// feature, with a loss.
+/// Project unchanged corners and retain effectful corner controls.
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
     operations: &mut Operations,
@@ -355,6 +353,70 @@ pub(in crate::feature) fn project(
                 item.node.id
             )));
         }
+    }
+    for item in projected.iter_mut().filter(|item| !item.neutral) {
+        if !matches!(&item.node.kind, crate::feature::node::NodeKind::Feature(kind)
+            if kind == "SheetMetalCornerSeam")
+        {
+            continue;
+        }
+        let overlap = inventory
+            .features
+            .iter()
+            .find(|source| source.id() == item.node.record)
+            .and_then(|source| {
+                source
+                    .properties
+                    .references()
+                    .first()
+                    .and_then(|reference| {
+                        resolve_property(
+                            source.identity.segment_token.as_str(),
+                            reference.index(),
+                            index,
+                        )
+                    })
+            })
+            .and_then(enumeration)
+            .is_some_and(|value| value == (8, 6));
+        if overlap {
+            losses.push(
+                InventorLossCode::FeatureCornerSeamGapMeasureAssumed.note(format!(
+                    "Feature {} uses maximum-gap measurement for the overlap seam reading.",
+                    item.node.id
+                )),
+            );
+        }
+        let edges = inventory
+            .features
+            .iter()
+            .find(|source| source.id() == item.node.record)
+            .and_then(|source| {
+                source.properties.references().get(5).and_then(|reference| {
+                    resolve_property(
+                        source.identity.segment_token.as_str(),
+                        reference.index(),
+                        index,
+                    )
+                })
+            })
+            .map_or_else(
+                || EdgeRead::Native(item.node.record.clone()),
+                |property| crate::feature::edge_selection::resolve(property, index),
+            );
+        operations.insert(item.node.record.clone(), Operation::CornerSeam { edges });
+        item.neutral = true;
+        added += 1;
+        losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
+            "Feature {} retains its corner seam as a native sheet-metal operation.",
+            item.node.id
+        )));
+        losses.push(
+            InventorLossCode::FeatureCornerSeamControlsAssumed.note(format!(
+                "Feature {} retains unresolved corner controls in its source record.",
+                item.node.id
+            )),
+        );
     }
     Ok(added)
 }

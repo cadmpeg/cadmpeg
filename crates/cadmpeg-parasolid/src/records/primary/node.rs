@@ -144,7 +144,7 @@ impl<'r> Node<'r> {
         has_base_layout(self.version, self.record)
     }
 
-    /// Whether the node is a BODY whose effective field list is the 34-,
+    /// Whether the node is a BODY whose effective field list is the 33-, 34-,
     /// 35-, or 36-field list, each base field in its base encoding and role.
     #[must_use]
     pub fn has_mesh_body_layout(&self) -> bool {
@@ -153,7 +153,7 @@ impl<'r> Node<'r> {
 
     /// Where the node's first field starts, after its header.
     #[must_use]
-    pub fn fields_start(&self) -> Option<usize> {
+    pub(crate) fn fields_start(&self) -> Option<usize> {
         self.record.fields.first().map(|field| field.start)
     }
 
@@ -202,7 +202,7 @@ impl<'r> Node<'r> {
 
     /// The encoded indices of the named scalar pointer fields, in order.
     #[must_use]
-    pub fn pointers<const N: usize>(&self, names: [&str; N]) -> Option<[u32; N]> {
+    pub(crate) fn pointers<const N: usize>(&self, names: [&str; N]) -> Option<[u32; N]> {
         let mut out = [0; N];
         for (value, name) in out.iter_mut().zip(names) {
             *value = self.pointer(name)?;
@@ -274,7 +274,7 @@ impl<'r> Node<'r> {
 
     /// The values of a fixed byte array of `N` elements.
     #[must_use]
-    pub fn byte_array<const N: usize>(&self, name: &str) -> Option<[u8; N]> {
+    pub(crate) fn byte_array<const N: usize>(&self, name: &str) -> Option<[u8; N]> {
         let mut view = self.fixed::<N>(name, DataType::Byte)?;
         view.take(N)?.try_into().ok()
     }
@@ -282,7 +282,7 @@ impl<'r> Node<'r> {
     /// The values of a fixed logical array of the extent its schema
     /// declares; `None` when an element is outside `0` and `1`.
     #[must_use]
-    pub fn logicals(&self, name: &str) -> Option<Vec<bool>> {
+    pub(crate) fn logicals(&self, name: &str) -> Option<Vec<bool>> {
         let fields = &self.record.definition.fields;
         let index = fields
             .iter()
@@ -360,14 +360,14 @@ impl<'r> Node<'r> {
 
     /// The values of a variable byte field.
     #[must_use]
-    pub fn bytes(&self, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn bytes(&self, name: &str) -> Option<Vec<u8>> {
         let (mut view, count) = self.variable(name, DataType::Byte)?;
         view.take(count).map(<[u8]>::to_vec)
     }
 
     /// The values of a variable integer field.
     #[must_use]
-    pub fn integers(&self, name: &str) -> Option<Vec<u32>> {
+    pub(crate) fn integers(&self, name: &str) -> Option<Vec<u32>> {
         let (mut view, count) = self.variable(name, DataType::Integer)?;
         (0..count).map(|_| view.u32_be()).collect()
     }
