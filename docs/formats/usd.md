@@ -1338,11 +1338,13 @@ This codec gives an edgeuse whose pcurve is a placed pcurve its trim curve as fo
 
 This codec gives the face surface of a face on a cylinder, cone, or torus the `u` domain of exactly one turn when all of these are true:
 
-- A loop of the face is a seamless full-turn loop: the trim curves of its edgeuses, each joined to the one before it by whole turns, end within `1e-6` of the `v` where they start (relative to the larger of one and that `v`), and within `1e-6` turns of one turn from the `u` where they start.
-- No loop of the face has a pole: it is not a vertex loop, it passes through no pole, and no trim curve starts on the axis.
-- Each loop of the face, moved by whole turns, lies in the domain, within `1e-6` turns.
+- Each loop of the face is in the B-rep, each of its edgeuses has a pcurve, and the codec traces the image of each edge curve on the surface in angles, on the angle branches of its pcurve, with each traced curve joined to the one before it in its loop by whole turns.
+- A loop of the face is a seamless full-turn loop: its traced curves end within `1e-6` of the `v` where they start (relative to the larger of one and that `v`), and within `1e-6` turns of one turn from the `u` where they start.
+- No loop of the face has a pole: it is not a vertex loop, it passes through no pole, and no traced curve starts on the axis.
+- Every `u` and `v` at which a loop's traced curves start and end, and the range of `u` over their control points, are finite.
+- Each loop of the face, moved by whole turns, has the `u` of all control points of its traced curves in the domain, within `1e-12` turns.
 
-The domain starts at the smaller `u` end of the first seamless full-turn loop, and the trim curves of each loop are moved by the whole turns that place it in the domain. A face with a seam edge, a face with no full-turn loop, a face with a pole, and a face whose loops start at angles that one turn does not hold keep the `u` range that this codec gives any other face on these surfaces.
+The domain starts at the smaller `u` end of the first seamless full-turn loop, and the trim curves of each loop are moved by the whole turns that place it in the domain. Every other face on these surfaces has the `u` range of the control points of its traced curves, or of its pcurves where the codec traces none, widened at each end by `1e-6` times the largest of the length of that range, the magnitude of its lower end, and 1, or `[0, 2π]` when it has neither.
 
 ### 17.3 NURBS geometry
 

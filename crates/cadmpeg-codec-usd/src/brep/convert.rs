@@ -21,6 +21,9 @@ const MAX_ARC_SEGMENT: f64 = std::f64::consts::FRAC_PI_2;
 const BOX_MARGIN: f64 = 1e-6;
 /// Relative difference within which an arc sweep is a full turn.
 const FULL_TURN: f64 = 1e-5;
+/// Turns by which a loop may leave the one-turn domain of its face, for the
+/// rounding of a whole-turn shift.
+const ONE_TURN_FIT: f64 = 1e-12;
 /// The fewest points at which a pcurve is checked against its edge curve.
 const ON_EDGE_SAMPLES: usize = 16;
 /// The position of each check point within its span of a pcurve, away from
@@ -557,8 +560,9 @@ struct OneTurn {
 /// loop into it, or `None` for any other face. A seamless full-turn loop has
 /// pcurves that end at the `v` where they start and one turn from the `u`
 /// where they start. The domain starts at the smaller `u` end of the first
-/// such loop. A face with a pole, or with a loop that whole turns do not move
-/// into the domain, has none.
+/// such loop. A face with a pole, with a value that is not finite, or with a
+/// loop that whole turns do not move into the domain within [`ONE_TURN_FIT`]
+/// turns, has none.
 fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
     let tau = std::f64::consts::TAU;
     if !matches!(
@@ -566,6 +570,16 @@ fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
         SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Torus
     ) || loops.iter().any(|loop_| loop_.pole)
     {
+        return None;
+    }
+    let finite = |loop_: &LoopTrace| {
+        loop_
+            .u_span
+            .iter()
+            .chain(loop_.ends.iter().flatten())
+            .all(|value| value.is_finite())
+    };
+    if !loops.iter().all(finite) {
         return None;
     }
     let reach = BOX_MARGIN * tau;
@@ -586,9 +600,8 @@ fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
             turns
         };
         let shift = -turns * tau;
-        if loop_.u_span[0] + shift < domain[0] - reach
-            || loop_.u_span[1] + shift > domain[1] + reach
-        {
+        let fit = ONE_TURN_FIT * tau;
+        if loop_.u_span[0] + shift < domain[0] - fit || loop_.u_span[1] + shift > domain[1] + fit {
             return None;
         }
         if shift != 0.0 {
@@ -790,7 +803,9 @@ fn extruded(
 
 /// The parameter box of `face` on `surface`, from its pcurves when every
 /// oriented edge has one, and otherwise from the surface's natural range and
-/// the edge curves, with the [`Turns`] of its exact pcurves.
+/// the edge curves, with the [`Turns`] of its exact pcurves. A face on a
+/// cylinder, cone or torus with a seamless full-turn loop takes the `u`
+/// domain of [`one_turn`], and its turns include the shifts into it.
 fn face_box(
     brep: &Brep,
     face: usize,
