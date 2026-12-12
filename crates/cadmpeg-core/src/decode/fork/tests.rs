@@ -315,6 +315,11 @@ fn companion_requests_run_on_the_session() {
     );
 }
 
+/// A pool of `threads` workers that stay while the test runs.
+fn worker_pool(threads: usize) -> WorkerPool {
+    WorkerPool::new(threads, Duration::from_secs(60))
+}
+
 fn entities(ctx: &DecodeContext<'_>) -> u64 {
     ctx.budget.state().entities
 }
@@ -409,7 +414,7 @@ fn a_rolled_back_transaction_on_a_fork_gives_its_draws_back_to_the_pool() {
     let items = [0_u8, 1];
     let forks = fan_out(
         &ctx,
-        &WorkerPool::new(0),
+        &worker_pool(0),
         options(2, None),
         &items,
         |_| 0,
@@ -430,7 +435,7 @@ fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
     let arena = DecodeArena::new();
     let limits = policy(100, 1 << 20, 1 << 20, 8);
     let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
-    let pool = WorkerPool::new(1);
+    let pool = worker_pool(1);
     let barrier = Barrier::new(2);
     let held = AtomicU64::new(0);
     let most = AtomicU64::new(0);
@@ -488,7 +493,7 @@ fn a_transaction_refused_on_a_fork_commits_where_the_session_refuses_it() {
     let items = [10_u64, 101, 5];
     let forks = fan_out(
         &ctx,
-        &WorkerPool::new(0),
+        &worker_pool(0),
         options(3, None),
         &items,
         |_| 0,
@@ -530,7 +535,7 @@ fn random_transactions_match_the_items_run_in_order() {
             let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
             let forks = fan_out(
                 &ctx,
-                &WorkerPool::new(threads),
+                &worker_pool(threads),
                 options(workers, None),
                 &items,
                 |_| 0,
@@ -557,7 +562,7 @@ fn heavier_items_start_first_and_forks_return_in_item_order() {
     let started = Mutex::new(Vec::new());
     let forks = fan_out(
         &ctx,
-        &WorkerPool::new(0),
+        &worker_pool(0),
         options(4, None),
         &weights,
         |&weight| weight,
@@ -581,7 +586,7 @@ fn the_weight_in_flight_stays_within_its_bound() {
     let alone = AtomicUsize::new(0);
     let forks = fan_out(
         &ctx,
-        &WorkerPool::new(4),
+        &worker_pool(4),
         options(4, Some(10)),
         &weights,
         |&weight| weight,
@@ -624,7 +629,7 @@ fn an_abandoned_fan_out_releases_the_items_that_wait_for_room() {
     let items = [1000_u64, 1, 1, 1];
     let forks = fan_out(
         &ctx,
-        &WorkerPool::new(3),
+        &worker_pool(3),
         options(4, Some(10)),
         &items,
         |_| 10,

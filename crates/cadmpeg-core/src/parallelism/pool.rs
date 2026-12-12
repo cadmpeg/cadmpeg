@@ -3,7 +3,11 @@
 //! each parallel call, so that a call starts no thread of its own.
 //!
 //! A call offers copies of one task to the pool and runs its own part on
-//! the calling thread. Idle workers take copies while the call runs. When
+//! the calling thread. Idle workers take copies while the call runs, and
+//! the call starts workers, up to the pool's size, for the copies that no
+//! idle worker can take. A worker that finds no copy for the pool's idle
+//! period ends, so that between busy phases no thread holds memory that
+//! the allocator frees only while its thread allocates. When
 //! the calling thread's part returns, the call withdraws the copies that no
 //! worker took and waits only for those that started. A call therefore
 //! never waits for a copy that no thread runs, and a call made on a worker
@@ -13,6 +17,7 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use super::{parallelism, WORKER_STACK_BYTES};
 
@@ -61,19 +66,28 @@ struct Offer {
     copies: usize,
 }
 
+/// How long a worker of the process's pool waits for a copy before it
+/// ends.
+const IDLE_EXIT: Duration = Duration::from_millis(50);
+
 #[derive(Default)]
 struct Queue {
     offers: VecDeque<Offer>,
     closed: bool,
+    /// Workers started and not ended.
+    live: usize,
+    /// Workers that wait for a copy.
+    idle: usize,
 }
 
-#[derive(Default)]
 struct Shared {
     queue: Mutex<Queue>,
     available: Condvar,
+    /// How long a worker waits for a copy before it ends.
+    idle_exit: Duration,
 }
 
-/// A set of worker threads.
+/// A set of up to `threads` worker threads.
 pub(crate) struct WorkerPool {
     shared: Arc<Shared>,
     threads: usize,
@@ -84,8 +98,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl WorkerPool {
-    /// The process's pool: [`parallelism`] workers, started by the first
-    /// call that asks for a helper. It has no worker where
+    /// The process's pool: up to [`parallelism`] workers, and none where
     /// [`parallelism`] is 1 or the target has no threads.
     pub(crate) fn global() -> &'static WorkerPool {
         static POOL: OnceLock<WorkerPool> = OnceLock::new();
@@ -95,24 +108,38 @@ impl WorkerPool {
                 1 => 0,
                 threads => threads,
             };
-            WorkerPool::new(threads)
+            WorkerPool::new(threads, IDLE_EXIT)
         })
     }
 
-    /// Starts up to `threads` workers; fewer where the system refuses one.
-    pub(crate) fn new(threads: usize) -> Self {
-        let shared = Arc::new(Shared::default());
-        let threads = (0..threads)
-            .filter(|index| {
-                let shared = Arc::clone(&shared);
+    /// A pool of up to `threads` workers, none of them started, whose
+    /// workers end after `idle_exit` with no copy.
+    pub(crate) fn new(threads: usize, idle_exit: Duration) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                queue: Mutex::default(),
+                available: Condvar::new(),
+                idle_exit,
+            }),
+            threads,
+        }
+    }
+
+    /// Starts `count` workers; fewer where the system refuses one.
+    fn start(&self, count: usize) {
+        let refused = (0..count)
+            .filter(|_| {
+                let shared = Arc::clone(&self.shared);
                 std::thread::Builder::new()
-                    .name(format!("cadmpeg-worker-{index}"))
+                    .name("cadmpeg-worker".to_owned())
                     .stack_size(WORKER_STACK_BYTES)
                     .spawn(move || serve(&shared))
-                    .is_ok()
+                    .is_err()
             })
             .count();
-        Self { shared, threads }
+        if refused > 0 {
+            lock(&self.shared.queue).live -= refused;
+        }
     }
 
     /// Runs `caller` on the calling thread while up to `helpers` workers
@@ -138,10 +165,19 @@ impl WorkerPool {
             progress: Mutex::default(),
             finished: Condvar::new(),
         });
-        lock(&self.shared.queue).offers.push_back(Offer {
-            call: Arc::clone(&call),
-            copies: helpers,
-        });
+        let started = {
+            let mut queue = lock(&self.shared.queue);
+            queue.offers.push_back(Offer {
+                call: Arc::clone(&call),
+                copies: helpers,
+            });
+            let started = helpers
+                .saturating_sub(queue.idle)
+                .min(self.threads.saturating_sub(queue.live));
+            queue.live += started;
+            started
+        };
+        self.start(started);
         for _ in 0..helpers {
             self.shared.available.notify_one();
         }
@@ -191,7 +227,8 @@ impl Drop for Offered<'_> {
 }
 
 /// The loop of one worker: take a copy of the oldest offered call, run it,
-/// and report its end, until the pool closes.
+/// and report its end, until the pool closes or no copy comes for the
+/// pool's idle period.
 fn serve(shared: &Shared) {
     loop {
         let call = {
@@ -207,12 +244,20 @@ fn serve(shared: &Shared) {
                     break call;
                 }
                 if queue.closed {
+                    queue.live -= 1;
                     return;
                 }
-                queue = shared
+                queue.idle += 1;
+                let (guard, waited) = shared
                     .available
-                    .wait(queue)
+                    .wait_timeout(queue, shared.idle_exit)
                     .unwrap_or_else(PoisonError::into_inner);
+                queue = guard;
+                queue.idle -= 1;
+                if waited.timed_out() && queue.offers.is_empty() {
+                    queue.live -= 1;
+                    return;
+                }
             }
         };
         // SAFETY: this run counts in `running`, which the calling thread
