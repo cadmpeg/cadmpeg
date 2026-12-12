@@ -441,7 +441,7 @@ proptest! {
         };
         let first = [first.0, first.1];
         let values = [&u_values[..], &v_values[..]];
-        let terms = || crate::eval::LocalPoleTerms {
+        let terms = || crate::eval::surface_local::LocalPoleTerms {
             surface: &surface,
             first,
             values,

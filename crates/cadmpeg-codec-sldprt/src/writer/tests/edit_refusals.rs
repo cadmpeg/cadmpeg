@@ -126,10 +126,10 @@ fn an_edit_no_path_writes_leaves_the_part_as_stored() {
 
 /// A write the history writer declines is synthesized without the `sldprt`
 /// namespace. Each arena of the namespace is declared dropped, so one
-/// `export:native.records-omitted` loss per arena names its records, and no
-/// loss names an `unknowns` stub (§3.4, Rule W3).
+/// `export:native.records-omitted` loss per arena states the count of its
+/// records, and no loss names the `unknowns` arena (§3.2, §3.4, Rule W3).
 #[test]
-fn a_declined_history_write_charges_each_native_arena_by_id() {
+fn a_declined_history_write_charges_each_native_arena_by_count() {
     let mut decoded = EditableDecodeResult::from(ftc_06().clone());
     misplace_scalar(&mut decoded);
     let mut output = Vec::new();
@@ -146,41 +146,35 @@ fn a_declined_history_write_charges_each_native_arena_by_id() {
         .losses
         .iter()
         .filter(|loss| loss.code.local_code() == "native.records-omitted")
-        .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
     let namespace = decoded.ir().native.namespace("sldprt").unwrap();
     let mut charged_arenas = 0;
     for (arena, records) in namespace.arenas() {
-        let ids = records
-            .iter()
-            .map(cadmpeg_ir::NativeRecord::id)
-            .collect::<Vec<_>>();
+        let place = format!("of `sldprt` arena `{arena}`");
         let naming = omitted
             .iter()
-            .filter(|message| ids.iter().any(|id| names(message, id)))
+            .filter(|loss| loss.message.contains(&place))
             .collect::<Vec<_>>();
-        if arena.as_str() == "unknowns" || ids.is_empty() {
+        if arena.as_str() == "unknowns" || records.is_empty() {
             assert!(naming.is_empty(), "{arena}: {naming:?}");
             continue;
         }
         charged_arenas += 1;
         assert_eq!(naming.len(), 1, "{arena}: {omitted:?}");
-        let message = naming[0];
+        let loss = naming[0];
         assert!(
-            message.contains(&format!("of `sldprt` arena `{arena}`"))
-                && message.contains("because a synthesized SolidWorks part holds no record")
-                && ids.iter().all(|id| names(message, id)),
-            "{message}"
+            loss.message
+                .contains("because a synthesized SolidWorks part holds no record"),
+            "{}",
+            loss.message
+        );
+        assert_eq!(
+            loss.count,
+            Some(u64::try_from(records.len()).unwrap()),
+            "{arena}"
         );
     }
     assert!(charged_arenas > 0, "{omitted:?}");
-}
-
-/// Whether `message` names `id` as a whole token (§3.2).
-fn names(message: &str, id: &str) -> bool {
-    message
-        .split(|character: char| character.is_whitespace() || matches!(character, ',' | ';'))
-        .any(|token| token == id)
 }
 
 /// A compound-file part with no decode baseline is written into a native

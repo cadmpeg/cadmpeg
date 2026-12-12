@@ -12,7 +12,8 @@ use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, LimitOffset, NativeOption, NativeOptions, SymmetricMeasure, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{
@@ -29,8 +30,8 @@ use super::read::Read;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
+    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
@@ -630,6 +631,25 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
     }
 }
 
+/// The symmetric reading named by the measurement word, or by the same
+/// legacy reading that [`F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed`]
+/// charges when the word is absent.
+fn symmetric_measure(prologue: DesignExtrudePrologue, source: &Source<'_>) -> SymmetricMeasure {
+    let each_side = match prologue.distance_tail() {
+        Some(tail) => tail.measurement == DesignExtrudeMeasurement::EachSide,
+        None => {
+            let indexed = !source.held("AlongDistance").is_empty();
+            source.scope.assumes_symmetric_distance_each_side(indexed)
+                || prologue.side_extent_discriminators() == Some([1, 1])
+        }
+    };
+    if each_side {
+        SymmetricMeasure::PerSide
+    } else {
+        SymmetricMeasure::Total
+    }
+}
+
 fn extent(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
@@ -727,7 +747,7 @@ fn extent(
                 reversed: distance_reversed,
                 span: Some(Span::Symmetric {
                     amount,
-                    measure: None,
+                    measure: Some(symmetric_measure(prologue, source)),
                 }),
                 sides: Sides::Symmetric,
             };

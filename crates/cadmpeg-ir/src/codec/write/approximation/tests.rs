@@ -13,6 +13,7 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId};
 use crate::math::{Point2, Point3};
 use crate::transform::Transform2;
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 #[test]
@@ -77,7 +78,13 @@ fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     .unwrap();
     let cache = crate::geometry::legacy_cache::LegacyCache::try_new(1e-3).unwrap();
 
-    let snapped = chart_ending_on_edge_vertices(&ir, &index, curve, &chart, Some(&cache)).unwrap();
+    let edges: Vec<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.curve() == Some(curve))
+        .collect();
+    let snapped = chart_ending_on_edge_vertices(&index, &edges, &chart, Some(&cache)).unwrap();
 
     let poles = snapped.pole_rows().raw_points();
     assert_eq!(poles[0].distance(start), 0.0);
@@ -842,4 +849,71 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     };
     assert!(departure_from_supports(&fitted, 4000) <= linear);
     assert_eq!(approximator.free_form_curve_fits().0, 0);
+}
+
+#[test]
+fn plane_projection_retains_conic_carriers() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::math::Vector3;
+    use crate::units::OrthonormalFrame3;
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
+    let frame = OrthonormalFrame3::new(
+        Vector3::new(
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        x,
+    )
+    .unwrap();
+    let result = super::certified::conic(&plane, origin, &frame, 2.0, 2.0).unwrap();
+    let SolvedCurveGeometry::Ellipse(ellipse) = result else {
+        panic!("ellipse required")
+    };
+    assert!((ellipse.major_radius().get() - 2.0).abs() < 1e-12);
+    assert!((ellipse.minor_radius().get() - 2.0_f64.sqrt()).abs() < 1e-12);
+    let frame = OrthonormalFrame3::new(Vector3::new(0.0, 1.0, 0.0), x).unwrap();
+    assert!(matches!(
+        super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
+        Some(SolvedCurveGeometry::Line(_))
+    ));
+}
+
+#[test]
+fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
+    let linear = 1.0e-5;
+    let (mut ir, curve) = cylinder_on_spline_intersection(linear);
+    let mut twin = ir.geometry.curves.last().unwrap().clone();
+    twin.id = CurveId::mint("test:approximation:curve#cylinder-on-spline-twin").unwrap();
+    ir.geometry.curves.push(twin.clone());
+    let curves = [curve.as_str(), twin.id.as_str()];
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut asked = Approximator::new(&ir, &context);
+    let expected = curves.map(|curve| asked.exact_intersection(curve));
+    assert!(expected.iter().all(Option::is_some));
+
+    let mut ahead = Approximator::new(&ir, &context);
+    ahead.fit_curves_ahead_with_workers(&curves, &[], 2);
+    for curve in curves {
+        assert!(ahead.exact_ahead[curve]
+            .value
+            .as_ref()
+            .is_some_and(|fit| fit.fit.is_some()));
+    }
+    assert_eq!(
+        curves.map(|curve| ahead.exact_intersection(curve)),
+        expected
+    );
+    assert!(ahead.exact_ahead.is_empty());
+    assert_eq!(ahead.budget.samples, asked.budget.samples);
+    assert_eq!(
+        ahead.evaluation.counters().map(WorkBudget::consumed),
+        asked.evaluation.counters().map(WorkBudget::consumed),
+    );
+    assert_eq!(ahead.free_form_curve_fits(), asked.free_form_curve_fits());
 }

@@ -4,7 +4,7 @@
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
-use super::text::{push_formatted, push_real, push_tuple, quoted};
+use super::text::{quoted, Integers, Reals};
 use super::{records, Placement, Writer};
 use crate::brep::convert::{evaluate, nurbs_only, surface_domain};
 use crate::brep::solid::{
@@ -62,27 +62,6 @@ fn loops_join(brep: &Brep) -> bool {
             })
         })
     })
-}
-
-/// `value` with a negative zero written as zero.
-fn unsigned_zero(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        value
-    }
-}
-
-fn real_item(line: &mut String, value: f64) {
-    push_real(line, unsigned_zero(value));
-}
-
-fn tuple_item<const N: usize>(line: &mut String, value: [f64; N]) {
-    push_tuple(line, &value.map(unsigned_zero));
-}
-
-fn count_item(line: &mut String, value: u32) {
-    push_formatted(line, format_args!("{value}"));
 }
 
 fn tokens(values: impl Iterator<Item = &'static str>) -> Vec<String> {
@@ -266,25 +245,20 @@ impl Writer<'_> {
             "uniform double[] brep:intersectTol3d",
             &packed.intersect_tol,
             "",
-            real_item,
+            &Reals,
         );
-        out.values(
-            "uniform double3[] brep:extent",
-            &packed.extent,
-            "",
-            tuple_item,
-        );
+        out.values("uniform double3[] brep:extent", &packed.extent, "", &Reals);
         out.values(
             "uniform uint[] brep:regionCount",
             &packed.region_count,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             "uniform uint[] region:shellCount",
             &packed.region_shell_count,
             "",
-            count_item,
+            &Integers,
         );
         out.array(
             "uniform token[] region:type",
@@ -301,13 +275,13 @@ impl Writer<'_> {
             "uniform uint[] shell:faceuseCount",
             &packed.shell_faceuse_count,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             "uniform uint[] shell:wireEdgeCount",
             &packed.shell_wire_edge_count,
             "",
-            count_item,
+            &Integers,
         );
         out.array(
             "uniform token[] shell:pointType",
@@ -323,7 +297,7 @@ impl Writer<'_> {
             "uniform uint[] faceuse:faceIndex",
             &packed.faceuse_face,
             "",
-            count_item,
+            &Integers,
         );
         out.array(
             "uniform token[] faceuse:orientationType",
@@ -339,7 +313,7 @@ impl Writer<'_> {
             "uniform uint[] face:loopCount",
             &packed.face_loop_count,
             "",
-            count_item,
+            &Integers,
         );
         out.array(
             "uniform token[] face:surfaceType",
@@ -355,25 +329,25 @@ impl Writer<'_> {
             "uniform double2[] face:range",
             &packed.face_range,
             "",
-            tuple_item,
+            &Reals,
         );
         out.values(
             "uniform uint[] loop:edgeuseCount",
             &packed.loop_edgeuse_count,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             "uniform uint[] loop:vertexIndex",
             &packed.loop_vertex,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             "uniform uint[] edgeuse:edgeIndex",
             &packed.edgeuse_edge,
             "",
-            count_item,
+            &Integers,
         );
         out.array(
             "uniform token[] edgeuse:orientationType",
@@ -389,7 +363,7 @@ impl Writer<'_> {
             "uniform uint[] edgeuse:nextRadialEUIndex",
             &packed.edgeuse_next_radial,
             "",
-            count_item,
+            &Integers,
         );
         out.array(
             "uniform token[] edgeuse:thisRadialEntryType",
@@ -411,13 +385,13 @@ impl Writer<'_> {
             "uniform double[] edge:range",
             &packed.edge_range,
             "",
-            real_item,
+            &Reals,
         );
         out.values(
             "uniform int2[] edge:vertexIndices",
             &packed.edge_vertices,
             "",
-            |line, [start, end]| push_formatted(line, format_args!("({start}, {end})")),
+            &Integers,
         );
         out.array("uniform token[] wireEdge:curveType", &[], "");
         out.array("uniform double[] wireEdge:range", &[], "");
@@ -431,7 +405,7 @@ impl Writer<'_> {
             "uniform point3d[] brep:vertexPoint:point:position",
             &packed.vertices,
             "",
-            tuple_item,
+            &Reals,
         );
         curves(
             out,
@@ -445,49 +419,49 @@ impl Writer<'_> {
             &format!("uniform point3d[] {prefix}:controlVertices"),
             &surfaces.control_vertices,
             "",
-            tuple_item,
+            &Reals,
         );
         out.values(
             &format!("uniform uint[] {prefix}:uVertexCount"),
             &surfaces.u_vertex_count,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             &format!("uniform uint[] {prefix}:vVertexCount"),
             &surfaces.v_vertex_count,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             &format!("uniform uint[] {prefix}:uOrder"),
             &surfaces.u_order,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             &format!("uniform uint[] {prefix}:vOrder"),
             &surfaces.v_order,
             "",
-            count_item,
+            &Integers,
         );
         out.values(
             &format!("uniform double[] {prefix}:uKnots"),
             &surfaces.u_knots,
             "",
-            real_item,
+            &Reals,
         );
         out.values(
             &format!("uniform double[] {prefix}:vKnots"),
             &surfaces.v_knots,
             "",
-            real_item,
+            &Reals,
         );
         out.values(
             &format!("uniform double[] {prefix}:weights"),
             &surfaces.weights,
             "",
-            real_item,
+            &Reals,
         );
         if let Some(trims) = &packed.trim_curves {
             curves(out, "brep:curveUv:nurb", trims, "double2");
@@ -542,31 +516,31 @@ fn curves<const N: usize>(
         &format!("uniform {point_type}[] {prefix}:controlVertices"),
         &curves.control_vertices,
         "",
-        tuple_item,
+        &Reals,
     );
     out.values(
         &format!("uniform uint[] {prefix}:vertexCount"),
         &curves.vertex_count,
         "",
-        count_item,
+        &Integers,
     );
     out.values(
         &format!("uniform uint[] {prefix}:order"),
         &curves.order,
         "",
-        count_item,
+        &Integers,
     );
     out.values(
         &format!("uniform double[] {prefix}:knots"),
         &curves.knots,
         "",
-        real_item,
+        &Reals,
     );
     out.values(
         &format!("uniform double[] {prefix}:weights"),
         &curves.weights,
         "",
-        real_item,
+        &Reals,
     );
 }
 

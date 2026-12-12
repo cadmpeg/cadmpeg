@@ -22,9 +22,10 @@ use crate::surface::Carrier;
 const SMALLEST_AREA_RATIO: f64 = 1e-14;
 /// Passes of the edge-flip sweep.
 const FLIP_PASSES: usize = 32;
-/// Angle, in radians, by which two opposite angles must pass a half turn
-/// before their edge flips.
-const FLIP_SLACK: f64 = 1e-9;
+/// Sine of the angle by which two opposite angles must pass a half turn
+/// before their edge flips. The angle is `1e-9` radians, whose sine rounds
+/// to the same `f64`.
+const FLIP_SLACK_SINE: f64 = 1e-9;
 /// Triangles one point-location walk crosses before it scans the mesh.
 const WALK_STEPS: usize = 4096;
 /// Flips one inserted vertex may cause.
@@ -185,6 +186,40 @@ impl Edges {
     }
 }
 
+/// The cosine and the absolute sine of the angle at `at` between the rays
+/// toward `from` and `to`, each times the product of the ray lengths.
+fn corner([at, from, to]: [Uv; 3]) -> (f64, f64) {
+    let first = [from[0] - at[0], from[1] - at[1]];
+    let second = [to[0] - at[0], to[1] - at[1]];
+    (
+        first[0] * second[0] + first[1] * second[1],
+        (first[0] * second[1] - first[1] * second[0]).abs(),
+    )
+}
+
+/// Whether the angles at the first corners of `first` and `second`, each
+/// in `[0, π]`, sum past `π + FLIP_SLACK`. With `c` and `s` the scaled
+/// cosines and sines of the two angles, the scaled sine of the sum is
+/// `n = c₁s₂ + s₁c₂` and its scaled cosine is `c₁c₂ - s₁s₂`, both against
+/// the squared scale `(c₁² + s₁²)(c₂² + s₂²)`. A sum in `(π + slack, 3π/2]`
+/// has `n < 0` and `n²` past the squared sine of the slack times that
+/// scale; a sum in `(3π/2, 2π)` has `n < 0` and a positive cosine; a sum of
+/// `2π` is two straight angles.
+fn opposite_angles_pass_half_turn(first: [Uv; 3], second: [Uv; 3]) -> bool {
+    let (c1, s1) = corner(first);
+    let (c2, s2) = corner(second);
+    let sine = c1 * s2 + s1 * c2;
+    if sine == 0.0 {
+        return s1 == 0.0 && s2 == 0.0 && c1 < 0.0 && c2 < 0.0;
+    }
+    if sine > 0.0 {
+        return false;
+    }
+    c1 * c2 - s1 * s2 > 0.0
+        || sine * sine
+            > FLIP_SLACK_SINE * FLIP_SLACK_SINE * (c1 * c1 + s1 * s1) * (c2 * c2 + s2 * s2)
+}
+
 /// Which of two interior edges is longer. Lengths that agree within
 /// [`crate::count::SPLIT_RATIO`] pick the lower vertex-id pair.
 fn longer_edge(
@@ -293,11 +328,10 @@ impl Mesh {
             let mut missing = [false; 3];
             let mut turned = false;
             for (i, (from, to)) in sides.into_iter().enumerate() {
-                let uv = midpoint(self.uv[from], self.uv[to]);
-                let on = carrier.point(uv)?;
                 if self.fixed.contains(&key(from, to)) {
                     continue;
                 }
+                let on = carrier.point(midpoint(self.uv[from], self.uv[to]))?;
                 interior[i] = true;
                 let edge_turned = match (self.normals[from], self.normals[to]) {
                     (Some(first), Some(second)) => {
@@ -424,20 +458,14 @@ impl Mesh {
                 *value += self.scales[vertex][axis] * self.anisotropy[axis] / 4.0;
             }
         }
-        let corner = |at: usize, from: usize, to: usize| {
-            let lift = |vertex: usize| {
-                cadmpeg_ir::math::Point3::new(
-                    self.uv[vertex][0] * metric[0],
-                    self.uv[vertex][1] * metric[1],
-                    0.0,
-                )
-            };
-            angle(
-                crate::plane::sub(lift(from), lift(at)),
-                crate::plane::sub(lift(to), lift(at)),
-            )
+        let lift = |vertex: usize| {
+            [
+                self.uv[vertex][0] * metric[0],
+                self.uv[vertex][1] * metric[1],
+            ]
         };
-        if corner(c, a, b) + corner(d, b, a) <= std::f64::consts::PI + FLIP_SLACK {
+        if !opposite_angles_pass_half_turn([lift(c), lift(a), lift(b)], [lift(d), lift(b), lift(a)])
+        {
             return None;
         }
         let new = [[c, a, d], [c, d, b]];
@@ -632,8 +660,16 @@ impl Mesh {
         let mut bending = [0.0_f64; 2];
         let mut extent = [0.0_f64; 2];
         let mut speed = [[f64::INFINITY, 0.0_f64]; 2];
-        for i in 0..=ANISOTROPY_SAMPLES {
+        // Bending only grows and extent only widens with more samples, so
+        // once neither direction may span the face, none will.
+        let bent = |bending: [f64; 2], extent: [f64; 2]| {
+            (0..2).all(|axis| span_within(bending[axis], extent[axis]) < extent[axis])
+        };
+        'samples: for i in 0..=ANISOTROPY_SAMPLES {
             for j in 0..=ANISOTROPY_SAMPLES {
+                if bent(bending, extent) {
+                    break 'samples;
+                }
                 let fraction = |k: u8| f64::from(k) / f64::from(ANISOTROPY_SAMPLES);
                 let uv = [
                     low[0] + (high[0] - low[0]) * fraction(i),

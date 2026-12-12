@@ -37,20 +37,22 @@ pub mod zstd;
 mod tests;
 
 pub use arena::DecodeArena;
-pub use budget::{work_units, BudgetExhausted, DepthGuard, WorkBudget, WorkBudgetRecursionGuard};
+pub use budget::{
+    work_units, AtomicWorkPool, BudgetExhausted, DepthGuard, WorkBudget, WorkBudgetRecursionGuard,
+};
 pub use companion::{Companion, CompanionLoad, Companions};
 pub use context::{DecodeContext, ExpandSpec, ExpandWriter};
 pub use demand::{DecodeDemand, Omissions, Omitted, Product};
 pub use depth::DecodeDepth;
 pub use error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit, SourceLocation};
-pub use fork::Forked;
+pub use fork::{ForkOptions, Forked};
 pub use policy::{DecodePolicy, InspectOptions, ResourceLimits};
 pub use probe::{ParseError, ParseErrorKind};
 pub use scope::{ArenaClass, ArenaClasses, ContentScope, ScopeDependency};
 pub use scratch::ScratchContext;
 pub use space::{ByteRange, SpaceId};
 pub use spool::Spool;
-pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace};
+pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace, Rollback};
 pub use unique::unique_index;
 pub use view::{
     bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index, BoundedCount, View,

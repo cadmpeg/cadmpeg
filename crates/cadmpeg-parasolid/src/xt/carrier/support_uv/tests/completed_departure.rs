@@ -30,8 +30,6 @@ fn a_completed_pcurve_states_its_distance_from_its_edge_curve() {
             &pcurve,
             ([0.0, 10.0], false),
             &budget,
-            None,
-            |_| Ok::<_, cadmpeg_core::decode::ResourceLimit>(None),
         )
         .unwrap()
         .unwrap();
@@ -71,8 +69,6 @@ fn a_completed_pcurve_on_an_edge_interval_states_its_distance_over_that_interval
                 &pcurve,
                 (range, edge_interval),
                 &budget,
-                None,
-                |_| Ok::<_, cadmpeg_core::decode::ResourceLimit>(None),
             )
             .unwrap()
             .unwrap()
@@ -219,45 +215,179 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
     assert_eq!(run(3, true).unwrap_err(), refusal);
 }
 
-#[test]
-fn resuming_at_a_blend_keeps_the_maximum_and_charges_only_later_direct_samples() {
-    use super::super::{pcurve_surface_point, BlendSample, COMPLETED_PCURVE_SAMPLES};
+/// The radius of the blend below.
+const BLEND_RADIUS: f64 = 2.0;
+/// The distance at which a lifted rail sample counts as on its edge curve.
+const EPS_RAIL: f64 = 1.0e-6;
 
-    crate::test_support::with_decode_context(|ctx| {
-        let (ir, surface, curve) = floor_and_line();
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let pcurve = parallel_line();
-        let last = GeometryWorkBudget::from_context(ctx, 100_000);
-        assert!(pcurve_surface_point(&index, &surface, &pcurve, 10.0, &last)
-            .unwrap()
-            .is_some());
-        let budget = GeometryWorkBudget::from_context(ctx, last.consumed());
-        let paused = BlendSample {
-            sample: COMPLETED_PCURVE_SAMPLES - 1,
-            departure: LANE_END_HEIGHT,
-            uv: Point2::new(9.6875, OFFSET),
-            remaining: budget.remaining(),
-            exhausted: false,
-        };
-        let distance = completed_pcurve_departure(
-            &index,
-            (&curve, &surface),
-            &pcurve,
-            ([0.0, 10.0], false),
-            &budget,
-            Some(paused),
-            |sample| {
-                Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(Point3::new(
-                    sample.uv.u,
-                    sample.uv.v,
-                    0.0,
-                )))
-            },
-        )
-        .unwrap()
-        .unwrap();
-        assert!((distance - LANE_END_HEIGHT).abs() < EPS_DISTANCE);
-        assert_eq!(budget.remaining(), 0);
-        assert!(!budget.exhausted());
+/// A blend of radius [`BLEND_RADIUS`] between the planes x = 0 (first
+/// support, offset side reversed) and y = 0 on the spine x = y = 2 along +z,
+/// and the line x = 0, y = 2 along +z where the blend touches x = 0.
+fn blend_and_rail() -> (CadIr, SurfaceId, CurveId) {
+    use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+    use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+
+    let id = |name: &str| format!("test:model:entity#synthetic:{name}");
+    let plane = |name: &str, normal: Vector3| Surface {
+        id: SurfaceId::mint(id(name)).unwrap(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    };
+    let line = |name: &str, origin: Point3| Curve {
+        id: CurveId::mint(id(name)).unwrap(),
+        parameter_range: None,
+        source_object: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(origin, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        )),
+    };
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.extend([
+        plane("first-plane", Vector3::new(1.0, 0.0, 0.0)),
+        plane("second-plane", Vector3::new(0.0, 1.0, 0.0)),
+    ]);
+    ir.geometry.curves.extend([
+        line("spine", Point3::new(BLEND_RADIUS, BLEND_RADIUS, 0.0)),
+        line("first-rail", Point3::new(0.0, BLEND_RADIUS, 0.0)),
+    ]);
+    let construction = ProceduralSurfaceId::mint(id("blend-construction")).unwrap();
+    let blend = SurfaceId::mint(id("blend")).unwrap();
+    ir.geometry.surfaces.push(Surface {
+        id: blend.clone(),
+        geometry: SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+        source_object: None,
     });
+    let support = |name: &str, reversed| {
+        Some(BlendSupport {
+            surface: SurfaceId::mint(id(name)).unwrap(),
+            reversed,
+        })
+    };
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Blend(
+            BlendSurfacePayload::try_new(
+                [support("first-plane", true), support("second-plane", false)],
+                Some(CurveId::mint(id("spine")).unwrap()),
+                BlendRadiusLaw::constant(-BLEND_RADIUS).unwrap(),
+                BlendCrossSection::Circular,
+                CacheContract::from_form(None),
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    (ir, blend, CurveId::mint(id("first-rail")).unwrap())
+}
+
+/// The degree-one pcurve from `(0, s)` to `(1, s)`.
+fn section_line(s: f64) -> PcurveGeometry {
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![Point2::new(0.0, s), Point2::new(1.0, s)],
+            },
+            false,
+        )
+        .unwrap(),
+    }
+}
+
+#[test]
+fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_ir::ids::CoedgeId;
+
+    let (ir, blend, rail) = blend_and_rail();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let ids = (rail, blend);
+    let lanes = [section_line(1.0), section_line(0.0)];
+    let run = |workers| {
+        crate::test_support::with_decode_context(|ctx| {
+            let budget = GeometryWorkBudget::from_context(ctx, 1);
+            let mut statements = (0..24)
+                .map(|ordinal| {
+                    let trimmed = ordinal % 4 >= 2;
+                    MatchedPcurve {
+                        coedge: CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap(),
+                        source_index: 0,
+                        ids: &ids,
+                        geometry: &lanes[ordinal % 2],
+                        interval: if trimmed { [0.25, 0.75] } else { [0.0, 1.0] },
+                        trimmed,
+                        ends: (!trimmed).then_some([
+                            Point3::new(0.0, BLEND_RADIUS, 0.0),
+                            Point3::new(0.0, BLEND_RADIUS, 1.0),
+                        ]),
+                        edge_endpoints: [
+                            Point3::new(0.0, BLEND_RADIUS, 0.0),
+                            Point3::new(0.0, BLEND_RADIUS, 1.0),
+                        ],
+                        edge_tolerance: None,
+                        raised: Some(1.0),
+                        departure: None,
+                    }
+                })
+                .collect::<Vec<_>>();
+            measure_departures(
+                &index,
+                &budget,
+                &mut statements,
+                Schedule {
+                    workers,
+                    serial_span: std::time::Duration::ZERO,
+                },
+                (workers > 1).then(std::time::Instant::now),
+            )
+            .unwrap();
+            assert_eq!(budget.remaining(), 1);
+            statements
+                .into_iter()
+                .map(|statement| (statement.ends, statement.departure))
+                .collect::<Vec<_>>()
+        })
+    };
+    let in_order = run(1);
+    // One lane runs on the rail line; the other on the rail on y = 0, at
+    // the distance between the two rails.
+    let rails = [0.0, BLEND_RADIUS * std::f64::consts::SQRT_2];
+    let departure = |ordinal: usize| in_order[ordinal].1.expect("a rail of the blend evaluates");
+    for (ordinal, (ends, _)) in in_order.iter().enumerate() {
+        assert!(ends.is_some(), "{ordinal}");
+        let lane = departure(ordinal % 2);
+        assert!(
+            rails.iter().any(|rail| (lane - rail).abs() <= EPS_RAIL),
+            "{ordinal}: {lane}"
+        );
+        assert!((departure(ordinal) - lane).abs() <= EPS_RAIL, "{ordinal}");
+    }
+    assert!((departure(0) - departure(1)).abs() >= BLEND_RADIUS);
+    let bits = |results: &[(Option<[Point3; 2]>, Option<f64>)]| {
+        results
+            .iter()
+            .map(|(ends, departure)| {
+                (
+                    ends.map(|ends| ends.map(|end| [end.x, end.y, end.z].map(f64::to_bits))),
+                    departure.map(f64::to_bits),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bits(&run(4)), bits(&in_order));
 }

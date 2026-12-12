@@ -91,7 +91,12 @@ fn profile_sign(
                     end,
                 }) => {
                     let p = center.get();
-                    [start.get(), end.get(), start.get().midpoint(end.get())]
+                    let start = start.get();
+                    // The sample is the counter-clockwise mid-turn. The mean of
+                    // the stored angles lies off that turn when the end comes
+                    // before the start.
+                    let sweep = super::sketch::ccw_sweep(start, end.get());
+                    [start, start + sweep / 2.0, start + sweep]
                         .into_iter()
                         .map(|a| [p.u + radius.get() * a.cos(), p.v + radius.get() * a.sin()])
                         .collect()
@@ -338,4 +343,21 @@ pub(super) fn record(
     }
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn a_clockwise_stored_arc_samples_the_long_turn() {
+        let start = FRAC_PI_2;
+        let sweep = super::super::sketch::ccw_sweep(start, 0.0);
+        let mid = (start + sweep / 2.0).rem_euclid(TAU);
+        assert!((sweep - 3.0 * FRAC_PI_2).abs() <= super::PROFILE_AXIS_SIGN_TOLERANCE);
+        assert!((mid - (PI + FRAC_PI_4)).abs() <= super::PROFILE_AXIS_SIGN_TOLERANCE);
+        assert!(mid - FRAC_PI_4 > 1.0);
+        assert_eq!(super::super::sketch::ccw_sweep(0.0, TAU), 0.0);
+        assert_eq!(super::super::sketch::ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
+    }
 }

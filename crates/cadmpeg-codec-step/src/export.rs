@@ -761,6 +761,7 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn build(&mut self) {
         self.fit_sampled_surfaces_ahead();
+        self.fit_curves_ahead();
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4780,14 +4781,6 @@ impl<'a> Builder<'a> {
             });
             let solved = surf.geometry.solved();
             let emitted = procedural.and_then(|(id, definition)| {
-                // A replica under a transform that is not a similarity has
-                // no `SURFACE_REPLICA`; the solved carrier is written in its
-                // place, or the face is left out as on an unsupported surface.
-                if let ProceduralSurfaceDefinition::Replica { transform, .. } = &definition {
-                    if !geometry::states_similarity(transform) {
-                        return None;
-                    }
-                }
                 let mark = self.emitter.non_finite_mark();
                 let reference = self.emit_procedural_surface(solved, &definition);
                 if self.emitter.take_non_finite_since(mark) {
@@ -4910,33 +4903,71 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|face| face.surface.as_str())
             .filter(|surface| {
+                let carrier = self.surfaces.get(surface);
+                let solved = carrier.and_then(|carrier| carrier.geometry.solved());
                 let constructed = self
                     .procedural_surfaces
                     .get(surface)
                     .is_none_or(|procedural| {
-                        matches!(
-                            procedural.definition(),
-                            ProceduralSurfaceDefinition::LinearSweep(_)
-                                | ProceduralSurfaceDefinition::Extrusion(_)
-                                | ProceduralSurfaceDefinition::AxisRevolution(_)
-                                | ProceduralSurfaceDefinition::ParallelOffset(_)
-                                | ProceduralSurfaceDefinition::Offset(_)
-                                | ProceduralSurfaceDefinition::Subset(_)
-                                | ProceduralSurfaceDefinition::Replica { .. }
-                                | ProceduralSurfaceDefinition::DegenerateTorus { .. }
-                                | ProceduralSurfaceDefinition::Helix { .. }
-                        )
+                        let definition = procedural.definition();
+                        will_emit_procedural_surface(solved, definition)
+                            || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
                     });
-                let supported = self.surfaces.get(surface).is_none_or(|carrier| {
-                    carrier
-                        .geometry
-                        .solved()
-                        .is_some_and(geometry::surface_is_supported)
-                });
+                let supported =
+                    carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
                 !constructed && !supported
             })
             .collect();
         self.approximations.fit_ahead(&surfaces);
+    }
+
+    /// Fits the edge curves that [`Self::emit_curve`] fits ahead, in parallel: the exact
+    /// intersections, and the sampled carriers of the procedural curves that no STEP
+    /// construction states and whose solved carrier STEP does not hold. The curves are in the
+    /// order of the faces that bound them, then of the edges. A curve fitted ahead and not
+    /// asked for costs only time, and one not fitted ahead is fitted when it is asked for.
+    fn fit_curves_ahead(&mut self) {
+        let mut exact = Vec::new();
+        let mut sampled = Vec::new();
+        let face_edges = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .filter_map(|face| face.loops.boundary())
+            .flatten()
+            .filter_map(|loop_id| self.loops.get(loop_id.as_str()))
+            .flat_map(|loop_| loop_.coedges())
+            .filter_map(|coedge| self.coedges.get(coedge.as_str()))
+            .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied());
+        for curve in face_edges
+            .chain(&self.ir.geometry.edges)
+            .filter_map(Edge::curve)
+        {
+            let curve = curve.as_str();
+            let (Some(procedural), Some(carrier)) =
+                (self.procedural_curves.get(curve), self.curves.get(curve))
+            else {
+                continue;
+            };
+            let definition = procedural.definition();
+            let constructed = will_emit_procedural_curve(definition)
+                || matches!(definition, ProceduralCurveDefinition::Helix(_))
+                || matches!(
+                    carrier.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
+                );
+            if constructed {
+                continue;
+            }
+            if matches!(definition, ProceduralCurveDefinition::Intersection { .. }) {
+                exact.push(curve);
+            }
+            if !geometry::curve_is_supported(&carrier.geometry) {
+                sampled.push(curve);
+            }
+        }
+        self.approximations.fit_curves_ahead(&exact, &sampled);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -4950,6 +4981,9 @@ impl<'a> Builder<'a> {
         solved: Option<&'a SolvedSurfaceGeometry>,
         definition: &ProceduralSurfaceDefinition,
     ) -> Option<Ref> {
+        if !will_emit_procedural_surface(solved, definition) {
+            return None;
+        }
         match definition {
             ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
                 let direction = definition_payload.direction();
@@ -4964,11 +4998,7 @@ impl<'a> Builder<'a> {
                     &format!("'',{directrix},{vector}"),
                 ))
             }
-            ProceduralSurfaceDefinition::Extrusion(payload)
-                if payload.parameter_interval().is_none()
-                    && payload.native_position().is_none()
-                    && payload.revision_form().is_none() =>
-            {
+            ProceduralSurfaceDefinition::Extrusion(payload) => {
                 let sweep = cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
                     payload.directrix().clone(), payload.direction().get(),
                 ).ok()?;
@@ -4998,9 +5028,7 @@ impl<'a> Builder<'a> {
                 payload.distance().get(),
                 *payload.self_intersect(),
             ),
-            ProceduralSurfaceDefinition::Offset(payload)
-                if payload.asm().is_none() && payload.linear_support_extension() != Some(true) =>
-            {
+            ProceduralSurfaceDefinition::Offset(payload) => {
                 self.emit_offset_surface(payload.support().as_str(), payload.distance().get(), None)
             }
             ProceduralSurfaceDefinition::Subset(payload) => {
@@ -5178,12 +5206,6 @@ impl<'a> Builder<'a> {
                 )
             });
             let emitted = procedural.and_then(|(id, definition)| {
-                // As a surface replica: the solved carrier, or no edge.
-                if let ProceduralCurveDefinition::Replica { transform, .. } = &definition {
-                    if !geometry::states_similarity(transform) {
-                        return None;
-                    }
-                }
                 let mark = self.emitter.non_finite_mark();
                 let reference = self.emit_procedural_curve(&definition);
                 if self.emitter.take_non_finite_since(mark) {
@@ -5293,6 +5315,9 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_procedural_curve(&mut self, definition: &ProceduralCurveDefinition) -> Option<Ref> {
+        if !will_emit_procedural_curve(definition) {
+            return None;
+        }
         match definition {
             ProceduralCurveDefinition::Subset(definition_payload) => {
                 let source = definition_payload.source();
@@ -6317,7 +6342,7 @@ impl<'a> Builder<'a> {
             self.loss(
                 StepLossCode::ProceduralSampledToBspline,
                 format!(
-                    "{} procedural curve definition(s) and {} procedural surface definition(s) without another STEP carrier were written as sampled cubic B-splines with sampled residuals of at most {}",
+                    "{} procedural curve definition(s) and {} procedural surface definition(s) without another STEP carrier were written as B-splines with sampled residuals of at most {}",
                     self.sampled_curves.len(),
                     self.sampled_surfaces.len(),
                     self.approximations.residual_limit()
@@ -6444,6 +6469,51 @@ impl<'a> Builder<'a> {
             notes: Vec::new(),
         };
         (outcome, self.emitter)
+    }
+}
+
+/// Whether `Builder::emit_procedural_surface` states `definition`, over the
+/// carrier's `solved` geometry, as a STEP construction. A replica under a
+/// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
+/// carrier is written in its place, or the face is left out as on an
+/// unsupported surface.
+fn will_emit_procedural_surface(
+    solved: Option<&SolvedSurfaceGeometry>,
+    definition: &ProceduralSurfaceDefinition,
+) -> bool {
+    match definition {
+        ProceduralSurfaceDefinition::LinearSweep(_)
+        | ProceduralSurfaceDefinition::AxisRevolution(_)
+        | ProceduralSurfaceDefinition::ParallelOffset(_)
+        | ProceduralSurfaceDefinition::Subset(_) => true,
+        ProceduralSurfaceDefinition::Extrusion(payload) => {
+            payload.parameter_interval().is_none()
+                && payload.native_position().is_none()
+                && payload.revision_form().is_none()
+        }
+        ProceduralSurfaceDefinition::Offset(payload) => {
+            payload.asm().is_none() && payload.linear_support_extension() != Some(true)
+        }
+        ProceduralSurfaceDefinition::Replica { transform, .. } => {
+            geometry::states_similarity(transform)
+        }
+        ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
+            matches!(solved, Some(SolvedSurfaceGeometry::Torus(_)))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `Builder::emit_procedural_curve` states `definition` as a STEP construction. A
+/// replica under a transform that is not a similarity is written as a surface replica is: the
+/// solved carrier, or no edge.
+fn will_emit_procedural_curve(definition: &ProceduralCurveDefinition) -> bool {
+    match definition {
+        ProceduralCurveDefinition::Subset(_) | ProceduralCurveDefinition::SpatialOffset(_) => true,
+        ProceduralCurveDefinition::Replica { transform, .. } => {
+            geometry::states_similarity(transform)
+        }
+        _ => false,
     }
 }
 

@@ -5,9 +5,10 @@
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
 use super::pole_hull_bounds;
+use super::surface_local::{nurbs_surface_local, NurbsSurfaceLocal};
 use super::{
-    finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_local,
-    nurbs_surface_partials_evaluation_cost, EvaluationFailure, NurbsSurfaceLocal, SurfacePartials,
+    finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_partials_evaluation_cost,
+    EvaluationFailure, SurfacePartials,
 };
 use crate::geometry::nurbs::NurbsSurface;
 use crate::math::solve::least_squares_step;

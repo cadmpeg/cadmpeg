@@ -56,9 +56,10 @@ use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;
+use crate::text::syntax::Value;
 use text::{
-    asset, float, floats, past_binary32, point32, push_floats, push_formatted, push_point32,
-    quoted, real, tuple, tuple32, Emitter, Names,
+    asset, float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    Integers, Names,
 };
 
 /// Face target for each of B-rep export and fallback in a batch of bodies.
@@ -179,7 +180,9 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
 pub(crate) type Member = (String, Vec<u8>);
 
 /// Plans a USDA write in the encode session `ctx`, and returns the members a
-/// package holds beside the layer when `packaged`.
+/// package holds beside the layer when `packaged`. With `holding`, the
+/// layer text holds each numeric array as an index into the values
+/// returned beside it ([`Emitter::holding`]).
 ///
 /// # Errors
 ///
@@ -190,7 +193,8 @@ pub(crate) fn plan(
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
     packaged: bool,
-) -> Result<(ExportBody, Vec<Member>), CodecError> {
+    holding: bool,
+) -> Result<(ExportBody, Vec<Member>, Vec<Value>), CodecError> {
     let version = target
         .synthesized_row()
         .and_then(|(index, _)| crate::TARGET_VERSIONS.get(index).copied());
@@ -212,7 +216,10 @@ pub(crate) fn plan(
         writer.package = Some(Vec::new());
         writer.assets = input.assets;
     }
-    let (text, holds_prims) = writer.layer();
+    if holding {
+        writer.out = Emitter::holding();
+    }
+    let (text, stored, holds_prims) = writer.layer();
     // A face the session refused is no unmeshed face but the session's
     // refusal (§2.5).
     if let Some(limit) = ctx.resource_refusal() {
@@ -244,7 +251,7 @@ pub(crate) fn plan(
         body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
         body
     };
-    Ok((body, members))
+    Ok((body, members, stored))
 }
 
 /// The note text of a layer of `metres` metres per unit.
@@ -682,9 +689,10 @@ impl<'ir> Writer<'ir> {
         }
     }
 
-    /// The layer text, and whether it holds a prim. Every prim writes a
-    /// record of the document; the layer metadata is the writer's own.
-    fn layer(&mut self) -> (String, bool) {
+    /// The layer text, the values it holds beside it, and whether it holds
+    /// a prim. Every prim writes a record of the document; the layer
+    /// metadata is the writer's own.
+    fn layer(&mut self) -> (String, Vec<Value>, bool) {
         // A root definition the source names, or one that owns bodies beside
         // stating structure, is written as the root prim; an unnamed one is
         // the layer itself, and its occurrences are the root prims.
@@ -841,7 +849,7 @@ impl<'ir> Writer<'ir> {
         self.unwritten.past_range_values.extend(header.values);
         let holds_prims = !prims.trim().is_empty();
         prims.insert_str(0, &header.text);
-        (prims, holds_prims)
+        (prims, finished.stored, holds_prims)
     }
 
     /// The `Looks` scope with one material per appearance, under the root
@@ -1803,14 +1811,12 @@ impl<'ir> Writer<'ir> {
             _ => &tessellation.triangles(),
         };
         self.out
-            .values("int[] faceVertexCounts", triangles, "", |line, _| {
-                line.push('3');
-            });
+            .values("int[] faceVertexCounts", triangles, "", &Constant(3));
         self.out.values(
             "int[] faceVertexIndices",
             triangles.as_flattened(),
             "",
-            |line, index| push_formatted(line, format_args!("{index}")),
+            &Integers,
         );
         let normals = match tessellation.mesh() {
             TessellationMesh::ShadedList { .. } | TessellationMesh::ShadedStrips { .. } => {
@@ -1838,18 +1844,14 @@ impl<'ir> Writer<'ir> {
                 self.out.array("normal3f[] normals", &texts, " (");
             } else {
                 self.out
-                    .values("normal3f[] normals", &normals, " (", |line, normal| {
-                        push_floats(line, &normal);
-                    });
+                    .values("normal3f[] normals", &normals, " (", &text::FLOATS);
             }
             self.out
                 .line(&format!("    interpolation = {}", quoted(interpolation)));
             self.out.line(")");
         }
         self.out
-            .values("point3f[] points", &points, "", |line, point| {
-                push_point32(line, &point);
-            });
+            .values("point3f[] points", &points, "", &text::POINTS);
         if let Some(colors) = tessellation.colors() {
             let interpolation = match colors.addressing {
                 ColorAddressing::Vertex => "vertex",
