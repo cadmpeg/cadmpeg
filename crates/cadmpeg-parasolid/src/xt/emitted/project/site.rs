@@ -1343,7 +1343,8 @@ fn solve_blend_faces(
                 .filter_map(|vertex| vertex_points.get(vertex).copied())
                 .collect();
             let directrix = curves.get(sweep.directrix())?.solved()?;
-            let patch = linear_sweep_patch(directrix, sweep.direction().get(), &face_vertices)?;
+            let patch =
+                linear_sweep_patch(directrix, sweep.direction().get(), &face_vertices, 0.0)?;
             Some((&surface.id, patch))
         })
         .collect();
@@ -1463,6 +1464,48 @@ fn solve_blend_faces(
                 .copied()
                 .or_else(|| sweep_patches.get(surface))
         };
+        // A linear sweep that no FACE carries states no ruling extent of its
+        // own: the boundary of the blend FACE bounds it, one ball diameter
+        // past each end of the ruling.
+        let mut boundary_points = vertices.clone();
+        boundary_points.extend_from_slice(&boundary);
+        let hidden_patch = |surface: &cadmpeg_ir::ids::SurfaceId| {
+            if brep.faces.iter().any(|face| face.surface == *surface) {
+                return None;
+            }
+            let SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } = &brep
+                .surfaces
+                .iter()
+                .find(|candidate| candidate.id == *surface)?
+                .geometry
+            else {
+                return None;
+            };
+            let Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) =
+                constructions.get(construction)
+            else {
+                return None;
+            };
+            let directrix = curves.get(sweep.directrix())?.solved()?;
+            linear_sweep_patch(
+                directrix,
+                sweep.direction().get(),
+                &boundary_points,
+                2.0 * radius,
+            )
+        };
+        let mut hidden = [None, None];
+        for (slot, support) in blend.supports().iter().enumerate() {
+            let Some(support) = support else {
+                continue;
+            };
+            if solved_support(&support.surface).is_none() {
+                hidden[slot] = hidden_patch(&support.surface);
+            }
+        }
         let mut supports = [None, None];
         let mut members = [None, None];
         for (slot, support) in blend.supports().iter().enumerate() {
@@ -1479,7 +1522,9 @@ fn solve_blend_faces(
                         &vertices,
                         adjacent,
                     )?;
-                    members[slot].and_then(solved_support)
+                    hidden[slot]
+                        .as_ref()
+                        .or_else(|| members[slot].and_then(solved_support))
                 }
             };
         }
@@ -2377,14 +2422,16 @@ fn conic_full_turn_nurbs(
 }
 
 /// The NURBS patch of the linear sweep of `directrix` along `direction` that
-/// spans `vertices` in the sweep direction. The patch is exact: each
-/// directrix pole sweeps to one degree-1 row, and a circle or ellipse
-/// directrix sweeps through its full-turn rational form. Another directrix,
-/// or vertices that span no sweep interval, give no patch.
+/// spans `vertices` in the sweep direction, one `margin` past each end of
+/// them. The patch is exact: each directrix pole sweeps to one degree-1 row,
+/// and a circle or ellipse directrix sweeps through its full-turn rational
+/// form. Another directrix, or vertices that span no sweep interval, give no
+/// patch.
 pub(crate) fn linear_sweep_patch(
     directrix: &cadmpeg_ir::geometry::SolvedCurveGeometry,
     direction: cadmpeg_ir::math::Vector3,
     vertices: &[cadmpeg_ir::math::Point3],
+    margin: f64,
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -2438,7 +2485,7 @@ pub(crate) fn linear_sweep_patch(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
             (lo.min(along(*point)), hi.max(along(*point)))
         });
-    let (start, end) = (first - pole_high, last - pole_low);
+    let (start, end) = (first - pole_high - margin, last - pole_low + margin);
     (start.is_finite() && end.is_finite() && start < end).then_some(())?;
     let shifted = |point: Point3, distance: f64| {
         Point3::new(
