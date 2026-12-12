@@ -50,7 +50,7 @@ fn standard_and_compact_loft_bodies_store_the_closed_and_solid_flags_after_the_r
 }
 
 #[test]
-fn loft_flags_of_lists_that_reach_the_reference_table_are_not_read() {
+fn loft_lists_that_reach_the_reference_table_are_not_read() {
     let mut bytes = loft_prefix(29, true, false);
     bytes.truncate(33);
     bytes.push(0);
@@ -72,7 +72,8 @@ fn loft_flags_of_lists_that_reach_the_reference_table_are_not_read() {
     ) else {
         panic!("a Loft")
     };
-    assert_eq!(construction.rail_groups, vec![40, 50]);
+    assert!(construction.section_records.is_empty());
+    assert!(construction.rail_groups.is_empty());
     assert_eq!(
         (construction.closed_flag, construction.solid_flag),
         (None, None)

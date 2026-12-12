@@ -883,7 +883,7 @@ pub(super) fn exact_path_feature_construction(
             .flatten()
             .find_map(|(offset, reference_target, body, states_flags)| {
                 let (section_records, rail_groups, trailer) =
-                    match loft_scope_lists(bytes, scope, start + body) {
+                    match loft_scope_lists(scope_body, scope, start + body) {
                         Some((sections, rails, trailer)) => (sections, rails, Some(trailer)),
                         None => (Vec::new(), Vec::new(), None),
                     };
@@ -894,16 +894,12 @@ pub(super) fn exact_path_feature_construction(
                         offset: u64::try_from(at).ok()?,
                     })
                 };
-                let body_trailer =
-                    loft_scope_lists(scope_body, scope, start + body).map(|(_, _, at)| at);
-                let flags = trailer
-                    .filter(|trailer| states_flags && body_trailer == Some(*trailer))
-                    .and_then(|trailer| {
-                        Some((
-                            flag(trailer, loft_trailer::CLOSED_FLAG)?,
-                            flag(trailer, loft_trailer::SOLID_FLAG)?,
-                        ))
-                    });
+                let flags = trailer.filter(|_| states_flags).and_then(|trailer| {
+                    Some((
+                        flag(trailer, loft_trailer::CLOSED_FLAG)?,
+                        flag(trailer, loft_trailer::SOLID_FLAG)?,
+                    ))
+                });
                 Some(DesignPathFeatureConstruction::Loft(
                     path_features::DesignLoftConstruction {
                         operation: operation(start + offset)?,
