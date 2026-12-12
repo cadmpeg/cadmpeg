@@ -6,4 +6,6 @@ mod extremum;
 mod gauss_kronrod;
 
 pub(crate) use extremum::{extrema, root};
-pub(crate) use gauss_kronrod::{integrate, nodes as gauss_kronrod_nodes, Target};
+pub(crate) use gauss_kronrod::{
+    integrate, integrate_ahead, nodes as gauss_kronrod_nodes, Ahead, Integral, Target,
+};

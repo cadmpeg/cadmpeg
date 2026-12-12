@@ -11,7 +11,7 @@
 //! `B(t, s) = C + r(cos(sα)·E0 + sin(sα)·T × E0)`, and the carrier normal is
 //! the radial direction `(B − C)/r`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -121,7 +121,7 @@ pub(crate) struct CanalChart<'ir> {
 
 /// The parameters of a support's foot grid, each with the support point
 /// there where it has one.
-pub(crate) type FootGrid = Rc<[([f64; 2], Option<Point3>)]>;
+pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
 
 /// The nearest point of a support to a ball centre.
 #[derive(Debug, Clone, Copy)]
@@ -588,7 +588,7 @@ impl<'ir> CanalChart<'ir> {
                 let grid = grid?;
                 if let Some(units) = units {
                     eval.work
-                        .keep_foot_grid(canal, index, Rc::clone(&grid), units);
+                        .keep_foot_grid(canal, index, Arc::clone(&grid), units);
                 }
                 grid
             }
