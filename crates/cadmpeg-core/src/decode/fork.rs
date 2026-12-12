@@ -421,12 +421,14 @@ impl Inflight {
                 return None;
             }
             let (held, count) = *running;
-            if count == 0
-                || held
+            let total = match count {
+                0 => Some(weight),
+                _ => held
                     .checked_add(weight)
-                    .is_some_and(|total| total <= self.limit)
-            {
-                *running = (held.saturating_add(weight), count + 1);
+                    .filter(|total| *total <= self.limit),
+            };
+            if let Some(total) = total {
+                *running = (total, count + 1);
                 return Some(Admitted {
                     inflight: self,
                     weight,
@@ -443,7 +445,7 @@ impl Inflight {
 impl Drop for Admitted<'_> {
     fn drop(&mut self) {
         let mut running = lock(&self.inflight.running);
-        running.0 = running.0.saturating_sub(self.weight);
+        running.0 -= self.weight;
         running.1 -= 1;
         drop(running);
         self.inflight.released.notify_all();

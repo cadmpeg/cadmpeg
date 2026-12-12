@@ -353,9 +353,7 @@ impl<'a> DecodeContext<'a> {
         };
         if let Some(fork) = fork {
             let after = local.budget.pooled();
-            fork.refund(std::array::from_fn(|slot| {
-                after[slot].saturating_sub(before[slot])
-            }));
+            fork.refund(std::array::from_fn(|slot| after[slot] - before[slot]));
         }
         self.budget.record(Event::Begin);
         for event in events {

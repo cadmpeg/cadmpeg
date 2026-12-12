@@ -173,8 +173,8 @@ impl WorkerPool {
                 copies: helpers,
             });
             let started = helpers
-                .saturating_sub(queue.idle)
-                .min(self.threads.saturating_sub(queue.live));
+                .checked_sub(queue.idle)
+                .map_or(0, |short| short.min(self.threads - queue.live));
             queue.live += started;
             started
         };

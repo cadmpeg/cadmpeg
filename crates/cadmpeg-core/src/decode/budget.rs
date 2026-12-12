@@ -667,7 +667,7 @@ impl PoolDraw {
     }
 
     fn available(&self) -> usize {
-        self.reserved.get().saturating_add(self.pool.remaining())
+        self.reserved.get() + self.pool.remaining()
     }
 }
 
