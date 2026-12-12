@@ -126,15 +126,31 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
             )?;
         }
         let properties = view.req_u32_le()?;
-        let base_properties = if form == FORM_DIRECT { 5 } else { 6 };
-        require(
-            properties == base_properties || properties == base_properties + 1,
-            "unsupported reference property count",
-        )?;
+        view.counted(u64::from(properties), 8).ok_or_else(|| {
+            ReferenceError(CodecError::malformed(
+                "reference properties exceed their extent",
+            ))
+        })?;
         let mut values = BTreeMap::new();
         for _ in 0..properties {
             let key = text(&mut view)?;
             let value = text(&mut view)?;
+            if !matches!(
+                key.as_str(),
+                "LineageId"
+                    | "LineageUrn"
+                    | "URL"
+                    | "toDocDisplayName"
+                    | "linkedAssetGUID"
+                    | "linkClassification"
+                    | "Internal_IndirectLinkType"
+                    | "CreateCloudLink"
+            ) {
+                identity_losses.push(F3dLossCode::XrefPropertyUninterpreted.note(format!(
+                    "reference {ordinal}: property {key:?} is uninterpreted"
+                )));
+                continue;
+            }
             require(
                 values.insert(key, value).is_none(),
                 "duplicate reference property",
@@ -169,15 +185,11 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
                 )?;
             }
         }
-        match values.get("linkClassification") {
-            Some(classification) => require(
-                properties == base_properties + 1 && classification == "OriginalDesign",
+        if let Some(classification) = values.get("linkClassification") {
+            require(
+                classification == "OriginalDesign",
                 "unsupported reference classification",
-            )?,
-            None => require(
-                properties == base_properties,
-                "reference extension lacks linkClassification",
-            )?,
+            )?;
         }
         let _display_name = field("toDocDisplayName")?;
         let document = ExternalDocument {

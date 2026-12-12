@@ -337,3 +337,50 @@ fn a_reference_prefix_form_outside_one_and_two_is_refused() {
         assert!(parse(ctx, View::over_retained(&bytes)).is_err());
     });
 }
+
+#[test]
+fn unknown_string_property_keeps_reference_and_identity() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "target.f3d",
+    )]);
+    let prefix: Vec<u8> = [2u32, 4, 1, 0, 6]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let at = bytes
+        .windows(prefix.len())
+        .position(|w| w == prefix)
+        .unwrap()
+        + 16;
+    bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
+    crate::test_support::lp_utf16(&mut bytes, "SyntheticExtension");
+    crate::test_support::lp_utf16(&mut bytes, "opaque");
+    crate::test_support::with_decode_context(|ctx| {
+        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        assert_eq!(table.references.len(), 1);
+        assert_eq!(table.references[0].relative_path.as_str(), "target.f3d");
+        assert_eq!(
+            table.documents["target.f3d"]
+                .document_id
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "urn:adsk.wipprod:dm.lineage:Target"
+        );
+        assert_eq!(
+            table.documents["target.f3d"]
+                .version
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "urn:adsk.wipprod:fs.file:vf.Target?version=7"
+        );
+        assert_eq!(table.identity_losses.len(), 1);
+        assert_eq!(
+            table.identity_losses[0].code.local_code(),
+            "xref.property-uninterpreted"
+        );
+    });
+}
