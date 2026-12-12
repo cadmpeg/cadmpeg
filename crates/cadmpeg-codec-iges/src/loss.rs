@@ -80,6 +80,24 @@ cadmpeg_ir::loss_codes! {
     DrawingPropertyAmbiguous => "presentation.drawing-property-ambiguous",
     /// A Level Function property does not describe a layer of a level it names.
     LevelFunctionNotProjected => "presentation.level-function-not-projected",
+    /// A view or drawing has no neutral drawing record, or a drawing places
+    /// a view that has none.
+    DrawingRecordNotProjected => "presentation.drawing-record-not-projected",
+    /// The drawing-space annotations a drawing lists stay native records.
+    DrawingAnnotationsNotProjected => "presentation.drawing-annotations-not-projected",
+    /// A drawing's unit does not resolve, so its placements and size are not
+    /// stated.
+    DrawingUnitsUnresolved => "presentation.drawing-units-unresolved",
+    /// A drawing-size property is not positive, so the sheet states no size.
+    DrawingSizeUnusable => "presentation.drawing-size-unusable",
+    /// A view's clipping planes stay native records.
+    ViewClippingNotProjected => "presentation.view-clipping-not-projected",
+    /// No stated drawing places a view, so its scale is read with the model
+    /// unit as its drawing unit.
+    ViewScaleUnitAssumed => "presentation.view-scale-unit-assumed",
+    /// A drawing length or a view scale is not finite or not positive in
+    /// millimetres.
+    DrawingValueUnusable => "presentation.drawing-value-unusable",
     /// A body owner has conflicting valid Type 406 Form 15 names.
     BodyNameAmbiguous => "presentation.body-name-ambiguous",
     /// The Global line-weight scale is unavailable, so no entity has a width.
@@ -180,6 +198,11 @@ cadmpeg_ir::loss_codes! {
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
     ProjectionInvalid => "projection.invalid",
+    /// A Type 510 face has conflicting valid Type 406 Form 15 names.
+    FaceNameAmbiguous => "presentation.face-name-ambiguous",
+    /// A face name is not written: its Type 143 or 144 states the sheet body
+    /// name, or a Type 406 Form 15 cannot encode it.
+    WriterFaceNameNotRepresented => "writer.face-name-not-represented",
     }
 }
 
@@ -217,6 +240,13 @@ impl IgesLossCode {
             | Self::FreeGeometryBlankStatusNotStated
             | Self::DrawingPropertyAmbiguous
             | Self::LevelFunctionNotProjected
+            | Self::DrawingRecordNotProjected
+            | Self::DrawingAnnotationsNotProjected
+            | Self::DrawingUnitsUnresolved
+            | Self::DrawingSizeUnusable
+            | Self::ViewClippingNotProjected
+            | Self::ViewScaleUnitAssumed
+            | Self::DrawingValueUnusable
             | Self::BodyNameAmbiguous
             | Self::LineWeightScaleUnavailable
             | Self::RuledDevelopabilityRecovered
@@ -254,7 +284,9 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
-            | Self::ProjectionInvalid => Severity::Warning,
+            | Self::ProjectionInvalid
+            | Self::FaceNameAmbiguous
+            | Self::WriterFaceNameNotRepresented => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
         }
     }
@@ -279,6 +311,9 @@ impl IgesLossCode {
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::ProjectionInvalid => LossTaxonomy::DecodeDiagnostic,
+            Self::FaceNameAmbiguous | Self::WriterFaceNameNotRepresented => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::EntityRetainedUnprojected
             | Self::EntityOutsideEnvelope
             | Self::EntityNotProjected => LossTaxonomy::RecordNotTyped,
@@ -292,8 +327,15 @@ impl IgesLossCode {
             Self::DisplayDataNotProjected | Self::LineWeightScaleUnavailable => {
                 LossTaxonomy::MaterialNotTransferred
             }
+            Self::DrawingRecordNotProjected
+            | Self::DrawingAnnotationsNotProjected
+            | Self::ViewClippingNotProjected => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::ViewScaleUnitAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::DrawingValueUnusable => LossTaxonomy::MetadataNotTransferred,
             Self::DrawingPropertyAmbiguous
             | Self::LevelFunctionNotProjected
+            | Self::DrawingUnitsUnresolved
+            | Self::DrawingSizeUnusable
             | Self::BodyNameAmbiguous
             | Self::FreeGeometryBlankStatusNotStated
             | Self::RuledDevelopabilityNotTransferred
@@ -421,6 +463,13 @@ mod tests {
                 "presentation.free-geometry-blank-status-not-stated",
                 "presentation.drawing-property-ambiguous",
                 "presentation.level-function-not-projected",
+                "presentation.drawing-record-not-projected",
+                "presentation.drawing-annotations-not-projected",
+                "presentation.drawing-units-unresolved",
+                "presentation.drawing-size-unusable",
+                "presentation.view-clipping-not-projected",
+                "presentation.view-scale-unit-assumed",
+                "presentation.drawing-value-unusable",
                 "presentation.body-name-ambiguous",
                 "presentation.line-weight-scale-unavailable",
                 "geometry.ruled-developability-recovered",
@@ -464,6 +513,8 @@ mod tests {
                 "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
+                "presentation.face-name-ambiguous",
+                "writer.face-name-not-represented",
             ]
         );
     }

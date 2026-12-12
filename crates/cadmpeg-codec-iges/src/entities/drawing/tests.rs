@@ -14,6 +14,10 @@ use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global, owned_test_file_with_global_and_directory_fields,
     OwnedTestEntity,
 };
+use crate::test_support::test_solids_and_structure::test_drawing_views::{
+    clipped_view_file, placed_perspective_view, placed_view, reflected_view_file, sheet_file,
+    sheet_file_with_global, transformed_view_file,
+};
 use crate::test_support::test_solids_and_structure::{
     defaulted_text_and_view_fields_file, distinct_drawing_sheet_ids_file,
     drawing_with_conflicting_size_properties_file, drawing_with_properties_file,
@@ -23,7 +27,11 @@ use crate::test_support::test_solids_and_structure::{
     view_visibility_forms_file,
 };
 use crate::IgesCodec;
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Sheet, View};
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::transform::Transform;
 
+use super::view_frame;
 use super::{
     clipping_plane_valid, depth_clipping_valid, display_flag_valid, drawing_directory_valid,
     drawing_property_value, has_in_plane_component, standard_color_valid, standard_line_font_valid,
@@ -643,8 +651,19 @@ fn decode_types_orthographic_and_perspective_views() {
     assert_eq!(views[1].fields().unwrap()["depth_clipping"], 3);
     assert_eq!(views[2].fields().unwrap()["view_plane_normal"][2], 1.0e-200);
     assert_eq!(views[2].fields().unwrap()["view_up"][1], 1.0e-200);
-    assert!(
-        result.report().losses.is_empty(),
+    let codes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            IgesLossCode::ViewScaleUnitAssumed.kind(),
+            IgesLossCode::DrawingRecordNotProjected.kind(),
+            IgesLossCode::DrawingRecordNotProjected.kind(),
+        ],
         "{:#?}",
         result.report().losses
     );
@@ -691,7 +710,11 @@ fn decode_applies_defaults_and_accepts_zero_text_box_dimensions() {
         )
         .unwrap();
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
         "{:#?}",
         result.report().losses
     );
@@ -741,7 +764,11 @@ fn decode_types_view_visibility_and_display_overrides() {
         3
     );
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
         "{:#?}",
         result.report().losses
     );
@@ -783,7 +810,11 @@ fn decode_view_visibility_defaults_omitted_entity_count_and_color() {
             "form={form}"
         );
         assert!(
-            result.report().losses.is_empty(),
+            result
+                .report()
+                .losses
+                .iter()
+                .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
             "form={form}: {:#?}",
             result.report().losses
         );
@@ -893,7 +924,11 @@ fn decode_preserves_ordered_segmented_view_display() {
         3
     );
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
         "{:#?}",
         result.report().losses
     );
@@ -930,8 +965,15 @@ fn decode_types_drawing_view_placement_annotations_and_sheet_properties() {
         u64::from(crate::test_support::native_bytes(&drawing.fields().unwrap()["name"])[0]),
         68
     );
-    assert!(
-        result.report().losses.is_empty(),
+    let codes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![IgesLossCode::DrawingAnnotationsNotProjected.kind(); 1],
         "{:#?}",
         result.report().losses
     );
@@ -985,7 +1027,11 @@ fn decode_types_view_list_with_required_back_pointers() {
         "iges:entity:directory#5"
     );
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
         "{:#?}",
         result.report().losses
     );
@@ -1024,7 +1070,493 @@ fn decode_types_v4_view_list_with_required_back_pointers() {
         view_list.fields().unwrap()["visible_entities"][0],
         "iges:entity:directory#5"
     );
-    assert!(result.report().losses.is_empty(), "{:#?}", result.report());
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+fn decoded(bytes: Vec<u8>) -> DecodeResult {
+    IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap()
+}
+
+/// The drawing record of `result` with the id `id`.
+fn drawing_record<'a>(result: &'a DecodeResult, id: &str) -> &'a Drawing {
+    result
+        .ir()
+        .model
+        .drawings
+        .iter()
+        .find(|drawing| drawing.id.to_string() == id)
+        .unwrap_or_else(|| panic!("{id}: {:#?}", result.ir().model.drawings))
+}
+
+fn sheet_of(drawing: &Drawing) -> &Sheet {
+    let DrawingDefinition::Sheet(sheet) = &drawing.definition else {
+        panic!("a sheet: {drawing:#?}");
+    };
+    sheet
+}
+
+fn view_of(drawing: &Drawing) -> &View {
+    let DrawingDefinition::View(view) = &drawing.definition else {
+        panic!("a view: {drawing:#?}");
+    };
+    view
+}
+
+/// The messages of the losses of `result` with the code `code`.
+fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+fn position(sheet: &Sheet) -> Option<[f64; 2]> {
+    sheet.items[0]
+        .position
+        .map(cadmpeg_ir::units::FiniteVector::get)
+}
+
+fn size(sheet: &Sheet) -> Option<[f64; 2]> {
+    sheet.size.map(|size| [size.width.get(), size.height.get()])
+}
+
+#[test]
+fn a_drawing_projects_as_a_sheet_that_places_its_view() {
+    let result = decoded(drawing_with_properties_file());
+    let drawing = drawing_record(&result, "iges:model:drawing#D11");
+    let sheet = sheet_of(drawing);
+    assert_eq!(drawing.name.as_deref(), Some("DETAIL1"));
+    assert_eq!(size(sheet), Some([210.0, 297.0]));
+    assert_eq!(sheet.items.len(), 1);
+    assert_eq!(sheet.items[0].drawing.to_string(), "iges:model:drawing#D1");
+    assert_eq!(position(sheet), Some([10.0, 20.0]));
+    assert_eq!(
+        sheet.items[0].rotation.map(cadmpeg_ir::scalar::Angle::get),
+        Some(0.5)
+    );
+    assert_eq!(drawing.unstated, Some(Unstated::Members));
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingAnnotationsNotProjected).len(),
+        1
+    );
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+    assert_eq!(
+        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(1.0)
+    );
+    assert_eq!(
+        view.direction.map(|axis| *axis.as_raw()),
+        Some([0.0, 0.0, 1.0])
+    );
+    assert_eq!(
+        view.x_direction.map(|axis| *axis.as_raw()),
+        Some([1.0, 0.0, 0.0])
+    );
+    assert_eq!(
+        view.origin.map(|origin| {
+            let point = origin.get();
+            [point.x, point.y, point.z]
+        }),
+        Some([0.0, 0.0, 0.0])
+    );
+}
+
+#[test]
+fn drawing_lengths_take_the_drawing_units_property() {
+    let result = decoded(sheet_file(
+        placed_view(),
+        &[(16, "406,2,10,20;"), (17, "406,2,1,2HIN;")],
+    ));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
+    assert_eq!(position(sheet), Some([254.0, 508.0]));
+    assert_eq!(size(sheet), Some([254.0, 508.0]));
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+    assert_eq!(
+        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(25.4)
+    );
+}
+
+#[test]
+fn a_drawing_without_a_units_property_is_read_in_the_model_unit() {
+    let result = decoded(sheet_file(placed_view(), &[(16, "406,2,210,297;")]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
+    assert_eq!(position(sheet), Some([10.0, 20.0]));
+    assert_eq!(size(sheet), Some([210.0, 297.0]));
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn conflicting_units_properties_state_no_placement_or_size() {
+    let result = decoded(sheet_file(
+        placed_view(),
+        &[
+            (16, "406,2,210,297;"),
+            (17, "406,2,1,2HIN;"),
+            (17, "406,2,2,2HMM;"),
+        ],
+    ));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D9"));
+    assert_eq!(position(sheet), None);
+    assert_eq!(size(sheet), None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingUnitsUnresolved),
+        [
+            "the drawing names drawing-units properties that do not state one unit; the view \
+             placements and the size are not stated",
+            "the decoded drawings that place the view resolve no one drawing unit, so the view \
+             states no scale"
+        ]
+    );
+}
+
+#[test]
+fn a_units_property_that_names_no_known_unit_states_no_placement() {
+    let result = decoded(sheet_file(placed_view(), &[(17, "406,2,3,5HFURLG;")]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
+    assert_eq!(position(sheet), None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingUnitsUnresolved),
+        [
+            "the drawing-units property names no known unit; the view placements and the size \
+          are not stated",
+            "the decoded drawings that place the view resolve no one drawing unit, so the view \
+             states no scale"
+        ]
+    );
+}
+
+#[test]
+fn a_size_property_that_is_not_positive_states_no_size() {
+    let result = decoded(sheet_file(
+        placed_view(),
+        &[(16, "406,2,0,297;"), (17, "406,2,2,2HMM;")],
+    ));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
+    assert_eq!(size(sheet), None);
+    assert_eq!(position(sheet), Some([10.0, 20.0]));
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingSizeUnusable),
+        ["the drawing-size property is not positive"]
+    );
+}
+
+#[test]
+fn a_placed_perspective_view_is_a_native_sheet_item() {
+    let result = decoded(sheet_file(
+        placed_perspective_view(),
+        &[(17, "406,2,2,2HMM;")],
+    ));
+    let view = drawing_record(&result, "iges:model:drawing#D1");
+    assert!(
+        matches!(
+            &view.definition,
+            DrawingDefinition::Native { native_type: Some(name) } if name.as_str() == "Perspective View"
+        ),
+        "{view:#?}"
+    );
+    let drawing = drawing_record(&result, "iges:model:drawing#D5");
+    assert_eq!(sheet_of(drawing).items.len(), 1);
+    assert_eq!(position(sheet_of(drawing)), Some([10.0, 20.0]));
+    assert_eq!(drawing.unstated, None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingRecordNotProjected),
+        [
+            "the view is a native drawing record: the perspective view entity is untested in IGES \
+          5.3, so the decoder states no reading of it"
+        ]
+    );
+}
+
+#[test]
+fn a_view_with_clipping_planes_projects_without_them() {
+    let result = decoded(clipped_view_file());
+    let drawing = drawing_record(&result, "iges:model:drawing#D3");
+    assert_eq!(drawing.unstated, Some(Unstated::Members));
+    let view = view_of(drawing);
+    assert_eq!(
+        view.direction.map(|axis| *axis.as_raw()),
+        Some([0.0, 0.0, 1.0])
+    );
+    assert_eq!(
+        messages(&result, IgesLossCode::ViewClippingNotProjected),
+        ["the view's clipping planes are not stated"]
+    );
+}
+
+#[test]
+fn a_view_frame_comes_from_its_model_to_view_transformation() {
+    let result = decoded(transformed_view_file(b"124,1,0,0,5,0,0,-1,6,0,1,0,7;"));
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D3"));
+    assert_eq!(
+        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(2.0)
+    );
+    assert_eq!(
+        view.direction.map(|axis| *axis.as_raw()),
+        Some([0.0, 1.0, 0.0])
+    );
+    assert_eq!(
+        view.x_direction.map(|axis| *axis.as_raw()),
+        Some([1.0, 0.0, 0.0])
+    );
+    assert_eq!(
+        view.origin.map(|origin| {
+            let point = origin.get();
+            [point.x, point.y, point.z]
+        }),
+        Some([-5.0, -7.0, 6.0])
+    );
+}
+
+#[test]
+fn a_transformation_without_a_view_axis_gives_no_view_frame() {
+    let flat = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0],
+    ])
+    .unwrap();
+    assert!(view_frame(flat).is_err());
+    assert!(view_frame(Transform::identity()).is_ok());
+}
+
+#[test]
+fn a_model_whose_entity_budget_has_no_room_for_its_drawings_decodes_without_them() {
+    let decode_with = |max_entities| {
+        let mut options = DecodeOptions::default();
+        options.policy.limits.max_entities = max_entities;
+        IgesCodec.decode(&mut Cursor::new(drawing_with_properties_file()), &options)
+    };
+    let has_drawings =
+        |limit| decode_with(limit).is_ok_and(|result| result.ir().model.drawings.len() == 2);
+    let (mut low, mut high) = (0, 1 << 16);
+    assert!(has_drawings(high));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if has_drawings(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let short = decode_with(high - 1).expect("the model decodes without a drawing");
+    assert!(short.ir().model.drawings.len() < 2);
+    assert!(messages(&short, IgesLossCode::DrawingRecordNotProjected)
+        .iter()
+        .any(|message| message.ends_with("the entities budget left by the model cannot hold it")));
+}
+
+#[test]
+fn a_view_that_drawings_of_different_units_place_states_no_scale() {
+    let property = |form, parameters: &str| OwnedTestEntity {
+        entity_type: 406,
+        form,
+        label: "PROPERTY".into(),
+        status: "00010000",
+        parameters: parameters.into(),
+    };
+    let drawing = |parameters: &str| OwnedTestEntity {
+        entity_type: 404,
+        form: 0,
+        label: "DRAWING".into(),
+        status: "00000100",
+        parameters: parameters.into(),
+    };
+    let result = decoded(owned_test_file(&[
+        placed_view(),
+        property(17, "406,2,1,2HIN;"),
+        property(17, "406,2,2,2HMM;"),
+        drawing("404,1,1,10,20,0,0,1,3;"),
+        drawing("404,1,1,10,20,0,0,1,5;"),
+    ]));
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+    assert_eq!(view.scale, None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingUnitsUnresolved),
+        [
+            "the decoded drawings that place the view resolve no one drawing unit, so the view \
+             states no scale"
+        ]
+    );
+    let inch = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
+    assert_eq!(position(inch), Some([254.0, 508.0]));
+}
+
+#[test]
+fn a_geometry_depth_decode_states_drawings_without_native_records() {
+    let decode_at = |depth: cadmpeg_core::decode::DecodeDepth| {
+        IgesCodec
+            .decode(
+                &mut Cursor::new(drawing_with_properties_file()),
+                &DecodeOptions {
+                    demand: depth.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap()
+    };
+    let geometry = decode_at(cadmpeg_core::decode::DecodeDepth::Geometry);
+    assert_eq!(geometry.ir().model.drawings.len(), 2);
+    assert!(geometry
+        .ir()
+        .model
+        .drawings
+        .iter()
+        .all(|drawing| drawing.native_ref.is_none()));
+    assert!(
+        messages(&geometry, IgesLossCode::ProjectionInvalid).is_empty(),
+        "{:#?}",
+        geometry.report().losses
+    );
+    let full = decode_at(cadmpeg_core::decode::DecodeDepth::Design);
+    assert!(full
+        .ir()
+        .model
+        .drawings
+        .iter()
+        .all(|drawing| drawing.native_ref.is_some()));
+}
+
+#[test]
+fn a_spent_entity_budget_refuses_the_sheet_before_any_view_it_places() {
+    let stated = |max_entities| {
+        let mut options = DecodeOptions::default();
+        options.policy.limits.max_entities = max_entities;
+        IgesCodec
+            .decode(&mut Cursor::new(drawing_with_properties_file()), &options)
+            .ok()
+            .map(|result| {
+                result
+                    .ir()
+                    .model
+                    .drawings
+                    .iter()
+                    .map(|drawing| drawing.id.to_string())
+                    .collect::<Vec<_>>()
+            })
+    };
+    let (mut low, mut high) = (0, 1 << 16);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if stated(middle).is_some_and(|drawings| drawings.len() == 2) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    assert_eq!(
+        stated(high - 1).expect("the model decodes with one drawing record"),
+        ["iges:model:drawing#D1"]
+    );
+    assert!(stated(high - 2)
+        .expect("the model decodes with no drawing record")
+        .is_empty());
+}
+
+#[test]
+fn view_scales_and_drawing_lengths_follow_the_model_unit_and_scale() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,0.5,1,2HIN,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let result = decoded(sheet_file_with_global(global, placed_view(), &[]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
+    assert_eq!(
+        position(sheet),
+        Some([254.0, 508.0]),
+        "{:#?}",
+        result.report().losses
+    );
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+    assert_eq!(
+        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(0.5)
+    );
+}
+
+#[test]
+fn a_units_property_that_does_not_read_states_no_placement() {
+    let result = decoded(sheet_file(placed_view(), &[(17, "406,2,12,2HIN;")]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
+    assert_eq!(position(sheet), None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingUnitsUnresolved)[0],
+        "the drawing names no drawing-units property that reads; the view placements and the \
+         size are not stated"
+    );
+}
+
+#[test]
+fn an_omitted_form_1_angle_is_no_rotation() {
+    let result = decoded(owned_test_file(&[
+        placed_view(),
+        OwnedTestEntity {
+            entity_type: 404,
+            form: 1,
+            label: "DRAWING".into(),
+            status: "00000100",
+            parameters: "404,1,1,10,20,,0;".into(),
+        },
+    ]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
+    assert_eq!(
+        sheet.items[0].rotation.map(cadmpeg_ir::scalar::Angle::get),
+        Some(0.0)
+    );
+}
+
+#[test]
+fn a_view_origin_that_is_not_finite_in_millimetres_is_charged() {
+    let result = decoded(owned_test_file(&[
+        placed_view(),
+        OwnedTestEntity {
+            entity_type: 406,
+            form: 17,
+            label: "UNITS".into(),
+            status: "00010000",
+            parameters: "406,2,7,2HKM;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 404,
+            form: 0,
+            label: "DRAWING".into(),
+            status: "00000100",
+            parameters: "404,1,1,1.0D303,20,0,0,1,3;".into(),
+        },
+    ]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
+    assert_eq!(position(sheet), None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingValueUnusable),
+        ["the origin of view D1 is not finite in sheet millimetres"]
+    );
+}
+
+#[test]
+fn a_view_that_no_drawing_places_reads_its_scale_in_the_model_unit() {
+    let result = decoded(transformed_view_file(b"124,1,0,0,5,0,0,-1,6,0,1,0,7;"));
+    assert_eq!(
+        messages(&result, IgesLossCode::ViewScaleUnitAssumed),
+        [
+            "no decoded drawing places the view, so its scale is read with the model unit as its \
+          drawing unit"
+        ]
+    );
 }
 
 #[test]
@@ -1036,5 +1568,108 @@ fn drawing_entity_finding_names_the_entity_and_gives_up_nothing() {
     assert_eq!(
         losses[0].message,
         "IGES entity type 404 form 0 was not projected: missing"
+    );
+}
+
+#[test]
+fn a_reflected_model_to_view_transformation_gives_no_view_record() {
+    let result = decoded(reflected_view_file());
+    assert!(result.ir().model.drawings.is_empty());
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingRecordNotProjected),
+        [
+            "the view has no neutral view record: the model-to-view transformation reflects, so \
+          its view frame is not right-handed"
+        ]
+    );
+}
+
+#[test]
+fn property_pointers_that_do_not_read_state_no_placement() {
+    for parameters in ["404,1,1,10,20,0,0,1,3,9;", "404,1,1,10,20,0,0,1,1;"] {
+        let result = decoded(owned_test_file(&[
+            placed_view(),
+            OwnedTestEntity {
+                entity_type: 406,
+                form: 17,
+                label: "UNITS".into(),
+                status: "00010000",
+                parameters: "406,2,1,2HIN;".into(),
+            },
+            OwnedTestEntity {
+                entity_type: 404,
+                form: 0,
+                label: "DRAWING".into(),
+                status: "00000100",
+                parameters: parameters.into(),
+            },
+        ]));
+        let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
+        assert_eq!(position(sheet), None, "{parameters}");
+        assert_eq!(
+            messages(&result, IgesLossCode::DrawingUnitsUnresolved)[0],
+            "the property pointers of the drawing do not read; the view placements, the size, \
+             and the name are not stated",
+            "{parameters}"
+        );
+    }
+}
+
+#[test]
+fn a_form_0_view_block_is_not_rotated() {
+    let result = decoded(sheet_file(placed_view(), &[]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
+    assert_eq!(
+        sheet.items[0].rotation.map(cadmpeg_ir::scalar::Angle::get),
+        Some(0.0)
+    );
+}
+
+#[test]
+fn a_property_that_does_not_read_is_not_a_candidate() {
+    let result = decoded(sheet_file(
+        placed_view(),
+        &[
+            (17, "406,2,12,2HIN;"),
+            (17, "406,2,1,2HIN;"),
+            (16, "406,3,100,100,1;"),
+            (16, "406,2,10,5;"),
+        ],
+    ));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D11"));
+    assert_eq!(position(sheet), Some([254.0, 508.0]));
+    assert_eq!(size(sheet), Some([254.0, 127.0]));
+    assert!(
+        messages(&result, IgesLossCode::DrawingUnitsUnresolved).is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn a_view_scale_that_is_not_finite_in_millimetres_is_not_stated() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0D300,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let mut view = placed_view();
+    view.parameters = "410,1,1.0D10,0,0,0,0,0,0;".into();
+    let result = decoded(sheet_file_with_global(global, view, &[]));
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+    assert_eq!(view.scale, None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingValueUnusable),
+        ["the view scale is not finite in sheet millimetres"]
+    );
+}
+
+#[test]
+fn a_drawing_size_that_is_not_finite_in_millimetres_is_not_stated() {
+    let result = decoded(sheet_file(
+        placed_view(),
+        &[(17, "406,2,7,2HKM;"), (16, "406,2,1.0D303,10;")],
+    ));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
+    assert_eq!(size(sheet), None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingValueUnusable),
+        ["the drawing-size property is not finite in sheet millimetres"]
     );
 }

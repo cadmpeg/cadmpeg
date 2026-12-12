@@ -1489,7 +1489,11 @@ fn decode_types_bounded_predefined_associativity_roles() {
         "iges:entity:directory#9"
     );
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
         "{:#?}",
         result.report().losses
     );
