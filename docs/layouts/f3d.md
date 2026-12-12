@@ -10939,7 +10939,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | derived | The twelve-byte zero run ends at the three state bytes. |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 30 | 4 | `previous_history_state_id` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 34 | 4 | `first_lane` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
@@ -10989,7 +10990,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | derived | The twelve-byte zero run ends at the three state bytes. |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 30 | 11 | `additional_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 41 | 4 | `previous_history_state_id` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |

@@ -36408,9 +36408,17 @@ anchor = "77-byte tail"
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
 source = "derived"
 note = "Apply the independent reference and field-width choices to the tail grammar."
+anchor = "77-byte tail"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
+source = "derived"
+note = "The twelve-byte zero run ends at the three state bytes."
 anchor = "77-byte tail"
 
 [[record.field]]
@@ -36621,9 +36629,17 @@ anchor = "87-byte tail"
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
 source = "derived"
 note = "Apply the independent reference and field-width choices to the tail grammar."
+anchor = "87-byte tail"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
+source = "derived"
+note = "The twelve-byte zero run ends at the three state bytes."
 anchor = "87-byte tail"
 
 [[record.field]]

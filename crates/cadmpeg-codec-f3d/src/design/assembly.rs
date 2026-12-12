@@ -2189,6 +2189,60 @@ mod tests {
         );
     }
 
+    fn assert_ordinary_tail_state_layout(
+        name: &str,
+        length: usize,
+        references: &[usize],
+        prefix: usize,
+    ) {
+        let mut tail = vec![0; length];
+        tail[16] = 1;
+        tail[prefix] = 1;
+        tail[prefix + 1] = 1;
+        for &offset in references {
+            tail[offset] = 1;
+            tail[offset + 1] = 7;
+        }
+        let parsed = super::OrdinaryRigidGroupTail::read(&tail).unwrap();
+        assert_eq!(parsed.final_reference, *references.last().unwrap());
+        let table: toml::Value =
+            toml::from_str(include_str!("../../../../docs/layouts/f3d.toml")).unwrap();
+        let record = table["record"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["name"].as_str() == Some(name))
+            .unwrap();
+        let fields = record["field"].as_array().unwrap();
+        let zero = fields
+            .iter()
+            .find(|field| field["name"].as_str() == Some("zero_run"))
+            .unwrap();
+        assert_eq!(zero["offset"].as_integer(), Some(4));
+        assert_eq!(zero["type"].as_str(), Some("bytes[12]"));
+        let state = fields
+            .iter()
+            .find(|field| field["name"].as_str() == Some("state_bytes"))
+            .unwrap();
+        assert_eq!(state["offset"].as_integer(), Some(16));
+        assert_eq!(state["type"].as_str(), Some("bytes[3]"));
+    }
+
+    #[test]
+    fn ordinary_tail_77_absent_wide_state_matches_layout() {
+        assert_ordinary_tail_state_layout("ordinary_rigid_group_tail_77", 77, &[19, 50, 64], 61);
+    }
+
+    #[test]
+    fn ordinary_tail_87_present_narrow_state_matches_layout() {
+        assert_ordinary_tail_state_layout(
+            "ordinary_rigid_group_tail_87",
+            87,
+            &[19, 30, 61, 74],
+            72,
+        );
+    }
+
     #[test]
     fn rigid_group_tail_requires_unique_exact_closure() {
         use super::OrdinaryRigidGroupTail;
