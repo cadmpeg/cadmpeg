@@ -52,12 +52,14 @@ pub(crate) fn revolution_intersection(
         curve.push(0x0b);
         curve.push(0x0f);
         t_ident(&mut curve, name);
-        curve.extend(line_block(
-            [[13.0, 0.0, 7.0], [13.0, 0.0, 11.0]],
-            [7.0, 11.0],
-        ));
-        t_pos(&mut curve, [0.0, 0.0, 0.0]);
-        t_vec(&mut curve, [0.0, 0.0, 1.0]);
+        if name != "exact_spl_sur" {
+            curve.extend(line_block(
+                [[13.0, 0.0, 7.0], [13.0, 0.0, 11.0]],
+                [7.0, 11.0],
+            ));
+            t_pos(&mut curve, [0.0, 0.0, 0.0]);
+            t_vec(&mut curve, [0.0, 0.0, 1.0]);
+        }
         curve.extend(revolution_cache());
         t_dbl(&mut curve, 0.0);
         curve.push(0x10);

@@ -257,6 +257,14 @@ impl Graph {
     ///
     /// `layout` supplies the fixed-record lengths and payload shifts.
     pub fn parse_source(stream: &[u8], layout: &dyn FixedLayout) -> Result<Self, CodecError> {
+        Self::parse_with_primary(stream, layout).map(|(graph, _)| graph)
+    }
+
+    /// Keep the source records for the geometry and ownership readers.
+    pub(crate) fn parse_with_primary<'a>(
+        stream: &'a [u8],
+        layout: &dyn FixedLayout,
+    ) -> Result<(Self, Option<PrimaryRecords<'a>>), CodecError> {
         let primary = match PrimaryRecords::read_source(stream)? {
             PrimaryRead::Framed(primary) => primary,
             PrimaryRead::UnestablishedBase {
@@ -270,12 +278,12 @@ impl Graph {
                     offset: body_offset,
                     embedded,
                 });
-                return Ok(graph);
+                return Ok((graph, None));
             }
             PrimaryRead::NotPrimary => {
                 let mut graph = Self::parse_with_fixed_bodies(stream, layout);
                 graph.primary_header_unread = true;
-                return Ok(graph);
+                return Ok((graph, None));
             }
         };
         let assumed_schema = primary.assumed_schema();
@@ -339,7 +347,7 @@ impl Graph {
         (graph.body_linear_resolutions, graph.body_types) = body_records(&primary, &graph, stream);
         graph.body_unprojected_fields = body_unprojected_fields(&primary);
         graph.body_child_parts = child_parts;
-        Ok(graph)
+        Ok((graph, Some(primary)))
     }
 
     /// Where the stream's auxiliary records start: the node starts of a
@@ -475,6 +483,7 @@ impl Graph {
             shift,
             frame.range.end,
             true,
+            true,
         )?;
         Some(NodeCandidate {
             kind: NodeKind::Edge,
@@ -515,12 +524,12 @@ fn unread_family_counts(primary: &PrimaryRecords<'_>) -> Result<BTreeMap<u16, u3
 }
 
 /// The fixed records of a terminated node sequence: one candidate per
-/// supported node with the base field layout, and per BODY with the 34-, 35-,
-/// or 36-field list that a selected SHELL names or that [`child_parts`] reads
-/// as a part of such a BODY, with an identity that two nodes share left out
-/// before the family checks. The kind and start of every supported non-EDGE
-/// node follow the selection, and the child parts of each BODY that a SHELL
-/// names follow them.
+/// supported node with the base field layout, and per BODY with the 33-, 34-,
+/// 35-, or 36-field list that a selected SHELL names or that [`child_parts`]
+/// reads as a part of such a BODY, with an identity that two nodes share left
+/// out before the family checks. The kind and start of every supported
+/// non-EDGE node follow the selection, and the child parts of each BODY that a
+/// SHELL names follow them.
 fn node_selection(
     stream: &[u8],
     primary: &PrimaryRecords<'_>,
@@ -623,6 +632,7 @@ fn node_selection(
                     (candidate.kind, candidate.xmt()),
                     candidate.shift,
                     candidate.end,
+                    true,
                     true,
                 )
                 .is_some()

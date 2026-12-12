@@ -3636,6 +3636,21 @@ Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
+## `loft_rail_list_trailer`
+
+Spec §3.1 · layout: byte offsets · size: 6 B
+
+Offsets are relative to the first byte after the rail list of the Loft scope body, in the standard and compact forms.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `closed_flag` | `u8` | little | spec | the first of the six bytes is the closed flag |
+| 1 | 1 | `solid_flag` | `u8` | little | spec | the second is the solid flag |
+
+Unstated regions:
+
+- `2..6` (4 B): Bytes that DR-331 keeps open.
+
 ## `loft_scope_body_head`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -3678,6 +3693,20 @@ Offsets are relative to the primary indexed scope header. The scope body follows
 | 21 | 4 | `operation` | `u32` | little | spec | the u32 operation enum at offset 21 |
 | 25 | 1 | `marker` | `u8` | little | spec | and byte `1` at offset 25 · value `1` |
 
+## `standard_sweep_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 29 B
+
+Offsets are relative to the primary indexed scope header. The scope body follows the operation.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the standard prologue of nine zero bytes at offsets 11 through 19 |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `presence` | `u8` | little | spec | byte `1` at offset 20 · value `1` |
+| 21 | 4 | `zero_word` | `u32` | little | spec | a u32 `0` at offset 21 · value `0` |
+| 25 | 4 | `operation` | `u32` | little | spec | A standard `Sweep` stores the same operation enum at offset 25 |
+
 ## `six_lane_sweep_controls`
 
 Spec §3.1 · layout: byte offsets · size: 136 B
@@ -3687,12 +3716,16 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | after the result-operation u32 of a six-lane Sweep scope |
+| 4 | 1 | `lead_flag` | `u8` | little | spec | in which byte `1` · value `1` |
+| 5 | 4 | `lead_word` | `u32` | little | spec | a u32 `3` · value `3` |
+| 9 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes follow the result-operation u32 · value `[0, 0]` |
+| 11 | 1 | `solid_flag` | `u8` | little | spec | the next byte is the solid flag |
 | 128 | 4 | `orientation` | `u32` | little | spec | stores the section orientation as a u32 at 128 bytes after |
 | 132 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `4..128` (124 B): Marked references of the scope body.
+- `12..128` (116 B): Marked references of the scope body.
 
 ## `two_lane_sweep_controls`
 
@@ -6813,6 +6846,22 @@ Relative to the primary Thread indexed header. The designation starts at offset 
 | 29 | 4 | `prefix_word` | `u32` | little | spec | The [word-prefixed compact Thread] |
 | 33 | 5 | `form_marker` | `bytes[5]` | little | spec | The [word-prefixed compact Thread] |
 | 38 | 4 | `form_token` | `bytes[4]` | little | spec | The [word-prefixed compact Thread] |
+
+## `marked_thread_hole_companion_flags`
+
+Spec §3.1 · layout: byte offsets · size: 3 B
+
+Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `1` |
+| 1 | 1 | `suppression_flag` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. |
+| 2 | 1 | `zero` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `0` |
 
 ## `thread_hole_companion_tail`
 
@@ -17455,39 +17504,27 @@ Unstated regions:
 - `84..163` (79 B): Fields outside the connector reference run.
 - `167..334` (167 B): Reference members, family name and scope tail.
 
-## `joint_origin_direct_carrier_399`
+## `joint_origin_direct_carrier_v16`
 
-Spec §3.1 · layout: byte offsets · size: 399 B
+Spec §3.1 · layout: byte offsets · size: 388 B
 
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 388 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-
-Unstated regions:
-
-- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
-- `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
-
-## `joint_origin_direct_carrier_421`
-
-Spec §3.1 · layout: byte offsets · size: 421 B
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 410 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 377 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 377 + 11 minus 11. |
 
 Unstated regions:
 
-- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
-- `197..410` (213 B): Carrier fields outside the solved-frame prefix and backlink.
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 

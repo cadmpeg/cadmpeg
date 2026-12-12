@@ -495,3 +495,113 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
     assert_eq!(edges, native());
     assert!(bindings.inferred_scope_histories.is_empty());
 }
+
+#[test]
+fn disjoint_blends_on_one_axis_replace_separate_shared_edges() {
+    let mut input = faces(&[(10, &[17, 18]), (11, &[17, 18])]);
+    for (edge, span) in [(17, [0.0, 4.0]), (18, [6.0, 10.0])] {
+        line(&mut input, edge, z());
+        ends(&mut input, edge, span);
+        input.edge_samples.last_mut().expect("line sample").interior =
+            Point3::new(0.0, 0.0, f64::midpoint(span[0], span[1]));
+    }
+    let mut output = faces(&[
+        (10, &[30, 33]),
+        (11, &[31, 34]),
+        (20, &[30, 31]),
+        (21, &[33, 34]),
+    ]);
+    for surface in [120, 121] {
+        output.surface_cylinders.push(AsmHistoricalCylinder {
+            surface,
+            origin: Point3::new(3.0, 3.0, 0.0),
+            axis: z(),
+            radius: 3.0,
+        });
+        output.surface_radii.push(AsmHistoricalSurfaceRadius {
+            surface,
+            radius: 3.0,
+        });
+    }
+    for (edge, height) in [(30, 0.0), (31, 4.0), (33, 6.0), (34, 10.0)] {
+        output.edge_samples.push(AsmHistoricalEdgeSample {
+            bounds: None,
+            edge,
+            interior: Point3::new(0.0, 0.0, height),
+            tangent: Some(x()),
+            carrier: None,
+        });
+    }
+    let expected = [17, 18].map(|edge| Blend {
+        radius: 3.0,
+        edge,
+        found: Found::Covering {
+            shared: vec![SharedEdge {
+                edge,
+                covers: true,
+                deleted: true,
+            }],
+        },
+    });
+    assert_eq!(
+        transition_blends(&transition(&[20, 21], &[17, 18]), &input, &output),
+        Some(expected.to_vec())
+    );
+}
+
+#[test]
+fn one_intersecting_shared_edge_without_a_covering_edge_is_an_overlap_reading() {
+    assert_eq!(
+        blends(&two_along([0.0, 3.0], [6.0, 9.0]), &spanned_output()),
+        Some(vec![Blend {
+            radius: 3.0,
+            edge: 17,
+            found: Found::Overlapping
+        }])
+    );
+    assert_eq!(
+        blends(&two_along([6.0, 9.0], [10.0, 13.0]), &spanned_output()),
+        None
+    );
+}
+
+#[test]
+fn the_overlap_reading_requires_one_blend_edge_per_constant_radius_member() {
+    use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
+    use crate::history::fillet_blends::{bind_fillet_groups, GroupBinding};
+    let input = two_along([0.0, 3.0], [6.0, 9.0]);
+    let output = spanned_output();
+    let transition = transition(&[20], &[17, 18, 19]);
+    let feature = cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#42").unwrap();
+    for members in [&[7][..], &[7, 8][..]] {
+        for size in [TreatmentSize::Radius(3.0), TreatmentSize::Other] {
+            let group = super::group(42, members);
+            let mut sets = [TreatmentSet {
+                group: Some(&group),
+                edges: GroupEdges::Unread,
+                size,
+            }];
+            let mut notes = Vec::new();
+            let bound = bind_fillet_groups(
+                &mut sets,
+                &feature,
+                1,
+                (&transition, &input, &output),
+                &mut notes,
+            );
+            if members.len() == 1 && size == TreatmentSize::Radius(3.0) {
+                assert_eq!(bound, GroupBinding::BoundOverlapping);
+                assert_eq!(sets[0].edges.complete(), Some((1, &[17][..])));
+                assert_eq!(notes.len(), 1);
+                assert_eq!(
+                    notes[0].code.local_code(),
+                    "history.fillet-edge-overlap-assumed"
+                );
+            } else {
+                assert_eq!(bound, GroupBinding::Unbound);
+                assert_eq!(sets[0].edges, GroupEdges::Unread);
+                assert!(notes.is_empty());
+            }
+        }
+    }
+}

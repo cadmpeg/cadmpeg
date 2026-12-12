@@ -63,6 +63,28 @@ fn an_interned_instance_that_a_later_instance_uses_keeps_its_name() {
 }
 
 #[test]
+fn interned_instances_distinguish_types_and_parameters() {
+    let mut emitter = Emitter::new();
+    let point = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)");
+    let direction = emitter.emit_interned("DIRECTION", "'',(1.,2.,3.)");
+    let other_point = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,4.)");
+    assert_ne!(point, direction);
+    assert_ne!(point, other_point);
+    assert_eq!(
+        emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)"),
+        point
+    );
+    assert_eq!(
+        emitter.emit_interned("DIRECTION", "'',(1.,2.,3.)"),
+        direction
+    );
+    assert_eq!(
+        emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,4.)"),
+        other_point
+    );
+}
+
+#[test]
 fn a_set_name_is_kept() {
     let mut emitter = Emitter::new();
     let line = emitter.emit("LINE", "'kept',#2,#3");

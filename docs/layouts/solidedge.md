@@ -131,9 +131,9 @@ Unstated regions:
 - `16..18` (2 B): §3.2 states no field before the value.
 - `20..26` (6 B): §3.2 states no field after the value.
 
-## `part_feature_object`
+## `function_object`
 
-Spec §4.3 · layout: byte offsets · size: 12 B
+Spec §4.2 · layout: byte offsets · size: 136 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/features.rs`
@@ -141,10 +141,28 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `state` | `u32` | little | spec | The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word. |
+| 132 | 4 | `block_count` | `u32` | little | spec | 132 is a byte count `L` |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
+- `12..132` (120 B): The prefix between the state word and the function block count.
+
+## `navigator_prefix`
+
+Spec §4.1 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `flags` | `u32` | little | spec | a `u32` flag word |
+| 12 | 16 | `guid` | `bytes[16]` | little | spec | object offset 12. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame.
 
 ## `group_feature_object`
 
@@ -271,9 +289,56 @@ Unstated regions:
 - `0..10` (10 B): §5.2 states no field before the centre x.
 - `34..35` (1 B): §5.2 states no field between the radius and the start angle.
 
+## `double_value`
+
+Spec §6.1 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `value` | `f64` | little | spec | as the `f64` at object offset 8. |
+
+Unstated regions:
+
+- `0..8` (8 B): §6.1 states no field before the value.
+
+## `dimension`
+
+Spec §6.1 · layout: byte offsets · size: 210 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 202 | 8 | `value` | `f64` | little | spec | `f64` at object offset 202. |
+
+Unstated regions:
+
+- `0..202` (202 B): §6.1 states no field before the value.
+
+## `ref_axis`
+
+Spec §6.4 · layout: byte offsets · size: 61 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 1 | `marker` | `u8` | little | spec | object offset 12 is `3`. · value `3` |
+| 13 | 24 | `point` | `f64[3]` | little | spec | The three `f64` at offset 13 are a point on the |
+| 37 | 24 | `direction` | `f64[3]` | little | spec | axis in model space, and the three `f64` at offset 37 are the unit axis |
+
+Unstated regions:
+
+- `0..12` (12 B): §6.4 states no field before the axis marker.
+
 ## `parts_lite_body_entry`
 
-Spec §8.2 · layout: byte offsets · size: 32 B
+Spec §9.2 · layout: byte offsets · size: 32 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
@@ -284,7 +349,28 @@ Parsed by:
 | 4 | 4 | `marker_word` | `u32` | little | spec | \| 4 \| `u32` `8` \| · value `8` |
 | 8 | 4 | `flags` | `u32` | little | spec | \| 8 \| `u32` flag word \| |
 | 12 | 4 | `word_a` | `u32` | little | spec | \| 12 \| `u32` \| |
-| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` design body, `2` construction body \| |
+| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first \| |
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
-| 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |
+| 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` feature name count `n` \| |
+
+## `parts_lite_body_name`
+
+Spec §9.2 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 76 | 4 | `count` | `u32` | little | spec | \| 76 \| `u32` body name count `k` \| |
+
+Unstated regions:
+
+- `0..76` (76 B): §9.2 states no field between the end of the feature name and the body name count.
+
+## Not tabulated
+
+| Area | Spec | Reason |
+| ---- | ---- | ------ |
+| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. |

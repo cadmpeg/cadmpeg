@@ -61,6 +61,8 @@ The primary envelope covers CFB v3 (512-byte sectors), RSe database schema 31 (`
 | Presentation | Document default appearance and resolved body/face style joins. |
 | Design | Scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), solid/face splits, and resolved extrude, hole, constant-radius fillet, and chamfer features. |
 
+Solid Loft can retain a partial typed definition with ordered section selections and parameter bindings. Unresolved selection members, construction controls, and result-body joins remain native. Loss `feature.loft-definition-partial` identifies this definition. Known new-body and join operations retain their meaning; unresolved join targets stay unread.
+
 ### Part geometry
 
 The active part path selects one typed kernel-carrier record in the `PmBRep` segment, validates its footer and kernel header, and decodes through `cadmpeg-asm`.

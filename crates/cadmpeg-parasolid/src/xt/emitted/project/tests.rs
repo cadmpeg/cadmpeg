@@ -9,8 +9,21 @@ mod derived;
 
 mod intersection;
 
+mod refined_chart;
+
+mod charted_blend;
+
+mod blend_levels;
+
+mod pair_supports;
+
+mod stored_spine_fit;
+
+mod periodic_loop;
+
 mod curve_orientation;
 mod cylindrical_pcurve;
+mod linear_sweep_patch;
 
 /// The identity profile of the derived-pass tests.
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =
@@ -42,6 +55,8 @@ impl crate::xt::policy::EmittedProjectionHost for DerivedPassPolicy {
 mod edge_free;
 mod numerical_range;
 mod offset_support;
+mod pruned_inverse;
+mod spherical_meridian;
 mod supports;
 
 #[test]

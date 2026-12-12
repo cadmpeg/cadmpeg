@@ -5,42 +5,65 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::ids::{native_scope_matches, native_stream};
 use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+use crate::records::feature::coil::{
+    DesignCoilPlacement, DesignCoilSelection, DesignCoilTransform,
+};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_core::CodecError;
 
+/// The placement a Coil scope binds: its support selection with the solved
+/// frame, or, in the version-12 forms, the solved frame alone where the
+/// support selection frame carries no persistent identity.
+#[derive(Debug)]
+enum Bound {
+    Placement(Box<DesignCoilPlacement>),
+    Frame(DesignCoilTransform),
+}
+
 fn resolved_placement(
     bytes: &[u8],
     scope: &DesignParameterScope,
     headers: &[DesignRecordHeader],
     placements: &[DesignPlacementConstruction],
-) -> Option<DesignCoilPlacement> {
+) -> Option<Bound> {
     if scope.kind() != DesignFeatureKind::CoilPrimitive
         || scope.coil_placement().is_some()
         || scope.coil_transform().is_some()
     {
         return None;
     }
-    let (selection_ordinal, placement_ordinal, version) = if scope.coil_has_short_compact_prologue()
-    {
-        (2, 3, 9)
-    } else if scope.frame_length() == 431 && scope.reference_members().len() == 8 {
-        (0, 1, 8)
+    let references = scope.reference_members().len();
+    let (ordinals, version): (&[(usize, usize)], u32) = if scope.coil_has_short_compact_prologue() {
+        (&[(2, 3)], 9)
+    } else if scope.frame_length() == 431 && references == 8 {
+        (&[(0, 1)], 8)
+    } else if scope.frame_length() == 444 && references == 8 {
+        (&[(0, 1)], 12)
+    } else if scope.frame_length() == 466 && scope.coil_has_ten_reference_target() {
+        (&[(0, 1), (2, 3)], 12)
     } else {
         return None;
     };
     let stream = native_stream(&scope.id)?;
-    let selection_index = *scope.reference_members().values().nth(selection_ordinal)?;
-    let placement_index = *scope.reference_members().values().nth(placement_ordinal)?;
-    let mut candidates = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && placement.record_index == u64::from(placement_index)
+    let registered = |ordinal: usize| {
+        let index = *scope.reference_members().values().nth(ordinal)?;
+        let mut candidates = placements.iter().filter(|placement| {
+            native_stream(&placement.id) == Some(stream)
+                && placement.record_index == u64::from(index)
+        });
+        let placement = candidates.next()?;
+        candidates.next().is_none().then_some((index, placement))
+    };
+    let mut found = ordinals.iter().filter_map(|&(selection, placement)| {
+        let (placement_index, placement) = registered(placement)?;
+        let selection_index = *scope.reference_members().values().nth(selection)?;
+        Some((selection_index, placement_index, placement))
     });
-    let placement = candidates.next()?;
-    if candidates.next().is_some()
+    let (selection_index, placement_index, placement) = found.next()?;
+    if found.next().is_some()
         || placement.type_version != version
         || placement.fields.inferred_x_axis.value != 0
         || placement.fields.inferred_z_axis.value != 0
@@ -62,19 +85,31 @@ fn resolved_placement(
     if candidates.next().is_some() {
         return None;
     }
-    let selection = parse_entity_selection_frame(
+    let frame = (version == 12).then_some(Bound::Frame(DesignCoilTransform {
+        transform: transform.value,
+        transform_offset: transform.offset,
+    }));
+    let Some(selection) = parse_entity_selection_frame(
         bytes,
         selection_index,
         header.byte_offset,
         header.class_tag.as_str(),
-    )?;
-    Some(DesignCoilPlacement {
+    ) else {
+        return frame;
+    };
+    let (Ok(asset_id), Ok(context_id)) = (
+        selection.asset_id.try_into(),
+        selection.context_id.try_into(),
+    ) else {
+        return frame;
+    };
+    Some(Bound::Placement(Box::new(DesignCoilPlacement {
         selection_record_index: selection_index,
         selection_record_byte_offset: header.byte_offset,
         selection_class_tag: header.class_tag.clone(),
         selection: DesignCoilSelection::Persistent {
-            asset_id: selection.asset_id.try_into().ok()?,
-            context_id: selection.context_id.try_into().ok()?,
+            asset_id,
+            context_id,
             serialization_form: selection.serialization_form,
             identity_record_index: selection.identity_record_index,
             primary_identity: selection.primary_identity,
@@ -89,7 +124,7 @@ fn resolved_placement(
         transform_record_byte_offset: placement.byte_offset,
         transform_class_tag: placement.class_tag.clone(),
         explicit_transform: placement.fields.matrix.map(|_| transform),
-    })
+    })))
 }
 
 pub(crate) fn bind(
@@ -117,9 +152,12 @@ pub(crate) fn bind(
         };
         let placement =
             resolved_placement(scan.entry_bytes(&entry.name)?, scope, headers, placements);
-        if let Some(placement) = placement {
-            if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
-                slot.get_or_insert_with(Default::default).placement = Some(placement);
+        let Some(placement) = placement else { continue };
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+            let coil = slot.get_or_insert_with(Default::default);
+            match placement {
+                Bound::Placement(placement) => coil.placement = Some(*placement),
+                Bound::Frame(frame) => coil.transform = Some(frame),
             }
         }
     }

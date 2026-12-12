@@ -89,7 +89,8 @@ fn dimension_proofs_require_the_evaluated_measurement() {
         &[&first, &second],
         10.0,
         parameter.clone(),
-        0.0
+        0.0,
+        None
     )
     .is_none());
     assert!(matches!(
@@ -97,7 +98,8 @@ fn dimension_proofs_require_the_evaluated_measurement() {
             &[&first, &second],
             40.0,
             parameter.clone(),
-            0.0
+            0.0,
+            None
         ),
         Some(SketchConstraintDefinition::HorizontalDistance { .. })
     ));
@@ -110,7 +112,8 @@ fn dimension_proofs_require_the_evaluated_measurement() {
             &[&first, &rounded],
             40.0,
             parameter,
-            1.0e-6
+            1.0e-6,
+            None
         ),
         Some(SketchConstraintDefinition::HorizontalDistance { .. })
     ));
@@ -500,7 +503,7 @@ fn counted_linear_graph_selects_one_parameter_backed_direction() {
         .expect("identity grammar");
 
     let definition =
-        directional_point_dimension(&[&first, &second], 2.0, parameter.clone(), 0.0).unwrap();
+        directional_point_dimension(&[&first, &second], 2.0, parameter.clone(), 0.0, None).unwrap();
     assert!(matches!(
         definition,
         SketchConstraintDefinition::VerticalDistance {
@@ -509,7 +512,7 @@ fn counted_linear_graph_selects_one_parameter_backed_direction() {
             parameter: ref parameter_id,
         } if first_id == first.id() && second_id == second.id() && parameter_id == &parameter
     ));
-    assert!(directional_point_dimension(&[&first, &second], 3.0, parameter, 0.0).is_none());
+    assert!(directional_point_dimension(&[&first, &second], 3.0, parameter, 0.0, None).is_none());
 
     let diagonal = entity("generated:test:point#diagonal", Point2::new(7.0, 14.0));
     assert!(matches!(
@@ -518,19 +521,32 @@ fn counted_linear_graph_selects_one_parameter_backed_direction() {
             3.0,
             cadmpeg_ir::design::ids::ParameterId::mint("generated:test:parameter#horizontal")
                 .expect("identity grammar"),
-            0.0
+            0.0,
+            None
         ),
         Some(SketchConstraintDefinition::HorizontalDistance { .. })
     ));
     let square = entity("generated:test:point#square", Point2::new(6.0, 18.0));
-    assert!(directional_point_dimension(
-        &[&first, &square],
-        2.0,
-        cadmpeg_ir::design::ids::ParameterId::mint("generated:test:parameter#ambiguous")
-            .expect("identity grammar"),
-        0.0
-    )
-    .is_none());
+    let ambiguous = |kind_mask| {
+        directional_point_dimension(
+            &[&first, &square],
+            2.0,
+            cadmpeg_ir::design::ids::ParameterId::mint("generated:test:parameter#ambiguous")
+                .expect("identity grammar"),
+            0.0,
+            kind_mask,
+        )
+    };
+    assert!(ambiguous(None).is_none());
+    assert!(ambiguous(Some(0x4000)).is_none());
+    assert!(matches!(
+        ambiguous(Some(0x40_0000)),
+        Some(SketchConstraintDefinition::HorizontalDistance { .. })
+    ));
+    assert!(matches!(
+        ambiguous(Some(0x80_0000)),
+        Some(SketchConstraintDefinition::VerticalDistance { .. })
+    ));
 }
 
 #[test]

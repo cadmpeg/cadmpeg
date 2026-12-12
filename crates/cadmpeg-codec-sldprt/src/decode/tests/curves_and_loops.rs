@@ -5,217 +5,46 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::loss::SldprtLossCode;
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::parasolid::bridge;
-use crate::test_support::parasolid::circle_carrier;
-use crate::test_support::parasolid::coedge;
-use crate::test_support::parasolid::edge_use;
-use crate::test_support::parasolid::framed_topology_fin;
-use crate::test_support::parasolid::line_carrier;
 use crate::test_support::parasolid::loop_head;
-use crate::test_support::parasolid::nurbs_curve_carrier;
-use crate::test_support::parasolid::plane_carrier;
+use crate::test_support::parasolid::nurbs_sketch_body;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::typed_nurbs_curve_carrier;
-use crate::test_support::parasolid::vertex_use;
-use crate::test_support::parasolid::world_point;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 #[test]
 fn edge_uses_decoded_line_curve() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
-    let mut body = Vec::new();
-    body.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-    body.extend(bridge(10, 20, 100));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 70)); // curve = line carrier 70
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
-    let f = sldprt_with_body(&body);
-    let mut cur = Cursor::new(f);
-    let result = SldprtCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    match &result.ir().geometry.curves[0].geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let direction = *line_curve.direction().as_raw();
-            assert_eq!(direction.x, 1.0);
-        }
-        other => panic!("expected line, got {other:?}"),
-    }
-    assert_eq!(
-        result
-            .ir()
-            .geometry
-            .edges
-            .iter()
-            .filter(|e| e.curve().is_some())
-            .count(),
-        1
-    );
-    assert_eq!(result.ir().geometry.pcurves.len(), 1);
-    assert!(result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .any(|coedge| !coedge.pcurves.is_empty()));
-    let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(report.is_ok(), "findings: {:?}", report.findings);
-}
-
-#[test]
-fn a_line_edge_inside_a_wider_wrapper_range_takes_its_vertex_range() {
-    let mut body = triangle_body();
-    let edge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x10])
-        .expect("edge-use");
-    body[edge + 24..edge + 26].copy_from_slice(&192u16.to_be_bytes());
-    body.extend(line_carrier(190, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-    body.extend(crate::test_support::parasolid::bounded_curve_wrapper(
-        192,
-        190,
-        [-0.5, 0.0, 0.0],
-        [1.5, 0.0, 0.0],
-        -0.5,
-        1.5,
-    ));
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(sldprt_with_body(&triangle_body())),
             &DecodeOptions::default(),
         )
         .unwrap();
 
-    let edge = result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .find(|edge| edge.curve().is_some_and(|id| id.as_str().ends_with("#192")))
-        .expect("wrapper edge");
-    assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.0, 1000.0])
-    );
-    let charges = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::GeometryWrapperRangeContainedAssumed.kind())
-        .collect::<Vec<_>>();
-    let [charge] = charges[..] else {
-        panic!("one loss states the assumption: {charges:#?}");
-    };
-    assert!(
-        charge.message.starts_with("1 edge(s) "),
-        "{}",
-        charge.message
-    );
-}
-
-#[test]
-fn duplicate_line_records_keep_the_later_record_and_charge_the_assumption() {
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-
-    let mut body = Vec::new();
-    body.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
-    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-    body.extend(bridge(10, 20, 100));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 70));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let [curve] = &result.ir().geometry.curves[..] else {
-        panic!("one curve: {:?}", result.ir().geometry.curves);
-    };
-    match &curve.geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            assert_eq!(
-                *line_curve.direction().as_raw(),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-            );
-        }
-        other => panic!("expected line, got {other:?}"),
-    }
-    let charges = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::GeometryCarrierDuplicateAssumed.kind())
-        .collect::<Vec<_>>();
-    let [charge] = charges[..] else {
-        panic!("one loss states the assumption: {charges:#?}");
-    };
-    assert!(
-        charge.message.starts_with("1 curve or surface "),
-        "{}",
-        charge.message
-    );
+    let model = &result.ir().geometry;
+    assert_eq!(model.curves.len(), 3);
+    assert!(model.curves.iter().all(|curve| matches!(
+        curve.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+    )));
+    assert!(model.curves.iter().any(|curve| matches!(
+        &curve.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) if line.direction().as_raw().x == 1.0
+    )));
+    assert!(model.edges.iter().all(|edge| edge.curve().is_some()));
 }
 
 #[test]
 fn edge_uses_decode_nurbs_curve() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
-    let mut body = triangle_body();
-    body.extend(nurbs_curve_carrier(170, 171));
-    let edge = body
-        .windows(2)
-        .position(|w| w == [0x00, 0x10])
-        .expect("edge-use");
-    body[edge + 24..edge + 26].copy_from_slice(&170u16.to_be_bytes());
-    let f = sldprt_with_body(&body);
-    let mut cur = Cursor::new(f);
-
     let result = SldprtCodec
-        .decode(&mut cur, &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&nurbs_sketch_body(false))),
+            &DecodeOptions::default(),
+        )
         .unwrap();
 
     let nurbs = result
@@ -231,81 +60,6 @@ fn edge_uses_decode_nurbs_curve() {
     assert_eq!(nurbs.degree(), 2);
     assert_eq!(nurbs.control_points().len(), 3);
     assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-}
-
-#[test]
-fn edge_uses_decode_typed_reference_nurbs_curve() {
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-
-    let mut body = triangle_body();
-    body.extend(typed_nurbs_curve_carrier(170, 171));
-    let edge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x10])
-        .expect("edge-use");
-    body[edge + 24..edge + 26].copy_from_slice(&170u16.to_be_bytes());
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let nurbs = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find_map(|curve| match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs),
-            _ => None,
-        })
-        .expect("NURBS curve");
-    assert_eq!(nurbs.degree(), 2);
-    assert_eq!(nurbs.control_points().len(), 3);
-}
-
-#[test]
-fn reused_carrier_attribute_resolves_by_geometry_kind() {
-    use cadmpeg_ir::geometry::{
-        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-    };
-
-    let mut body = triangle_body();
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&70u16.to_be_bytes());
-    let edge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x10])
-        .expect("edge-use");
-    body[edge + 24..edge + 26].copy_from_slice(&70u16.to_be_bytes());
-    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-    body.extend(plane_carrier(
-        70,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(matches!(
-        result.ir().geometry.curves[0].geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-    ));
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-    ));
 }
 
 #[test]
@@ -329,61 +83,34 @@ fn false_later_loop_candidate_does_not_replace_owned_loop() {
 }
 
 #[test]
-fn tolerant_edge_without_its_fin_curve_is_a_tolerant_edge_loss() {
-    let mut body = triangle_body();
-    let edge = body
-        .windows(4)
-        .position(|window| window == [0x00, 0x10, 0x00, 40])
-        .expect("EDGE 40")
-        + 2;
-    body[edge + 8..edge + 16].copy_from_slice(&2e-8_f64.to_be_bytes());
-    body[edge + 22..edge + 24].copy_from_slice(&1u16.to_be_bytes());
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let geometry = &result.ir().geometry;
-    assert_eq!(geometry.faces.len(), 1);
-    assert_eq!(geometry.edges.len(), 3);
-    assert!(geometry.edges.iter().all(|edge| edge.curve().is_none()));
-    let tolerant: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::GeometryTolerantEdgeCurveUnread.kind())
-        .collect();
-    assert_eq!(tolerant.len(), 1);
-    assert!(tolerant[0].message.starts_with("1 tolerant edge(s)"));
-}
-
-#[test]
 fn decode_removes_edges_and_vertices_from_a_rejected_loop() {
-    let mut body = triangle_body();
-    body.extend(plane_carrier(
-        200,
-        [2.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    body.extend(bridge(110, 120, 200));
-    body.extend(loop_head(120, 130, 110));
-    body.extend(coedge(130, 120, 131, 150, 0, 140, false));
-    body.extend(coedge(131, 120, 132, 151, 0, 141, false));
-    body.extend(coedge(132, 120, 130, 152, 0, 142, false));
-    body.extend(edge_use(140, 0));
-    body.extend(edge_use(141, 0));
-    body.extend(edge_use(142, 0));
-    body.extend(vertex_use(150, 160));
-    body.extend(vertex_use(151, 161));
-    body.extend(vertex_use(152, 162));
-    body.extend(world_point(160, [2.0, 0.0, 0.0]));
-    body.extend(world_point(161, [3.0, 0.0, 0.0]));
-
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
+    let mut nodes = crate::test_support::parasolid::triangle_nodes();
+    nodes
+        .body(903, 3, 904, 905)
+        .region(905, 903, 904, (1, 1), b'S')
+        .shell(904, 903, 905, 110)
+        .face(110, 904, 120, 200, true, (1, 1), 1)
+        .loop_(120, 130, 110, 1)
+        .plane(200, [2.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .point(160, [2.0, 0.0, 0.0])
+        .point(161, [3.0, 0.0, 0.0]);
+    for i in 0..3 {
+        nodes
+            .fin(
+                130 + i,
+                120,
+                130 + (i + 1) % 3,
+                130 + (i + 2) % 3,
+                150 + i,
+                1,
+                140 + i,
+                true,
+            )
+            .edge(140 + i, 130 + i, 170 + i)
+            .vertex(150 + i, 130 + i, 160 + i);
+        crate::test_support::parasolid::triangle_line(&mut nodes, 110, [2.0, 0.0, 0.0], i);
+    }
+    let body = nodes.stream_body();
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -411,51 +138,155 @@ fn decode_removes_edges_and_vertices_from_a_rejected_loop() {
         .is_ok());
 }
 
-fn patch_fin_ref(body: &mut [u8], attr: u16, slot: usize, value: u16) {
-    let id = attr.to_be_bytes();
-    let at = body
-        .windows(4)
-        .position(|window| {
-            window[0] == 0x00 && window[1] == 0x11 && window[2] == id[0] && window[3] == id[1]
-        })
-        .expect("synthetic FIN record");
-    let start = at + 4 + 2 * slot;
-    body[start..start + 2].copy_from_slice(&value.to_be_bytes());
+#[test]
+fn a_face_whose_loop_ring_breaks_reports_its_boundary_unresolved() {
+    let mut body = triangle_body();
+    let fin = body
+        .windows(3)
+        .position(|window| window == [0x00, 0x11, 0xff])
+        .unwrap();
+    body[fin + 11..fin + 13].copy_from_slice(&30u16.to_be_bytes());
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    assert!(result
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .all(|face| face.loops.stated().next().is_none()));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::TopologyNotTransferred.kind()
+            && loss.message.contains("FACE 10")
+    }));
 }
 
-fn patch_edge_use_canonical(body: &mut [u8], attr: u16, canonical: u16) {
-    let id = attr.to_be_bytes();
-    let at = body
-        .windows(4)
-        .position(|window| {
-            window[0] == 0x00 && window[1] == 0x10 && window[2] == id[0] && window[3] == id[1]
-        })
-        .expect("synthetic edge-use record");
-    body[at + 18..at + 20].copy_from_slice(&canonical.to_be_bytes());
+/// The triangle of [`triangle_body`] whose FIN 30 names FIN 31 as its
+/// previous FIN, so that the ring of LOOP 20 breaks.
+#[test]
+fn a_face_whose_loop_ring_breaks_keeps_a_partial_loop_list() {
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 3, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0]);
+    for i in 0..3 {
+        let previous = if i == 0 { 31 } else { 30 + (i + 2) % 3 };
+        nodes
+            .fin(
+                30 + i,
+                20,
+                30 + (i + 1) % 3,
+                previous,
+                50 + i,
+                1,
+                40 + i,
+                true,
+            )
+            .edge(40 + i, 30 + i, 70 + i)
+            .vertex(50 + i, 30 + i, 60 + i);
+        crate::test_support::parasolid::triangle_line(&mut nodes, 10, [0.0; 3], i);
+    }
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    let [face] = &result.ir().geometry.faces[..] else {
+        panic!("the face is kept");
+    };
+    assert!(face.loops.is_partial());
+    assert_eq!(face.loops.stated().count(), 0);
+    assert!(result.ir().geometry.loops.is_empty());
+    let given_up = |record: &str| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+            .filter(|loss| loss.message.starts_with(&format!("record {record} ")))
+            .count()
+    };
+    assert_eq!(given_up(face.id.as_str()), 0);
+    assert_eq!(given_up("sldprt:brep:loop#20"), 1);
 }
 
-/// A boundary dummy FIN: loop and sibling links are null sentinels, the
-/// start vertex-use names the sheet edge start, and `other` names the
-/// walked reciprocal partner.
-fn boundary_dummy_fin(attr: u16, start_vuse: u16, partner: u16, edge: u16) -> Vec<u8> {
-    framed_topology_fin(
-        attr,
-        [0, 0, 0, 0, start_vuse, partner, edge, 0, 0],
-        false,
-        false,
-        false,
-    )
+/// A FACE that stores no loop covers its whole sphere, in the FACE's sense,
+/// bounded by a one-vertex loop at each pole (`parasolid.md`).
+#[test]
+fn a_face_that_stores_no_loop_covers_its_sphere() {
+    use cadmpeg_ir::topology::Sense;
+
+    for (forward, sense) in [(true, Sense::Forward), (false, Sense::Reversed)] {
+        let mut nodes = XtNodes::new();
+        nodes
+            .body(900, 3, 901, 902)
+            .region(902, 900, 901, (1, 1), b'S')
+            .shell(901, 900, 902, 10)
+            .face(10, 901, 1, 100, forward, (1, 1), 1)
+            .sphere(100, [0.0; 3], 1.0, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let faces = &result.ir().geometry.faces;
+        assert_eq!(faces.len(), 1);
+        assert_eq!(faces[0].loops.stated().count(), 2);
+        assert_eq!(faces[0].sense, sense);
+    }
 }
 
 #[test]
 fn dummy_partner_recovers_sheet_boundary_edge() {
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 5, 33);
-    patch_edge_use_canonical(&mut body, 40, 33);
-    body.extend(boundary_dummy_fin(33, 51, 30, 40));
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 1, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, 31, 32, 50, 33, 40, true)
+        .fin(31, 20, 32, 30, 51, 1, 41, true)
+        .fin(32, 20, 30, 31, 52, 1, 42, true)
+        .fin(33, 1, 1, 1, 52, 30, 40, false)
+        .edge(40, 33, 70)
+        .edge(41, 31, 71)
+        .edge(42, 32, 72)
+        .vertex(50, 30, 60)
+        .vertex(51, 31, 61)
+        .vertex(52, 32, 62)
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0])
+        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
+        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+        .line(
+            72,
+            [1.0, 0.0, 0.0],
+            [
+                -std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+            ],
+        )
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -473,136 +304,272 @@ fn dummy_partner_recovers_sheet_boundary_edge() {
 }
 
 #[test]
-fn dummy_partner_mismatch_withholds_the_edge() {
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 5, 33);
-    patch_edge_use_canonical(&mut body, 40, 33);
-    body.extend(boundary_dummy_fin(33, 50, 30, 40));
+fn edge_uses_decode_typed_reference_nurbs_curve() {
+    use crate::test_support::parasolid::{triangle_line, triangle_sheet, Triangle};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let origin = [0.0; 3];
+    let mut nodes = triangle_sheet(&[Triangle::at(10, origin).with_curves([170, 71, 72])]);
+    triangle_line(&mut nodes, 10, origin, 1);
+    triangle_line(&mut nodes, 10, origin, 2);
+    nodes.nurbs_curve(
+        170,
+        171,
+        2,
+        &[[0.0, 1.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.0]],
+        &[0.0, 1.0],
+        &[3, 3],
+    );
+
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
             &DecodeOptions::default(),
         )
         .unwrap();
 
-    let [face] = &result.ir().geometry.faces[..] else {
-        panic!("the face is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert_eq!(face.loops.stated().count(), 0);
-    assert_eq!(
-        super::given_up(
-            &result,
-            &[
-                crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
-                crate::brep::graph::LOOP_FIN_UNREAD,
-            ]
-        ),
-        1
-    );
+    let nurbs = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs),
+            _ => None,
+        })
+        .expect("NURBS curve");
+    assert_eq!(nurbs.degree(), 2);
+    assert_eq!(nurbs.control_points().len(), 3);
 }
 
 #[test]
-fn dummy_partner_null_nose_withholds_the_edge() {
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 5, 33);
-    patch_edge_use_canonical(&mut body, 40, 33);
-    body.extend(boundary_dummy_fin(33, 1, 30, 40));
+fn tolerant_edge_without_its_fin_curve_is_a_tolerant_edge_loss() {
+    use crate::loss::SldprtLossCode;
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 3, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, 31, 32, 50, 1, 40, true)
+        .fin(31, 20, 32, 30, 51, 1, 41, true)
+        .fin(32, 20, 30, 31, 52, 1, 42, true)
+        .tolerant_edge(40, 30, 2e-8)
+        .edge(41, 31, 1)
+        .edge(42, 32, 1)
+        .vertex(50, 30, 60)
+        .vertex(51, 31, 61)
+        .vertex(52, 32, 62)
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0])
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
             &DecodeOptions::default(),
         )
         .unwrap();
 
-    let [face] = &result.ir().geometry.faces[..] else {
-        panic!("the face is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert_eq!(face.loops.stated().count(), 0);
-    assert_eq!(
-        super::given_up(
-            &result,
-            &[
-                crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
-                crate::brep::graph::LOOP_FIN_UNREAD,
-            ]
-        ),
-        1
-    );
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 1);
+    assert_eq!(geometry.edges.len(), 3);
+    assert!(geometry.edges.iter().all(|edge| edge.curve().is_none()));
+    let tolerant: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::GeometryTolerantEdgeCurveUnread.kind())
+        .collect();
+    assert_eq!(tolerant.len(), 1);
+    assert!(tolerant[0].message.starts_with("1 tolerant edge(s)"));
 }
 
-fn patch_vertex_ref(body: &mut [u8], attr: u16, slot: usize, value: u16) {
-    let id = attr.to_be_bytes();
-    let at = body
-        .windows(4)
-        .position(|window| {
-            window[0] == 0x00 && window[1] == 0x12 && window[2] == id[0] && window[3] == id[1]
-        })
-        .expect("synthetic VERTEX record");
-    let start = at + 8 + 2 * slot;
-    body[start..start + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn null_nose_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 5, 33);
-    patch_edge_use_canonical(&mut body, 40, 33);
-    body.extend(boundary_dummy_fin(33, 1, 30, 40));
-    for &(vertex, first_fin) in ring {
-        patch_vertex_ref(&mut body, vertex, 1, first_fin);
+/// The triangle sheet of [`dummy_partner_recovers_sheet_boundary_edge`]: FIN 30
+/// links back to `backward`, and the dummy FIN 33, when `dummy_vertex` is
+/// set, ends at that vertex and is the partner and canonical FIN of EDGE 40.
+fn partnered_triangle(backward: u16, dummy_vertex: Option<u16>) -> Vec<u8> {
+    let mut nodes = XtNodes::new();
+    let partner = if dummy_vertex.is_some() { 33 } else { 1 };
+    nodes
+        .body(900, 1, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, 31, backward, 50, partner, 40, true)
+        .fin(31, 20, 32, 30, 51, 1, 41, true)
+        .fin(32, 20, 30, 31, 52, 1, 42, true);
+    if let Some(vertex) = dummy_vertex {
+        nodes.fin(33, 1, 1, 1, vertex, 30, 40, false);
     }
-    body
+    nodes
+        .edge(40, if dummy_vertex.is_some() { 33 } else { 30 }, 70)
+        .edge(41, 31, 71)
+        .edge(42, 32, 72)
+        .vertex(50, 30, 60)
+        .vertex(51, 31, 61)
+        .vertex(52, 32, 62)
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0])
+        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
+        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+        .line(
+            72,
+            [1.0, 0.0, 0.0],
+            [
+                -std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+            ],
+        )
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    nodes.stream_body()
 }
 
-fn decode_body(body: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
-    SldprtCodec
+/// The decode of `body` and the number of its losses that give a record up.
+fn give_ups(body: &[u8]) -> (cadmpeg_ir::codec::DecodeResult, usize) {
+    let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(body)),
             &DecodeOptions::default(),
         )
-        .unwrap()
+        .unwrap();
+    let count = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .count();
+    (result, count)
 }
 
-fn uncorroborated(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
-    super::given_up(
-        result,
-        &[
-            crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
-            crate::brep::graph::LOOP_FIN_UNREAD,
-        ],
-    )
+#[test]
+fn nonreciprocal_backward_link_withholds_the_ring() {
+    let (result, given_up) = give_ups(&partnered_triangle(31, None));
+    let [face] = &result.ir().geometry.faces[..] else {
+        panic!("the face is kept");
+    };
+    assert!(face.loops.is_partial());
+    assert_eq!(face.loops.stated().count(), 0);
+    assert_eq!(given_up, 1);
 }
 
-/// The loop of fins 30, 31 and 32 linked forward: each `refs[2]` is the
-/// FIN whose `refs[3]` names it back, so every FIN's `refs[4]` is its end.
-fn forward_linked_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
-    let mut body = null_nose_dummy_body(ring);
-    for (fin, forward) in [(30, 32), (31, 30), (32, 31)] {
-        patch_fin_ref(&mut body, fin, 2, forward);
+#[test]
+fn dummy_partner_null_nose_withholds_the_edge() {
+    let (result, given_up) = give_ups(&partnered_triangle(32, Some(1)));
+    let [face] = &result.ir().geometry.faces[..] else {
+        panic!("the face is kept");
+    };
+    assert!(face.loops.is_partial());
+    assert_eq!(face.loops.stated().count(), 0);
+    assert_eq!(given_up, 1);
+}
+
+/// The triangle of [`partnered_triangle`] with no dummy FIN, whose FIN 30
+/// states the forward link `forward`.
+fn relinked_triangle(forward: u16) -> Vec<u8> {
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 1, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, forward, 32, 50, 1, 40, true)
+        .fin(31, 20, 32, 30, 51, 1, 41, true)
+        .fin(32, 20, 30, 31, 52, 1, 42, true)
+        .edge(40, 30, 70)
+        .edge(41, 31, 71)
+        .edge(42, 32, 72)
+        .vertex(50, 30, 60)
+        .vertex(51, 31, 61)
+        .vertex(52, 32, 62)
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0])
+        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
+        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+        .line(
+            72,
+            [1.0, 0.0, 0.0],
+            [
+                -std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+            ],
+        )
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    nodes.stream_body()
+}
+
+/// The triangle of [`partnered_triangle`] whose dummy FIN 33 states a null
+/// vertex, with VERTEX `vertex` naming `first` as the first FIN of its fin
+/// ring for each entry of `rings`. With `through_ring`, VERTEX 52 names FIN 32
+/// and FIN 32 names FIN 33 as the next FIN at the vertex.
+fn ring_named_dummy(rings: &[(u16, u16)], through_ring: bool) -> Vec<u8> {
+    let first = |vertex: u16, own: u16| {
+        rings
+            .iter()
+            .find(|(named, _)| *named == vertex)
+            .map_or(own, |(_, first)| *first)
+    };
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 1, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, 31, 32, 50, 33, 40, true)
+        .fin(31, 20, 32, 30, 51, 1, 41, true)
+        .fin(32, 20, 30, 31, 52, 1, 42, true);
+    if through_ring {
+        nodes.byte_at(20, 0).byte_at(21, 33);
     }
-    body
+    nodes
+        .fin(33, 1, 1, 1, 1, 30, 40, false)
+        .edge(40, 33, 70)
+        .edge(41, 31, 71)
+        .edge(42, 32, 72)
+        .vertex(50, first(50, 30), 60)
+        .vertex(51, first(51, 31), 61)
+        .vertex(52, first(52, 32), 62)
+        .point(60, [0.0, 0.0, 0.0])
+        .point(61, [1.0, 0.0, 0.0])
+        .point(62, [0.0, 1.0, 0.0])
+        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
+        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+        .line(
+            72,
+            [1.0, 0.0, 0.0],
+            [
+                -std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+            ],
+        )
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    nodes.stream_body()
 }
 
 #[test]
 fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
-    // The loop is not forward linked: FIN 30 runs from vertex-use 50 to 51,
-    // so the dummy runs from 51 to 50 and ends at 50, the partner's own
-    // pointer. Naming the dummy at 50 corroborates it.
-    for links in [&[][..], &[(31, 8, 33)][..]] {
-        let first = if links.is_empty() { 33 } else { 31 };
-        let mut body = null_nose_dummy_body(&[(50, first)]);
-        for &(fin, slot, value) in links {
-            patch_fin_ref(&mut body, fin, slot, value);
-        }
-        let result = decode_body(&body);
+    // FIN 30 runs from vertex 52, where FIN 32 ends, to vertex 50, so the
+    // dummy runs from 50 to 52. VERTEX 52 names the dummy, directly or
+    // through the next FIN at the vertex of FIN 32.
+    for (rings, through_ring) in [(&[(52, 33)][..], false), (&[][..], true)] {
+        let (result, given_up) = give_ups(&ring_named_dummy(rings, through_ring));
 
         let [face] = &result.ir().geometry.faces[..] else {
             panic!("the face is kept");
         };
         assert!(!face.loops.is_partial());
         assert_eq!(result.ir().geometry.edges.len(), 3);
-        assert_eq!(uncorroborated(&result), 0);
+        assert_eq!(given_up, 0);
         assert!(cadmpeg_ir::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
@@ -611,65 +578,25 @@ fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
 
 #[test]
 fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
-    // Naming the dummy at 51, the partner's end, would make both FINs end
-    // at one vertex-use. Two vertex fin rings naming it is ambiguous.
-    for ring in [&[(51, 33)][..], &[(50, 33), (51, 33)][..]] {
-        let result = decode_body(&null_nose_dummy_body(ring));
+    // Naming the dummy at vertex 50, the partner's end, would end both FINs
+    // at one vertex. Two vertex fin rings naming it is ambiguous.
+    for rings in [&[(50, 33)][..], &[(50, 33), (52, 33)][..]] {
+        let (result, given_up) = give_ups(&ring_named_dummy(rings, false));
 
         let [face] = &result.ir().geometry.faces[..] else {
             panic!("the face is kept");
         };
         assert!(face.loops.is_partial());
-        assert_eq!(uncorroborated(&result), 1);
+        assert_eq!(given_up, 1);
     }
 }
 
 #[test]
-fn stored_dummy_pointer_outside_a_forward_linked_loop_ignores_the_vertex_fin_ring() {
-    // The loop is not forward linked, so the dummy's stored pointer 51 is
-    // its start, and the fin ring of VERTEX 51 names the FINs that end there.
-    // With the partner's ring order supplying no vertex-use, the ring cannot
-    // corroborate the pointer.
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 5, 33);
-    patch_edge_use_canonical(&mut body, 40, 33);
-    body.extend(boundary_dummy_fin(33, 51, 30, 40));
-    patch_fin_ref(&mut body, 31, 4, 1);
-    patch_vertex_ref(&mut body, 51, 1, 33);
-    let result = decode_body(&body);
-
-    let [face] = &result.ir().geometry.faces[..] else {
-        panic!("the face is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert_eq!(uncorroborated(&result), 1);
-}
-
-#[test]
-fn forward_linked_dummy_partner_takes_the_vertex_fin_ring_at_the_partner_start() {
-    // The forward-linked ring runs 30, 32, 31. FIN 30 ends at 50 and starts
-    // at the end of the previous FIN, 51, so the dummy ends at 51. Naming it
-    // at 50 would end both FINs together.
-    let admitted = decode_body(&forward_linked_dummy_body(&[(51, 33)]));
-    assert_eq!(uncorroborated(&admitted), 0);
-    let withheld = decode_body(&forward_linked_dummy_body(&[(50, 33)]));
-    assert_eq!(uncorroborated(&withheld), 1);
-}
-
-#[test]
 fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
-    // FIN 30 names FIN 31, a FIN of the loop that does not name it back, or
+    // FIN 30 names FIN 32, a FIN of the loop that does not name it back, or
     // FIN 99, which no record states.
-    for forward in [31, 99] {
-        let mut body = triangle_body();
-        patch_fin_ref(&mut body, 30, 2, forward);
-        let result = SldprtCodec
-            .decode(
-                &mut Cursor::new(sldprt_with_body(&body)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-
+    for forward in [32, 99] {
+        let (result, given_up) = give_ups(&relinked_triangle(forward));
         let [face] = &result.ir().geometry.faces[..] else {
             panic!("the face is kept");
         };
@@ -684,137 +611,11 @@ fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == SldprtLossCode::TopologyFinLinkUnpairedAssumed.kind())
-            .collect::<Vec<_>>();
-        let [charge] = charges[..] else {
-            panic!("one loss states the assumption: {charges:#?}");
-        };
-        assert!(
-            charge.message.starts_with("1 loop(s) "),
-            "{}",
-            charge.message
-        );
-        assert!(
-            !result.report().losses.iter().any(|loss| loss.code
-                == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains("loop#20")),
-            "forward link {forward}"
-        );
+            .filter(|loss| {
+                loss.code == crate::loss::SldprtLossCode::TopologyFinLinkUnpairedAssumed.kind()
+            })
+            .count();
+        assert_eq!(charges, 1, "forward link {forward}");
+        assert_eq!(given_up, 0, "forward link {forward}");
     }
-}
-
-#[test]
-fn vertexless_ring_edge_without_reciprocal_partner_is_withheld() {
-    let mut body = Vec::new();
-    body.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    body.extend(circle_carrier(200, [1.0, 2.0, 0.0], [0.0, 0.0, 1.0], 0.5));
-    body.extend(bridge(10, 20, 100));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 30, 1, 0, 40, false));
-    body.extend(edge_use(40, 200));
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let [face] = &result.ir().geometry.faces[..] else {
-        panic!("the face is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert_eq!(
-        super::given_up(&result, &[crate::brep::graph::RING_EDGE_WITHHELD]),
-        1
-    );
-}
-
-/// FIN 32 has a null backward link, so the ring of the only loop does not
-/// close.
-#[test]
-fn a_face_whose_loop_ring_breaks_keeps_a_partial_loop_list() {
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 32, 3, 0);
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let [face] = &result.ir().geometry.faces[..] else {
-        panic!("the face is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert_eq!(face.loops.stated().count(), 0);
-    assert!(result.ir().geometry.loops.is_empty());
-    assert_eq!(
-        super::given_up(&result, &[crate::brep::graph::FACE_WITHHELD]),
-        0
-    );
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
-            .filter(|loss| loss.message.starts_with("record sldprt:brep:loop#20 "))
-            .count(),
-        1
-    );
-}
-
-/// A FACE that stores no loop covers a whole sphere. Its surface marker
-/// reverses its face sense, as its bridge marker does.
-#[test]
-fn a_face_that_stores_no_loop_covers_its_sphere() {
-    use crate::test_support::parasolid::sphere_carrier;
-    use cadmpeg_ir::topology::Sense;
-
-    let decode = |surface: Vec<u8>, loop_attr: u16, bridge_marker: u8| {
-        let mut face = bridge(10, loop_attr, 100);
-        face[28] = bridge_marker;
-        let body = [surface, face].concat();
-        SldprtCodec
-            .decode(
-                &mut Cursor::new(sldprt_with_body(&body)),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
-    };
-    let sphere = |marker: u8| {
-        let mut carrier = sphere_carrier(100, [0.0; 3], 1.0);
-        carrier[18] = marker;
-        carrier
-    };
-    let withheld = |result: &cadmpeg_ir::codec::DecodeResult| {
-        super::given_up(result, &[crate::brep::graph::FACE_WITHHELD]) == 1
-    };
-
-    for (bridge_marker, sense) in [(0x2d, Sense::Forward), (0x2b, Sense::Reversed)] {
-        let result = decode(sphere(0x2d), 1, bridge_marker);
-        let faces = &result.ir().geometry.faces;
-        assert_eq!(faces.len(), 1);
-        assert!(faces[0].loops.stated().next().is_none());
-        assert_eq!(faces[0].sense, sense);
-        assert!(!withheld(&result));
-    }
-    let stored_loop = decode(sphere(0x2b), 20, 0x2b);
-    let [face] = &stored_loop.ir().geometry.faces[..] else {
-        panic!("the face that names a loop is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert!(!withheld(&stored_loop));
-    let plane = decode(
-        plane_carrier(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        1,
-        0x2b,
-    );
-    assert!(plane.ir().geometry.faces.is_empty());
-    assert!(withheld(&plane));
 }

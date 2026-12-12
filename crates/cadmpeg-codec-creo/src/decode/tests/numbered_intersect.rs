@@ -950,8 +950,7 @@ fn generated_curve_edges_require_unique_rows_and_materialized_producers() {
     );
 }
 
-#[test]
-fn mixed_current_and_generated_edges_remain_native() {
+fn mixed_roster_scan(producer: u32) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .affected_ids
@@ -961,26 +960,23 @@ fn mixed_current_and_generated_edges_remain_native() {
             ids: vec![45, 46],
             offset: 0,
         });
-    scan.curves.topology_rows.extend([
-        crate::curve::CurveTopologyRow {
-            id: 45,
-            type_byte: 8,
-            feature_id: 97,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
-            next_edges: [45, 45],
-            offset: 0,
-        },
-        crate::curve::CurveTopologyRow {
-            id: 46,
-            type_byte: 8,
-            feature_id: 97,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
-            next_edges: [46, 46],
-            offset: 1,
-        },
-    ]);
+    for (id, offset) in [(45, 0), (46, 1)] {
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                id,
+                type_byte: 8,
+                feature_id: producer,
+                directions: [1, 0xf6],
+                faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
+                next_edges: [id, id],
+                offset,
+            });
+    }
+    scan
+}
+
+fn edge_45_only() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.edges.push(cadmpeg_ir::topology::Edge {
         id: EdgeId::mint("creo:visibgeom:edge#45".to_string()).expect("identity grammar"),
@@ -993,9 +989,61 @@ fn mixed_current_and_generated_edges_remain_native() {
         )),
         tolerance: None,
     });
+    ir
+}
 
+#[test]
+fn mixed_current_and_absent_edges_of_one_producer_are_generated_references() {
+    let scan = mixed_roster_scan(97);
+    let producer =
+        IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar");
     assert_eq!(
-        feature_edge_selection_with_service(&scan, &ir, 10),
+        feature_edge_selection_with_service(&scan, &edge_45_only(), 10),
+        Some(Edges::generated(
+            vec![(producer.clone(), 45), (producer, 46)],
+            "creo:allfeatur:edgs_affected#10:45,46".to_string()
+        ))
+    );
+}
+
+fn partial_45_46() -> Edges {
+    Edges::Partial {
+        ids: vec![45, 46],
+        native: cadmpeg_core::text::NonBlankString::new(
+            "creo:allfeatur:edgs_affected#10:45,46".to_owned(),
+        )
+        .expect("record"),
+    }
+}
+
+#[test]
+fn mixed_edges_with_no_curve_row_for_the_absent_one_keep_the_edges_the_body_holds() {
+    let mut scan = mixed_roster_scan(97);
+    scan.curves.topology_rows.truncate(1);
+    assert_eq!(
+        feature_edge_selection_with_service(&scan, &edge_45_only(), 10),
+        Some(partial_45_46())
+    );
+}
+
+#[test]
+fn a_repeated_edge_id_leaves_a_mixed_roster_native() {
+    let mut scan = mixed_roster_scan(97);
+    scan.features.affected_ids[0].ids = vec![45, 46, 45];
+    assert_eq!(
+        feature_edge_selection_with_service(&scan, &edge_45_only(), 10),
+        Some(Edges::Native(
+            "creo:allfeatur:edgs_affected#10:45,46,45".to_string()
+        ))
+    );
+}
+
+#[test]
+fn a_roster_with_no_edge_in_the_body_and_no_row_stays_native() {
+    let mut scan = mixed_roster_scan(97);
+    scan.curves.topology_rows.clear();
+    assert_eq!(
+        feature_edge_selection_with_service(&scan, &CadIr::empty(), 10),
         Some(Edges::Native(
             "creo:allfeatur:edgs_affected#10:45,46".to_string()
         ))

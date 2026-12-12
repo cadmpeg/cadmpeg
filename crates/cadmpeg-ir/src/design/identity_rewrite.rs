@@ -10,7 +10,7 @@ use super::dimension::{Dimension, ParameterRef, RefTarget};
 use super::expr::{Expression, ExpressionToken, Neutral, Node};
 use super::names::{
     CodecId, CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName,
-    NativeNameValue, TopoName,
+    NativeNameValue, SplitSide, TopoName,
 };
 use super::options::NativeOption;
 use super::parameter::Deviations;
@@ -112,6 +112,7 @@ rewrite_scalar!(super::units::Quantity);
 rewrite_scalar!(NativeName);
 rewrite_scalar!(NativeNameValue);
 rewrite_enum!(NameKind, []; {Body, Surface, Face, Curve, Edge, Vertex});
+rewrite_enum!(SplitSide, []; {Positive, Negative, Inside, Outside, Left, Right});
 rewrite_scalar!(GenerationRole);
 rewrite_scalar!(InstanceIndex);
 rewrite_scalar!(Fragment);
@@ -134,7 +135,7 @@ rewrite_enum!(TopoName, []; {
     Bounded {faces, ends, index},
     Meeting {faces, index},
     Modified {feature, from},
-    Split {feature, from, piece},
+    Split {feature, from, piece, side},
     Merged {feature, from},
     Root {container},
 });

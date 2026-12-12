@@ -433,7 +433,7 @@ Evaluation formulas for all four carriers follow directly from the frame vectors
 
 ### 6.3 Analytic curve byte layouts
 
-**`straight` (115 B)**: base point + direction vector. Curve range is unbounded; the owning edge's `t_start`/`t_end` clip it. Endpoints `= base + t·direction` with the stored, unnormalized vector: the direction's magnitude is the line's parameter scale and is not necessarily 1.
+**`straight` (115 B)**: base point + direction vector, and optionally an explicit parameter scale `s` after the direction. Curve range is unbounded; the owning edge's `t_start`/`t_end` clip it. Endpoints `= base + t·s·direction` with the stored, unnormalized vector and `s = 1` where no explicit scale is stored: the line's parameter scale is the direction's magnitude times `s` and is not necessarily 1. A record may store a unit direction and an explicit scale. A present range bound is a `True` token before its value, so a double that directly follows the direction is the explicit scale.
 
 **`ellipse` (148 B with angles / 130 B without, covers circles)**: center, axis normal, `ref × r_major` (magnitude = major radius), `ratio = r_minor/r_major`; the 148-B variant adds start/end angles. Circle when `ratio==1`. **Ratio-sign phase convention:** for `ratio > 0` the stored range is axis-aligned and the endpoint phase is +π/2. For `ratio < 0`, the negative sign encodes a flipped parameterization; the stored range is direct and the minor-radius magnitude is `|ratio|`.
 
@@ -454,6 +454,8 @@ A reversed construction has interval `[-t1,-t0]`, minor vector `-minor`, pitch v
 **`comp_int_cur`**: a counted leading parameter array, component count, one parameter double per component, one ASM extension flag, then exactly that many ordered child curves. The final curve cache and fit tolerance follow the child curves. Component parameters and the leading parameter array are unscaled; child and solved NURBS control points and fit tolerance use the standard length scaling.
 
 **Surface-related intcurve prefix**: two ordered support surfaces, two ordered BS2 parameter curves paired by side, one native parameter interval, then three counted discontinuity arrays. `null_surface` and `nullbs` are explicit absence sentinels. The interval and discontinuity values are unscaled.
+
+A spline support subtype reference selects a scope in the subtype table of the record stream. The selected scope owns the surface fields. References within a named construction select its component fields.
 
 **`off_int_cur`**: the surface-related prefix, one ASM extension flag, then signed left/right offset lengths. The solved curve cache and fit tolerance follow the offsets. The two offsets correspond to the two ordered support sides.
 

@@ -4,8 +4,9 @@
 //! A `00 38` blend states its two supports, its spine and its radius, and no
 //! surface (`parasolid.md` §6.5).
 //! The cache sweeps the ball's circular section along the spine between the
-//! two contact points: a rational surface, quadratic across the section and
-//! cubic along the spine. Its natural normal points away from the ball centre.
+//! two contact points: a rational surface, quadratic across the section from
+//! the contact on the first support to the contact on the second, and cubic
+//! along the spine. Its oriented normal points away from the ball centre.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -38,6 +39,9 @@ const EDGE_SAMPLES: usize = 32;
 const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 /// Contact-distance error, as a share of the radius, at which a centre is solved.
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
+/// Largest endpoint gap for spine closure, as a share of the start point's
+/// norm, at least 1.
+const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 /// Newton steps that move a stored spine point to the ball centre.
 const CENTER_STEPS: usize = 16;
 /// Section angle, in radians, short of a half turn at which an arc is refused.
@@ -49,6 +53,9 @@ const TANGENT_STEP: f64 = 1.0e-6;
 const RING_GAP_SHARE: f64 = 0.125;
 /// Share of the projected stretch by which each end of it is widened.
 const EXTENT_MARGIN: f64 = 0.05;
+/// Share of the stretch within which a spine knot merges with a patch break
+/// beside it, so that no patch spans a stretch whose end sections coincide.
+const BREAK_MERGE_SHARE: f64 = 1.0e-6;
 /// Spine-parameter fractions at which a patch interpolates its sections.
 const NODE_FRACTIONS: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 /// Spine-parameter fractions at which a patch is measured between its nodes.
@@ -92,41 +99,47 @@ pub(crate) struct BlendCache {
     pub(crate) fit_tolerance: f64,
 }
 
-/// Points along one boundary edge: its parameter range, the whole period of
-/// a closed conic edge that states no range, or the span between the edge's
-/// `ends` on a line edge that states no range.
-pub(crate) fn edge_samples(
+/// Sample each boundary edge once. Only points on an edge with its own
+/// span take part in the coverage check. A line bounded by its vertices
+/// alone still contributes to the stretch of spine to fit.
+pub(crate) fn sample_edge(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
     range: Option<[f64; 2]>,
     ends: Option<[Point3; 2]>,
-) -> Result<Vec<Point3>, CodecError> {
-    let range = match (range, curve, ends) {
-        (Some(range), _, _) => range,
+    boundary: &mut Vec<Point3>,
+    covered: &mut Vec<Point3>,
+) -> Result<(), CodecError> {
+    let (range, stated) = match (range, curve, ends) {
+        (Some(range), _, _) => (range, true),
         (
             None,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
             _,
-        ) => [0.0, TAU],
+        ) => ([0.0, TAU], true),
         (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(ends)) => {
             let origin = line.origin().get();
             let direction = *line.direction().as_raw();
-            ends.map(|end| {
+            let span = ends.map(|end| {
                 (end.x - origin.x) * direction.x
                     + (end.y - origin.y) * direction.y
                     + (end.z - origin.z) * direction.z
-            })
+            });
+            (span, false)
         }
-        (None, _, _) => return Ok(Vec::new()),
+        (None, _, _) => return Ok(()),
     };
-    let mut points = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let start = boundary.len();
     for index in 0..=EDGE_SAMPLES {
         let fraction = fraction_of(index, EDGE_SAMPLES);
         if let Some(point) = evaluate::curve_point(ctx, curve, lerp(range, fraction))? {
-            points.push(point.get());
+            boundary.push(point.get());
         }
     }
-    Ok(points)
+    if stated {
+        covered.extend_from_slice(&boundary[start..]);
+    }
+    Ok(())
 }
 
 /// A cache solved from the blend's own data.
@@ -157,7 +170,7 @@ pub(crate) type StretchFit = Result<Option<BlendCache>, CodecError>;
 pub(crate) fn solve(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
-    mut fit_stretch: impl FnMut([f64; 2], &dyn Fn() -> StretchFit) -> StretchFit,
+    mut fit_stretch: impl FnMut(SpineExtent, &dyn Fn() -> StretchFit) -> StretchFit,
 ) -> Result<Option<SolvedBlend>, CodecError> {
     if !(inputs.radius.is_finite() && inputs.radius > 0.0) || inputs.boundary.is_empty() {
         return Ok(None);
@@ -182,7 +195,7 @@ pub(crate) fn solve(
     let widened = spine.widen(extent);
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
-            let holds = passes_through(ctx, &cache, &spine, stretch, inputs.vertices)?;
+            let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?;
             return Ok(Some(SolvedBlend { cache, holds }));
         }
         if widened == extent {
@@ -232,10 +245,10 @@ pub(crate) fn vertex_miss(
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };
-    let Some((_, extent)) = projections(ctx, &spine, vertices)? else {
+    let Some((parameters, extent)) = projections(ctx, &spine, vertices)? else {
         return Ok(None);
     };
-    largest_miss(ctx, cache, &spine, extent, vertices).map(Some)
+    largest_miss(ctx, cache, &spine, extent, vertices, Some(&parameters)).map(Some)
 }
 
 /// Whether every point lies within `allowed` of `cache`, or `None` when one
@@ -283,7 +296,9 @@ fn projections(
         };
         parameters.push(parameter);
     }
-    Ok(spine.extent(&parameters).map(|extent| (parameters, extent)))
+    Ok(spine
+        .extent(&parameters)
+        .map(|extent| (parameters, extent.range)))
 }
 
 /// Whether every vertex lies on the cache within its fit tolerance and the
@@ -297,7 +312,7 @@ fn passes_through(
     extent: [f64; 2],
     vertices: &[Point3],
 ) -> Result<bool, CodecError> {
-    let miss = largest_miss(ctx, cache, spine, extent, vertices)?;
+    let miss = largest_miss(ctx, cache, spine, extent, vertices, None)?;
     Ok(miss <= cache.fit_tolerance + VERTEX_ALLOWANCE)
 }
 
@@ -308,15 +323,15 @@ fn largest_miss(
     spine: &Spine<'_>,
     extent: [f64; 2],
     vertices: &[Point3],
+    projected: Option<&[f64]>,
 ) -> Result<f64, CodecError> {
     let mut largest: f64 = 0.0;
-    for vertex in vertices {
-        let point = to3(*vertex);
-        let along = spine
-            .project(ctx, point)?
-            .map_or(lerp(extent, 0.5), |parameter| {
-                spine.within(parameter, extent)
-            });
+    for (index, vertex) in vertices.iter().enumerate() {
+        let parameter = match projected {
+            Some(parameters) => Some(parameters[index]),
+            None => spine.project(ctx, to3(*vertex))?,
+        };
+        let along = parameter.map_or(lerp(extent, 0.5), |value| spine.within(value, extent));
         largest = largest.max(point_miss(ctx, cache, *vertex, along, f64::NEG_INFINITY)?);
     }
     Ok(largest)
@@ -361,7 +376,7 @@ fn solve_over(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
     spine: &Spine<'_>,
-    extent: [f64; 2],
+    extent: SpineExtent,
 ) -> Result<Option<BlendCache>, CodecError> {
     let [first, second] = inputs.supports.map(|support| Side::Surface {
         surface: SurfaceGeometry::Solved(support.clone()),
@@ -372,10 +387,11 @@ fn solve_over(
         radius: inputs.radius,
         supports: [&first, &second],
         spine,
-        extent,
+        extent: extent.range,
+        full_period: extent.full_period,
         sections: BTreeMap::new(),
     };
-    let mut pending = solver.seed_ranges(extent);
+    let mut pending = solver.seed_ranges(extent.range);
     let mut accepted: Vec<Patch> = Vec::new();
     while let Some(range) = pending.pop() {
         if accepted.len() + pending.len() >= MAX_PATCHES {
@@ -402,10 +418,13 @@ fn solve_over(
         .values()
         .map(|section| section.deviation)
         .fold(0.0, f64::max);
-    Ok(build_surface(&accepted).map(|surface| BlendCache {
-        surface,
-        fit_tolerance: fit_error + deviation,
-    }))
+    let normal_reversed = solver.normal_toward_center()?;
+    Ok(
+        build_surface(&accepted, extent.full_period, normal_reversed).map(|surface| BlendCache {
+            surface,
+            fit_tolerance: fit_error + deviation,
+        }),
+    )
 }
 
 /// The parameter domain a spine is projected over.
@@ -417,6 +436,12 @@ enum SpineDomain {
     Bounded([f64; 2]),
     /// A closed curve over one period.
     Periodic([f64; 2]),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SpineExtent {
+    pub(super) range: [f64; 2],
+    pub(super) full_period: bool,
 }
 
 struct Spine<'a> {
@@ -466,7 +491,7 @@ impl<'a> Spine<'a> {
                 };
                 let gap = norm(sub(to3(start.get()), to3(end.get())));
                 let scale = norm(to3(start.get())).max(1.0);
-                let domain = if nurbs.periodic() || gap <= scale * f64::EPSILON * 1024.0 {
+                let domain = if nurbs.periodic() || gap <= scale * CLOSURE_RELATIVE_TOLERANCE {
                     SpineDomain::Periodic([first, last])
                 } else {
                     SpineDomain::Bounded([first, last])
@@ -542,17 +567,29 @@ impl<'a> Spine<'a> {
             high = high.min(last);
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+        // One probe survives each golden-section step. Recompute both
+        // parameters as before, since rounding can move the surviving one.
+        let mut kept = None;
         for _ in 0..PROJECTION_STEPS {
             let left = high - ratio * (high - low);
             let right = low + ratio * (high - low);
-            let (Some(at_left), Some(at_right)) = (self.point(ctx, left)?, self.point(ctx, right)?)
-            else {
+            let distance = |parameter: f64| {
+                if let Some((bits, distance)) = kept {
+                    if parameter.to_bits() == bits {
+                        return Ok(Some(distance));
+                    }
+                }
+                Ok::<_, CodecError>(self.point(ctx, parameter)?.map(|at| norm(sub(at, point))))
+            };
+            let (Some(at_left), Some(at_right)) = (distance(left)?, distance(right)?) else {
                 return Ok(None);
             };
-            if norm(sub(at_left, point)) <= norm(sub(at_right, point)) {
+            if at_left <= at_right {
                 high = right;
+                kept = Some((left.to_bits(), at_left));
             } else {
                 low = left;
+                kept = Some((right.to_bits(), at_right));
             }
         }
         let parameter = 0.5 * (low + high);
@@ -578,9 +615,14 @@ impl<'a> Spine<'a> {
 
     /// The stretch widened by `EXTENT_MARGIN` at each end, inside a bounded
     /// spine's domain; on a closed spine, no more than one period.
-    fn widen(&self, [low, high]: [f64; 2]) -> [f64; 2] {
+    fn widen(&self, extent: SpineExtent) -> SpineExtent {
+        if extent.full_period {
+            return extent;
+        }
+        let [low, high] = extent.range;
         let margin = (high - low) * EXTENT_MARGIN;
-        match self.domain {
+        let mut full_period = false;
+        let range = match self.domain {
             SpineDomain::Line => [low - margin, high + margin],
             SpineDomain::Bounded([first, last]) => {
                 [(low - margin).max(first), (high + margin).min(last)]
@@ -588,21 +630,24 @@ impl<'a> Spine<'a> {
             SpineDomain::Periodic([first, last]) => {
                 let period = last - first;
                 if high - low + 2.0 * margin >= period {
+                    full_period = true;
                     [low, low + period]
                 } else {
                     [low - margin, high + margin]
                 }
             }
-        }
+        };
+        SpineExtent { range, full_period }
     }
 
     /// The stretch of spine the boundary parameters span. On a closed spine
     /// it is the period less the largest gap between them, or the whole
     /// period when no gap is large.
-    fn extent(&self, parameters: &[f64]) -> Option<[f64; 2]> {
+    fn extent(&self, parameters: &[f64]) -> Option<SpineExtent> {
         let mut sorted = parameters.to_vec();
         sorted.sort_by(f64::total_cmp);
         let (&low, &high) = (sorted.first()?, sorted.last()?);
+        let mut full_period = false;
         let extent = match self.domain {
             SpineDomain::Line | SpineDomain::Bounded(_) => [low, high],
             SpineDomain::Periodic([first, last]) => {
@@ -616,6 +661,7 @@ impl<'a> Spine<'a> {
                     }
                 }
                 if gap.0 <= period * RING_GAP_SHARE {
+                    full_period = true;
                     [gap.2, gap.2 + period]
                 } else {
                     let end = if gap.1 < gap.2 { gap.1 + period } else { gap.1 };
@@ -623,16 +669,17 @@ impl<'a> Spine<'a> {
                 }
             }
         };
-        (extent[0] < extent[1]).then_some(extent)
+        (extent[0] < extent[1]).then_some(SpineExtent {
+            range: extent,
+            full_period,
+        })
     }
 }
 
 /// One circular section: the ball centre and its two contact points.
 struct Section {
     center: Vec3,
-    /// The contacts in arc order: the arc from the first to the second turns
-    /// against the spine tangent, so the cache normal points away from the
-    /// centre. Where the contacts meet, either order is the same point.
+    /// The contacts by support.
     contacts: [Vec3; 2],
     /// Support parameters by support, which seed the next section.
     seeds: [Option<Point2>; 2],
@@ -653,6 +700,7 @@ struct Solver<'a, 'c> {
     supports: [&'a Side; 2],
     spine: &'a Spine<'a>,
     extent: [f64; 2],
+    full_period: bool,
     /// Solved sections by the bits of their spine parameter. The ordered map
     /// makes the nearest-section seed, and so the decode, deterministic.
     sections: BTreeMap<u64, Section>,
@@ -660,6 +708,11 @@ struct Solver<'a, 'c> {
 
 impl Solver<'_, '_> {
     fn section(&mut self, parameter: f64) -> Result<Option<&Section>, CodecError> {
+        let parameter = if self.full_period && parameter == self.extent[1] {
+            self.extent[0]
+        } else {
+            parameter
+        };
         let key = parameter.to_bits();
         if !self.sections.contains_key(&key) {
             let Some(section) = self.solve_section(parameter)? else {
@@ -747,19 +800,30 @@ impl Solver<'_, '_> {
             );
             center = add(center, step);
         }
-        Ok(best
-            .filter(|section| {
-                section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
-                    && norm(sub(section.center, stored)) <= radius
-            })
-            .map(|mut section| {
-                let first = sub(section.contacts[0], section.center);
-                let second = sub(section.contacts[1], section.center);
-                if dot(cross(first, second), tangent) > 0.0 {
-                    section.contacts.swap(0, 1);
-                }
-                section
-            }))
+        Ok(best.filter(|section| {
+            section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
+                && norm(sub(section.center, stored)) <= radius
+        }))
+    }
+
+    /// Whether `∂u × ∂v` of the cache points toward the ball centre: whether
+    /// the arc from the first contact to the second turns with the spine
+    /// tangent, read at the widest solved section.
+    fn normal_toward_center(&self) -> Result<bool, CodecError> {
+        let width = |section: &Section| norm(sub(section.contacts[1], section.contacts[0]));
+        let Some((key, section)) = self
+            .sections
+            .iter()
+            .max_by(|left, right| width(left.1).total_cmp(&width(right.1)))
+        else {
+            return Ok(false);
+        };
+        let Some(tangent) = self.tangent(f64::from_bits(*key))? else {
+            return Ok(false);
+        };
+        let first = sub(section.contacts[0], section.center);
+        let second = sub(section.contacts[1], section.center);
+        Ok(dot(cross(first, second), tangent) > 0.0)
     }
 
     /// The unit spine tangent by a central difference inside the extent.
@@ -793,7 +857,20 @@ impl Solver<'_, '_> {
             }
         }
         breaks.sort_by(f64::total_cmp);
-        breaks.dedup();
+        let merge = (extent[1] - extent[0]) * BREAK_MERGE_SHARE;
+        let mut kept: Vec<f64> = Vec::with_capacity(breaks.len());
+        for parameter in breaks {
+            let apart = kept.last().is_none_or(|last| parameter - last > merge);
+            if parameter == extent[1] {
+                if !apart {
+                    kept.pop();
+                }
+                kept.push(parameter);
+            } else if apart {
+                kept.push(parameter);
+            }
+        }
+        let breaks = kept;
         let pieces = SEED_PATCHES.div_ceil(breaks.len() - 1).max(1);
         let mut ranges = Vec::new();
         for pair in breaks.windows(2) {
@@ -1035,7 +1112,7 @@ fn arc_distance(point: Vec3, section: &Section) -> f64 {
     height.hypot(norm(planar) - radius)
 }
 
-fn build_surface(patches: &[Patch]) -> Option<NurbsSurface> {
+fn build_surface(patches: &[Patch], periodic: bool, normal_reversed: bool) -> Option<NurbsSurface> {
     let first = patches.first()?;
     let mut knots = vec![first.range[0]; 4];
     let mut rows = Vec::with_capacity(3 * patches.len() + 1);
@@ -1055,10 +1132,10 @@ fn build_surface(patches: &[Patch]) -> Option<NurbsSurface> {
     }
     knots.push(*knots.last()?);
     NurbsSurface::new(
-        NurbsSurfaceAxis::new(3, knots, false),
+        NurbsSurfaceAxis::new(3, knots, periodic),
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsPoleGrid::Rational { rows },
-        false,
+        normal_reversed,
     )
     .ok()
 }

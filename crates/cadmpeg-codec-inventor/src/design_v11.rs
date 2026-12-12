@@ -29,6 +29,7 @@ const AXES_REFUSED: &str =
 pub(crate) mod assembly;
 pub(crate) mod evaluations;
 pub(crate) mod feature_options;
+mod loft;
 pub(crate) mod omissions;
 mod operations;
 mod parameters;
@@ -98,6 +99,7 @@ fn finish(
         reads,
         losses,
     )?;
+    loft::project(ctx, ir, features, parameters, reads.parameters, losses)?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,

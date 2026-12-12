@@ -15,6 +15,7 @@ mod binding;
 mod container;
 mod decode;
 mod dialect;
+mod document_properties;
 mod frame;
 #[doc(hidden)]
 pub mod fuzz;
@@ -23,6 +24,7 @@ mod layout;
 mod loss;
 mod parasolid;
 mod placement;
+mod preview;
 mod shape_contents;
 mod tree;
 mod units;

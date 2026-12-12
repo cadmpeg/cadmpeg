@@ -6,7 +6,7 @@
 //! document still digests to it, nothing outside the image changed and the
 //! image is the whole answer. Parameter-expression edits are patched into the
 //! retained document by [`semantic`], and a source-less model or an explicit
-//! target dialect is generated as `solidcraft/57` by [`builder`]; unsupported
+//! target dialect is generated as `solidcraft/87` by [`builder`]; unsupported
 //! edits and features are refused by name instead of written wrong.
 
 use cadmpeg_core::decode::DecodeContext;
@@ -15,10 +15,8 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions,
     WritePath,
 };
-use cadmpeg_ir::design::dimension::RefTarget;
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Node};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
@@ -26,8 +24,20 @@ use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 
 use crate::dialect::FORMAT;
 
+mod assembly;
+mod body_ops;
 mod builder;
+mod dressup;
+mod expr;
+mod extrude;
+pub(crate) mod import;
+mod lower;
+mod planes;
+mod references;
+mod revolve;
 mod semantic;
+mod sketch;
+mod split;
 
 /// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {
@@ -93,7 +103,15 @@ fn single_unit(unit: &Unit) -> Option<&'static str> {
 
 /// The unit a document parameter declares.
 fn unit_text(parameter: &DesignParameter) -> Option<&'static str> {
-    parameter.unit.as_ref().and_then(single_unit)
+    parameter
+        .unit
+        .as_ref()
+        .and_then(single_unit)
+        .or(match parameter.kind.as_ref() {
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => Some("mm"),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => Some("rad"),
+            _ => None,
+        })
 }
 
 /// The name and expression text of a parameter: its source text with each
@@ -114,52 +132,18 @@ fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, St
     let ParameterDefinition::Expression(expression) = &parameter.definition else {
         return Err(refuse("has no expression"));
     };
-    let text = match expression {
-        Expression::Source { tokens, .. } => {
-            let mut text = String::new();
-            for token in tokens {
-                match token {
-                    ExpressionToken::Text(literal) => text.push_str(literal),
-                    ExpressionToken::Reference(reference) => {
-                        let RefTarget::Parameter(id) = &reference.target else {
-                            return Err(refuse("refers outside the design"));
-                        };
-                        let target = ir
-                            .design
-                            .parameters
-                            .iter()
-                            .find(|other| other.id == *id)
-                            .and_then(|other| other.name.as_ref())
-                            .ok_or_else(|| refuse("refers to an unnamed parameter"))?;
-                        text.push_str(target.as_str());
-                    }
-                }
-            }
-            text
-        }
-        Expression::Neutral(neutral) => match &neutral.0 {
-            Node::Number { value, unit } if unit.0.is_empty() => value.get().to_string(),
-            Node::Number { value, unit } => format!(
-                "{} {}",
-                value.get(),
-                single_unit(unit).ok_or_else(|| refuse("has a compound unit"))?
-            ),
-            Node::Reference(reference) => {
-                let RefTarget::Parameter(id) = &reference.target else {
-                    return Err(refuse("refers outside the design"));
-                };
-                ir.design
-                    .parameters
-                    .iter()
-                    .find(|other| other.id == *id)
-                    .and_then(|other| other.name.as_ref())
-                    .ok_or_else(|| refuse("refers to an unnamed parameter"))?
-                    .as_str()
-                    .to_owned()
-            }
-            _ => return Err(refuse("has a computed neutral expression")),
-        },
-    };
+    let names = ir
+        .design
+        .parameters
+        .iter()
+        .filter_map(|other| {
+            other
+                .name
+                .as_ref()
+                .map(|name| (other.id.clone(), name.as_str().to_owned()))
+        })
+        .collect();
+    let text = expr::translate(expression, &names, &names)?;
     Ok((name, text))
 }
 
@@ -172,6 +156,7 @@ pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
+    step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
     let image = input
         .fidelity
@@ -189,7 +174,7 @@ pub(crate) fn plan(
             None => {}
         }
     }
-    let encoding = if *target.target_id() == crate::dialect::SOLIDCRAFT_JSON_V57 {
+    let encoding = if *target.target_id() == crate::dialect::SOLIDCRAFT_JSON_V87 {
         builder::Encoding::Json
     } else {
         builder::Encoding::Container
@@ -201,7 +186,7 @@ pub(crate) fn plan(
     } else {
         Consumption::NotConsumed
     };
-    builder::write(input, encoding, consumption)
+    builder::write(input, encoding, consumption, step_exporter)
 }
 
 /// Replay the image of an unedited design, or patch an edited one.

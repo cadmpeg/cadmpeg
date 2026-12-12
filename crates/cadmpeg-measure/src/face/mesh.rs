@@ -211,10 +211,10 @@ impl<'ir> FaceInput<'_, 'ir> {
             status: crate::report::RowStatus::Measured,
         };
         let mut result = FaceResult {
-            row,
+            row: Box::new(row),
             aabb,
             aabbs: [aabb, None],
-            readings,
+            readings: Box::new(readings),
             chart: None,
             alpha,
             tau,

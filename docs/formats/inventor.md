@@ -1113,7 +1113,7 @@ The slot-12 plane has zero entity flags, three zero u32 values through segment m
 
 In segment major version 19, a plane-reference record of type `61b8480cd2110541600093b7b035c3b0` names the entity that supplied the slot-12 plane. After the content header it stores `state:i32`, `owner:u32`, the bytes `0x01` and `0x05`, `target:u32`, and `role:u32`. The state is -1. The owner and target are qualified, nonzero record references. The owner selects the slot-12 plane. A target of type `42df52ced011d0d20008ccbc0663dc09` is a work plane, and the supplied plane is that work plane when its origin and u and v axes give the same plane as the slot-12 plane. A supplying work plane that precedes the Mirror in the browser is a history node, and the Mirror consumes it as a dependency in place of a plane reference. For any other target, the Mirror keeps the stored plane record as its plane reference.
 
-In feature mode, the nonempty pattern participant list gives distinct ordered seeds. Each seed is a generic feature or pattern feature that precedes the mirror under the same model root. Slot 9 gives a nonempty ordered collection of distinct result surface-body records. In body mode, the pattern participant list is empty. Slot 10 gives a nonempty ordered collection of distinct source surface-body records. With a null slot 8, the source and result use the same surface-body identities. The source is the ordered set of those surface-body records. Each record that has a current-model body join in section 13.4 selects that body, and the source selects the ordered bodies only when every record has the join. With a null slot 8, the mirror label's participant list is empty.
+In feature mode, the nonempty pattern participant list gives distinct ordered seeds. Each seed is a generic feature or pattern feature that precedes the mirror under the same model root. A participant that is a sheet-metal flange, contour-flange, or face record (section 13.5) stands for the generic feature records in its reference list, in list order; each of those records is a seed, and no record is a seed more than once, directly or through a parent. Slot 9 gives a nonempty ordered collection of distinct result surface-body records. In body mode, the pattern participant list is empty. Slot 10 gives a nonempty ordered collection of distinct source surface-body records. With a null slot 8, the source and result use the same surface-body identities. The source is the ordered set of those surface-body records. Each record that has a current-model body join in section 13.4 selects that body, and the source selects the ordered bodies only when every record has the join. With a null slot 8, the mirror label's participant list is empty.
 
 In segment major version 19, the body-replacement Mirror form with content-header flags `0x6200` has true slots 6 and 7, false slot 11, null slots 8 and 9, and one source wrapper in the slot-10 collection. The other operands have the zero-option values above. Its participant list and label participant list are empty. Each non-null property reference is qualified; each null property reference is unqualified. The collection has content-header flags zero and type-2 metadata `[1, 0]`. The source wrapper has content-header flags `0x03004200` and a nonzero unqualified external body reference. The Mirror, collection, and wrapper have no header flag extension or stamps. The selected body is reflected about the slot-12 plane and retains its body identity. Body count, face count, and the other bodies remain unchanged. The source wrapper's body join in section 13.4, when it exists, selects the reflected body in the current model.
 
@@ -1263,7 +1263,7 @@ The slot-3 enumeration selects the tool reference. Value 2 selects the work plan
 
 The slot-0 enumeration has type value 3. Value 3 is a solid split: the slot-1 Boolean is false, slot 2 is null, the slot-4 boundary-patch list is empty, the slot-7 selection has one surface-body wrapper, and the slot-9 collection has two distinct surface-body wrappers. The slot-7 wrapper is the body that the tool partitions. The slot-9 wrappers are the result bodies, one for each side of the tool. A work-plane tool is a work-plane browser node (section 13.1), and the split extends its plane through the body. A surface tool is a surface-body wrapper distinct from the slot-7 wrapper, and the split extends its faces through the body.
 
-In segment major version 19, the selected-face split has a type-2 property list with ten slots and slot-0 type/value `(3, 2)`. Slot 1 is false. Slot 2 is a face collection with one face item. The face item has a type-2 index list with one nonzero u32 selector. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty boundary-patch list. The slot-2, slot-4, and slot-7 reference lists have type 2. Slot 5 identifies the work plane. Slot 6 is false or true; both values retain every resulting face region. The Booleans in slots 1 and 6 have an empty name and a zero name-value word. Slot 7 is a body selection with one surface-body wrapper. Slots 8 and 9 are unqualified null references. Slots 0 through 7 and the face-collection and body-selection members are qualified references. The plane partitions the selected faces. The selected body keeps its wrapper identity, volume, and surface area. The slot-7 wrapper is also the result-body identity.
+In segment major version 19, the selected-face split has a type-2 property list with ten slots and slot-0 type/value `(3, 2)`. Slot 1 is false. Slot 2 is a face collection with one face item. The face item has a type-2 index list with one nonzero u32 selector. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty boundary-patch list. The slot-2, slot-4, and slot-7 reference lists have type 2. Slot 5 identifies the work plane. Slot 6 is false or true; both values retain every resulting face region. The Booleans in slots 1 and 6 have an empty name and a zero name-value word. Slot 7 is a body selection with one surface-body wrapper. Slots 8 and 9 are unqualified null references. Slots 0 through 7 and the face-collection and body-selection members are qualified references. The plane partitions the selected faces. The selected body keeps its wrapper identity, volume, and surface area. The slot-7 wrapper is also the result-body identity. The selected-face operand grammar is independent of the segment major version. Outside segment major version 19, the decoder applies the same face-control reading, retains every resulting face region, and charges `feature.split-face-controls-assumed`.
 
 In segment major version 19, the surface-tool body trim has a type-2 property list with ten slots and slot-0 type/value `(3, 1)`. Slot 1 is false. Slots 2, 5, and 9 are unqualified null references. Slot 3 has type/value `(4, 3)`. Slot 4 is an empty type-2 boundary-patch list. Slot 6 is false. Both Booleans have an empty name and a zero name-value word. Slot 7 is a type-2 body selection with one qualified surface-body member. Slot 8 is a distinct surface-body wrapper that supplies the trimming surface. Both wrappers have non-null unqualified body references. Slots 0, 1, 3, 4, 6, 7, and 8 are qualified references. The surface trims the selected body, and the slot-7 wrapper identifies the modified result body.
 
@@ -1312,6 +1312,27 @@ terminal u32
 The version-19 component ends after `terminal`. In segment major versions 23, 25, and 31, the component has a four-byte suffix, `suffix_state:u32 = 0`, after `terminal`, then ends. The four references and the terminal reference are non-null qualified references in the same segment. Their target types, in order, are `9f34363fd31191b5c0000385e89c6b4f`, `604d8790d011f8d10008cabc0663dc09`, `184d8790d011f8d10008cabc0663dc09`, `d77e5d25d311f2b5c0000385e89c6b4f`, and `a7fbcb1db64f16cfe979019eae94a4df`. The third reference selects a transform record. The result-body wrapper selects the current-model body independently of that reference.
 
 ### 13.5 Attached plates and bend properties
+
+A Corner Seam feature has a 20-slot property list. Its native sheet-metal form retains the source kind and the selected edges. The Corner Seam slots are:
+
+| Slot | Operand |
+| ---: | --- |
+| 0 | Seam and gap-measure enumeration, type 8 |
+| 1 | Reverse overlap Boolean |
+| 2 | Thickness parameter |
+| 3 | Gap length parameter |
+| 4 | Auxiliary length parameter |
+| 5 | Edge collection |
+| 12 | Relief size length parameter |
+| 13 | Relief shape enumeration |
+| 18 | Overlap ratio parameter |
+| 19 | Result body collection |
+
+The slot-0 enumeration combines seam option and gap measurement. Its readings are no overlap with maximum gap, no overlap with face/edge distance, and overlap. Slot 1 reverses the overlap side. Slot 18 stores the overlap ratio as a scalar parameter. Slot 13 selects round, square, tear, trim to bend, linear weld, or arc weld relief. Slot 12 stores the relief size independently of the selected shape.
+
+The native sheet-metal options retain seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
+
+The flange corner control below configures a child corner. A separate Corner Seam stores its controls in its own property slots.
 
 The 17-property attached-plate form has these slots:
 
@@ -1385,6 +1406,12 @@ The corner-control values configure the flange's corner child feature. The plate
 
 The attachment selection list contains a type-2 reference list after the versioned content header and stamps. Each member selects a selection wrapper of type `799c7cfa5a4ef5b2597b6494fc798db5`. A wrapper contains the versioned content header and stamps followed by `edges:u32`, then ends. `edges` references an edge collection. Its edge-item indexes name edge-selector source indexes as defined in section 13. This path selects edges on the input sheet. It does not name the new plate's profile edges. The plate and bend edge collection can be empty while the attachment selection list is nonempty.
 
+The plate of a plate-and-bend face record joins the existing sheet at one edge. The 17-property form can store the joined edge in slot 5: slot 5 is an edge collection with one edge item, and slots 9 through 14 are null. The item's index reference is an edge-selector source index as defined in section 13. The archived edge revision of the existing sheet that carries an `INV_NMX_MATCHED_ATTRIB` with qualifier 0 and that source index is the joined edge. The slot-7 edge collection is shared with the bend and can be nonempty. A plate with null slots 5 and 12 stores no attachment selection, in the 15-property form and in the 17-property form: no record of the plate, the bend, or the face record names the joined edge. The 15-property form has the attachment control in slot 4 and null slots 9 through 14. A plate whose slots 4 and 9 through 13 are null has no attachment control; it is not an attached plate.
+
+The matching attributes of one selector source index and key can lie on several edge revisions of different geometry in the construction history. The edge that an attached plate selects is the revision of the matching owner that is live in the state before the plate, as section 13.10 defines the state before a feature. The selection resolves when exactly one owner is live in that state.
+
+The generator array of the selector of a joined edge lists source indexes of the records that produced the edge revision. Each value is the `source_index` of exactly one feature record or one pattern feature record of the plate's segment, and the record precedes the plate in the browser history. Plate, bend, extrusion, mirror, and rectangular pattern records occur as generators. A bend record generates edges of its plate, so a plate that joins an edge of an earlier bend follows the plate-and-bend pair of that bend. The joined edge has no producer when a generator value names no record, names more than one record, or names a record that is not part of the neutral history.
+
 Feature-label class `f258f74cd3114f24600047a99dccefb0` identifies a bend. Its 11-property form has these slots:
 
 | Slot | Operand |
@@ -1402,6 +1429,8 @@ Feature-label class `f258f74cd3114f24600047a99dccefb0` identifies a bend. Its 11
 | 10 | Boolean control |
 
 The 9-property bend form has slots 0 through 8 of that table. Its slot 5 holds the surface-body property shared with plate slot 6, and it has no slot 9 and no slot 10.
+
+The bend of a 15-property plate with null slots 9 through 14 shares plate slots 7, 3, 4, and 6 at bend slots 0, 2, 3, and 5, and slot 0 is an empty edge collection. Its slots 4 and 7 hold relief and transition records of the bend itself, because plate slots 10 and 11 are null. A bend of this form names no attachment: the plate stores none, and no bend slot selects an edge.
 
 Type `08dcddc3d311d0976000a7a99dccefb0` stores the flange parent. It contains the state content header without stamps, `state:i32`, a type-2 reference list, and `value:u32`, then ends. The reference list selects the plate, bend, and corner generic-feature records in that order. The parent's feature label has four ordered participants: the consumed planar sketch, that plate, that bend, and that corner. The consumed sketch defines the plate's planar profile. The attached-plate slot-0 kernel selection stores its construction wire; that wire is not the closed boundary of the consumed sketch.
 
@@ -1630,6 +1659,12 @@ Feature-label classes `1a4066115a4744b315a62ab003a988a7` and `e9a3cc35a84fd15b17
 The body selection names one body. The stationary face item selects one face. The bend face collection contains one face item for each selected bend face. A bend that a cut divides contributes the faces of each remaining part. The fold list contains the versioned content header and stamps, followed by a type-2 reference list, then ends. Each fold enumeration contains the versioned content header and stamps, followed by `type_value:i16` and `value:u16`, then ends; the type value is 5. The Refold record and its operands contain no reference to an Unfold.
 
 In the projected form, slot 3 is Boolean true, the fold list is empty, and the fold enumeration is `(5, 1)`. The Unfold keeps the slot-1 face item as its stationary face and the slot-2 face collection as its bend faces. The Refold has no source Unfold.
+
+Feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0` identifies a sheet-metal Cut with 20 or 34 property slots. Slot 0 references the part-operation enumeration `(5, 2)`. Slot 6 references an extent enumeration of type 11 before segment major version 22 and type 12 from version 22. The feature label has one sketch participant.
+
+The 20-property Cut has a boundary patch in slot 1, a direction in slot 2, parameters in slots 4 and 5, Booleans in slots 3, 7, 16, and 18, feature dimensions in slot 15, and a result object collection in slot 19. Slot 4 references the distance parameter. Slot 5 references the taper parameter. Extent value 1 selects distance and value 5 selects through-all. Slot 16 is the cut-across-bends Boolean. A cut across bends terminates through all material. Slot 18 is the cut-normal-to-flat Boolean.
+
+The 34-property Cut has slots 0 through 7 and slot 15 in the roles of the 20-property Cut. Slot 26 is its result object collection. Slots 31 and 33 are Booleans. Slots 8 through 14, 16 through 25, 27 through 30, and 32 are null. The decoder reads a 34-property Cut only when these slots are null; otherwise the Cut stays native with `feature.extrusion-operands-native`. Slot 23 is null, so the 34-property Cut does not store the extrusion's copy of the slot-1 boundary patch. The decoder reads slot 31 as the cut-across-bends Boolean and slot 33 as the cut-normal-to-flat Boolean, in the order of slots 16 and 18, and charges the Cut layout assumption.
 
 ### 13.6 Rectangular patterns
 
