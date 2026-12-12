@@ -233,7 +233,7 @@ pub(super) fn state(
 struct LevelGroup {
     /// The properties, in Directory order, by index into the property list.
     members: Vec<usize>,
-    /// The levels the value names that have a layer.
+    /// The levels the value names that have a layer, in increasing order.
     levels: Vec<i64>,
     /// Why the members describe no layer of some level the value names.
     reason: Option<String>,
@@ -250,8 +250,7 @@ struct LevelCandidates {
 
 /// The description that the admitted Level Function properties (Type 406
 /// Form 3) state for each level of `levels`. A level whose properties state
-/// different descriptions states none. The work is linear in the properties
-/// and in the levels that their Directory level values name.
+/// different descriptions states none.
 pub(super) fn level_functions<T>(
     sources: &Sources<'_>,
     levels: &BTreeMap<i64, T>,
@@ -295,9 +294,12 @@ pub(super) fn level_functions<T>(
                     "no stated body, face, or carrier lies on {missing} of its levels, so those levels have no layer to describe"
                 )),
             };
+            let mut described: Vec<i64> =
+                named.into_iter().filter(|level| levels.contains_key(level)).collect();
+            described.sort_unstable();
             LevelGroup {
                 members: Vec::new(),
-                levels: named.into_iter().filter(|level| levels.contains_key(level)).collect(),
+                levels: described,
                 reason,
                 differing: None,
             }
@@ -359,6 +361,7 @@ fn descriptions(
         }
         candidates.insert(level, LevelCandidates { first, differing });
     }
+    let mut conflicts = BTreeMap::new();
     for group in groups.values() {
         let conflicting = group
             .levels
@@ -389,15 +392,20 @@ fn descriptions(
                 0 => String::new(),
                 count => format!(", and so on {count} further level(s)"),
             };
-            level_function_loss(
-                losses,
-                entry,
-                &format!(
-                    "on level {level} its description differs from that of D{other}, so the layer \
+            conflicts.insert(
+                member,
+                (
+                    *entry,
+                    format!(
+                        "on level {level} its description differs from that of D{other}, so the layer \
                      of that level states no description{further}"
+                ),
                 ),
             );
         }
+    }
+    for (entry, reason) in conflicts.into_values() {
+        level_function_loss(losses, entry, &reason);
     }
     descriptions
 }

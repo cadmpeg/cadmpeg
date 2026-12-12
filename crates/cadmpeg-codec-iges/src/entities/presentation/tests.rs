@@ -1486,3 +1486,56 @@ fn a_level_function_charges_each_reason_once() {
         ]
     );
 }
+
+#[test]
+fn a_level_function_names_its_lowest_differing_level() {
+    let (_, unread) = level_functions(leveled_line_file_on(
+        -3,
+        &[
+            (1, "406,2,6,5;", 0),
+            (3, "406,2,0,5HBOLTS;", -3),
+            (3, "406,2,0,4HNUTS;", -3),
+        ],
+    ));
+    let suffix = ", and so on 1 further level(s)";
+    assert_eq!(
+        unread,
+        [
+            format!("{}{suffix}", differs(5, 7)),
+            format!("{}{suffix}", differs(7, 5))
+        ]
+    );
+}
+
+#[test]
+fn each_level_of_a_group_is_decided_on_its_own() {
+    let (layers, unread) = level_functions(leveled_line_file_on(
+        -3,
+        &[
+            (1, "406,2,5,6;", 0),
+            (3, "406,2,0,5HBOLTS;", -3),
+            (3, "406,2,0,4HNUTS;", 5),
+        ],
+    ));
+    assert_eq!(layers, [layer("5", None), layer("6", Some("BOLTS"))]);
+    assert_eq!(unread, [differs(5, 7), differs(7, 5)]);
+}
+
+#[test]
+fn a_later_group_that_differs_after_agreeing_names_its_differing_member() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,1,5;", 0),
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,5HBOLTS;", -3),
+        (3, "406,2,0,4HNUTS;", -3),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(unread, [differs(5, 9), differs(7, 9), differs(9, 5)]);
+}
+
+#[test]
+fn a_level_function_with_an_omitted_code_describes_its_layer() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,,5HBOLTS;", 5)]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
