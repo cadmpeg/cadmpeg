@@ -254,17 +254,6 @@ impl<E: EncoderBackend> Encoder for E {
     }
 }
 
-fn carried_records<'a, T: crate::schema::ArenaRecord>(
-    coverage: &ArenaCoverage,
-    records: &'a [T],
-) -> &'a [T] {
-    if coverage.carries(T::KIND) {
-        records
-    } else {
-        &[]
-    }
-}
-
 /// Plans the output of one file from `input`'s document, in the encode's
 /// session `ctx`: its report, coverage, payload, and annotations
 /// ([`ExportBody::annotations`]). The caller charges
@@ -377,30 +366,35 @@ fn plan_output<E: EncoderBackend>(
         });
         let design = &input.ir.design;
         let model = &input.ir.model;
-        let incomplete = carried_records(&coverage, &design.scopes)
+        let incomplete = design
+            .scopes
             .iter()
             .filter(|scope| scope.unstated.is_some())
             .map(|scope| scope.definition.as_str())
             .chain(
-                carried_records(&coverage, &design.containers)
+                design
+                    .containers
                     .iter()
                     .filter(|container| matches!(container, Container::Unstated { .. }))
                     .map(|container| container.id().as_str()),
             )
             .chain(
-                carried_records(&coverage, &model.product_definitions)
+                model
+                    .product_definitions
                     .iter()
                     .filter(|definition| definition.unstated.is_some())
                     .map(|definition| definition.id.as_str()),
             )
             .chain(
-                carried_records(&coverage, &design.configurations)
+                design
+                    .configurations
                     .iter()
                     .filter(|configuration| configuration.unstated.is_some())
                     .map(|configuration| configuration.id.as_str()),
             )
             .chain(
-                carried_records(&coverage, &design.arrangements)
+                design
+                    .arrangements
                     .iter()
                     .filter(|arrangement| arrangement.unstated.is_some())
                     .map(|arrangement| arrangement.id.as_str()),
