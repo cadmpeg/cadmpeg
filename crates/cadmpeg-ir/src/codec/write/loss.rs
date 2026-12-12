@@ -278,7 +278,8 @@ impl ExportLossCode {
 
 /// `export:native.records-omitted`: the writer dropped these records of its
 /// own native namespace. The message gives the count and then every id,
-/// sorted (§3.2). `None` when `ids` is empty.
+/// sorted, and the note's `count` states the count (§3.2). `None` when
+/// `ids` is empty.
 #[must_use]
 pub fn native_records_omitted<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
 where
@@ -291,11 +292,15 @@ where
     }
     ids.sort_unstable();
     ids.dedup();
-    Some(ExportLossCode::NativeRecordsOmitted.note(format!(
-        "the {format} write omits {} native record(s) {reason}: {}",
-        ids.len(),
-        ids.join(", ")
-    )))
+    Some(
+        ExportLossCode::NativeRecordsOmitted
+            .note(format!(
+                "the {format} write omits {} native record(s) {reason}: {}",
+                ids.len(),
+                ids.join(", ")
+            ))
+            .with_count(cadmpeg_core::decode::u64_from_index(ids.len())),
+    )
 }
 
 /// `export:evaluation.missing`: the writer writes no item for these

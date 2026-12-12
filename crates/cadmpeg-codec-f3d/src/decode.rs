@@ -1917,7 +1917,7 @@ impl<'a> F3dDecodeSession<'a> {
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
-            if self.cuts_design_intent(path, prereqs) {
+            if self.cuts_design_intent(path, prereqs)? {
                 if !self.joints.is_empty() {
                     self.report.source_holds(ArenaClass::Design);
                     self.joints.clear();
@@ -2048,20 +2048,44 @@ impl<'a> F3dDecodeSession<'a> {
         }
     }
 
-    /// Whether a decode below full depth can stop before phase 2; see
-    /// [`cuts_design_intent`].
-    fn cuts_design_intent(&self, path: &FinalizePath, prereqs: &prereqs::ProductPrereqs) -> bool {
-        let bodyless_without_body_source = match path {
-            FinalizePath::Geometry(_) => false,
-            FinalizePath::Bodyless(inputs) => {
-                inputs.mesh_projection.count == 0
-                    && container::design_breps(self.scan).next().is_none()
-                    && container::text_brep_names(self.scan).next().is_none()
-                    && prereqs.design_body_bindings.is_empty()
-                    && prereqs.design_body_members.is_empty()
-            }
+    /// Whether a decode below full depth can stop before phase 2 and still
+    /// agree with the full decode on every model arena.
+    ///
+    /// Phase 2 projects Canvas and Decal images into model assets; a decode
+    /// that stops reads those images alone from the phase-1 scopes. A bodyless
+    /// document without a mesh, BREP stream, or declared body that is not an
+    /// assembly classifies itself by the sketch entities and canvas images
+    /// phase 2 projects. An assembly classifies itself by its external
+    /// references alone. An F3Z member whose archive delivers design decodes
+    /// its design.
+    fn cuts_design_intent(
+        &self,
+        path: &FinalizePath,
+        prereqs: &prereqs::ProductPrereqs,
+    ) -> Result<bool, CodecError> {
+        if matches!(
+            self.report_scope,
+            crate::report::ReportScope::ArchiveMember { design: true, .. }
+        ) {
+            return Ok(false);
+        }
+        let FinalizePath::Bodyless(inputs) = path else {
+            return Ok(true);
         };
-        cuts_design_intent(&self.report_scope, bodyless_without_body_source)
+        let has_body_source = inputs.mesh_projection.count != 0
+            || container::design_breps(self.scan).next().is_some()
+            || container::text_brep_names(self.scan).next().is_some()
+            || !prereqs.design_body_bindings.is_empty()
+            || !prereqs.design_body_members.is_empty();
+        if has_body_source {
+            return Ok(true);
+        }
+        crate::xref::is_assembly(
+            self.ctx,
+            self.scan,
+            prereqs.xref_table(),
+            inputs.model_body_maps_empty,
+        )
     }
 
     /// Add the Canvas and Decal image assets that phase 2 projects into the
@@ -2715,22 +2739,6 @@ impl<'a> F3dDecodeSession<'a> {
     }
 }
 
-/// Whether a decode below full depth can stop before phase 2 and still agree
-/// with the full decode on every model arena.
-///
-/// Phase 2 projects Canvas and Decal images into model assets; a decode that
-/// stops reads those images alone from the phase-1 scopes. A bodyless
-/// document without a mesh, BREP stream, or declared body classifies itself
-/// by the sketch entities and canvas images phase 2 projects. An F3Z member
-/// merges into one document with the rest of its archive, so no member decides
-/// the archive's depth alone.
-fn cuts_design_intent(
-    report_scope: &crate::report::ReportScope,
-    bodyless_without_body_source: bool,
-) -> bool {
-    matches!(report_scope, crate::report::ReportScope::Standalone) && !bodyless_without_body_source
-}
-
 pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
     entry.rsplit('/').next()?.strip_prefix("BREP.")
 }
@@ -2855,16 +2863,21 @@ pub(crate) fn decode_scanned(
     }
 }
 
-/// Decode one already-scanned F3Z member under archive-owned identity.
+/// Decode one already-scanned F3Z member under archive-owned identity. With
+/// `design`, the member decodes its design intent at every depth.
 pub(crate) fn decode_archive_member<'a>(
     ctx: &DecodeContext<'a>,
     scan: &'a ContainerScan<'a>,
     dialects: &cadmpeg_core::dialect::DialectLayers,
+    design: bool,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut decoded = decode_scanned_document(
         ctx,
         scan,
-        crate::report::ReportScope::ArchiveMember(dialects.clone()),
+        crate::report::ReportScope::ArchiveMember {
+            layers: dialects.clone(),
+            design,
+        },
     )?;
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
@@ -4089,7 +4102,10 @@ fn decode_result(
     if !retained.untyped.is_empty() {
         source_fidelity.mark_untyped(crate::ids::FILE_SOURCE_IMAGE_ID, retained.untyped)?;
     }
-    let archive_member = matches!(report_scope, crate::report::ReportScope::ArchiveMember(_));
+    let archive_member = matches!(
+        report_scope,
+        crate::report::ReportScope::ArchiveMember { .. }
+    );
     if archive_member {
         report
             .losses

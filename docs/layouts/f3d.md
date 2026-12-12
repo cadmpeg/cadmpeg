@@ -12977,12 +12977,29 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The Rib scope head stores |
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
-| 20 | 1 | `marker` | `u8` | little | spec | byte `1` at offset 20 · value `1` |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `1` |
 | 21 | 4 | `zero_word` | `u32` | little | spec | u32 `0` at offset 21 · value `0` |
 | 25 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 25 · value `1` |
-| 29 | 8 | `first_curve` | `u64` | little | spec | the u64 record index of the first profile sketch curve at offset 29 |
+| 29 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 29 |
 | 37 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 37 · value `1` |
-| 38 | 4 | `group_count` | `u32` | little | spec | the u32 profile-group count `g` at offset 38 |
+| 38 | 4 | `group_count` | `u32` | little | spec | `g` at offset 38 |
+
+## `rib_scope_head_no_block`
+
+Spec §3.1 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The Rib scope head stores |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `0` |
+| 21 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 21 · value `1` |
+| 25 | 8 | `first_curve` | `u64` | little | spec | the u64 record index of the first profile sketch curve at offset 25 |
+| 33 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 33 · value `1` |
+| 34 | 4 | `group_count` | `u32` | little | spec | the u32 profile-group count `g` at offset 34 |
 
 ## `web_scope_head`
 
@@ -12995,13 +13012,31 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The Rib scope head stores |
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
-| 20 | 1 | `marker` | `u8` | little | spec | byte `1` at offset 20 · value `1` |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `1` |
 | 21 | 4 | `zero_word` | `u32` | little | spec | u32 `0` at offset 21 · value `0` |
-| 25 | 1 | `extended` | `u8` | little | spec | The Web scope head stores the extend byte at offset 25 |
-| 26 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 26 · value `1` |
-| 30 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 30 |
-| 38 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 38 · value `1` |
-| 39 | 4 | `group_count` | `u32` | little | spec | `g` at offset 39 |
+| 25 | 1 | `extended` | `u8` | little | spec | The Web scope head stores the extend byte at offset 21 or 25 |
+| 26 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 22 or 26 · value `1` |
+| 30 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 26 or 30 |
+| 38 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 34 or 38 · value `1` |
+| 39 | 4 | `group_count` | `u32` | little | spec | `g` at offset 35 or 39 |
+
+## `web_scope_head_no_block`
+
+Spec §3.1 · layout: byte offsets · size: 39 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The Rib scope head stores |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `0` |
+| 21 | 1 | `extended` | `u8` | little | spec | The Web scope head stores the extend byte at offset 21 or 25 |
+| 22 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 22 or 26 · value `1` |
+| 26 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 26 or 30 |
+| 34 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 34 or 38 · value `1` |
+| 35 | 4 | `group_count` | `u32` | little | spec | `g` at offset 35 or 39 |
 
 ## `rib_wall_controls`
 

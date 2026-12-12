@@ -198,6 +198,11 @@ metadata, links decoded by a registered grammar, raw XML span, referenced entry 
 order. Unknown application records remain named records rather than being merged into one
 document-wide payload.
 
+A decode at `DecodeDepth::Geometry` keeps of the `fcstd` native records only the `document`
+record, the `objects` arena, and the `entries` records that a model asset names; a report note
+states this. Its native validation checks object identity and dependencies and the digests of the
+kept entries.
+
 Serialized Python and extension payloads are inert bytes. Reading, inspecting, validating,
 diffing, and exporting never executes or imports them.
 
@@ -220,6 +225,13 @@ Compressed bytes and the corresponding logical entry bytes belong to different l
 Logical XML spans classify declarations, delimiters, comments, whitespace, and escaping as
 structural bytes. Typed values own their exact lexical spans. A retained record owns one named
 opaque span with its declared length and digest. No byte may be both typed and opaque.
+
+The `entries` arena holds one record per readable archive entry. `byte_len` and `sha256` state the
+length and SHA-256 of the logical entry bytes. Where the archive stores the entry with compression
+method 8, `data` holds the stored raw DEFLATE stream and `encoding` is `deflate`; otherwise
+`encoding` is absent and `data` holds the logical bytes. A reader of a `deflate` record inflates
+the stream and requires exactly `byte_len` output bytes, the end of the stream at the end of
+`data`, and the stated SHA-256.
 
 ## 7. Exact shapes
 
@@ -298,9 +310,7 @@ exist only when an element-map record supplies them.
 Text shape sets accept the complete declared header band V1 through V3. Binary shape sets accept
 V1 through V4. The version controls checked-flag restoration, cached curve-on-surface UV endpoints,
 point-representation framing, and triangulation normals. Headers outside those closed ranges are
-rejected before table parsing. Successfully parsed payloads emit a machine-derived census of every
-recursive 2D curve, 3D curve, surface, polygon, triangulation, and topology family. Native
-validation recomputes that census from the retained shape tables and rejects any mismatch.
+rejected before table parsing.
 
 Every text shape set has exactly one supported topology header and exactly one marker for each
 `Locations`, `Curve2ds`, `Curves`, `Polygon3D`, `PolygonOnTriangulations`, `Surfaces`,
@@ -2033,10 +2043,7 @@ their Euclidean norm must be finite and positive, and the components are normali
 rotation matrix is formed. The non-selected representation is ignored. Duplicate carriers or
 values, a zero quaternion, or a non-finite quaternion norm are malformed.
 
-At `DecodeDepth::Design` the native namespace holds one carrier-census record per exact-shape
-payload; a decode below `Design` holds no census, and the native validator checks the census only
-where the namespace holds one. Census records identify text versus binary framing, the declared topology version, recursive carrier-family
-counts, all eight topology families, and polygon and triangulation counts. The native namespace
+The native namespace
 keeps no parsed copy of an exact-shape payload: the `entries` record of its side entry holds the
 payload bytes, and a reader parses them from there. The `native_ref` of an evaluation that a shape
 payload holds names the exact-shape property that references the side entry.
@@ -2750,4 +2757,6 @@ other formats are reported through native dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and
-loss accounting. Schema 2 and schema 3 remain retained-document targets.
+loss accounting. It writes a `deflate` entry record as a compression-method-8 member that holds
+the retained stream unchanged, with the CRC-32 and sizes of the logical bytes. A document decoded
+below `DecodeDepth::Design` retains no archive entry set, so the writer constructs it. Schema 2 and schema 3 remain retained-document targets.

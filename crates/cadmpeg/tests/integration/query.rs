@@ -365,8 +365,8 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         .assert()
         .success()
         .stdout(
-            "severity\tcode\tmessage\n\
-             warning\trhino/source.dialect-unverified\tarchive word is residual\n",
+            "severity\tcode\tcount\tmessage\n\
+             warning\trhino/source.dialect-unverified\t\tarchive word is residual\n",
         );
 }
 
@@ -467,9 +467,44 @@ fn findings_and_losses_project_tsv_with_a_header() {
         .assert()
         .success()
         .stdout(
-            "severity\tcode\tmessage\n\
-             warning\tshared/topology_not_transferred\twire dropped\n",
+            "severity\tcode\tcount\tmessage\n\
+             warning\tshared/topology_not_transferred\t\twire dropped\n",
         );
+}
+
+#[test]
+fn losses_project_the_count_of_a_note_that_states_one() {
+    let dir = tempdir().unwrap();
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    let mut decode = loss_decode_report();
+    let mut counted = decode["losses"][0].clone();
+    counted["message"] = "arena dropped".into();
+    counted["count"] = 42.into();
+    decode["losses"].as_array_mut().unwrap().push(counted);
+    wire["decode_report"] = decode;
+    let report = write(dir.path(), "report.json", &wire.to_string());
+
+    cadmpeg()
+        .args(["query", "losses", report.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(
+            "severity\tcode\tcount\tmessage\n\
+             warning\tshared/topology_not_transferred\t\twire dropped\n\
+             warning\tshared/topology_not_transferred\t42\tarena dropped\n",
+        );
+
+    let output = cadmpeg()
+        .args(["query", "losses", "--json", report.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let rows = value["payload"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].get("count").is_none(), "{}", rows[0]);
+    assert_eq!(rows[1]["count"], 42);
+    assert_eq!(rows[1]["message"], "arena dropped");
 }
 
 #[test]
@@ -793,7 +828,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         .arg(&report)
         .assert()
         .success()
-        .stdout("severity\tcode\tmessage\n")
+        .stdout("severity\tcode\tcount\tmessage\n")
         .stderr(predicate::str::contains(
             "measure report has no decode stage",
         ));
@@ -1863,6 +1898,6 @@ fn summary_projects_cadir_export_without_a_native_target() {
         .args(["query", "losses", report.to_str().unwrap()])
         .assert()
         .success()
-        .stdout("severity\tcode\tmessage\n")
+        .stdout("severity\tcode\tcount\tmessage\n")
         .stderr("");
 }

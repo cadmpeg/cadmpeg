@@ -16,8 +16,9 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+use crate::ahead::integrate_piece;
 use crate::area::LoopCut;
-use crate::boundary::piece::Piece;
+use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::Column;
 use crate::canonical::surface::{Chart, Partials, PlaneChart};
@@ -627,50 +628,47 @@ impl FluxFrame<'_, '_> {
         }
         let mut flux = Flux::ZERO;
         let along_u = self.along_u();
-        for (position, piece) in resolved.pieces.iter().enumerate() {
-            let mut charge = |units| eval.charge(units);
-            let mut integrand = |t: f64| -> Measure<[f64; TRACKED]> {
-                let sample = piece.sample(eval, self.chart, t)?;
-                if let Some(u0) = along_u {
-                    if sample.duv[1] == 0.0 {
-                        return Ok([0.0; TRACKED]);
-                    }
-                    let (value, error) =
-                        self.inner_across(eval, sample.uv[1], [u0, sample.uv[0]])?;
-                    let speed = sample.duv[1];
-                    return Ok(std::array::from_fn(|k| {
-                        if k < FLUX {
-                            value[k] * speed
-                        } else {
-                            error[k - FLUX] * speed.abs()
-                        }
-                    }));
-                }
-                if sample.duv[0] == 0.0 {
+        let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
+            if let Some(u0) = along_u {
+                if sample.duv[1] == 0.0 {
                     return Ok([0.0; TRACKED]);
                 }
-                let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-                let (value, error) = self.inner(eval, sample.uv[0], [base, v])?;
-                let speed = sample.duv[0];
-                Ok(std::array::from_fn(|k| {
+                let (value, error) = self.inner_across(eval, sample.uv[1], [u0, sample.uv[0]])?;
+                let speed = sample.duv[1];
+                return Ok(std::array::from_fn(|k| {
                     if k < FLUX {
-                        -value[k] * speed
+                        value[k] * speed
                     } else {
                         error[k - FLUX] * speed.abs()
                     }
-                }))
-            };
-            let integral = integrate(
-                &mut charge,
-                &mut integrand,
-                piece.t0,
-                piece.t1,
+                }));
+            }
+            if sample.duv[0] == 0.0 {
+                return Ok([0.0; TRACKED]);
+            }
+            let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
+            let (value, error) = self.inner(eval, sample.uv[0], [base, v])?;
+            let speed = sample.duv[0];
+            Ok(std::array::from_fn(|k| {
+                if k < FLUX {
+                    -value[k] * speed
+                } else {
+                    error[k - FLUX] * speed.abs()
+                }
+            }))
+        };
+        for (position, piece) in resolved.pieces.iter().enumerate() {
+            let integral = integrate_piece(
+                eval,
+                self.chart,
+                piece,
                 &LoopCut::breaks(
                     cut.as_ref(),
                     position,
                     outer_breaks(eval, self.chart, piece)?,
                 ),
                 Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
+                &node,
             )?;
             if !integral.converged {
                 return Err(not_converged());

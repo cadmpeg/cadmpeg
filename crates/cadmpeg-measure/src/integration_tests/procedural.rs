@@ -399,6 +399,191 @@ fn a_reused_foot_grid_charges_and_refuses_as_evaluating_it_again() {
     ctx.finish_session().expect("session stays unrefused");
 }
 
+/// A loop of four segments that cross a canal's parameters slantwise.
+fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
+    use crate::boundary::piece::Piece;
+    use crate::boundary::{LoopKind, ResolvedLoop};
+
+    let corners = [[0.05, 0.1], [0.9, 0.02], [0.75, 0.95], [0.2, 0.7]];
+    ResolvedLoop {
+        kind: LoopKind::Ring,
+        pieces: (0..4)
+            .map(|i| {
+                Piece::segment(
+                    corners[i],
+                    corners[(i + 1) % 4],
+                    Point3::new(0.0, 0.0, 0.0),
+                    false,
+                )
+            })
+            .collect(),
+        net_shift: [0, 0],
+        max_gap: 0.0,
+        off_surface: 0.0,
+        deviations: Vec::new(),
+        directed: true,
+        pcurve_order: Vec::new(),
+    }
+}
+
+/// [`nurbs_floor_fillet`] with the quarter ellipse where the plane
+/// `y − 2z = 6` cuts the fillet, from the floor at `θ = 0` to the wall at
+/// `θ = π/2`, as its last curve.
+fn fillet_with_slanted_ellipse() -> CadIr {
+    use cadmpeg_ir::geometry::analytic::{EllipseCurve, OrderedMajorRadius};
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+
+    let root = 5.0_f64.sqrt();
+    let frame = OrthonormalFrame3::new(
+        Vector3::new(0.0, 1.0 / root, -2.0 / root),
+        Vector3::new(0.0, -2.0 / root, -1.0 / root),
+    )
+    .unwrap();
+    let radii = OrderedMajorRadius::new(
+        PositiveLength::new(BALL * root).unwrap(),
+        PositiveLength::new(BALL).unwrap(),
+    )
+    .unwrap();
+    let centre = FinitePoint3::new(Point3::new(BALL, 12.0, BALL)).unwrap();
+    let mut ir = nurbs_floor_fillet();
+    let ellipse = SolvedCurveGeometry::Ellipse(EllipseCurve::new(centre, frame, radii));
+    add_curve(&mut ir, "slanted", ellipse);
+    ir
+}
+
+/// The last curve of `owners`' document inverted onto `chart` over
+/// `[0, π/2]`, as a loop.
+fn last_curve_loop<'ir>(
+    owners: &crate::owners::Owners<'ir>,
+    chart: &crate::canonical::surface::Chart<'ir>,
+) -> crate::boundary::ResolvedLoop<'ir> {
+    use std::sync::Arc;
+
+    use crate::boundary::piece::{CoedgeUse, Piece};
+    use crate::boundary::{LoopKind, ResolvedLoop};
+    use crate::budget::PassAllowance;
+    use crate::canonical::curve::CurveChart;
+    use crate::canonical::placement::Placement;
+    use crate::context::Eval;
+    use crate::report::UvSource;
+
+    let ir = owners.ir;
+    let curve = ir.geometry.curves.last().unwrap();
+    let curve = Arc::new(CurveChart::new(curve, Placement::identity()).unwrap());
+    let ctx = crate::test_support::builders::service_context();
+    let pass = PassAllowance::new(1 << 30);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let use_ = CoedgeUse {
+        coedge: &ir.geometry.coedges[0],
+        uv_source: UvSource::InvertedEdgeCurve,
+        alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
+    };
+    ResolvedLoop {
+        kind: LoopKind::Ring,
+        pieces: Piece::inverted(&eval, chart, &curve, [0.0, PI / 2.0], use_).unwrap(),
+        net_shift: [0, 0],
+        max_gap: 0.0,
+        off_surface: 0.0,
+        deviations: Vec::new(),
+        directed: true,
+        pcurve_order: Vec::new(),
+    }
+}
+
+/// Assert that the loop integral over `boundary()` on `chart`, to the
+/// target of `scale`, reads, charges, refuses and keeps the same with
+/// nodes evaluated ahead as in order: at every allowance where `scale` is
+/// `converging`, and where it is `failing`, at which the integral fails
+/// after nodes evaluated ahead.
+fn assert_ahead_matches_in_order<'ir>(
+    owners: &crate::owners::Owners<'ir>,
+    chart: &crate::canonical::surface::Chart<'ir>,
+    boundary: &dyn Fn() -> crate::boundary::ResolvedLoop<'ir>,
+    [converging, failing]: [f64; 2],
+) {
+    use crate::ahead::tally::Tally;
+    use crate::ahead::Schedule;
+    use crate::area::loop_integral;
+    use crate::budget::PassAllowance;
+    use crate::context::Eval;
+    use crate::test_support::ahead::{scheduled, AHEAD, IN_ORDER, ONE_THREAD};
+
+    let integrate = |scale: f64, allowance: usize, schedule: Schedule| {
+        let boundary = boundary();
+        let ctx = crate::test_support::builders::service_context();
+        let pass = PassAllowance::new(allowance);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let (area, tally) = scheduled(schedule, || {
+            loop_integral(&eval, chart, &boundary, 0.0, scale)
+        });
+        let outcome = (
+            format!("{area:?}"),
+            pass.used(),
+            slice.exhausted(),
+            pass.exhausted(),
+        );
+        (outcome, tally)
+    };
+    let (in_order, tally) = integrate(converging, usize::MAX, IN_ORDER);
+    assert_eq!(tally, Tally::default());
+    assert!(in_order.0.starts_with("Ok"), "{in_order:?}");
+    let (one_thread, tally) = integrate(converging, usize::MAX, ONE_THREAD);
+    assert_eq!(one_thread, in_order);
+    assert_eq!(tally, Tally::default());
+    let (ahead, tally) = integrate(converging, usize::MAX, AHEAD);
+    assert_eq!(ahead, in_order);
+    assert!(tally.batches > 1 && tally.committed > 0, "{tally:?}");
+    let full = in_order.1;
+    let mut exhausted = 0;
+    for allowance in (0..full)
+        .step_by((full / 48).max(1))
+        .chain([full - 1, full])
+    {
+        let (expected, _) = integrate(converging, allowance, IN_ORDER);
+        let (got, _) = integrate(converging, allowance, AHEAD);
+        assert_eq!(got, expected, "{allowance}");
+        exhausted += usize::from(expected.2);
+    }
+    assert!(exhausted > 0);
+    for allowance in [usize::MAX, 1 << 24, (1 << 24) + 1] {
+        let (expected, _) = integrate(failing, allowance, IN_ORDER);
+        let (got, tally) = integrate(failing, allowance, AHEAD);
+        assert_eq!(got, expected, "{allowance}");
+        assert!(expected.0.starts_with("Err"), "{expected:?}");
+        assert!(tally.committed > 0, "{tally:?}");
+    }
+}
+
+#[test]
+fn a_canal_loop_integral_evaluated_ahead_charges_refuses_and_keeps_as_in_order() {
+    use std::sync::Arc;
+
+    use crate::canonical::surface::Chart;
+    use crate::owners::Owners;
+
+    let ir = fillet_with_slanted_ellipse();
+    let owners = Owners::new(&ir);
+    let chart = Chart::Canal(Arc::new(only_canal(&owners)));
+    assert_ahead_matches_in_order(&owners, &chart, &canal_quadrilateral, [1.5e-3, 1.0e-3]);
+    assert_ahead_matches_in_order(
+        &owners,
+        &chart,
+        &|| last_curve_loop(&owners, &chart),
+        [1.0e-3, 1.0e-4],
+    );
+}
+
 #[test]
 fn a_point_the_nearest_spine_start_inverts_takes_less_work_than_the_spine_grid() {
     use crate::budget::PassAllowance;

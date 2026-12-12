@@ -867,10 +867,12 @@ fn variable_blend_value(
             let radius = cur.take_f64()? * LEN_TO_MM;
             let (function, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
             cur.set_pos(end);
-            let terminal = if matches!(cur.peek(), Some(Token::Double(_))) {
-                VariableBlendTerminal::Double(cur.take_f64()?)
-            } else {
-                VariableBlendTerminal::Text(blend_value_name(cur)?.to_owned())
+            let terminal = match cur.peek() {
+                Some(Token::Double(_)) => Some(VariableBlendTerminal::Double(cur.take_f64()?)),
+                Some(token) if token.is_payload_ident() || matches!(token, Token::Str(_)) => Some(
+                    VariableBlendTerminal::Text(blend_value_name(cur)?.to_owned()),
+                ),
+                _ => None,
             };
             VariableBlendValuePayload::Functional {
                 discriminator,
@@ -1907,5 +1909,77 @@ mod variable_blend_value_tests {
         };
         assert_eq!(points.len(), 1);
         assert_eq!(points[0].tangents, [None, None]);
+    }
+
+    fn functional_value_bytes(terminal: Option<f64>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        text(&mut bytes, "functional");
+        integer(&mut bytes, 0x15, 0);
+        bytes.push(0x0b);
+        double(&mut bytes, 0.0);
+        double(&mut bytes, 1.0);
+        // Minimal degree-1 BS2 function block.
+        bytes.push(0x0d);
+        bytes.push(4);
+        bytes.extend_from_slice(b"nubs");
+        integer(&mut bytes, 0x04, 1);
+        integer(&mut bytes, 0x15, 0);
+        integer(&mut bytes, 0x04, 2);
+        double(&mut bytes, 0.0);
+        integer(&mut bytes, 0x04, 1);
+        double(&mut bytes, 1.0);
+        integer(&mut bytes, 0x04, 1);
+        for value in [0.2, 0.0, 0.4, 0.0] {
+            double(&mut bytes, value);
+        }
+        if let Some(value) = terminal {
+            double(&mut bytes, value);
+        }
+        // The enclosing record's cross-section enum, left unconsumed.
+        integer(&mut bytes, 0x15, 0);
+        bytes
+    }
+
+    fn decode_functional(
+        bytes: &[u8],
+    ) -> (
+        Option<cadmpeg_ir::geometry::variable_blends::VariableBlendTerminal>,
+        usize,
+        usize,
+    ) {
+        let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
+        let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &asm_decode_arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("test decode context");
+        let toks = crate::nurbs::toks::lex_test_span(bytes, RefWidth::Eight)
+            .expect("valid single-record byte fixture");
+        let mut cur = Cur::at(&toks, 0);
+        let decoded = variable_blend_value(&asm_decode_ctx, &mut cur, 0)
+            .expect("generated functional value")
+            .expect("decode the variable blend value");
+        let VariableBlendValuePayload::Functional { terminal, .. } = decoded.payload else {
+            panic!("expected functional payload")
+        };
+        (terminal, cur.pos(), toks.len())
+    }
+
+    #[test]
+    fn functional_value_without_terminal_ends_at_its_function() {
+        let (terminal, pos, len) = decode_functional(&functional_value_bytes(None));
+        assert_eq!(terminal, None);
+        assert_eq!(pos, len - 1);
+    }
+
+    #[test]
+    fn functional_value_reads_a_numeric_terminal() {
+        let (terminal, pos, len) = decode_functional(&functional_value_bytes(Some(2.5)));
+        assert_eq!(
+            terminal,
+            Some(cadmpeg_ir::geometry::variable_blends::VariableBlendTerminal::Double(2.5))
+        );
+        assert_eq!(pos, len - 1);
     }
 }

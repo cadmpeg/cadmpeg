@@ -59,6 +59,14 @@ use cadmpeg_ir::report::{
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
 
+use native::EntryFacts as _;
+
+/// The decode note of a `Geometry` decode, which keeps of the `fcstd` native
+/// records only those the model names.
+const GEOMETRY_NATIVE_NOTE: &str = "a geometry-depth decode keeps of the fcstd native records \
+     only the document, its objects, and the entries of the model's assets; the source archive \
+     holds the others";
+
 /// `FCStd` document codec.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FcstdCodec;
@@ -69,6 +77,30 @@ pub use builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 pub use mutation::FcstdPropertyOwner;
 
 impl FcstdCodec {
+    /// The carrier census of each exact-shape payload that the retained
+    /// `fcstd` properties and entries of `ir` hold: its text or binary form,
+    /// topology version, and recursive curve, surface, and topology family
+    /// counts, one JSON object per payload in payload identity order.
+    #[doc(hidden)]
+    pub fn carrier_census(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+    ) -> Result<Vec<serde_json::Value>, CodecError> {
+        let Some(namespace) = ir.native.namespace("fcstd") else {
+            return Ok(Vec::new());
+        };
+        let properties =
+            namespace.arena_as_for_decode::<native::PropertyRecord>(ctx, "properties")?;
+        let entries = namespace.arena_as_for_decode::<native::EntryRecord>(ctx, "entries")?;
+        brep::parsed_carrier_census(ctx, &properties, &entries)??
+            .iter()
+            .map(|record| {
+                cadmpeg_core::serde_erase::json::to_value(record).map_err(CodecError::malformed)
+            })
+            .collect()
+    }
+
     /// Change one attribute on an ordered native property value.
     #[doc(hidden)]
     pub fn set_property_value_attribute(
@@ -82,6 +114,34 @@ impl FcstdCodec {
     ) -> Result<(), CodecError> {
         mutation::set_value_attribute(ir, owner, property, value_order, attribute, value.into())
     }
+}
+
+/// The identity and dependency findings over the application objects.
+fn object_findings(objects: &[native::ObjectRecord]) -> Vec<Finding> {
+    let object_ids = objects
+        .iter()
+        .map(|record| record.id().as_str())
+        .collect::<HashSet<_>>();
+    let mut findings = Vec::new();
+    if object_ids.len() != objects.len() {
+        findings.push(finding(
+            Check::Identity,
+            "duplicate FCStd native identity",
+            None,
+        ));
+    }
+    for object in objects {
+        for dependency in &object.dependencies {
+            if !object_ids.contains(dependency.as_str()) {
+                findings.push(finding(
+                    Check::ReferentialIntegrity,
+                    format!("{} has missing dependency {dependency}", object.id()),
+                    Some(object.id().clone()),
+                ));
+            }
+        }
+    }
+    findings
 }
 
 fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, CodecError> {
@@ -104,11 +164,18 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         };
     }
     let objects = arena!(namespace.arena_as_for_decode::<native::ObjectRecord>(ctx, "objects"));
+    if ir.scope() == DecodeDepth::Geometry.scope() {
+        arena!(native::entry_read::read_entries(ctx, namespace));
+        return Ok(object_findings(&objects));
+    }
     let properties =
         arena!(namespace.arena_as_for_decode::<native::PropertyRecord>(ctx, "properties"));
     let extensions =
         arena!(namespace.arena_as_for_decode::<native::ExtensionRecord>(ctx, "extensions"));
-    let entries = arena!(native::entry_read::read_entries(ctx, namespace));
+    let entries = arena!(native::entry_read::read_entries(ctx, namespace))
+        .into_iter()
+        .map(|(entry, _)| entry)
+        .collect::<Vec<_>>();
     let physical =
         arena!(namespace.arena_as_for_decode::<native::ArchiveSpan>(ctx, "physical_ledger"));
     let logical =
@@ -139,38 +206,14 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     );
     let attachments =
         arena!(namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments"));
-    let mut findings = Vec::new();
-    // A decode below `Design` states no carrier census.
-    if namespace.arenas().contains_key("carrier_census") {
-        let parsed = match brep::parsed_carrier_census(ctx, &properties, &entries) {
-            Ok(parsed) => parsed,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                return Ok(vec![finding(
-                    Check::PayloadIntegrity,
-                    format!("FCStd exact-shape payloads do not parse: {error}"),
-                    None,
-                )]);
-            }
-        };
-        let carrier_census = arena!(
-            namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census")
-        );
-        if carrier_census != parsed? {
-            findings.push(finding(
-                Check::PayloadIntegrity,
-                "FCStd carrier census does not match parsed shape payloads",
-                None,
-            ));
-        }
-    }
+    let mut findings = object_findings(&objects);
     let object_ids = objects
         .iter()
         .map(|record| record.id().as_str())
         .collect::<HashSet<_>>();
     let entry_names = entries
         .iter()
-        .map(crate::native::EntryRecord::name)
+        .map(native::EntryFacts::name)
         .collect::<HashSet<_>>();
     let property_ids = properties
         .iter()
@@ -180,26 +223,12 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         .iter()
         .map(|record| record.id.as_str())
         .collect::<HashSet<_>>();
-    if object_ids.len() != objects.len()
-        || property_ids.len() != properties.len()
-        || extension_ids.len() != extensions.len()
-    {
+    if property_ids.len() != properties.len() || extension_ids.len() != extensions.len() {
         findings.push(finding(
             Check::Identity,
             "duplicate FCStd native identity",
             None,
         ));
-    }
-    for object in &objects {
-        for dependency in &object.dependencies {
-            if !object_ids.contains(dependency.as_str()) {
-                findings.push(finding(
-                    Check::ReferentialIntegrity,
-                    format!("{} has missing dependency {dependency}", object.id()),
-                    Some(object.id().clone()),
-                ));
-            }
-        }
     }
     let object_by_id = objects
         .iter()
@@ -673,7 +702,7 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         )
         .chain(string_table_ids.iter().map(String::as_str))
         .chain(element_maps.iter().map(|record| record.id.as_str()))
-        .chain(entries.iter().map(crate::native::EntryRecord::id))
+        .chain(entries.iter().map(native::EntryFacts::id))
         .collect::<HashSet<_>>();
     let mut logical_by_entry = BTreeMap::<&str, Vec<&native::LogicalSpan>>::new();
     for span in &logical {
@@ -886,11 +915,18 @@ impl CodecBackend for FcstdCodec {
         }
         let unreadable_losses_at = scan.losses.len();
         let mut unreadable_drops = std::collections::BTreeMap::new();
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+        // The consumers of a `Geometry` decode read the model only, and the
+        // source archive holds every native record, so that decode keeps only
+        // the records the model names.
+        let keeps_native = ctx.depth() != DecodeDepth::Geometry;
+        let mut native = cadmpeg_ir::native::NativeNamespace::default();
+        let namespace = &mut native;
         if let Some(persistence) = &scan.persistence {
             namespace.set_arena(ctx, "document", std::slice::from_ref(&persistence.document))?;
         }
-        namespace.set_arena(ctx, "physical_ledger", &scan.ledger)?;
+        if keeps_native {
+            namespace.set_arena(ctx, "physical_ledger", &scan.ledger)?;
+        }
         let decode_document = !ctx.container_only();
         let read_persistence = scan.persistence.as_ref().filter(|_| decode_document);
         if let Some(container::Persistence {
@@ -909,7 +945,7 @@ impl CodecBackend for FcstdCodec {
             persistence::resolve_side_entries(
                 ctx,
                 &mut graph.properties,
-                &scan.data,
+                &|name| scan.data.contains_key(name),
                 &scan.unreadable_names,
                 &mut scan.losses,
             )?;
@@ -949,19 +985,16 @@ impl CodecBackend for FcstdCodec {
                 &mut element_maps_given_up,
             )?;
             namespace.set_arena(ctx, "objects", &graph.objects)?;
-            namespace.set_arena(ctx, "extensions", &graph.extensions)?;
-            namespace.set_arena(ctx, "properties", &graph.properties)?;
-            if ctx.depth() >= DecodeDepth::Design {
-                namespace.set_arena(
-                    ctx,
-                    "carrier_census",
-                    &brep::carrier_census(ctx, &shape_payloads)?,
-                )?;
+            if keeps_native {
+                namespace.set_arena(ctx, "extensions", &graph.extensions)?;
+                namespace.set_arena(ctx, "properties", &graph.properties)?;
+                namespace.set_arena(ctx, "string_tables", string_tables.as_slice())?;
             }
-            namespace.set_arena(ctx, "string_tables", string_tables.as_slice())?;
             let product_nodes = &product_layer.records;
-            namespace.set_arena(ctx, "product_nodes", product_nodes)?;
-            namespace.set_arena(ctx, "joints", &joint_records)?;
+            if keeps_native {
+                namespace.set_arena(ctx, "product_nodes", product_nodes)?;
+                namespace.set_arena(ctx, "joints", &joint_records)?;
+            }
             let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
             let link_targets = drawing::LinkTargets::new(&drawings)?;
@@ -975,7 +1008,9 @@ impl CodecBackend for FcstdCodec {
                 &link_targets,
                 &hosts,
             )?);
-            namespace.set_arena(ctx, "drawings", &drawings)?;
+            if keeps_native {
+                namespace.set_arena(ctx, "drawings", &drawings)?;
+            }
             drawing::content::enrich(
                 ctx,
                 &mut ir.model,
@@ -983,17 +1018,21 @@ impl CodecBackend for FcstdCodec {
                 &scan.data,
                 &mut scan.losses,
             )?;
-            namespace.set_arena(ctx, "annotations", &annotations)?;
-            application::install(
-                ctx,
-                namespace,
-                &graph.objects,
-                &graph.properties,
-                &entry_records,
-            )?;
+            if keeps_native {
+                namespace.set_arena(ctx, "annotations", &annotations)?;
+                application::install(
+                    ctx,
+                    namespace,
+                    &graph.objects,
+                    &graph.properties,
+                    &entry_records,
+                )?;
+            }
             let attachments =
                 attachment::transfer(&graph.objects, &graph.properties, &mut transfer_losses)?;
-            namespace.set_arena(ctx, "attachments", &attachments)?;
+            if keeps_native {
+                namespace.set_arena(ctx, "attachments", &attachments)?;
+            }
             let mut curve_transfer =
                 brep::transfer_text_curves(ctx, &shape_payloads, &graph.properties)?;
             let surface_transfer = brep::transfer_text_surfaces(
@@ -1292,13 +1331,15 @@ impl CodecBackend for FcstdCodec {
             }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
-            let stated = design::v11::states::record_ids(&ir.geometry);
-            element_map::bind_topology(
-                &mut element_maps,
-                topology_occurrences
-                    .iter()
-                    .filter(|occurrence| stated.contains(occurrence.topology_id.as_str())),
-            );
+            if keeps_native {
+                let stated = design::v11::states::record_ids(&ir.geometry);
+                element_map::bind_topology(
+                    &mut element_maps,
+                    topology_occurrences
+                        .iter()
+                        .filter(|occurrence| stated.contains(occurrence.topology_id.as_str())),
+                );
+            }
             drop(topology_occurrences);
             for part in element_maps_given_up {
                 scan.losses
@@ -1315,72 +1356,72 @@ impl CodecBackend for FcstdCodec {
                 &mut admitted_entities,
                 "admit FCStd entities",
             )?;
-            for (entry_name, owner) in gui_graph
-                .properties
-                .iter()
-                .flat_map(|property| {
-                    property
-                        .side_entries
-                        .iter()
-                        .map(move |entry| (entry.as_str(), property.id.as_str()))
-                })
-                .chain(gui_graph.documents.iter().flat_map(|document| {
-                    document.states.iter().flat_map(|state| {
-                        state
+            if keeps_native {
+                for (entry_name, owner) in gui_graph
+                    .properties
+                    .iter()
+                    .flat_map(|property| {
+                        property
                             .side_entries
                             .iter()
-                            .map(move |entry| (entry.as_str(), state.id.as_str()))
+                            .map(move |entry| (entry.as_str(), property.id.as_str()))
                     })
-                }))
-            {
-                if let Some(entry) = entry_records
-                    .iter_mut()
-                    .find(|entry| entry.name() == entry_name)
+                    .chain(gui_graph.documents.iter().flat_map(|document| {
+                        document.states.iter().flat_map(|state| {
+                            state
+                                .side_entries
+                                .iter()
+                                .map(move |entry| (entry.as_str(), state.id.as_str()))
+                        })
+                    }))
                 {
-                    entry.add_reference(owner)?;
+                    if let Some(entry) = entry_records
+                        .iter_mut()
+                        .find(|entry| entry.name() == entry_name)
+                    {
+                        entry.add_reference(owner)?;
+                    }
+                }
+                native::set_arena_forked(&mut native, ctx, "entries", &entry_records, 1)?;
+                native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
+                native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
+                native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;
+                let logical_ledger = container::logical_ledger(
+                    &entry_records,
+                    &graph.properties,
+                    &gui_graph,
+                    &shape_entries,
+                    string_tables.as_slice(),
+                    &element_maps,
+                )?;
+                native.set_arena(ctx, "logical_ledger", &logical_ledger)?;
+                let physical_byte_len = scan.ledger.last().map_or(0, |span| span.span.end());
+                let coverage = container::byte_coverage(
+                    &scan.ledger,
+                    &entry_records,
+                    &logical_ledger,
+                    physical_byte_len,
+                );
+                native.set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
+                native.set_arena(ctx, "element_maps", &element_maps)?;
+            } else {
+                let assets = ir
+                    .model
+                    .assets
+                    .iter()
+                    .filter_map(|asset| {
+                        asset
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                    })
+                    .collect::<HashSet<_>>();
+                entry_records.retain(|entry| assets.contains(entry.id()));
+                if !entry_records.is_empty() {
+                    native.set_arena(ctx, "entries", &entry_records)?;
                 }
             }
-            native::set_arena_forked(
-                ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd")),
-                ctx,
-                "entries",
-                &entry_records,
-                1,
-            )?;
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "gui_documents", &gui_graph.documents)?;
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "gui_properties", &gui_graph.properties)?;
-            let logical_ledger = container::logical_ledger(
-                &entry_records,
-                &graph.properties,
-                &gui_graph,
-                &shape_entries,
-                string_tables.as_slice(),
-                &element_maps,
-            )?;
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "logical_ledger", &logical_ledger)?;
-            let physical_byte_len = scan.ledger.last().map_or(0, |span| span.span.end());
-            let coverage = container::byte_coverage(
-                &scan.ledger,
-                &entry_records,
-                &logical_ledger,
-                physical_byte_len,
-            );
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "element_maps", &element_maps)?;
-        } else if decode_document {
+        } else if decode_document && keeps_native {
             let entry_records = container::entry_records(ctx, &scan, &[])?;
             let logical_ledger = container::opaque_ledger(&entry_records)?;
             let physical_byte_len = scan.ledger.last().map_or(0, |span| span.span.end());
@@ -1390,16 +1431,24 @@ impl CodecBackend for FcstdCodec {
                 &logical_ledger,
                 physical_byte_len,
             );
-            let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
-            namespace.set_arena(ctx, "entries", &entry_records)?;
-            namespace.set_arena(ctx, "logical_ledger", &logical_ledger)?;
-            namespace.set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
-        } else {
+            native.set_arena(ctx, "entries", &entry_records)?;
+            native.set_arena(ctx, "logical_ledger", &logical_ledger)?;
+            native.set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
+        } else if !decode_document {
             let physical_byte_len = scan.ledger.last().map_or(0, |span| span.span.end());
-            let coverage = container::byte_coverage(&scan.ledger, &[], &[], physical_byte_len);
+            let coverage = container::byte_coverage::<native::EntryRecord>(
+                &scan.ledger,
+                &[],
+                &[],
+                physical_byte_len,
+            );
+            native.set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
+        }
+        if keeps_native || !native.arenas().is_empty() {
             ir.native
                 .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
+                .arenas_mut()
+                .append(native.arenas_mut());
         }
         for (index, entry) in std::mem::take(&mut scan.unreadable).into_iter().enumerate() {
             let drops = unreadable_drops.get(&entry.name);
@@ -1442,6 +1491,9 @@ impl CodecBackend for FcstdCodec {
             ));
             body.losses = losses;
             body.notes = summary_notes;
+            if !keeps_native {
+                body.notes.push(GEOMETRY_NATIVE_NOTE.to_owned());
+            }
             body
         };
         if design_beyond_depth {
@@ -1457,9 +1509,9 @@ impl CodecBackend for FcstdCodec {
         })
     }
 
-    /// Only this codec's writer reads this digest. Below `Design` it patches
-    /// without one and reports the edits unverified, so the serialization
-    /// and hash are not paid there.
+    /// Only this codec's writer reads this digest, and only a `Design`
+    /// document retains the archive entries it patches, so the serialization
+    /// and hash are not paid below that depth.
     fn record_codec_digests(
         &self,
         ctx: &DecodeContext<'_>,

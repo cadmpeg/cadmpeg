@@ -14,6 +14,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
@@ -370,12 +371,25 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         )),
         None => None,
     };
-    let parameters: Vec<_> = ir
+    let mut lineage = Lineage::default();
+    let mut parameters: Vec<_> = ir
         .design
         .parameters
         .iter()
         .filter(|p| scope.is_none_or(|s| p.scope == s.definition))
         .collect();
+    parameters.retain(|parameter| {
+        if parameter.kind != Some(ValueKind::Text) {
+            return true;
+        }
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterTextParameterOmitted.note(format!(
+                "The writer omits parameter {}. The parameter value is text.",
+                parameter.id
+            )),
+        );
+        false
+    });
     let original_names: Names = parameters
         .iter()
         .filter_map(|p| {
@@ -384,7 +398,6 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 .map(|name| (p.id.clone(), name.as_str().to_owned()))
         })
         .collect();
-    let mut lineage = Lineage::default();
     let mut used = BTreeSet::new();
     for parameter in &parameters {
         let base = identifier(
@@ -605,6 +618,54 @@ mod tests {
         assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
         ir.design.parameters[0].value = Some(ParameterValue::Text("ten".into()));
         assert!(matches!(lower(&ir), Err(CodecError::NotImplemented(_))));
+    }
+
+    #[test]
+    fn a_text_parameter_is_omitted_and_a_numeric_reference_is_refused() {
+        use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+        use cadmpeg_ir::design::units::ValueKind;
+
+        let mut document = ir();
+        let mut text = document.design.parameters[0].clone();
+        text.id = "test:lower:parameter#text".try_into().unwrap();
+        text.name = cadmpeg_core::text::NonBlankString::new("sketch_text");
+        text.kind = Some(ValueKind::Text);
+        text.definition = ParameterDefinition::Driven;
+        text.value = Some(ParameterValue::Text("pathtext".into()));
+        document.design.parameters.push(text.clone());
+
+        let lowered = lower(&document).unwrap();
+        assert!(lowered
+            .parameters
+            .iter()
+            .all(|parameter| parameter.name != "sketch_text"));
+        assert!(lowered.lineage.losses.borrow().iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::WriterTextParameterOmitted.kind()
+                && loss.message.contains("test:lower:parameter#text")
+        }));
+
+        let refer = |tokens| {
+            let mut ir = ir();
+            ir.design.parameters.push(text.clone());
+            ir.design.parameters[0].definition =
+                ParameterDefinition::Expression(Expression::Source {
+                    dialect: ExpressionDialect::Fusion,
+                    tokens,
+                    unplaced: Vec::new(),
+                });
+            lower(&ir)
+        };
+        assert!(matches!(
+            refer(vec![ExpressionToken::Reference(ParameterRef {
+                target: RefTarget::Parameter(text.id.clone()),
+                through: None,
+            })]),
+            Err(CodecError::NotImplemented(_))
+        ));
+        assert!(matches!(
+            refer(vec![ExpressionToken::Text("sketch_text * 1 mm".into())]),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
 
     #[test]
