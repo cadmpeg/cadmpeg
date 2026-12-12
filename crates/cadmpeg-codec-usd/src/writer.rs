@@ -1797,9 +1797,13 @@ impl<'ir> Writer<'ir> {
             bounds = Some(grow(bounds, values));
         }
         self.extent(bounds);
-        let triangles = tessellation.triangles();
+        let triangles = match tessellation.mesh() {
+            TessellationMesh::List { triangles, .. }
+            | TessellationMesh::ShadedList { triangles, .. } => triangles,
+            _ => &tessellation.triangles(),
+        };
         self.out
-            .values("int[] faceVertexCounts", &triangles, "", |line, _| {
+            .values("int[] faceVertexCounts", triangles, "", |line, _| {
                 line.push('3');
             });
         self.out.values(

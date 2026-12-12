@@ -57,11 +57,10 @@ pub(crate) fn plan(
 /// Write the file in the first path of §3.4 that writes it: replay, patch,
 /// synthesis, then the source part as stored.
 ///
-/// [`write_first`] replays or patches. Where it refuses for any reason but a
-/// resource ceiling or the destination, or where a patch of a preserved
-/// source lands on another dialect than the source's, the document is
-/// synthesized without its `SolidWorks` history ([`synthesize`]). Where that
-/// refuses too, or lands on another dialect, a preserved source is written as
+/// [`write_first`] replays, patches, or synthesizes. Where it refuses for any
+/// reason but a resource ceiling or the destination, or where it misses the
+/// source dialect, the writer uses the synthesis without `SolidWorks` history.
+/// Where that refuses too, or misses the dialect, a preserved source is written as
 /// its retained image, without the document's edits, and charges
 /// `export:edit.dropped` naming each edited record ([`stored_losses`]).
 /// Without a retained image the first write's result stands. The third value
@@ -75,8 +74,17 @@ fn write(
 ) -> Result<(Written, Vec<u8>, Option<String>), CodecError> {
     let target = resolved.target_id();
     let preserves = resolved.preserves_source();
-    let first =
-        write_first(ctx, input, resolved, source).map(|(written, bytes)| (written, bytes, None));
+    let attempt = || write_first(ctx, input, resolved, source);
+    let (first, reusable) = if preserves && input.fidelity.is_none() {
+        // A second parse of generated XML can exhaust the session. Only an
+        // empty trace lets us omit the retry without changing its charges.
+        let (first, trace) = ctx.record_trace(attempt);
+        let uncharged = ctx.resource_refusal().is_none() && trace.retained_bytes_estimate() == 0;
+        (first, uncharged)
+    } else {
+        (attempt(), false)
+    };
+    let first = first.map(|(written, bytes)| (written, bytes, None));
     let reason = match &first {
         Ok((Written::Semantic { dialect, .. }, _, _)) if preserves && dialect != target => Some(
             format!("lands on dialect {dialect}, not the source's {target}"),
@@ -93,11 +101,20 @@ fn write(
     } else {
         format!("the write with the SolidWorks history {reason}")
     };
-    let synthesis = match synthesize(ctx, input, preserves) {
+    if reusable {
+        if let Ok((mut written, bytes, _)) = first {
+            drop_history(&mut written, false);
+            return Ok((written, bytes, Some(declined)));
+        }
+    }
+    let synthesis = match SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx) {
         Ok((Written::Semantic { dialect, .. }, _)) if stored.is_some() && dialect != *target => {
             format!("lands on dialect {dialect}")
         }
-        Ok((written, bytes)) => return Ok((written, bytes, Some(declined))),
+        Ok((mut written, bytes)) => {
+            drop_history(&mut written, preserves && input.fidelity.is_some());
+            return Ok((written, bytes, Some(declined)));
+        }
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => format!("refuses it ({error})"),
     };
@@ -167,26 +184,16 @@ fn stored_losses(
     )])
 }
 
-/// The document synthesized after its patch declined: the write takes no
-/// record of the `sldprt` native namespace and no codec digest. Where the
-/// write consumes a sidecar, its path is degraded. The report's synthesis
-/// cause states why the patch declined.
-fn synthesize(
-    ctx: &DecodeContext<'_>,
-    input: EncodeInput<'_>,
-    preserves: bool,
-) -> Result<(Written, Vec<u8>), CodecError> {
-    let (mut written, bytes) =
-        SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx)?;
+fn drop_history(written: &mut Written, sidecar: bool) {
     if let Written::Semantic {
-        history_dropped, ..
-    } = &mut written
+        fidelity,
+        history_dropped,
+        ..
+    } = written
     {
-        *history_dropped = Some(Box::new(HistoryDropped {
-            sidecar: preserves && input.fidelity.is_some(),
-        }));
+        *fidelity = SemanticFidelity::NotConsumed;
+        *history_dropped = Some(Box::new(HistoryDropped { sidecar }));
     }
-    Ok((written, bytes))
 }
 
 /// Run replay when the target equals the source row; otherwise run the

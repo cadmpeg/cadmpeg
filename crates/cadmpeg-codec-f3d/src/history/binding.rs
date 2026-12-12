@@ -888,6 +888,11 @@ fn is_topology(record: &Record) -> bool {
     )
 }
 
+// The container walk reads the next face, owner and surface, skipping loops and attributes.
+fn face_container_links(face: &Record) -> [Option<i64>; 3] {
+    [3, 5, 7].map(|field| face.ref_at(field))
+}
+
 /// Container closure follows complete chains, but does not enter face loops.
 fn container_unit(live: &Live<'_>, body: i64) -> FastSlots {
     let mut unit = FastSlots::default();
@@ -911,11 +916,8 @@ fn container_unit(live: &Live<'_>, body: i64) -> FastSlots {
                     })
             }));
         }
-        // face_chain, shell_faces and face admission need next, owner and surface.
         if record.head() == "face" {
-            for field in [3, 5, 7] {
-                pending.extend(record.ref_at(field));
-            }
+            pending.extend(face_container_links(record).into_iter().flatten());
         } else {
             // Includes region/shell chains, subshell ancestors, wires, their
             // coedge rings, endpoints, carriers, transforms and attribute chains.
@@ -1939,6 +1941,63 @@ impl<'a> Binder<'a> {
         }
     }
 
+    fn keeps_container_links(&self, revisions: &Slots, versions: &FastMap<i64, i64>) -> bool {
+        revisions.iter().all(|slot| {
+            let next = versions.get(slot).and_then(|id| self.archive.get(id));
+            if !self.container_reverse.contains_key(slot) {
+                // Only a new root or an incoming owner link can add an outside
+                // record without a change to a link inside the closure.
+                return next.is_none_or(|record| {
+                    !matches!(
+                        record.head(),
+                        "body" | "lump" | "region" | "shell" | "subshell"
+                    )
+                });
+            }
+            self.live
+                .table
+                .get(slot)
+                .zip(next)
+                .is_some_and(|(old, new)| {
+                    old.head() == "face"
+                        && new.head() == "face"
+                        && face_container_links(old) == face_container_links(new)
+                })
+        })
+    }
+
+    fn update_containers(
+        &mut self,
+        affected_bodies: FastSlots,
+        reuse: bool,
+    ) -> (FastSlots, FastSlots) {
+        let mut container_keys = FastSlots::default();
+        let mut container_input = FastSlots::default();
+        for body in affected_bodies {
+            if let Some(unit) = self.containers.get(&body) {
+                container_keys.extend(unit);
+                if reuse {
+                    container_input.extend(unit);
+                    continue;
+                }
+            }
+            let unit = if self
+                .live
+                .table
+                .get(&body)
+                .is_some_and(|record| record.head() == "body")
+            {
+                container_unit(&self.live, body)
+            } else {
+                FastSlots::default()
+            };
+            container_keys.extend(&unit);
+            container_input.extend(&unit);
+            self.replace_container(body, unit);
+        }
+        (container_keys, container_input)
+    }
+
     fn container_targets(&self, changed: &Slots) -> FastSlots {
         let mut bodies = FastSlots::default();
         let mut pending: Vec<_> = changed.iter().copied().collect();
@@ -2175,6 +2234,7 @@ impl<'a> Binder<'a> {
             .copied()
             .collect();
         let mut affected_bodies = self.container_targets(changed);
+        let reuse_containers = self.keeps_container_links(revisions, versions);
         let old_inert = self.old_inert(changed);
         let old_container_covered: FastSlots = changed
             .iter()
@@ -2224,26 +2284,8 @@ impl<'a> Binder<'a> {
             }
         }
         affected_bodies.extend(self.container_targets(changed));
-        let mut container_keys = FastSlots::default();
-        let mut container_input = FastSlots::default();
-        for body in affected_bodies {
-            if let Some(unit) = self.containers.get(&body) {
-                container_keys.extend(unit);
-            }
-            let unit = if self
-                .live
-                .table
-                .get(&body)
-                .is_some_and(|record| record.head() == "body")
-            {
-                container_unit(&self.live, body)
-            } else {
-                FastSlots::default()
-            };
-            container_keys.extend(&unit);
-            container_input.extend(&unit);
-            self.replace_container(body, unit);
-        }
+        let (container_keys, container_input) =
+            self.update_containers(affected_bodies, reuse_containers);
         if wire_changed
             || revisions.iter().any(|slot| {
                 self.live
@@ -2568,6 +2610,7 @@ impl<'a> Binder<'a> {
             .copied()
             .collect();
         let mut affected_bodies = self.container_targets(changed);
+        let reuse_containers = self.keeps_container_links(revisions, versions);
         let old_inert = self.old_inert(changed);
         let old_container_covered: FastSlots = changed
             .iter()
@@ -2619,26 +2662,8 @@ impl<'a> Binder<'a> {
             }
         }
         affected_bodies.extend(self.container_targets(changed));
-        let mut container_keys = FastSlots::default();
-        let mut container_input = FastSlots::default();
-        for body in affected_bodies {
-            if let Some(unit) = self.containers.get(&body) {
-                container_keys.extend(unit);
-            }
-            let unit = if self
-                .live
-                .table
-                .get(&body)
-                .is_some_and(|record| record.head() == "body")
-            {
-                container_unit(&self.live, body)
-            } else {
-                FastSlots::default()
-            };
-            container_keys.extend(&unit);
-            container_input.extend(&unit);
-            self.replace_container(body, unit);
-        }
+        let (container_keys, container_input) =
+            self.update_containers(affected_bodies, reuse_containers);
         if wire_changed
             || revisions.iter().any(|slot| {
                 self.live

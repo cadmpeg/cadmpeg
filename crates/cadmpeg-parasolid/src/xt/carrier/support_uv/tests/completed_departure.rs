@@ -2,7 +2,7 @@
 //! Unit tests of the departure a completed intersection pcurve states.
 
 use super::super::super::geometry_work::GeometryWorkBudget;
-use super::super::completed_pcurve_departure;
+use super::super::{completed_pcurve_departure, measure_departures, MatchedPcurve};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -20,41 +20,8 @@ const EPS_DISTANCE: f64 = 1.0e-9;
 #[test]
 fn a_completed_pcurve_states_its_distance_from_its_edge_curve() {
     crate::test_support::with_decode_context(|ctx| {
-        let surface = SurfaceId::mint("test:model:entity#synthetic:floor").unwrap();
-        let curve = CurveId::mint("test:model:entity#synthetic:line").unwrap();
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            )),
-            source_object: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .unwrap(),
-            )),
-        });
-        let pcurve = PcurveGeometry::Nurbs {
-            nurbs: PcurveNurbs::new(
-                1,
-                vec![0.0, 0.0, 10.0, 10.0],
-                PcurveNurbsPoles::Polynomial {
-                    points: vec![Point2::new(0.0, OFFSET), Point2::new(10.0, OFFSET)],
-                },
-                false,
-            )
-            .unwrap(),
-        };
+        let (ir, surface, curve) = floor_and_line();
+        let pcurve = parallel_line();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let budget = GeometryWorkBudget::from_context(ctx, 100_000);
         let departure = completed_pcurve_departure(
@@ -63,6 +30,8 @@ fn a_completed_pcurve_states_its_distance_from_its_edge_curve() {
             &pcurve,
             ([0.0, 10.0], false),
             &budget,
+            None,
+            |_| Ok::<_, cadmpeg_core::decode::ResourceLimit>(None),
         )
         .unwrap()
         .unwrap();
@@ -102,6 +71,8 @@ fn a_completed_pcurve_on_an_edge_interval_states_its_distance_over_that_interval
                 &pcurve,
                 (range, edge_interval),
                 &budget,
+                None,
+                |_| Ok::<_, cadmpeg_core::decode::ResourceLimit>(None),
             )
             .unwrap()
             .unwrap()
@@ -139,4 +110,154 @@ fn floor_and_line() -> (CadIr, SurfaceId, CurveId) {
         )),
     });
     (ir, surface, curve)
+}
+
+fn parallel_line() -> PcurveGeometry {
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 10.0, 10.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![Point2::new(0.0, OFFSET), Point2::new(10.0, OFFSET)],
+            },
+            false,
+        )
+        .unwrap(),
+    }
+}
+
+#[test]
+fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_ir::geometry::PlacedSurface;
+    use cadmpeg_ir::ids::CoedgeId;
+    use cadmpeg_ir::transform::Transform;
+
+    let (mut ir, floor, curve) = floor_and_line();
+    let placed = SurfaceId::mint("test:model:entity#placed").unwrap();
+    let basis = ir.geometry.surfaces[0].geometry.solved().unwrap().clone();
+    ir.geometry.surfaces.push(Surface {
+        id: placed.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(Box::new(basis), Transform::identity()).unwrap(),
+        )),
+        source_object: None,
+    });
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let pcurve = parallel_line();
+    let direct = (curve.clone(), floor);
+    let missing = (
+        curve.clone(),
+        SurfaceId::mint("test:model:entity#missing").unwrap(),
+    );
+    let nested = (curve, placed);
+    let run = |workers, refuse| {
+        crate::test_support::with_decode_context_over(
+            &[],
+            // The model lookup and the plane use two frames. A placement adds a third.
+            |policy| policy.limits.max_recursion_depth = 2,
+            |ctx| {
+                let budget = GeometryWorkBudget::from_context(ctx, 1);
+                let mut statements = [
+                    &direct,
+                    &missing,
+                    &direct,
+                    if refuse { &nested } else { &direct },
+                    &direct,
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(ordinal, ids)| MatchedPcurve {
+                    coedge: CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap(),
+                    source_index: 0,
+                    ids,
+                    geometry: &pcurve,
+                    interval: [0.0, 10.0],
+                    trimmed: false,
+                    ends: Some([
+                        Point3::new(0.0, OFFSET, 0.0),
+                        Point3::new(10.0, OFFSET, 0.0),
+                    ]),
+                    edge_endpoints: [Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+                    edge_tolerance: None,
+                    raised: Some(1.0),
+                    departure: None,
+                })
+                .collect::<Vec<_>>();
+                let result = measure_departures(
+                    &index,
+                    &budget,
+                    &mut statements,
+                    Schedule {
+                        workers,
+                        serial_span: std::time::Duration::ZERO,
+                    },
+                    (workers > 1).then(std::time::Instant::now),
+                );
+                assert_eq!(budget.remaining(), 1);
+                result.map(|()| {
+                    statements
+                        .into_iter()
+                        .map(|s| s.departure)
+                        .collect::<Vec<_>>()
+                })
+            },
+        )
+    };
+    for workers in [1, 3] {
+        let results = run(workers, false).unwrap();
+        assert!(results[1].is_none());
+        for i in [0, 2, 3, 4] {
+            assert!((results[i].unwrap() - OFFSET).abs() < EPS_DISTANCE);
+        }
+    }
+    let refusal = run(1, true).unwrap_err();
+    assert_eq!(
+        refusal.dimension,
+        cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    );
+    assert_eq!(run(3, true).unwrap_err(), refusal);
+}
+
+#[test]
+fn resuming_at_a_blend_keeps_the_maximum_and_charges_only_later_direct_samples() {
+    use super::super::{pcurve_surface_point, BlendSample, COMPLETED_PCURVE_SAMPLES};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface, curve) = floor_and_line();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pcurve = parallel_line();
+        let last = GeometryWorkBudget::from_context(ctx, 100_000);
+        assert!(pcurve_surface_point(&index, &surface, &pcurve, 10.0, &last)
+            .unwrap()
+            .is_some());
+        let budget = GeometryWorkBudget::from_context(ctx, last.consumed());
+        let paused = BlendSample {
+            sample: COMPLETED_PCURVE_SAMPLES - 1,
+            departure: LANE_END_HEIGHT,
+            uv: Point2::new(9.6875, OFFSET),
+            remaining: budget.remaining(),
+            exhausted: false,
+        };
+        let distance = completed_pcurve_departure(
+            &index,
+            (&curve, &surface),
+            &pcurve,
+            ([0.0, 10.0], false),
+            &budget,
+            Some(paused),
+            |sample| {
+                Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(Point3::new(
+                    sample.uv.u,
+                    sample.uv.v,
+                    0.0,
+                )))
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!((distance - LANE_END_HEIGHT).abs() < EPS_DISTANCE);
+        assert_eq!(budget.remaining(), 0);
+        assert!(!budget.exhausted());
+    });
 }
