@@ -3330,6 +3330,12 @@ shells. A void REGION (`type` `V`) that heads no shell has its boundary in the
 shell of a neighbouring region and transfers no neutral region.
 
 The shell roles of the REGIONs follow [`parasolid.md`](parasolid.md) §5.3.
+A classified REGION has exactly one exterior shell. Multiple proven exterior
+shells or unresolved roles in a multi-shell REGION retain the shells as
+unclassified and carry
+`topology.shell-role-unstated`.
+This loss also identifies an unclassified emitted region whose stored
+shell-role evidence is unavailable. Each region receives one note.
 
 The two FINs of a vertexless ring EDGE ([`parasolid.md`](parasolid.md) §5.3) name each other as partners. A ring EDGE whose FIN has no partner, whose partner does not name the FIN back or has a vertex, or whose two FINs have the same sense is withheld, and its FACE is partial.
 

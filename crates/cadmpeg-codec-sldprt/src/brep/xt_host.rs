@@ -612,6 +612,11 @@ impl XtHostHooks for SldprtXtHost {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let proven = if proven.is_empty() {
+            "no shell role".to_owned()
+        } else {
+            proven
+        };
         self.notes.push(
             crate::loss::SldprtLossCode::TopologyShellRoleUnstated.note(format!(
                 "{region} keeps its shells in source order with unresolved roles. Stored face chains prove {proven}."
