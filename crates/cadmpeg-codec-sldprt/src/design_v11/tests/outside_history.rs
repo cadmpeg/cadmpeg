@@ -128,6 +128,213 @@ fn named(losses: &[LossNote], code: SldprtLossCode, text: &str) -> bool {
         .any(|note| note.code == code.kind() && note.message.contains(text))
 }
 
+#[test]
+fn an_enclosed_profile_keeps_its_swept_owner_and_its_entities() {
+    use crate::design_read::nodes::{Profile, Role};
+    use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::Length;
+
+    for (class, kind, xml_tag) in [
+        ("moExtrusion_c", "BossExtrude", "Extrusion"),
+        ("moRevolution_c", "Revolve", "Revolve"),
+        ("moSweep_c", "Sweep", "Feature"),
+    ] {
+        for ownership in ["enclosed", "timeline", "outside"] {
+            let already_owned = ownership == "timeline";
+            let (mut ir, mut read) = read_fixture(10.0);
+            let mut native = crate::test_support::native::sldprt_native(&ir);
+            let mut original_owner = read
+                .nodes
+                .iter()
+                .find(|node| node.name.as_deref() == Some("Sketch1"))
+                .unwrap()
+                .id
+                .clone();
+            let sketch = if already_owned {
+                read.sketches[0].id.clone()
+            } else {
+                let mut enclosed = read.sketches[0].clone();
+                enclosed.id = SketchId::mint("synthetic:test:sketch#enclosed").unwrap();
+                enclosed.name = Some("Enclosed".into());
+                let sketch = enclosed.id.clone();
+                read.sketches.push(enclosed);
+                read.sketch_entities.push(SketchEntity::new(
+                    SketchEntityId::mint("synthetic:test:entity#enclosed").unwrap(),
+                    sketch.clone(),
+                    SketchGeometryDefinition::Circle {
+                        center: Point2::new(1.0, 2.0),
+                        radius: Length::new(3.0).unwrap(),
+                    }
+                    .try_into()
+                    .unwrap(),
+                ));
+                sketch
+            };
+            if ownership == "outside" {
+                let mut explicit = read
+                    .nodes
+                    .iter()
+                    .find(|node| node.name.as_deref() == Some("Sketch1"))
+                    .unwrap()
+                    .clone();
+                explicit.id = cadmpeg_ir::design::ids::FeatureId::mint(
+                    "synthetic:test:feature#explicit-owner",
+                )
+                .unwrap();
+                explicit.name = Some("Explicit owner".into());
+                explicit.native_ref = "synthetic:native:feature#explicit-owner".into();
+                explicit.role = Role::Sketch(Some(sketch.clone()));
+                original_owner = explicit.id.clone();
+                read.nodes.push(explicit);
+            }
+            let node = read
+                .nodes
+                .iter_mut()
+                .find(|node| node.name.as_deref() == Some("Boss"))
+                .unwrap();
+            let owner = node.id.clone();
+            let profile = Profile::Sketch(sketch.clone());
+            node.role = match class {
+                "moExtrusion_c" => Role::Extrude(profile),
+                "moRevolution_c" => Role::Revolve(profile),
+                _ => Role::Sweep {
+                    profile,
+                    path: false,
+                },
+            };
+            for record in native
+                .feature_histories
+                .iter_mut()
+                .flat_map(|history| &mut history.features)
+            {
+                if record.name == "Boss" {
+                    record.input_class = Some(class.into());
+                    record.kind = kind.into();
+                    record.xml_tag = xml_tag.into();
+                }
+            }
+            project_read(
+                &mut ir,
+                &read,
+                &native.feature_histories,
+                &native.feature_input_lanes,
+            );
+            let feature = ir
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.id == owner)
+                .unwrap();
+            let selection = match &feature.definition.operation {
+                FeatureOperation::Extrude(extrude) => &extrude.profile,
+                FeatureOperation::Revolve(revolve) => &revolve.profile,
+                FeatureOperation::Sweep(sweep) => {
+                    let SweepSection::Profile(profile) = &sweep.section else {
+                        panic!("the enclosed profile is retained")
+                    };
+                    profile
+                }
+                other => panic!("swept operation: {other:?}"),
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("the profile selection is retained")
+            };
+            assert!(picks
+                .as_slice()
+                .iter()
+                .any(|pick| pick.target == PickTarget::Sketch(sketch.clone())));
+            let projected = ir
+                .design
+                .sketches
+                .iter()
+                .find(|record| record.id == sketch)
+                .unwrap();
+            assert_eq!(
+                projected.owner,
+                if ownership == "enclosed" {
+                    owner
+                } else {
+                    original_owner
+                }
+            );
+            if ownership == "enclosed" {
+                assert_eq!(
+                    ir.design
+                        .sketch_entities
+                        .iter()
+                        .filter(|entity| entity.sketch == sketch)
+                        .count(),
+                    1
+                );
+                assert!(ir.design.features.iter().all(|feature| {
+                    !matches!(&feature.definition.operation, FeatureOperation::Sketch(id) if id == &sketch)
+                }));
+            }
+            if ownership != "outside" {
+                assert_no_design_findings(&ir);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_profile_named_by_two_sweeps_keeps_a_separate_owner() {
+    use crate::design_read::nodes::{Profile, Role};
+    use cadmpeg_ir::design::ids::SketchId;
+    let ir = super::part_with_history(
+        br#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+            <Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension>
+            <Dimension Name="D3">10</Dimension>
+        </Sketch>
+        <Feature Name="Boss" Type="Sweep" id="7"/>
+        <Feature Name="Sweep2" Type="Sweep" id="9"/>
+        </Keywords>"#,
+        &[
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moSweep_c", "Boss", 7),
+            ("moSweep_c", "Sweep2", 9),
+        ],
+    );
+    let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut profile = read.sketches[0].clone();
+    profile.id = SketchId::mint("synthetic:test:sketch#shared-profile").unwrap();
+    let sketch = profile.id.clone();
+    read.sketches.push(profile);
+    let mut consumers = Vec::new();
+    for node in &mut read.nodes {
+        if matches!(node.name.as_deref(), Some("Boss" | "Sweep2")) {
+            consumers.push(node.id.clone());
+            node.role = Role::Sweep {
+                profile: Profile::Sketch(sketch.clone()),
+                path: false,
+            };
+        }
+    }
+    assert_eq!(consumers.len(), 2);
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+    let projected = ir
+        .design
+        .sketches
+        .iter()
+        .find(|record| record.id == sketch)
+        .unwrap();
+    assert!(!consumers.contains(&projected.owner));
+    assert!(ir.design.features.iter().any(|feature| {
+        feature.id == projected.owner && matches!(&feature.definition.operation, FeatureOperation::Sketch(id) if id == &sketch)
+    }));
+}
+
 pub(super) fn group(ir: &CadIr) -> (&cadmpeg_ir::design::ids::ContainerId, &BTreeSet<Member>) {
     let groups = ir
         .design

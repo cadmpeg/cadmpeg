@@ -85,7 +85,7 @@ use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
-use crate::design_read::nodes::{Node, Role};
+use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
@@ -329,9 +329,47 @@ pub(super) fn project(
         }
         preceding.insert(feature.id.clone());
     }
+    let mut enclosed = HashMap::new();
+    for feature in features.iter() {
+        if let Some(record) = enclosed_profile(feature, context.records) {
+            *enclosed.entry(&record.id).or_insert(0usize) += 1;
+        }
+    }
+    for feature in features.iter() {
+        let Some(record) = enclosed_profile(feature, context.records) else {
+            continue;
+        };
+        if enclosed.get(&record.id) == Some(&1)
+            && !out.records.iter().any(|sketch| sketch.id == record.id)
+        {
+            restate(
+                &feature.id,
+                record,
+                context,
+                Holder::Ordered(None),
+                &mut out,
+            )?;
+        }
+    }
     out.outside = outside(features, context, &mut out)?;
     block_instances(context.records, &mut out);
     Ok(out)
+}
+
+fn enclosed_profile<'a>(feature: &Feature, records: &Records<'a>) -> Option<&'a sketches::Sketch> {
+    let (Role::Extrude(profile) | Role::Revolve(profile) | Role::Sweep { profile, .. }) =
+        &records.node(&feature.id)?.role
+    else {
+        return None;
+    };
+    let Profile::Sketch(sketch) = profile else {
+        return None;
+    };
+    let planar = records.planar(sketch)?;
+    if planar.owner.is_some() {
+        return None;
+    }
+    planar.record
 }
 
 /// The frame in which the placement of a block instance reads. A sketch the
