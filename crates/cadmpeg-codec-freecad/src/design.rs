@@ -3948,7 +3948,7 @@ fn preceding_profile_feature_dependencies<'a>(
 
 fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a PropertyRecord, &'a str)> {
     let mut selected = None;
-    for name in ["Profile", "Sketch", "Base", "Source"] {
+    for name in operand::PROFILE_CARRIERS {
         let Some(property) = property(properties, name) else {
             continue;
         };

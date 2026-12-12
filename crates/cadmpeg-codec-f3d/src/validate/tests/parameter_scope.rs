@@ -278,6 +278,30 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
             .design_record_headers
             .retain(|header| header.record_index != construction);
         assert_invalid(&invalid);
+
+        let mut counted = native.clone();
+        counted.design_types[1] = type_row(
+            100,
+            "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+            16,
+            u64::from(carrier_index),
+        );
+        set_frame(&mut counted, carrier_start + 69, carrier_start + 50);
+        let mut prefix = vec![0; 37];
+        prefix.push(1);
+        crate::test_support::push_marked_reference(&mut prefix, construction);
+        prefix.extend_from_slice(&[0; 9]);
+        carrier_evidence(&mut counted.design_parameter_scopes[1]).prefix = prefix.into();
+        for frame_length in [388, 399, 410, 421] {
+            carrier_evidence(&mut counted.design_parameter_scopes[1]).frame_length = frame_length;
+            let valid = findings(&counted);
+            assert!(valid.is_empty(), "{frame_length}: {valid:?}");
+        }
+        for frame_length in [387, 389, 432] {
+            let mut invalid = counted.clone();
+            carrier_evidence(&mut invalid.design_parameter_scopes[1]).frame_length = frame_length;
+            assert_invalid(&invalid);
+        }
         native.design_record_headers.last_mut().unwrap().byte_offset += 1;
         assert_invalid(&native);
     });

@@ -406,11 +406,9 @@ fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_recor
 
 #[test]
 fn a_retained_partition_keeps_a_body_on_a_torus_the_compact_records_cannot_hold() {
-    use crate::test_support::parasolid::{plane_carrier, torus_carrier, triangle_body};
-    let plane = plane_carrier(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    let triangle = triangle_body();
-    assert!(triangle.starts_with(&plane));
-    let mut body = torus_carrier(
+    use crate::test_support::parasolid::{triangle_sheet, Triangle};
+    let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).on_surface(100)]);
+    nodes.torus(
         100,
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 1.0],
@@ -418,7 +416,7 @@ fn a_retained_partition_keeps_a_body_on_a_torus_the_compact_records_cannot_hold(
         2.0,
         [1.0, 0.0, 0.0],
     );
-    body.extend_from_slice(&triangle[plane.len()..]);
+    let body = nodes.stream_body();
     let decoded = decode(&crate::test_support::container::sldprt_with_body(&body));
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert!(matches!(

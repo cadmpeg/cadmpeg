@@ -463,6 +463,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::CarrierPolylineParameterAssumed { .. }
         | XtLoss::IntersectionChartCountAssumed { .. }
         | XtLoss::IntersectionTerminatorChordAssumed { .. }
+        | XtLoss::IntersectionLimitAbsent { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
         | XtLoss::ChartTrimBounded { .. }

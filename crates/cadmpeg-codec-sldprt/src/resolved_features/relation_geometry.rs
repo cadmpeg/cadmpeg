@@ -31,7 +31,6 @@ use super::typed_relations::{
     marker_relation_contradicts_geometry, native_marker_relation_definition,
     typed_marker_relation_definition_in_sketch,
 };
-use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::Node;
 use crate::design_read::relations::{
     Named, SketchConstraint, SketchConstraintDefinitionInput, SketchLocus, SketchNativeOperand,
@@ -52,6 +51,7 @@ use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const RELATION_PARAMETER_ID_PROPERTY: &str = "sldprt_relation_id";
@@ -987,6 +987,9 @@ pub(crate) fn project_relation_point_geometry(
             let Ok(id) = SketchEntityId::mint(id_text) else {
                 continue;
             };
+            if entities.iter().any(|entity| entity.id() == &id) {
+                continue;
+            }
             let Ok(geometry) =
                 SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end })
             else {
@@ -1101,6 +1104,10 @@ pub(crate) fn project_relation_solved_line_geometry(
     }
 
     for lane in lanes {
+        let lane_key = lane
+            .id
+            .rsplit_once('#')
+            .map_or(lane.id.as_str(), |(_, key)| key);
         let marker_roster: Vec<_> = lane.sketch_entities.iter().collect();
         let marker_roster =
             super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
@@ -1530,7 +1537,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                                 continue;
                             }
                             let id_text = format!(
-                                "sldprt:model:sketch-entity#solver-line:{feature_key}:{}",
+                                "sldprt:model:sketch-entity#solver-line:{lane_key}:{feature_key}:{}",
                                 operand.entity_index
                             );
                             let Ok(id) = SketchEntityId::mint(id_text) else {
@@ -1570,7 +1577,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                     continue;
                 }
                 let id_text = format!(
-                    "sldprt:model:sketch-entity#solver-line:{feature_key}:{}",
+                    "sldprt:model:sketch-entity#solver-line:{lane_key}:{feature_key}:{}",
                     operand.entity_index
                 );
                 let Ok(id) = SketchEntityId::mint(id_text) else {
@@ -3925,6 +3932,13 @@ mod relation_geometry_tests {
         assert!(solver_lines.iter().any(|(start, end)| {
             *start == Point2::new(0.0, 0.0) && *end == Point2::new(10.0, 0.0)
         }));
+        assert!(entities
+            .iter()
+            .filter(|entity| entity.geometry_ref.is_some())
+            .all(|entity| entity
+                .id()
+                .as_str()
+                .starts_with("sldprt:model:sketch-entity#solver-line:test:")));
         assert!(solver_lines.iter().any(|(start, end)| {
             *start == Point2::new(0.0, 5.0) && *end == Point2::new(10.0, 5.0)
         }));

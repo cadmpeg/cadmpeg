@@ -10,23 +10,16 @@ pub(crate) enum F {
     C(u8),
     B(u8),
     V([f64; 3]),
-    /// A short.
-    S(u16),
     /// A logical.
     L(bool),
-    /// A variable real field; its count precedes the node index.
-    Reals(Vec<f64>),
-    /// A variable short field; its count precedes the node index.
-    Shorts(Vec<u16>),
-    /// A variable Hvec field of three-real points; its count precedes the
-    /// node index.
-    Hvecs(Vec<[f64; 3]>),
     /// A variable byte or character field.
     Bytes(Vec<u8>),
     /// A variable integer field.
     Ints(Vec<u32>),
     /// A variable pointer field.
     Pointers(Vec<u16>),
+    /// A pointer in its shortest encoded form, small or large.
+    W(u32),
 }
 
 /// The null-real sentinel.
@@ -61,12 +54,20 @@ fn write_node(
     fields: &[F],
     status: bool,
 ) {
+    write_indexed_node(out, kind, program, &index.to_be_bytes(), fields, status);
+}
+
+fn write_indexed_node(
+    out: &mut Vec<u8>,
+    kind: u16,
+    program: &[u8],
+    index: &[u8],
+    fields: &[F],
+    status: bool,
+) {
     out.extend_from_slice(&kind.to_be_bytes());
     out.extend_from_slice(program);
     let count = fields.iter().find_map(|field| match field {
-        F::Reals(values) => Some(values.len()),
-        F::Shorts(values) => Some(values.len()),
-        F::Hvecs(values) => Some(values.len()),
         F::Bytes(values) => Some(values.len()),
         F::Ints(values) => Some(values.len()),
         F::Pointers(values) => Some(values.len()),
@@ -75,9 +76,11 @@ fn write_node(
     if let Some(count) = count {
         out.extend_from_slice(&u32::try_from(count).unwrap().to_be_bytes());
     }
-    out.extend_from_slice(&index.to_be_bytes());
+    out.extend_from_slice(index);
     for field in fields {
         match field {
+            F::W(value) => cadmpeg_parasolid::pointer::write(out, *value)
+                .expect("the pointer is in the two-word range"),
             F::I(value) => out.extend_from_slice(&value.to_be_bytes()),
             F::P(value) => {
                 out.extend_from_slice(&value.to_be_bytes());
@@ -85,22 +88,11 @@ fn write_node(
                     out.push(0);
                 }
             }
-            F::S(value) => out.extend_from_slice(&value.to_be_bytes()),
             F::R(value) => out.extend_from_slice(&value.to_be_bytes()),
             F::C(value) | F::B(value) => out.push(*value),
             F::L(value) => out.push(u8::from(*value)),
             F::V(values) => values
                 .iter()
-                .for_each(|value| out.extend_from_slice(&value.to_be_bytes())),
-            F::Reals(values) => values
-                .iter()
-                .for_each(|value| out.extend_from_slice(&value.to_be_bytes())),
-            F::Shorts(values) => values
-                .iter()
-                .for_each(|value| out.extend_from_slice(&value.to_be_bytes())),
-            F::Hvecs(values) => values
-                .iter()
-                .flatten()
                 .for_each(|value| out.extend_from_slice(&value.to_be_bytes())),
             F::Bytes(values) => out.extend_from_slice(values),
             F::Ints(values) => values
@@ -182,6 +174,21 @@ pub(crate) fn direct_sequence_of(schema: &str, nodes: &[(u16, u16, Vec<F>)]) -> 
     }
     out.extend_from_slice(&[0, 1, 0, 1]);
     (out, body_offset)
+}
+
+/// [`sequence_of`] whose node indices take their shortest encoded form.
+pub(crate) fn wide_sequence_of(nodes: &[(u16, u32, Vec<F>)]) -> Vec<u8> {
+    let mut out = header();
+    let mut kinds = std::collections::HashSet::new();
+    for (kind, index, fields) in nodes {
+        let program: &[u8] = if kinds.insert(*kind) { &[0xff] } else { &[] };
+        let mut encoded = Vec::new();
+        cadmpeg_parasolid::pointer::write(&mut encoded, *index)
+            .expect("the index is in the two-word range");
+        write_indexed_node(&mut out, *kind, program, &encoded, fields, false);
+    }
+    out.extend_from_slice(&[0, 1, 0, 1]);
+    out
 }
 
 pub(crate) fn topology_sequence_with_face(face: Option<(&[u8], &[F])>) -> (Vec<u8>, usize) {
