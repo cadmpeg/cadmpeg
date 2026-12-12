@@ -132,7 +132,8 @@ fn attach_sketch(ir: &mut CadIr, name: &str, face: TopoName, at: [f64; 3]) {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
 }
 
-fn model_face_names(label: &str, document: &Value) -> Vec<(String, [f64; 3])> {
+fn model_face_names(label: &str, document: &Value) -> Option<Vec<(String, [f64; 3])>> {
+    let cli = solidcraft_cli_path()?;
     let path = std::env::temp_dir().join(format!("solidcraft-{label}-{}.sc", std::process::id()));
     let script = std::env::temp_dir().join(format!(
         "solidcraft-{label}-script-{}.json",
@@ -148,13 +149,6 @@ fn model_face_names(label: &str, document: &Value) -> Vec<(String, [f64; 3])> {
         br#"[{"command":"model.faces","params":{"body":"Body1"}}]"#,
     )
     .unwrap();
-    let cli = std::env::var_os("SOLIDCRAFT_CLI")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-        })
-        .expect("solidcraft-cli 0.60.2");
     let output = std::process::Command::new(cli)
         .args([
             "run",
@@ -180,24 +174,26 @@ fn model_face_names(label: &str, document: &Value) -> Vec<(String, [f64; 3])> {
         .as_array()
         .and_then(|items| items.first())
         .unwrap_or(payload);
-    payload
-        .get("faces")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|face| {
-            let name = face.get("name")?.as_str()?.to_owned();
-            let centroid = face.get("centroid")?.as_array()?;
-            Some((
-                name,
-                [
-                    centroid.first()?.as_f64()?,
-                    centroid.get(1)?.as_f64()?,
-                    centroid.get(2)?.as_f64()?,
-                ],
-            ))
-        })
-        .collect()
+    Some(
+        payload
+            .get("faces")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|face| {
+                let name = face.get("name")?.as_str()?.to_owned();
+                let centroid = face.get("centroid")?.as_array()?;
+                Some((
+                    name,
+                    [
+                        centroid.first()?.as_f64()?,
+                        centroid.get(1)?.as_f64()?,
+                        centroid.get(2)?.as_f64()?,
+                    ],
+                ))
+            })
+            .collect(),
+    )
 }
 
 fn source_free(document: &Value) -> Value {
@@ -383,12 +379,12 @@ fn nested_split_names_follow_timeline_order_through_a_source_free_round_trip() {
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(feature(&output, "Sketch2")["plane"]["name"], piece);
         eval_cli(label, &output);
-        assert!(
-            model_face_names(label, &output)
-                .iter()
-                .any(|(name, _)| name == piece),
-            "{label} missing {piece}"
-        );
+        if let Some(faces) = model_face_names(label, &output) {
+            assert!(
+                faces.iter().any(|(name, _)| name == piece),
+                "{label} missing {piece}"
+            );
+        }
         let again = source_free(&output);
         assert!(again["features"]
             .as_array()
@@ -455,12 +451,13 @@ fn a_reversed_offset_normal_flips_the_emitted_plane_and_the_split_side() {
         feature(&output, "Sketch2")["plane"]["name"],
         "F2:top#[F4:split:+]"
     );
-    let faces = model_face_names("reversed-offset", &output);
-    let positive = faces
-        .iter()
-        .find(|(name, _)| name == "F2:top#[F4:split:+]")
-        .expect("positive piece");
-    assert!((positive.1[0] + 20.0).abs() < 1.0e-6, "{positive:?}");
+    if let Some(faces) = model_face_names("reversed-offset", &output) {
+        let positive = faces
+            .iter()
+            .find(|(name, _)| name == "F2:top#[F4:split:+]")
+            .expect("positive piece");
+        assert!((positive.1[0] + 20.0).abs() < 1.0e-6, "{positive:?}");
+    }
     eval_cli("reversed-offset", &output);
 
     let mut ir = design::cube();
@@ -534,10 +531,11 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
         feature(&output, "Sketch1")["plane"]["plane"]["x_dir"],
         json!([0.0, 0.0, 1.0])
     );
-    let report = eval_cli("datum-xz-basis", &output);
-    let bbox = &report["bodies"][0]["bbox"];
-    assert_eq!(bbox["min"], json!([0.0, 10.0, 0.0]));
-    assert_eq!(bbox["max"], json!([5.0, 20.0, 20.0]));
+    if let Some(report) = eval_cli("datum-xz-basis", &output) {
+        let bbox = &report["bodies"][0]["bbox"];
+        assert_eq!(bbox["min"], json!([0.0, 10.0, 0.0]));
+        assert_eq!(bbox["max"], json!([5.0, 20.0, 20.0]));
+    }
 }
 
 fn second_plate(ir: &mut CadIr) {

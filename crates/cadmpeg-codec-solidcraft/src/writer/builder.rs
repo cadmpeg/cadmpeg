@@ -2401,19 +2401,28 @@ mod tests {
         assert!(features.iter().all(|feature| feature["type"] != "import"));
     }
 
-    fn eval_cli(name: &str, document: &Value) -> Value {
+    fn solidcraft_cli_path() -> Option<std::path::PathBuf> {
+        if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
+            let path = std::path::PathBuf::from(explicit);
+            assert!(
+                path.is_file(),
+                "SOLIDCRAFT_CLI not found: {}",
+                path.display()
+            );
+            return Some(path);
+        }
+        std::env::var_os("HOME")
+            .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
+            .filter(|path| path.is_file())
+    }
+
+    fn eval_cli(name: &str, document: &Value) -> Option<Value> {
+        let cli = solidcraft_cli_path()?;
         let path =
             std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
         let report =
             std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
         std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-        let cli = std::env::var_os("SOLIDCRAFT_CLI")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-            })
-            .expect("solidcraft-cli 0.60.2");
         let output = std::process::Command::new(cli)
             .args([
                 "eval",
@@ -2435,7 +2444,7 @@ mod tests {
             assert!(item["error"].is_null(), "{item}");
             assert_eq!(item["rolled_back"], false, "{item}");
         }
-        parsed
+        Some(parsed)
     }
 
     #[test]
@@ -2476,8 +2485,9 @@ mod tests {
         assert_eq!(feature(&output, "Cut1")["targets"], json!(["Body1"]));
         assert_eq!(feature(&output, "Pattern1")["features"], json!([6]));
         assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
-        let report = eval_cli("authored-chain", &output);
-        assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+        if let Some(report) = eval_cli("authored-chain", &output) {
+            assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+        }
     }
 
     fn extend_tool_setting(
@@ -2644,8 +2654,9 @@ mod tests {
         assert_eq!(feature(&output, "Move1")["bodies"], json!(["Body1"]));
         assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
         assert_eq!(feature(&output, "Cut2")["targets"], json!(["Body2"]));
-        let report = eval_cli("move-then-body", &output);
-        assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+        if let Some(report) = eval_cli("move-then-body", &output) {
+            assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+        }
     }
 
     #[test]

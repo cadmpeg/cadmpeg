@@ -99,22 +99,27 @@ fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {
     *slot = method;
 }
 
-fn solidcraft_cli() -> PathBuf {
-    let explicit = std::env::var_os("SOLIDCRAFT_CLI").map(PathBuf::from);
-    let home =
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"));
-    explicit
-        .or(home)
+fn solidcraft_cli() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
+        let path = PathBuf::from(explicit);
+        assert!(
+            path.is_file(),
+            "SOLIDCRAFT_CLI not found: {}",
+            path.display()
+        );
+        return Some(path);
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
         .filter(|path| path.is_file())
-        .expect("solidcraft-cli 0.60.2")
 }
 
-fn evaluate(name: &str, document: &Value) -> Value {
+fn evaluate(cli: &std::path::Path, name: &str, document: &Value) -> Value {
     let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
     let report_path =
         std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
     std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-    let output = Command::new(solidcraft_cli())
+    let output = Command::new(cli)
         .args([
             "eval",
             &path.to_string_lossy(),
@@ -391,19 +396,18 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
         .iter()
         .all(|feature| feature["type"] != "import"));
     assert_eq!(feature(&again, "Extrude2")["operation"], "new_body");
-    let version = Command::new(solidcraft_cli())
-        .arg("--version")
-        .output()
-        .unwrap();
-    let version_text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&version.stdout),
-        String::from_utf8_lossy(&version.stderr)
-    );
-    assert!(version_text.contains("0.60.2"), "{version_text}");
-    let expected = volume(&evaluate("chain-in", &document));
-    close(volume(&evaluate("chain-out", &written)), expected);
-    close(volume(&evaluate("chain-again", &again)), expected);
+    if let Some(cli) = solidcraft_cli() {
+        let version = Command::new(&cli).arg("--version").output().unwrap();
+        let version_text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&version.stdout),
+            String::from_utf8_lossy(&version.stderr)
+        );
+        assert!(version_text.contains("0.60.2"), "{version_text}");
+        let expected = volume(&evaluate(&cli, "chain-in", &document));
+        close(volume(&evaluate(&cli, "chain-out", &written)), expected);
+        close(volume(&evaluate(&cli, "chain-again", &again)), expected);
+    }
 }
 
 #[test]
@@ -496,19 +500,21 @@ fn stepped_plate_distinguishes_a_rigid_cut_from_a_hole() {
     );
     let written_blind = write_back(decoded_blind.ir()).expect("blind pattern writes");
     let written_hole = write_back(decoded_hole.ir()).expect("hole pattern writes");
-    let blind_volume = volume(&evaluate("step-blind", &blind));
-    let hole_volume = volume(&evaluate("step-hole", &hole));
-    close(blind_volume, 46_720.0);
-    close(hole_volume, 48_000.0 - 400.0 * std::f64::consts::PI);
-    assert!((hole_volume - (48_000.0 - 320.0 * std::f64::consts::PI)).abs() > 1.0);
-    close(
-        volume(&evaluate("step-blind-out", &written_blind)),
-        blind_volume,
-    );
-    close(
-        volume(&evaluate("step-hole-out", &written_hole)),
-        hole_volume,
-    );
+    if let Some(cli) = solidcraft_cli() {
+        let blind_volume = volume(&evaluate(&cli, "step-blind", &blind));
+        let hole_volume = volume(&evaluate(&cli, "step-hole", &hole));
+        close(blind_volume, 46_720.0);
+        close(hole_volume, 48_000.0 - 400.0 * std::f64::consts::PI);
+        assert!((hole_volume - (48_000.0 - 320.0 * std::f64::consts::PI)).abs() > 1.0);
+        close(
+            volume(&evaluate(&cli, "step-blind-out", &written_blind)),
+            blind_volume,
+        );
+        close(
+            volume(&evaluate(&cli, "step-hole-out", &written_hole)),
+            hole_volume,
+        );
+    }
 }
 
 #[test]
@@ -516,14 +522,16 @@ fn a_hole_pattern_inside_the_seed_removes_both_cylinders() {
     let overlap = hole_pattern("overlap-5", 20.0, "10", "5 mm");
     let apart = hole_pattern("overlap-15", 20.0, "10", "15 mm");
     let pair = two_holes();
-    let plate = 80.0 * 40.0 * 20.0;
-    let overlap_removed = plate - volume(&evaluate("overlap-5", &overlap));
-    let apart_removed = plate - volume(&evaluate("overlap-15", &apart));
-    let pair_removed = plate - volume(&evaluate("two-holes", &pair));
-    close(overlap_removed, 2_000.0 * std::f64::consts::PI);
-    close(apart_removed, circle_union(10.0, 15.0, 10.0));
-    close(pair_removed, circle_union(10.0, 5.0, 10.0));
-    assert!((overlap_removed - pair_removed).abs() > 1.0);
+    if let Some(cli) = solidcraft_cli() {
+        let plate = 80.0 * 40.0 * 20.0;
+        let overlap_removed = plate - volume(&evaluate(&cli, "overlap-5", &overlap));
+        let apart_removed = plate - volume(&evaluate(&cli, "overlap-15", &apart));
+        let pair_removed = plate - volume(&evaluate(&cli, "two-holes", &pair));
+        close(overlap_removed, 2_000.0 * std::f64::consts::PI);
+        close(apart_removed, circle_union(10.0, 15.0, 10.0));
+        close(pair_removed, circle_union(10.0, 5.0, 10.0));
+        assert!((overlap_removed - pair_removed).abs() > 1.0);
+    }
     let decoded = decode(&overlap);
     assert_eq!(
         saved(decoded.ir(), "Pattern1")["definition"]["operation"]["value"]["seeds"]["method"]
