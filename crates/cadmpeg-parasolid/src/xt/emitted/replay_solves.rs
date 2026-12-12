@@ -27,6 +27,7 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
+use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
 use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use crate::xt::emitted::carrier::{self};
@@ -54,6 +55,10 @@ const KEY_WORDS: usize = 32 * 1024;
 /// the state that used them least recently.
 #[derive(Default)]
 pub struct ReplaySolves {
+    /// Only one state at a time starts workers for the blend faces. Other
+    /// states visit their faces directly and share the fits in progress.
+    pub(super) blend_workers: Mutex<()>,
+    projections: Arc<Projections>,
     sections: Mutex<Memo<Option<SolvedBlend>>>,
     rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
     charts: Mutex<Memo<Option<RefinedChart>>>,
@@ -230,6 +235,11 @@ impl<T> Generations for Mutex<Memo<T>> {
 }
 
 impl ReplaySolves {
+    /// Share the carrier projections of the current state and its replay.
+    pub fn with_projections<T>(&self, run: impl FnOnce() -> T) -> T {
+        self.projections.scope(run)
+    }
+
     /// Start the next state. The entries the earlier states used stay until
     /// a full budget evicts them, least recent state first.
     pub fn next_state(&self) {

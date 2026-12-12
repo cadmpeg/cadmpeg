@@ -114,3 +114,44 @@ fn blends_that_support_each_other_solve_in_one_level() {
     add_blend(&mut brep, "second", [&floor_id, &first], 1.0);
     assert_eq!(blend_support_levels(&brep), vec![vec![0, 1]]);
 }
+
+#[test]
+fn blend_issues_follow_face_order_across_levels_and_concurrent_states() {
+    use crate::xt::emitted::project::site::{
+        complete_blend_surface_caches, BlendCacheIssue, BlendUnsolved, StoredSpineCharts,
+    };
+    use crate::xt::emitted::replay_solves::ReplaySolves;
+
+    let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
+    let wall = plane("wall", Vector3::new(0.0, 1.0, 0.0));
+    let (floor_id, wall_id) = (floor.id.clone(), wall.id.clone());
+    let mut brep = ProjectedBrep {
+        surfaces: vec![floor, wall],
+        ..ProjectedBrep::default()
+    };
+    let inner = SurfaceId::mint(key("inner")).unwrap();
+    add_blend(&mut brep, "outer", [&floor_id, &inner], 1.0);
+    add_blend(&mut brep, "inner", [&wall_id, &floor_id], 2.0);
+    add_blend(&mut brep, "side", [&floor_id, &wall_id], 3.0);
+    let expected: Vec<_> = brep
+        .faces
+        .iter()
+        .zip([1.0, 2.0, 3.0])
+        .map(|(face, radius)| BlendCacheIssue::Unsolved {
+            face: face.id.clone(),
+            radius,
+            why: BlendUnsolved::NoSpine,
+        })
+        .collect();
+    let solves = ReplaySolves::default();
+    crate::test_support::with_decode_context(|ctx| {
+        let mut complete = || {
+            complete_blend_surface_caches(ctx, Some(&solves), &mut brep, &StoredSpineCharts::new())
+                .unwrap()
+                .issues
+        };
+        assert_eq!(complete(), expected);
+        let _busy = solves.blend_workers.lock().unwrap();
+        assert_eq!(complete(), expected);
+    });
+}

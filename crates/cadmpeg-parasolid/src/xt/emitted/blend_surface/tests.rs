@@ -508,3 +508,29 @@ fn a_spine_knot_beside_a_stretch_end_cuts_no_patch() {
         assert!(pair[1] - pair[0] > (high - low) * 1.0e-6, "{knots:?}");
     }
 }
+
+#[test]
+fn only_an_edge_with_its_own_span_contributes_samples_to_coverage() {
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
+    let (mut boundary, mut covered) = (Vec::new(), Vec::new());
+    crate::test_support::with_decode_context(|ctx| {
+        super::sample_edge(ctx, &curve, None, Some(ends), &mut boundary, &mut covered).unwrap();
+        assert!(covered.is_empty());
+        let count = boundary.len();
+        assert_eq!(count, super::EDGE_SAMPLES + 1);
+        super::sample_edge(
+            ctx,
+            &curve,
+            Some([1.0, 2.0]),
+            None,
+            &mut boundary,
+            &mut covered,
+        )
+        .unwrap();
+        assert_eq!(covered, boundary[..count]);
+        assert_eq!(covered, boundary[count..]);
+    });
+}
