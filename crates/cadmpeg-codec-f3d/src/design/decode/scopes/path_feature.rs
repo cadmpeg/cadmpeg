@@ -172,6 +172,21 @@ pub(super) fn referenced_revolve_reference_loss(
     if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve {
         return None;
     }
+    if let path_features::DesignRevolveTravel::ToTargets(targets) = construction.travel {
+        let reference_at = usize::try_from(
+            targets
+                .side_one
+                .offset
+                .checked_sub(u64::try_from(MARKED_REFERENCE_LEN + 1).ok()?)?,
+        )
+        .ok()?;
+        let reference = marked_record_reference(bytes, reference_at)?;
+        return (Some(reference) != scope.reference_members().values().last().copied())
+            .then(|| crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+                "Revolve scope {} reads the documented to-object fields when the inline scope reference is a non-final member of the ordered reference table.",
+                scope.id
+            )));
+    }
     let length = parameter_scope_payload_length(scope)?;
     construction.solid?;
     let operation = construction
@@ -462,7 +477,7 @@ fn to_object_revolve_construction(
         (None, side_two_at + 1)
     };
     if marked_record_reference(bytes, final_reference_at)
-        != scope.reference_members().values().last().copied()
+        .is_none_or(|reference| ordinal(reference).is_none())
     {
         return None;
     }

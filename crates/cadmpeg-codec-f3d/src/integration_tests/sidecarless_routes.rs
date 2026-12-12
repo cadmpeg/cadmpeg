@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
@@ -58,7 +59,7 @@ fn written(ir: &CadIr) -> (ExportReport, Vec<u8>) {
 }
 
 /// The `arena.omitted` losses of `report` that name the arena `label`.
-fn omissions<'a>(report: &'a ExportReport, label: &str) -> Vec<&'a str> {
+fn omissions<'a>(report: &'a ExportReport, label: &str) -> Vec<&'a LossNote> {
     report
         .losses
         .iter()
@@ -66,12 +67,12 @@ fn omissions<'a>(report: &'a ExportReport, label: &str) -> Vec<&'a str> {
             loss.code.local_code() == "arena.omitted"
                 && loss.message.contains(&format!("`{label}`"))
         })
-        .map(|loss| loss.message.as_str())
         .collect()
 }
 
 /// The copied Design stream holds no feature scope and no sketch placement,
-/// so it reads back no sketch: the write names each record of it, once.
+/// so it reads back no sketch: the write charges each arena of it once, with
+/// the count of its records.
 fn assert_the_unheld_design_is_named_once(ir: &CadIr) {
     assert!(!ir.design.sketches.is_empty());
     let (report, bytes) = written(ir);
@@ -129,12 +130,11 @@ fn assert_the_unheld_design_is_named_once(ir: &CadIr) {
     ] {
         let named = omissions(&report, label);
         assert_eq!(named.len(), 1, "{label}: {:#?}", report.losses);
-        let (_, listed) = named[0].split_once("omitted: ").expect("the ids");
-        let mut listed = listed.split(", ").collect::<Vec<_>>();
-        let mut ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
-        listed.sort_unstable();
-        ids.sort_unstable();
-        assert_eq!(listed, ids, "{label}");
+        assert_eq!(
+            named[0].count,
+            Some(u64::try_from(ids.len()).unwrap()),
+            "{label}"
+        );
     }
 }
 

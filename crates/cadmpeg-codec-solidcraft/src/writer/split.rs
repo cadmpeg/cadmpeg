@@ -2,7 +2,6 @@
 //! Lower a face split by a plane to `SolidCraft` `split_face`.
 
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::CadIr;
@@ -14,11 +13,13 @@ pub(super) fn record(
     ir: &CadIr,
     lineage: &mut Lineage,
     split: &Split,
-    id: u64,
-    feature: &FeatureId,
-    name: &str,
-    suppressed: bool,
+    item: &super::lower::LoweredFeature,
+    ownership: super::planes::PlaneOwnership<'_>,
 ) -> Result<Value, CodecError> {
+    let id = item.id;
+    let feature = &item.feature.id;
+    let name = item.feature.name.as_deref().unwrap_or("Split");
+    let suppressed = item.suppressed;
     if !split.native_options.is_empty() || !split_settings_ok(&split.source_settings) {
         return Err(refuse("has unsupported options"));
     }
@@ -75,7 +76,7 @@ pub(super) fn record(
     let Some(body) = body else {
         return Err(refuse("has no target faces"));
     };
-    let tool = super::planes::construction_plane_ref(ir, tool, lineage)?;
+    let tool = super::planes::construction_plane_ref(ir, tool, lineage, ownership)?;
     if !suppressed {
         lineage.splits.insert(
             feature.clone(),

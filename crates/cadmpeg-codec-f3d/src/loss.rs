@@ -116,6 +116,8 @@ pub(crate) enum F3dLossCode {
     WorkPlaneThreePointUnchecked,
     /// An offset work plane states its offset but not the plane it offsets.
     WorkPlaneOffsetParentUnread,
+    /// An offset plane's parent is derived with the solved plane's orientation.
+    WorkPlaneOffsetParentInferred,
     /// A work plane states the roles of its inputs from its placement rule
     /// without resolving the inputs.
     WorkPlaneInputRolesUnchecked,
@@ -226,6 +228,7 @@ pub(crate) enum F3dLossCode {
     /// Registered component entities with no context-UUID binding in this
     /// document; their naming spaces are dropped.
     ComponentNamingSpaceUnbound,
+    ComponentReferenceContextAssumed,
     /// An empty-path root frame has no decoded component-definition reference.
     RootInstanceDefinitionUnbound,
     /// Alternate occurrence frames without a unique primary-indexed selection.
@@ -467,7 +470,7 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
-    /// A Hole whose face selection has an identity that binds no face is read
+    /// A Hole whose face selection has no resolved historical face is read
     /// as starting on the one plane face of its input state that holds its
     /// positions and faces against its drilling direction.
     HoleStartFaceAssumed,
@@ -485,6 +488,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
+    /// Equal-radius blend edges fill unresolved members in stable-slot order.
+    FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
     FeatureFilletSetInputUnresolved,
     HoleStandardSizingAssumed,
@@ -629,6 +634,8 @@ pub(crate) enum F3dLossCode {
     HistoricalFilletEdgeInferred,
     /// An edge-treatment edge is read from the faces its recipe names; it bounds no candidate face.
     HistoricalEdgeSelectionInferred,
+    /// A sweep path uses the unique wire edge named by its persistent references.
+    HistoricalSweepWireReferenceAssumed,
     /// A one-side edge recipe is read with its two values as zero-based
     /// prefix-reference ordinals after the one-based readings select no edge.
     HistoricalEdgeOneSideBaseAssumed,
@@ -663,6 +670,8 @@ pub(crate) enum F3dLossCode {
     /// A `Fillet` edge is the one of several shared support edges along the
     /// blend axis whose span covers the blend's axial extent.
     HistoricalFilletEdgeCovering,
+    /// One shared edge intersects the blend extent without covering it.
+    HistoricalFilletEdgeOverlapAssumed,
     /// Sketch relations retain native operands; no unique neutral relation.
     SketchRelationNativeRetained,
     /// An equal relation on elliptical entities has no neutral form: a sketch
@@ -911,8 +920,8 @@ pub(crate) enum F3dLossCode {
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
-    /// A Rib or Web whose draft angle and root fillet radius stay in its
-    /// native options (DR-1250).
+    /// A Rib or Web whose nonzero or unevaluated draft angle or root fillet
+    /// radius stays in its native options (DR-1250).
     FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
     ReplaceFaceIdentityAssumed,
@@ -966,7 +975,7 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeExtentNative,
     /// An Extrude face extent has fewer termination groups than its side count.
     FeatureExtrudeTerminationMissing,
-    /// A marker-one `Revolve` scope has a token-independent frame length outside its documented set.
+    /// A `Revolve` scope uses documented fields with an assumed frame length or reference order.
     FeatureRevolveLayoutAssumed,
     /// A Revolve scope frame matches no admitted Revolve form; its
     /// construction stays undecoded.
@@ -1402,6 +1411,7 @@ impl F3dLossCode {
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
             Self::WorkPlaneThreePointUnchecked => "work-plane.three-point-unchecked",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
+            Self::WorkPlaneOffsetParentInferred => "work-plane.offset-parent-inferred",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
@@ -1466,6 +1476,9 @@ impl F3dLossCode {
             Self::ComponentInsertContainerAssumed => "assembly.component-insert-container-assumed",
             Self::ComponentDefinitionRevised => "assembly.component-definition-revised",
             Self::ComponentNamingSpaceUnbound => "assembly.component-naming-space-unbound",
+            Self::ComponentReferenceContextAssumed => {
+                "assembly.component-reference-context-assumed"
+            }
             Self::RootInstanceDefinitionUnbound => "assembly.root-instance-definition-unbound",
             Self::SavedFreeEdgeBodyUnowned => "assembly.saved-free-edge-body-unowned",
             Self::LocalOccurrenceEnvelopeNative => "assembly.local-occurrence-envelope-native",
@@ -1667,6 +1680,7 @@ impl F3dLossCode {
             }
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
             Self::FeatureFilletMidpointOrderAssumed => "feature.fillet-midpoint-order-assumed",
+            Self::FeatureFilletMemberEdgeOrderAssumed => "feature.fillet-member-edge-order-assumed",
             Self::FeatureFilletSetInputUnresolved => "feature.fillet-set-input-unresolved",
             Self::HoleStandardSizingAssumed => "feature.hole-standard-sizing-assumed",
             Self::FeatureScopeUnprojected => "feature.scope-unprojected",
@@ -1726,6 +1740,7 @@ impl F3dLossCode {
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
+            Self::HistoricalSweepWireReferenceAssumed => "history.sweep-wire-reference-assumed",
             Self::HistoricalEdgeOneSideBaseAssumed => {
                 "feature.edge-recipe-one-side-zero-based-assumed"
             }
@@ -1747,6 +1762,7 @@ impl F3dLossCode {
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
             Self::HistoricalFilletEdgeCovering => "history.fillet-edge-covering",
+            Self::HistoricalFilletEdgeOverlapAssumed => "history.fillet-edge-overlap-assumed",
             Self::SketchRelationNativeRetained => "sketch.relation-native",
             Self::SketchEqualEllipsesNative => "sketch.equal-ellipses-native",
             Self::SketchDimensionNativeRetained => "sketch.dimension-native",
@@ -2355,6 +2371,7 @@ impl F3dLossCode {
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
@@ -2419,6 +2436,7 @@ impl F3dLossCode {
             | Self::RootInstanceDefinitionUnbound
             | Self::ComponentDefinitionRevised
             | Self::ComponentNamingSpaceUnbound
+            | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
             | Self::AssemblyLinkedMemberUnjoined
@@ -2515,6 +2533,7 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureNullFlagAssumed
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
             | Self::FeatureFilletPaddingAssumed
+            | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
@@ -2577,6 +2596,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
+            | Self::HistoricalSweepWireReferenceAssumed
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -2589,6 +2609,7 @@ impl F3dLossCode {
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
             | Self::HistoricalFilletEdgeAmbiguous
+            | Self::HistoricalFilletEdgeOverlapAssumed
             | Self::HistoricalFilletEdgeCovering
             | Self::SketchRelationNativeRetained
             | Self::SketchEqualEllipsesNative
@@ -3097,6 +3118,7 @@ impl F3dLossCode {
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
@@ -3118,6 +3140,7 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureNullFlagAssumed
             | Self::FeatureBaseFeatureSuffixRunOrderAssumed
             | Self::FeatureFilletPaddingAssumed
+            | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
@@ -3175,6 +3198,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
+            | Self::HistoricalSweepWireReferenceAssumed
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -3187,6 +3211,7 @@ impl F3dLossCode {
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
             | Self::HistoricalFilletEdgeAmbiguous
+            | Self::HistoricalFilletEdgeOverlapAssumed
             | Self::HistoricalFilletEdgeCovering
             | Self::SketchRelationNativeRetained
             | Self::SketchEqualEllipsesNative
@@ -3441,6 +3466,7 @@ impl F3dLossCode {
             | Self::RootInstanceDefinitionUnbound
             | Self::ComponentDefinitionRevised
             | Self::ComponentNamingSpaceUnbound
+            | Self::ComponentReferenceContextAssumed
             | Self::AssemblyMemberJointPlacementBound => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -3659,6 +3685,7 @@ mod tests {
                 "work-plane.construction-unread",
                 "work-plane.three-point-unchecked",
                 "work-plane.offset-parent-unread",
+                "work-plane.offset-parent-inferred",
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
@@ -3715,6 +3742,7 @@ mod tests {
                 "assembly.legacy-insert-frame-assumed",
                 "assembly.component-definition-revised",
                 "assembly.component-naming-space-unbound",
+                "assembly.component-reference-context-assumed",
                 "assembly.root-instance-definition-unbound",
                 "assembly.local-occurrence-envelope-superseded",
                 "assembly.local-occurrence-envelope-native",
@@ -3840,6 +3868,7 @@ mod tests {
                 "feature.base-feature-suffix-run-order-assumed",
                 "feature.fillet-padding-assumed",
                 "feature.fillet-midpoint-order-assumed",
+                "feature.fillet-member-edge-order-assumed",
                 "feature.fillet-set-input-unresolved",
                 "feature.hole-standard-sizing-assumed",
                 "feature.align-operands-unresolved",
@@ -3902,6 +3931,7 @@ mod tests {
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
+                "history.sweep-wire-reference-assumed",
                 "feature.edge-recipe-one-side-zero-based-assumed",
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
@@ -3913,6 +3943,7 @@ mod tests {
                 "history.body-recipe-history-inferred",
                 "history.fillet-edge-ambiguous",
                 "history.fillet-edge-covering",
+                "history.fillet-edge-overlap-assumed",
                 "sketch.relation-native",
                 "sketch.equal-ellipses-native",
                 "sketch.dimension-native",

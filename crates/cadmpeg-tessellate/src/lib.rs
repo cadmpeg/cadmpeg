@@ -7,7 +7,8 @@
 //! edge-curve samples shared across adjacent faces. Triangulation refines
 //! until the chordal deviation and normal-angle bounds of [`Options`] hold.
 //! Each [`FaceMesh`] also carries directed parameter-space [`CoedgeTrace`]
-//! polylines and the maximum boundary-to-surface deviation.
+//! polylines, cubic [`DerivedPcurve`]s where [`Options::pcurve_tolerance`]
+//! asks for them, and the maximum boundary-to-surface deviation.
 //!
 //! ```
 //! use cadmpeg_tessellate::{Options, Tessellator};
@@ -25,12 +26,14 @@ mod count;
 mod domain;
 mod face;
 mod ordered;
+mod pcurve;
 mod plane;
 mod refine;
 mod surface;
 mod triangulate;
 
 pub use face::{CoedgeTrace, FaceMesh, Refusal};
+pub use pcurve::DerivedPcurve;
 
 use std::collections::{HashMap, HashSet};
 

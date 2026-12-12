@@ -207,6 +207,9 @@ fn a_line_or_circle_marker_without_coordinates_keeps_its_role_and_identity() {
     );
     assert!(losses[0].message.contains(entities[curve].id().as_str()));
     assert!(losses[0].message.contains("line-or-circle handle curve"));
+    assert!(losses[0]
+        .message
+        .contains("record reason sketch-curve-record-not-listed"));
 }
 
 #[test]

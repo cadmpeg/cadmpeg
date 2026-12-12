@@ -332,12 +332,12 @@ size = 6
 note = "§3.2 states no field after the value."
 
 [[record]]
-name = "part_feature_object"
+name = "function_object"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
-section = "4.3"
+section = "4.2"
 anchor = "The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word."
-size = 12
+size = 136
 
 [[record.gap]]
 offset = 0
@@ -350,6 +350,51 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word."
+
+[[record.gap]]
+offset = 12
+size = 120
+note = "The prefix between the state word and the function block count."
+
+[[record.field]]
+name = "block_count"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "132 is a byte count `L`"
+
+[[record]]
+name = "navigator_prefix"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.1"
+anchor = "object offset 12."
+size = 28
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame."
+
+[[record.field]]
+name = "flags"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a `u32` flag word"
+
+[[record.field]]
+name = "guid"
+offset = 12
+type = "bytes[16]"
+source = "spec"
+anchor = "object offset 12."
+
+[[not_applicable]]
+area = "Navigator entry grammar"
+section = "4.1"
+anchor = "The rest of the object has this sequence."
+reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar."
 
 [[record]]
 name = "group_feature_object"
@@ -743,7 +788,7 @@ name = "kind"
 offset = 16
 type = "u32"
 source = "spec"
-anchor = "| 16 | `u32` entry kind: `1` design body, `2` construction body |"
+anchor = "| 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |"
 
 [[record.field]]
 name = "body_id"
@@ -764,4 +809,24 @@ name = "name_count"
 offset = 28
 type = "u32"
 source = "spec"
-anchor = "| 28 | `u32` name count `n` |"
+anchor = "| 28 | `u32` feature name count `n` |"
+
+[[record]]
+name = "parts_lite_body_name"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
+section = "9.2"
+anchor = "Offsets below count from the end of"
+size = 80
+
+[[record.gap]]
+offset = 0
+size = 76
+note = "§9.2 states no field between the end of the feature name and the body name count."
+
+[[record.field]]
+name = "count"
+offset = 76
+type = "u32"
+source = "spec"
+anchor = "| 76 | `u32` body name count `k` |"

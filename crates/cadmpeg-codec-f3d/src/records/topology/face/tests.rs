@@ -411,3 +411,24 @@ fn a_face_recipe_node_has_two_side_clauses_only_with_a_two_side_structure() {
     structure.sides.push(side);
     assert!(node.has_two_side_clauses());
 }
+
+#[test]
+fn hole_placement_face_slot_survives_native_record_serialization() {
+    let mut operand = crate::test_support::history::bounded_face_operand(Vec::new());
+    assert!(json::to_value(&operand)
+        .unwrap()
+        .get("placement_face_slot")
+        .is_none());
+    operand.placement_face_slot = Some(3);
+    let cloned = operand.clone();
+    assert_eq!(cloned.placement_face_slot, Some(3));
+    let wire = super::DesignFaceOperandWire::from(cloned);
+    assert_eq!(
+        json::to_vec(&operand).unwrap(),
+        json::to_vec(&wire).unwrap()
+    );
+    let value = json::to_value(&operand).unwrap();
+    assert_eq!(value["placement_face_slot"], cadmpeg_core::json!(3));
+    let restored: super::DesignFaceOperand = json::from_value(value).unwrap();
+    assert_eq!(restored.placement_face_slot, Some(3));
+}

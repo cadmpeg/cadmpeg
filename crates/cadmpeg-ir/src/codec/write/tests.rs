@@ -822,10 +822,10 @@ fn the_wrapper_charges_one_loss_per_omitted_nonempty_arena() {
     );
 }
 
-/// An `arena.omitted` loss lists every omitted id, sorted, after the count
-/// (§3.2).
+/// An `arena.omitted` loss for an omitted arena states the arena and the
+/// count of its records, and lists no id (§3.2).
 #[test]
-fn an_arena_omitted_loss_lists_the_sorted_ids_after_the_count() {
+fn an_arena_omitted_loss_states_the_count_of_the_omitted_arena() {
     let mut ir = CadIr::empty();
     for ordinal in [2, 10, 1] {
         ir.process
@@ -846,9 +846,9 @@ fn an_arena_omitted_loss_lists_the_sorted_ids_after_the_count() {
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert_eq!(
         losses[0].message,
-        "the cadir write does not represent model arena `process.groups`: 3 record(s) omitted: \
-         test:process:group#1, test:process:group#10, test:process:group#2"
+        "the cadir write does not represent model arena `process.groups`: 3 record(s) omitted"
     );
+    assert_eq!(losses[0].count, Some(3));
 }
 
 #[test]

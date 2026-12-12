@@ -56,11 +56,14 @@ use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;
+use crate::text::syntax::Value;
 use text::{
-    asset, float, floats, past_binary32, point32, push_floats, push_formatted, push_point32,
-    quoted, real, tuple, tuple32, Emitter, Names,
+    asset, float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    Integers, Names,
 };
 
+/// Face target for each of B-rep export and fallback in a batch of bodies.
+const AHEAD_FACES: usize = 512;
 /// Name of the root prim.
 const ROOT: &str = "World";
 /// Name of the abstract prim that holds shared definitions.
@@ -177,7 +180,9 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
 pub(crate) type Member = (String, Vec<u8>);
 
 /// Plans a USDA write in the encode session `ctx`, and returns the members a
-/// package holds beside the layer when `packaged`.
+/// package holds beside the layer when `packaged`. With `holding`, the
+/// layer text holds each numeric array as an index into the values
+/// returned beside it ([`Emitter::holding`]).
 ///
 /// # Errors
 ///
@@ -188,7 +193,8 @@ pub(crate) fn plan(
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
     packaged: bool,
-) -> Result<(ExportBody, Vec<Member>), CodecError> {
+    holding: bool,
+) -> Result<(ExportBody, Vec<Member>, Vec<Value>), CodecError> {
     let version = target
         .synthesized_row()
         .and_then(|(index, _)| crate::TARGET_VERSIONS.get(index).copied());
@@ -210,7 +216,10 @@ pub(crate) fn plan(
         writer.package = Some(Vec::new());
         writer.assets = input.assets;
     }
-    let (text, holds_prims) = writer.layer();
+    if holding {
+        writer.out = Emitter::holding();
+    }
+    let (text, stored, holds_prims) = writer.layer();
     // A face the session refused is no unmeshed face but the session's
     // refusal (§2.5).
     if let Some(limit) = ctx.resource_refusal() {
@@ -242,7 +251,7 @@ pub(crate) fn plan(
         body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
         body
     };
-    Ok((body, members))
+    Ok((body, members, stored))
 }
 
 /// The note text of a layer of `metres` metres per unit.
@@ -433,8 +442,6 @@ struct Writer<'ir> {
     physics: physics::Plan,
     /// Meshes the faces of bodies with no tessellation.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
-    /// The bodies whose B-rep faces the tessellator meshed ahead.
-    ahead: brep_array::Ahead<'ir>,
     /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     /// The identity index of the model.
@@ -633,7 +640,6 @@ impl<'ir> Writer<'ir> {
                 out
             },
             definition_meshes,
-            ahead: brep_array::Ahead::default(),
             mesh_options: BTreeMap::new(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
@@ -683,9 +689,10 @@ impl<'ir> Writer<'ir> {
         }
     }
 
-    /// The layer text, and whether it holds a prim. Every prim writes a
-    /// record of the document; the layer metadata is the writer's own.
-    fn layer(&mut self) -> (String, bool) {
+    /// The layer text, the values it holds beside it, and whether it holds
+    /// a prim. Every prim writes a record of the document; the layer
+    /// metadata is the writer's own.
+    fn layer(&mut self) -> (String, Vec<Value>, bool) {
         // A root definition the source names, or one that owns bodies beside
         // stating structure, is written as the root prim; an unnamed one is
         // the layer itself, and its occurrences are the root prims.
@@ -777,10 +784,12 @@ impl<'ir> Writer<'ir> {
                     }
                 }
                 let root = self.root_placement();
-                for body in &self.ir.geometry.bodies {
-                    if !self.owned.contains(&body.id) {
-                        self.body(body, &mut names, &root, None);
-                    }
+                for chunk in self.ir.geometry.bodies.chunks(AHEAD_FACES) {
+                    let unowned: Vec<_> = chunk
+                        .iter()
+                        .filter(|body| !self.owned.contains(&body.id))
+                        .collect();
+                    self.bodies(&unowned, &mut names, &root, None);
                 }
                 for tessellation in &self.ir.model.tessellations {
                     if self.is_free_mesh(tessellation) {
@@ -840,7 +849,7 @@ impl<'ir> Writer<'ir> {
         self.unwritten.past_range_values.extend(header.values);
         let holds_prims = !prims.trim().is_empty();
         prims.insert_str(0, &header.text);
-        (prims, holds_prims)
+        (prims, finished.stored, holds_prims)
     }
 
     /// The `Looks` scope with one material per appearance, under the root
@@ -1097,7 +1106,7 @@ impl<'ir> Writer<'ir> {
                     if !has_binding
                         && named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence"))
                     {
-                        self.body(body, names, &placement, Some(&name));
+                        self.bodies(&bodies, names, &placement, Some(&name));
                         self.stack.pop();
                         self.occurrence_active.pop();
                         return;
@@ -1158,9 +1167,7 @@ impl<'ir> Writer<'ir> {
                 child_names.reserve(&self.body_name(body));
             }
         }
-        for body in bodies {
-            self.body(body, &mut child_names, &Placement::default(), None);
-        }
+        self.bodies(&bodies, &mut child_names, &Placement::default(), None);
         self.definition_mesh_prims(&meshes, &mut child_names);
         for child in children {
             self.occurrence(child, &mut child_names, None, &path);
@@ -1511,6 +1518,24 @@ impl<'ir> Writer<'ir> {
             })
     }
 
+    /// Writes the bodies of one prim or the layer in their given order.
+    /// A single body can take the name of its enclosing prim.
+    fn bodies(
+        &mut self,
+        bodies: &[&'ir Body],
+        names: &mut Names,
+        placement: &Placement<'_>,
+        name: Option<&str>,
+    ) {
+        let mut prepared = 0;
+        for (at, body) in bodies.iter().enumerate() {
+            if self.exact_brep && at == prepared {
+                prepared += self.mesh_ahead(&bodies[at..], AHEAD_FACES);
+            }
+            self.body(body, names, placement, name);
+        }
+    }
+
     /// Writes one body. A body of one geometry prim is written as that prim
     /// with `placement`; otherwise an `Xform` prim with `placement` holds the
     /// geometry prims.
@@ -1780,16 +1805,18 @@ impl<'ir> Writer<'ir> {
             bounds = Some(grow(bounds, values));
         }
         self.extent(bounds);
-        let triangles = tessellation.triangles();
+        let triangles = match tessellation.mesh() {
+            TessellationMesh::List { triangles, .. }
+            | TessellationMesh::ShadedList { triangles, .. } => triangles,
+            _ => &tessellation.triangles(),
+        };
         self.out
-            .values("int[] faceVertexCounts", &triangles, "", |line, _| {
-                line.push('3');
-            });
+            .values("int[] faceVertexCounts", triangles, "", &Constant(3));
         self.out.values(
             "int[] faceVertexIndices",
             triangles.as_flattened(),
             "",
-            |line, index| push_formatted(line, format_args!("{index}")),
+            &Integers,
         );
         let normals = match tessellation.mesh() {
             TessellationMesh::ShadedList { .. } | TessellationMesh::ShadedStrips { .. } => {
@@ -1817,18 +1844,14 @@ impl<'ir> Writer<'ir> {
                 self.out.array("normal3f[] normals", &texts, " (");
             } else {
                 self.out
-                    .values("normal3f[] normals", &normals, " (", |line, normal| {
-                        push_floats(line, &normal);
-                    });
+                    .values("normal3f[] normals", &normals, " (", &text::FLOATS);
             }
             self.out
                 .line(&format!("    interpolation = {}", quoted(interpolation)));
             self.out.line(")");
         }
         self.out
-            .values("point3f[] points", &points, "", |line, point| {
-                push_point32(line, &point);
-            });
+            .values("point3f[] points", &points, "", &text::POINTS);
         if let Some(colors) = tessellation.colors() {
             let interpolation = match colors.addressing {
                 ColorAddressing::Vertex => "vertex",
@@ -2312,7 +2335,7 @@ impl<'ir> Writer<'ir> {
             // own prim inside the prototype prim.
             match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
                 ([body], [], []) if named_as(body, &name) => {
-                    self.body(body, &mut names, &Placement::default(), Some(&name));
+                    self.bodies(&bodies, &mut names, &Placement::default(), Some(&name));
                     continue;
                 }
                 ([], [], [mesh]) if mesh_named_as(mesh, &name) => {
@@ -2325,9 +2348,7 @@ impl<'ir> Writer<'ir> {
             self.out.line(&format!("def Xform {}", quoted(&name)));
             self.out.open();
             self.stack.extend([PROTOTYPES.to_owned(), name.clone()]);
-            for body in bodies {
-                self.body(body, &mut names, &Placement::default(), None);
-            }
+            self.bodies(&bodies, &mut names, &Placement::default(), None);
             self.definition_mesh_prims(&meshes, &mut names);
             for occurrence in occurrences {
                 self.occurrence(occurrence, &mut names, None, &[]);

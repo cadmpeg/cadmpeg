@@ -44982,7 +44982,7 @@ name = "rib_scope_head"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The Rib scope head stores nine zero bytes at offsets 11 through 19"
+anchor = "With presence byte `1` an empty property block"
 size = 42
 
 [[record.field]]
@@ -45000,11 +45000,11 @@ source = "spec"
 anchor = "nine zero bytes at offsets 11 through 19"
 
 [[record.field]]
-name = "marker"
+name = "property_presence"
 offset = 20
 type = "u8"
 source = "spec"
-anchor = "byte `1` at offset 20"
+anchor = "the property-block presence byte at offset 20"
 value = 1
 
 [[record.field]]
@@ -45028,7 +45028,7 @@ name = "first_curve"
 offset = 29
 type = "u64"
 source = "spec"
-anchor = "the u64 record index of the first profile sketch curve at offset 29"
+anchor = "the curve index at offset 29"
 
 [[record.field]]
 name = "group_marker"
@@ -45043,14 +45043,74 @@ name = "group_count"
 offset = 38
 type = "u32"
 source = "spec"
-anchor = "the u32 profile-group count `g` at offset 38"
+anchor = "`g` at offset 38"
+
+[[record]]
+name = "rib_scope_head_no_block"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "With presence byte `0` the head stores no property block"
+size = 38
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The Rib scope head stores"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "the property-block presence byte at offset 20"
+value = 0
+
+[[record.field]]
+name = "one_word"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at offset 21"
+value = 1
+
+[[record.field]]
+name = "first_curve"
+offset = 25
+type = "u64"
+source = "spec"
+anchor = "the u64 record index of the first profile sketch curve at offset 25"
+
+[[record.field]]
+name = "group_marker"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "byte `1` at offset 33"
+value = 1
+
+[[record.field]]
+name = "group_count"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "the u32 profile-group count `g` at offset 34"
 
 [[record]]
 name = "web_scope_head"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The Web scope head stores the extend byte at offset 25"
+anchor = "The Web scope head stores the extend byte at offset 21 or 25"
 size = 43
 
 [[record.field]]
@@ -45068,11 +45128,11 @@ source = "spec"
 anchor = "nine zero bytes at offsets 11 through 19"
 
 [[record.field]]
-name = "marker"
+name = "property_presence"
 offset = 20
 type = "u8"
 source = "spec"
-anchor = "byte `1` at offset 20"
+anchor = "the property-block presence byte at offset 20"
 value = 1
 
 [[record.field]]
@@ -45088,14 +45148,14 @@ name = "extended"
 offset = 25
 type = "u8"
 source = "spec"
-anchor = "The Web scope head stores the extend byte at offset 25"
+anchor = "The Web scope head stores the extend byte at offset 21 or 25"
 
 [[record.field]]
 name = "one_word"
 offset = 26
 type = "u32"
 source = "spec"
-anchor = "u32 `1` at offset 26"
+anchor = "u32 `1` at offset 22 or 26"
 value = 1
 
 [[record.field]]
@@ -45103,14 +45163,14 @@ name = "first_curve"
 offset = 30
 type = "u64"
 source = "spec"
-anchor = "the curve index at offset 30"
+anchor = "the curve index at offset 26 or 30"
 
 [[record.field]]
 name = "group_marker"
 offset = 38
 type = "u8"
 source = "spec"
-anchor = "byte `1` at offset 38"
+anchor = "byte `1` at offset 34 or 38"
 value = 1
 
 [[record.field]]
@@ -45118,7 +45178,74 @@ name = "group_count"
 offset = 39
 type = "u32"
 source = "spec"
-anchor = "`g` at offset 39"
+anchor = "`g` at offset 35 or 39"
+
+[[record]]
+name = "web_scope_head_no_block"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The Web scope head stores the extend byte at offset 21 or 25"
+size = 39
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The Rib scope head stores"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "the property-block presence byte at offset 20"
+value = 0
+
+[[record.field]]
+name = "extended"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "The Web scope head stores the extend byte at offset 21 or 25"
+
+[[record.field]]
+name = "one_word"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at offset 22 or 26"
+value = 1
+
+[[record.field]]
+name = "first_curve"
+offset = 26
+type = "u64"
+source = "spec"
+anchor = "the curve index at offset 26 or 30"
+
+[[record.field]]
+name = "group_marker"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "byte `1` at offset 34 or 38"
+value = 1
+
+[[record.field]]
+name = "group_count"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "`g` at offset 35 or 39"
 
 [[record]]
 name = "rib_wall_controls"
