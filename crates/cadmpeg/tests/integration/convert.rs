@@ -479,6 +479,68 @@ fn an_f3d_geometry_depth_step_conversion_writes_the_full_decode_bytes() {
     );
 }
 
+#[cfg(all(feature = "fcstd", feature = "step"))]
+#[test]
+fn only_the_default_step_conversion_skips_foreign_native_checks() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("part.FCStd");
+    fs::write(
+        &input,
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/design_history.FCStd"),
+    )
+    .unwrap();
+    for (name, flags) in [
+        ("default", &[][..]),
+        ("full", &["--full-decode"][..]),
+        ("strict", &["--reject-errors"][..]),
+        (
+            "strict-container",
+            &["--reject-errors", "--container-only"][..],
+        ),
+    ] {
+        let path = dir.path().join(format!("{name}.json"));
+        Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .arg("convert")
+            .arg(&input)
+            .args(["-f", "step", "--report"])
+            .arg(&path)
+            .args(flags)
+            .assert()
+            .success();
+        let report: serde_json::Value = json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let check = &report["check_report"];
+        assert!(check.is_object());
+        if name == "default" {
+            assert_eq!(
+                check["coverage"]["skipped_native"],
+                cadmpeg_core::json!(["fcstd"])
+            );
+            let output = Command::cargo_bin("cadmpeg")
+                .unwrap()
+                .args(["query", "summary"])
+                .arg(&path)
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone();
+            let summary = String::from_utf8(output).unwrap();
+            assert!(
+                summary.contains("check_skipped_native\t[\"fcstd\"]"),
+                "{summary}"
+            );
+            assert!(
+                summary.contains("check_excluded_classes\t[\"design\",\"process\"]"),
+                "{summary}"
+            );
+        } else {
+            assert_eq!(report["decode_report"]["transfer"]["kind"], "design");
+            assert!(check.get("coverage").is_none(), "{check}");
+        }
+    }
+}
+
 /// A loss policy judges the whole source, so every `--reject-lossy` scope
 /// decodes at full depth. A geometry-depth decode of this part holds none of
 /// its design history, so STEP export would report none of it lost.

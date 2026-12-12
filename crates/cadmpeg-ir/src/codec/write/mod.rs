@@ -254,6 +254,17 @@ impl<E: EncoderBackend> Encoder for E {
     }
 }
 
+fn carried_records<'a, T: crate::schema::ArenaRecord>(
+    coverage: &ArenaCoverage,
+    records: &'a [T],
+) -> &'a [T] {
+    if coverage.carries(T::KIND) {
+        records
+    } else {
+        &[]
+    }
+}
+
 /// Plans the output of one file from `input`'s document, in the encode's
 /// session `ctx`: its report, coverage, payload, and annotations
 /// ([`ExportBody::annotations`]). The caller charges
@@ -366,35 +377,30 @@ fn plan_output<E: EncoderBackend>(
         });
         let design = &input.ir.design;
         let model = &input.ir.model;
-        let incomplete = design
-            .scopes
+        let incomplete = carried_records(&coverage, &design.scopes)
             .iter()
             .filter(|scope| scope.unstated.is_some())
             .map(|scope| scope.definition.as_str())
             .chain(
-                design
-                    .containers
+                carried_records(&coverage, &design.containers)
                     .iter()
                     .filter(|container| matches!(container, Container::Unstated { .. }))
                     .map(|container| container.id().as_str()),
             )
             .chain(
-                model
-                    .product_definitions
+                carried_records(&coverage, &model.product_definitions)
                     .iter()
                     .filter(|definition| definition.unstated.is_some())
                     .map(|definition| definition.id.as_str()),
             )
             .chain(
-                design
-                    .configurations
+                carried_records(&coverage, &design.configurations)
                     .iter()
                     .filter(|configuration| configuration.unstated.is_some())
                     .map(|configuration| configuration.id.as_str()),
             )
             .chain(
-                design
-                    .arrangements
+                carried_records(&coverage, &design.arrangements)
                     .iter()
                     .filter(|arrangement| arrangement.unstated.is_some())
                     .map(|arrangement| arrangement.id.as_str()),
@@ -456,23 +462,22 @@ fn plan_output<E: EncoderBackend>(
             E::DEMAND.depth()
         ));
     }
-    let unread: Vec<&Omitted> = input
-        .ir
-        .omitted()
-        .iter()
-        .filter(|omitted| match omitted {
-            Omitted::Product(product) => E::DEMAND.wants(*product),
-            Omitted::Unknown(_) => true,
-        })
-        .collect();
+    let mut unread = Vec::new();
+    for omitted in input.ir.omitted().iter() {
+        match omitted {
+            Omitted::Product(product) if !E::DEMAND.wants(*product) => {
+                losses.push(loss::ExportLossCode::ProductOmitted.note(format!(
+                    "the {} write does not represent `{product}`, which the decode skipped",
+                    E::FORMAT
+                )));
+            }
+            _ => unread.push(omitted.name()),
+        }
+    }
     if !unread.is_empty() {
         notes.push(format!(
             "the document omits {}; the {} writer plans from what it holds",
-            unread
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
+            unread.join(", "),
             E::FORMAT
         ));
     }
@@ -2064,7 +2069,7 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// fields of `ir`, its `fragment` flag, scope, omissions, source metadata, tolerances
 /// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
@@ -2073,6 +2078,7 @@ fn without_records(ir: &CadIr) -> CadIr {
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;
     empty.set_scope(ir.scope());
+    empty.omitted_mut().clone_from(ir.omitted());
     empty
 }
 

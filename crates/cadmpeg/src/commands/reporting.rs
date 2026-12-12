@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Result;
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions, Omitted};
 use cadmpeg_ir::report::{check::ValidationReport, decode::DecodeReport, export::ExportReport};
 use cadmpeg_ir::SourceFidelity;
 use serde::ser::SerializeStruct;
@@ -59,6 +59,17 @@ fn render_attribute(value: Option<&str>) -> String {
 /// The classes a scope holds, as `diff` prints them.
 pub(super) fn render_scope(scope: ContentScope) -> String {
     render_classes(&scope.classes().collect())
+}
+
+pub(super) fn render_omissions(omitted: &Omissions) -> String {
+    if omitted.is_empty() {
+        return "none".to_owned();
+    }
+    omitted
+        .iter()
+        .map(Omitted::name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn render_classes(classes: &BTreeSet<ArenaClass>) -> String {
@@ -561,10 +572,30 @@ pub(crate) fn print_check_report(
     full: FullReport<'_>,
 ) -> io::Result<()> {
     let mut writer = io::BufWriter::new(writer);
+    write!(
+        writer,
+        "check: {}",
+        if report.is_ok() { "OK" } else { "FAILED" }
+    )?;
+    let coverage = &report.coverage;
+    if !coverage.is_complete() {
+        let skipped = coverage
+            .excluded_classes
+            .iter()
+            .map(ToString::to_string)
+            .chain(coverage.omitted.iter().map(ToString::to_string))
+            .chain(
+                coverage
+                    .skipped_native
+                    .iter()
+                    .map(|id| format!("native.{id}")),
+            )
+            .collect::<Vec<_>>();
+        write!(writer, " (partial — not checked: {})", skipped.join(", "))?;
+    }
     writeln!(
         writer,
-        "check: {} ({} error(s), {} warning(s))",
-        if report.is_ok() { "OK" } else { "FAILED" },
+        " ({} error(s), {} warning(s))",
         report.error_count(),
         report.warning_count()
     )?;
@@ -825,6 +856,7 @@ mod tests {
         use cadmpeg_ir::report::check::{Check, Finding, ValidationReport};
         use cadmpeg_ir::report::Severity;
         let report = ValidationReport {
+            coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
             entity_counts: std::collections::BTreeMap::default(),
             findings: vec![Finding {
                 check: Check::ReferentialIntegrity,
