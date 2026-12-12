@@ -963,31 +963,28 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                                 None,
                                 vec![ConstructionInput {
                                     value: Some(distance),
+                                    ..body::input(parent, Some((Subject::Whole, Relation::Offset)))
+                                }],
+                            ))
+                        } else {
+                            let parent = offset_parent(source, &distance);
+                            let note = if parent.is_some() {
+                                (F3dLossCode::WorkPlaneOffsetParentInferred,
+                             "the plane states its offset from its parent plane and leaves that parent unread; the parent is taken as the plane parallel to the solved plane at the evaluated AlongDistance against its normal, which assumes the documented offset relation, the parent origin plus the distance along the parent normal: for a planar-face parent a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())
+                            } else {
+                                (F3dLossCode::WorkPlaneOffsetParentUnread,
+                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())
+                            };
+                            Ok((
+                                Some(note),
+                                vec![ConstructionInput {
+                                    value: Some(distance),
                                     ..body::input(
-                                        parent,
+                                        parent.unwrap_or_else(selections::unread),
                                         Some((Subject::Whole, Relation::Offset)),
                                     )
                                 }],
                             ))
-                        } else {
-                        let parent = offset_parent(source, &distance);
-                        let note = if parent.is_some() {
-                            (F3dLossCode::WorkPlaneOffsetParentInferred,
-                             "the plane states its offset from its parent plane and leaves that parent unread; the parent is taken as the plane parallel to the solved plane at the evaluated AlongDistance against its normal, which assumes the documented offset relation, the parent origin plus the distance along the parent normal: for a planar-face parent a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())
-                        } else {
-                            (F3dLossCode::WorkPlaneOffsetParentUnread,
-                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())
-                        };
-                        Ok((
-                            Some(note),
-                            vec![ConstructionInput {
-                                value: Some(distance),
-                                ..body::input(
-                                    parent.unwrap_or_else(selections::unread),
-                                    Some((Subject::Whole, Relation::Offset)),
-                                )
-                            }],
-                        ))
                         }
                     }
                     Some(Err(reason)) => {
