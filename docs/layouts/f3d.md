@@ -1693,6 +1693,17 @@ Spec §3.1 · layout: byte offsets · size: 95 B
 | 80 | 4 | `group_count` | `u32` | little | spec | Offset 80 stores u32 one · value `1` |
 | 84 | 11 | `group_reference` | `bytes[11]` | little | spec | offset 84 stores the marked body-group reference |
 
+## `scale_axis_owner_modern_head`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A modern owner-backed per-axis Scale stores zero bytes at offsets 11 through 19 |
+| 11 | 9 | `leading_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 11 through 19, u32 factor kind `1` at offset 20 |
+| 20 | 4 | `factor_kind` | `u32` | little | spec | u32 factor kind `1` at offset 20 · value `1` |
+| 24 | 9 | `trailing_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 24 through 32 |
+
 ## `scale_legacy_uniform_tail`
 
 Spec §3.1 · layout: byte offsets · size: 78 B
@@ -6803,6 +6814,22 @@ Relative to the primary Thread indexed header. The designation starts at offset 
 | 33 | 5 | `form_marker` | `bytes[5]` | little | spec | The [word-prefixed compact Thread] |
 | 38 | 4 | `form_token` | `bytes[4]` | little | spec | The [word-prefixed compact Thread] |
 
+## `marked_thread_hole_companion_flags`
+
+Spec §3.1 · layout: byte offsets · size: 3 B
+
+Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `1` |
+| 1 | 1 | `suppression_flag` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. |
+| 2 | 1 | `zero` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `0` |
+
 ## `thread_hole_companion_tail`
 
 Spec §3.1 · layout: byte offsets · size: 88 B
@@ -8197,6 +8224,20 @@ Parsed by:
 | 21 | 8 | `zero_run_8` | `bytes[8]` | little | spec | eight zero bytes at offsets 21 through 28 |
 | 29 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 29 |
 | 33 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 33 |
+
+## `surface_extend_short_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surfaces.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The short `SurfaceExtend` scope prologue |
+| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | fourteen zero bytes at offsets 11 through 24 |
+| 25 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 25 |
+| 29 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 29 |
 
 ## `surface_untrim_prologue`
 
@@ -14238,6 +14279,23 @@ Parsed by:
 | 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 | 23 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 
+## `edge_flange_reference_side_v7`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets are relative to the reference-side discriminator.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reference_side` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `4` |
+| 4 | 11 | `side_zero` | `bytes[11]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 23 | 4 | `radius_control_code` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `2` |
+| 27 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+
 ## `edge_flange_reference_groups_short`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -15200,7 +15258,10 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 42 B
 
-The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows.
+The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -15216,6 +15277,22 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 | 29 | 4 | `scale_a` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 33 | 4 | `scale_b` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 37 | 5 | `zero_run_5` | `bytes[5]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `[0, 0, 0, 0, 0]` |
+
+## `sketch_conic_curve_members_head`
+
+Spec §3.1 · layout: byte offsets · size: 19 B
+
+Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `class_tag_length` | `u32` | little | spec | the indexed header with the conic's record index · value `3` |
+| 4 | 3 | `class_tag` | `bytes[3]` | little | spec | the indexed header with the conic's record index |
+| 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `sketch_item_relation_head`
 
@@ -17394,22 +17471,27 @@ Unstated regions:
 - `84..163` (79 B): Fields outside the connector reference run.
 - `167..334` (167 B): Reference members, family name and scope tail.
 
-## `joint_origin_direct_carrier_399`
+## `joint_origin_direct_carrier_v16`
 
-Spec §3.1 · layout: byte offsets · size: 399 B
+Spec §3.1 · layout: byte offsets · size: 388 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
-| 388 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 377 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 377 + 11 minus 11. |
 
 Unstated regions:
 
-- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
-- `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 

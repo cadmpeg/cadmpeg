@@ -505,6 +505,11 @@ cadmpeg_core::named_optional_field!(
     "work_plane_construction"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_work_plane_input_selections,
+    Vec<DesignWorkPlaneInput>,
+    "work_plane_input_selections"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_work_plane_reference,
     u32,
     "work_plane_reference"
@@ -1955,6 +1960,9 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_construction")]
     #[serde(rename = "work_plane_construction")]
     construction: Option<DesignWorkPlaneConstruction>,
+    #[serde(default, deserialize_with = "deserialize_work_plane_input_selections")]
+    #[serde(rename = "work_plane_input_selections")]
+    input_selections: Option<Vec<DesignWorkPlaneInput>>,
 }
 
 fn deserialize_work_plane_frame<'de, D>(
@@ -1979,13 +1987,20 @@ where
         }
     };
     match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.construction.is_none() => Ok(None),
+        (None, None)
+            if reference.is_none()
+                && wire.construction.is_none()
+                && wire.input_selections.is_none() =>
+        {
+            Ok(None)
+        }
         (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
             Ok(Some(DesignWorkPlaneTransform {
                 work_plane_transform,
                 work_plane_transform_offset,
                 reference,
                 work_plane_construction: wire.construction,
+                input_selections: wire.input_selections,
             }))
         }
         _ => Err(serde::de::Error::custom(
@@ -2364,6 +2379,61 @@ pub(crate) struct DesignWorkPlaneTransform {
     /// Exact construction rule carried by this `WorkPlane` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_construction: Option<DesignWorkPlaneConstruction>,
+    /// The entity selections and the face or vertex recipe selections among
+    /// the scope's reference-table members, in table order, when any member is
+    /// one.
+    #[serde(
+        rename = "work_plane_input_selections",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) input_selections: Option<Vec<DesignWorkPlaneInput>>,
+}
+
+/// One input that a `WorkPlane` scope's reference table names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum DesignWorkPlaneInput {
+    /// A persistent entity selection.
+    Entity(DesignWorkPlaneInputSelection),
+    /// A recipe selection whose envelope holds one face or vertex recipe.
+    Recipe(DesignWorkPlaneRecipeInput),
+}
+
+impl DesignWorkPlaneInput {
+    /// Record index of the input in the scope's reference table.
+    pub(crate) fn record_index(&self) -> u32 {
+        match self {
+            Self::Entity(selection) => selection.record_index,
+            Self::Recipe(recipe) => recipe.record_index,
+        }
+    }
+}
+
+/// A recipe selection that a `WorkPlane` scope's reference table names: its
+/// record and the one construction recipe in its envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneRecipeInput {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Native id of the construction recipe in the selection's envelope.
+    pub(crate) recipe_id: String,
+    /// Kind of that recipe: face or vertex.
+    pub(crate) recipe_kind: crate::records::recipes::ConstructionRecipeKind,
+}
+
+/// A persistent entity selection that a `WorkPlane` scope's reference table
+/// names: its record and the primary persistent identity it selects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneInputSelection {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Primary persistent identity of the selected entity.
+    pub(crate) primary_identity: u64,
+    /// Byte offset of `primary_identity`.
+    pub(crate) primary_identity_offset: u64,
 }
 
 /// Construction record named by a `WorkPlane` frame.
@@ -3138,6 +3208,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.source_kind = wire.source_kind;
         admitted.display_name = wire.display_name;
         if wire.companion_suppressed.is_some_and(|flag| {
+            use crate::layout::marked_thread_hole_companion_flags as marked_flags;
             use crate::layout::thread_hole_companion_tail as companion;
             let tail = admitted.feature_ordinal_offset;
             let valid_offset = match admitted.kind() {
@@ -3145,13 +3216,18 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                     if admitted.paired_byte_offset.checked_sub(tail)
                         == Some(u64_from_index(companion::LEN))
                     {
-                        tail.checked_add(u64_from_index(companion::FLAGS)) == Some(flag.offset)
+                        [0, marked_flags::SUPPRESSION_FLAG]
+                            .into_iter()
+                            .any(|marker| {
+                                tail.checked_add(u64_from_index(companion::FLAGS + marker))
+                                    == Some(flag.offset)
+                            })
                     } else {
                         flag.offset < admitted.byte_offset
                     }
                 }
                 DesignFeatureKind::Hole => admitted
-                    .reciprocal_hole_own_suppression_offsets()
+                    .reciprocal_hole_suppression_offsets()
                     .is_some_and(|offsets| offsets.contains(&flag.offset)),
                 _ => false,
             };
@@ -4022,6 +4098,11 @@ impl DesignParameterScope {
         };
         Some((start, member_count, marker))
     }
+    /// Whether a reciprocal Hole tail is the marked two-member form.
+    pub(crate) fn reciprocal_hole_marked(&self) -> bool {
+        self.reciprocal_hole_tail_start()
+            .is_some_and(|(_, _, marker)| marker == 1)
+    }
     /// The number of members of a reciprocal Hole tail, one for the Hole alone
     /// and two when its Thread is a member.
     pub(crate) fn reciprocal_hole_member_count(&self) -> Option<usize> {
@@ -4059,11 +4140,19 @@ impl DesignParameterScope {
         })
     }
 
-    /// The suppression that the scope tail stores.
+    /// The suppression that the scope tail stores. A Hole flag at the Thread
+    /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
-        self.tail_flags
-            .map(|flags| flags.suppressed())
-            .or(self.companion_suppressed.as_ref().map(|flag| flag.value))
+        self.tail_flags.map(|flags| flags.suppressed()).or(self
+            .companion_suppressed
+            .as_ref()
+            .filter(|flag| {
+                self.kind() != DesignFeatureKind::Hole
+                    || self
+                        .reciprocal_hole_own_suppression_offsets()
+                        .is_some_and(|offsets| offsets.contains(&flag.offset))
+            })
+            .map(|flag| flag.value))
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored
@@ -4963,6 +5052,7 @@ impl DesignParameterScope {
             work_plane_transform_offset: 0,
             reference: None,
             work_plane_construction: None,
+            input_selections: None,
         }));
     }
 

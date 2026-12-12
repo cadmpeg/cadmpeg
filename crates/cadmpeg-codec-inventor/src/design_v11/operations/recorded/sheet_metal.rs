@@ -21,36 +21,91 @@ pub(super) const NEUTRAL: &str =
 pub(super) fn kind(
     operation: &Operation,
     sketches: SketchData<'_>,
+    nodes: crate::feature::node::Nodes<'_>,
 ) -> Projected<sheet::SheetMetalKind> {
     Ok(match operation {
         Operation::Contour { .. } => contour(operation, sketches)?,
-        // The wall of an attached plate leaves out the edges it attaches to.
         Operation::Wall {
             profile,
             thickness,
             side,
-        }
-        | Operation::AttachedPlate {
-            profile,
-            thickness,
-            side,
-            ..
         } => sheet::SheetMetalKind::Wall {
             profile: selections::state_profile(Some(profile), sketches)?,
             thickness: Some(Dimension::Literal(*thickness)),
-            side: Some(match side {
-                PlateSide::Forward => sheet::NormalSide::Along,
-                PlateSide::Reverse => sheet::NormalSide::Against,
-            }),
+            side: Some(normal(*side)),
             rule: None,
         },
-        Operation::Bend(_) => {
-            return Err(
-                "the attached bend stores plate, relief, and transition operands outside the v11 bend contract",
-            )
+        Operation::AttachedPlate {
+            profile,
+            thickness,
+            side,
+            attachment: crate::feature::operation::operands::EdgeRead::Native(_),
+        } => sheet::SheetMetalKind::Wall {
+            profile: selections::state_profile(Some(profile), sketches)?,
+            thickness: Some(Dimension::Literal(*thickness)),
+            side: Some(normal(*side)),
+            rule: None,
+        },
+        Operation::AttachedPlate {
+            profile,
+            thickness,
+            side,
+            attachment,
+        } => {
+            if !matches!(profile, ProfileRead::Regions { regions, .. } if !regions.is_empty()) {
+                return Err("the attached plate closed sketch profile is unresolved");
+            }
+            sheet::SheetMetalKind::AttachedPlate {
+                profile: selections::state_profile(Some(profile), sketches)?,
+                thickness: Dimension::Literal(*thickness),
+                side: normal(*side),
+                attachment: attachment_edges(attachment, nodes)?,
+            }
         }
-        Operation::Corner { .. } => {
-            return Err("the unchanged corner effect has no v11 corner-break operation")
+        Operation::Bend(bend) => {
+            let plate = nodes
+                .stated()
+                .find(|(node, _)| node.id == bend.plate)
+                .map(|(_, operation)| operation)
+                .ok_or("the attached bend plate is absent")?;
+            if !matches!(plate, Operation::AttachedPlate { .. }) {
+                return Err("the attached bend plate has a different kind");
+            }
+            if !matches!(
+                kind(plate, sketches, nodes)?,
+                sheet::SheetMetalKind::AttachedPlate { .. }
+            ) {
+                return Err("the attached bend plate operands are unresolved");
+            }
+            sheet::SheetMetalKind::AttachedBend {
+                plate: bend.plate.clone(),
+                attachment: attachment_edges(&bend.attachment, nodes)?,
+                inside_radius: Dimension::Literal(bend.inside_radius),
+                relief: sheet::AttachedRelief {
+                    form: sheet::AttachedReliefForm::StyleDefault,
+                    width: Dimension::Literal(bend.relief.width),
+                    depth: Dimension::Literal(bend.relief.depth),
+                    minimum_remnant: Dimension::Literal(bend.relief.minimum_remnant),
+                    seam_gap: Dimension::Literal(bend.relief.seam_gap),
+                },
+                transition_form: sheet::TransitionForm::StyleDefault,
+                transition_radius: Dimension::Literal(bend.transition),
+            }
+        }
+        Operation::CornerSeam { .. } => sheet::SheetMetalKind::Native(
+            cadmpeg_core::nonblank_literal!("inventor:SheetMetalCornerSeam"),
+        ),
+        Operation::Corner { bend } => {
+            let source = nodes
+                .stated()
+                .find(|(node, _)| &node.id == bend)
+                .map(|(_, operation)| operation)
+                .ok_or("the unchanged corner bend is absent")?;
+            if !matches!(source, Operation::Bend(_)) {
+                return Err("the unchanged corner bend is unresolved");
+            }
+            kind(source, sketches, nodes)?;
+            sheet::SheetMetalKind::UnchangedCorner { bend: bend.clone() }
         }
         Operation::Unfold { stationary, bends } => sheet::SheetMetalKind::Unfold {
             fixed: Some(selections::native(stationary)?),
@@ -129,3 +184,37 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         rule: None,
     })
 }
+
+fn normal(side: PlateSide) -> sheet::NormalSide {
+    match side {
+        PlateSide::Forward => sheet::NormalSide::Along,
+        PlateSide::Reverse => sheet::NormalSide::Against,
+    }
+}
+
+fn attachment_edges(
+    value: &crate::feature::operation::operands::EdgeRead,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
+    use crate::feature::operation::operands::EdgeRead;
+    match value {
+        EdgeRead::Native(_) => return Err("the attachment edges are unresolved"),
+        EdgeRead::Generated { edges, .. } => {
+            if edges.is_empty()
+                || edges
+                    .iter()
+                    .any(|edge| !nodes.nodes.iter().any(|node| node.id == edge.feature))
+            {
+                return Err("the attachment producer is absent");
+            }
+        }
+        EdgeRead::Historical { edges, .. } if edges.is_empty() => {
+            return Err("the attachment edges are empty")
+        }
+        EdgeRead::Historical { .. } => {}
+    }
+    selections::edges(value)
+}
+
+#[cfg(test)]
+mod tests;

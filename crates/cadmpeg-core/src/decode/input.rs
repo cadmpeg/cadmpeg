@@ -86,6 +86,7 @@ impl DecodeContext<'_> {
         if reader.read(&mut [0_u8; 1])? != 0 {
             return Err(self.refuse_input_limit(1, "complete input"));
         }
+        bytes.shrink_to_fit();
         Ok(())
     }
 

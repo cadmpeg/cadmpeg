@@ -285,6 +285,89 @@ pub(super) struct DesignOutputs {
     pub(super) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
+/// The Canvas and Decal images of a design and the scopes that place them.
+struct ScopeImages<'a> {
+    ctx: &'a DecodeContext<'a>,
+    scan: &'a ContainerScan<'a>,
+    scopes: &'a [DesignParameterScope],
+    timeline_scopes: &'a std::collections::HashSet<String>,
+    canvas: &'a [DesignCanvasImage],
+    decal: &'a [DesignDecalImage],
+    geometry_assets: &'a [Asset],
+}
+
+/// Add the raster assets of the Canvas and Decal images of timeline scopes
+/// to `assets`, and the losses the Decal projection reports to `losses`.
+fn project_scope_images(
+    images: &ScopeImages<'_>,
+    assets: &mut Vec<Asset>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let scopes = images
+        .scopes
+        .iter()
+        .filter(|scope| images.timeline_scopes.contains(&scope.id))
+        .collect::<Vec<_>>();
+    let canvas_assets = crate::design::decode::canvas::project_canvas_images(
+        images.ctx,
+        images.scan,
+        &scopes,
+        images.canvas,
+    )?;
+    extend_design_assets(images.geometry_assets, assets, canvas_assets)?;
+    let decal_assets = crate::design::decode::decal::project_decal_images(
+        images.ctx,
+        images.scan,
+        &scopes,
+        images.decal,
+        losses,
+    )?;
+    extend_design_assets(images.geometry_assets, assets, decal_assets)
+}
+
+/// The image assets phase 2 adds to the model, and the losses their
+/// projection reports, for a decode that stops before phase 2.
+///
+/// It reads the phase-1 scopes. Phase 2 keeps the kind, stream, record index
+/// and frame offsets of every Canvas and Decal scope, which are all the image
+/// reads use. Phase 2 also binds the assembly alignments that can refuse a
+/// stream's authored order, which these scopes do not see, so a stream whose
+/// alignment phase 2 refuses still places its images here.
+pub(super) fn decode_scope_images(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    prereqs: &ProductPrereqs,
+    timelines: &[DesignFeatureTimeline],
+    geometry_assets: &[Asset],
+) -> Result<(Vec<Asset>, Vec<LossNote>), CodecError> {
+    use crate::records::feature::scope::DesignFeatureKind;
+    let scopes = &prereqs.design_parameter_scopes;
+    let mut assets = Vec::new();
+    let mut losses = Vec::new();
+    if !scopes.iter().any(|scope| {
+        matches!(
+            scope.kind(),
+            DesignFeatureKind::Canvas | DesignFeatureKind::Decal
+        )
+    }) {
+        return Ok((assets, losses));
+    }
+    project_scope_images(
+        &ScopeImages {
+            ctx,
+            scan,
+            scopes,
+            timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
+            canvas: &crate::design::decode::canvas::decode_canvas_images(scan, scopes)?,
+            decal: &crate::design::decode::decal::decode_decal_images(scan, scopes)?,
+            geometry_assets,
+        },
+        &mut assets,
+        &mut losses,
+    )?;
+    Ok((assets, losses))
+}
+
 /// Add design assets that neither the geometry nor earlier design assets hold.
 fn extend_design_assets(
     geometry: &[Asset],
@@ -519,6 +602,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
+    let placements = crate::design::decode::placement_construction::decode(ctx, scan)?;
+    design.design_placement_constructions = placements.records;
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
@@ -560,8 +645,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
     losses.extend(sketch_losses);
-    let placements = crate::design::decode::placement_construction::decode(ctx, scan)?;
-    design.design_placement_constructions = placements.records;
     crate::design::decode::placement_construction::coils::bind(
         scan,
         &mut design.design_parameter_scopes,
@@ -591,6 +674,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_placement_constructions,
         ),
     );
+    crate::design::decode::operands::work_constructions::bind_work_plane_input_selections(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_record_headers,
+        &prereqs.design_types,
+        &design.design_placement_constructions,
+        &prereqs.construction_recipes,
+    )?;
     losses.extend(
         crate::design::decode::placement_construction::work_planes::class_pair_inferred_axis_losses(
             &design.design_parameter_scopes,
@@ -820,26 +911,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope.decal_prefix = crate::design::decode::decal::scope_prefix(scan, scope)?;
         }
     }
-    let scopes = design
-        .design_parameter_scopes
-        .iter()
-        .filter(|scope| timeline_scopes.contains(&scope.id))
-        .collect::<Vec<_>>();
-    let canvas_assets = crate::design::decode::canvas::project_canvas_images(
-        ctx,
-        scan,
-        &scopes,
-        &design.design_canvas_images,
-    )?;
-    extend_design_assets(geometry.assets, &mut assets, canvas_assets)?;
-    let decal_assets = crate::design::decode::decal::project_decal_images(
-        ctx,
-        scan,
-        &scopes,
-        &design.design_decal_images,
+    project_scope_images(
+        &ScopeImages {
+            ctx,
+            scan,
+            scopes: &design.design_parameter_scopes,
+            timeline_scopes: &timeline_scopes,
+            canvas: &design.design_canvas_images,
+            decal: &design.design_decal_images,
+            geometry_assets: geometry.assets,
+        },
+        &mut assets,
         &mut losses,
     )?;
-    extend_design_assets(geometry.assets, &mut assets, decal_assets)?;
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
@@ -1374,11 +1458,12 @@ struct RelatedDesignOutcome {
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
 /// candidates of every vertex recipe that a `WorkPlane` or `WorkPoint`
 /// construction carries, then the historical vertex those candidates select.
+/// Returns the losses of the constructions that the binding withholds.
 pub(super) fn bind_work_construction_inputs(
     scan: &ContainerScan,
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     inputs: WorkConstructionInputs<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
     crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
         scan,
         scopes,
@@ -2006,15 +2091,18 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
-        scan,
-        &mut design.design_parameter_scopes,
-        &design.design_record_headers,
-        &prereqs.construction_recipes,
-        &prereqs.design_parameter_owners,
-        &prereqs.design_parameters,
-    )?;
-    bind_work_construction_inputs(
+    profile_losses.extend(
+        crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
+            scan,
+            &mut design.design_parameter_scopes,
+            &design.design_record_headers,
+            &prereqs.construction_recipes,
+            &prereqs.design_parameter_owners,
+            &prereqs.design_parameters,
+            &design.design_placement_constructions,
+        )?,
+    );
+    profile_losses.extend(bind_work_construction_inputs(
         scan,
         &mut design.design_parameter_scopes,
         WorkConstructionInputs {
@@ -2026,7 +2114,7 @@ fn extend_related_design_records(
             timelines,
             histories: &design.asm_histories,
         },
-    )?;
+    )?);
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -2073,7 +2161,7 @@ fn extend_related_design_records(
                 recipes: &prereqs.construction_recipes,
                 stream_lengths: &stream_lengths,
             },
-        )?;
+        );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
             scan,

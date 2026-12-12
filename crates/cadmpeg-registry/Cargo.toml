@@ -32,6 +32,7 @@ default = [
   "usd",
   "onshape",
   "solidcraft",
+  "xt",
 ]
 fcstd = ["dep:cadmpeg-codec-freecad"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -52,6 +53,7 @@ alibre = ["dep:cadmpeg-codec-alibre"]
 onshape = ["dep:cadmpeg-codec-onshape", "step"]
 usd = ["dep:cadmpeg-codec-usd"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
+xt = ["dep:cadmpeg-codec-xt"]
 
 [dependencies]
 cadmpeg-core.workspace = true
@@ -78,6 +80,7 @@ cadmpeg-codec-alibre = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
+cadmpeg-codec-xt = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
 # The dialect registries are embedded with `include_str!` and parsed on first
@@ -87,7 +90,7 @@ toml.workspace = true
 [dev-dependencies]
 # Test-only byte-fixture writers shared with the codec crates.
 cadmpeg-test-support = { workspace = true }
-cadmpeg-parasolid.workspace = true
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 zip.workspace = true
 
 [lints]

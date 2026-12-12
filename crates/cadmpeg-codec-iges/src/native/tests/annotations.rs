@@ -407,7 +407,7 @@ fn decode_new_general_note_overdeclared_count_reads_no_string_and_charges_the_lo
             .decode(
                 &mut Cursor::new(bytes.clone()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

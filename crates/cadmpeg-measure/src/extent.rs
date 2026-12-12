@@ -126,8 +126,12 @@ fn piece_ranges(
         }));
     }
     let mut charge = |units| eval.charge(units);
+    let mut uncertainty = [0.0_f64; 2];
     let mut f = |t: f64| -> Measure<([f64; 2], [f64; 2])> {
         let sample = piece.sample(eval, chart, t)?;
+        for (bound, sampled) in uncertainty.iter_mut().zip(sample.uncertainty) {
+            *bound = bound.max(sampled);
+        }
         Ok((sample.uv, sample.duv))
     };
     let found = extrema(
@@ -136,17 +140,24 @@ fn piece_ranges(
         piece.t0,
         piece.t1,
         &piece.breaks(),
-        parameter_precision(chart),
+        parameter_precision(chart)?,
     )?;
-    Ok(found.map(|found| ([found.min, found.max], found.error)))
+    let [u, v] = found;
+    Ok([
+        ([u.min, u.max], u.error + uncertainty[0]),
+        ([v.min, v.max], v.error + uncertainty[1]),
+    ])
 }
 
 /// The precision of a piece's lifted parameters: the inversion resolution
-/// on a NURBS chart, zero on an analytic one.
-fn parameter_precision(chart: &Chart<'_>) -> [f64; 2] {
-    chart.domain().map_or([0.0; 2], |domain| {
+/// on a NURBS or canal chart, zero on an analytic one.
+fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
+    if let Chart::Canal(canal) = chart {
+        return canal.parameter_resolution();
+    }
+    Ok(chart.domain().map_or([0.0; 2], |domain| {
         domain.map(|[low, high]| INVERSION_PARAMETER_RESOLUTION * (high - low))
-    })
+    }))
 }
 
 /// The parameter ranges of a face on a NURBS carrier: the domain when the
@@ -168,6 +179,7 @@ pub(crate) fn parameter_ranges(
     boundary_parameter_ranges(eval, chart, resolved)
 }
 
+/// The ranges of `u` and `v` over the boundary pieces of a face.
 pub(crate) fn boundary_parameter_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,

@@ -1484,3 +1484,42 @@ fn native_reference_index_matches_the_first_feature_scan() {
         }
     }
 }
+
+#[test]
+fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
+    let sketch = SketchId::mint("synthetic:test:id#d-sketch").unwrap();
+    let a = Point2::new(-1.0, 0.0);
+    let b = Point2::new(1.0, 0.0);
+    // The chord runs from A to B; the upper semicircle sweeps counter-clockwise
+    // from B to A while its endpoint references list A first.
+    let chord = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#chord").unwrap(),
+        sketch.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Line { start: a, end: b }).unwrap(),
+    )
+    .with_endpoint_refs(vec!["a".into(), "b".into()]);
+    let arc = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
+        sketch,
+        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: Length::new(1.0).unwrap(),
+            start_angle: Angle::new(0.0).unwrap(),
+            end_angle: Angle::new(std::f64::consts::PI).unwrap(),
+        })
+        .unwrap(),
+    )
+    .with_endpoint_refs(vec!["a".into(), "b".into()]);
+    let profiles = super::closed_marker_profiles(&[chord, arc]);
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(
+        profiles[0]
+            .iter()
+            .map(|use_| (use_.entity.as_str(), use_.reversed))
+            .collect::<Vec<_>>(),
+        [
+            ("synthetic:test:id#chord", false),
+            ("synthetic:test:id#arc", false)
+        ]
+    );
+}

@@ -42,7 +42,7 @@ mod writer;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -138,18 +138,30 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     );
     let attachments =
         arena!(namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments"));
-    let shape_payloads =
-        arena!(namespace.arena_as_for_decode::<brep::ShapePayloadRecord>(ctx, "shape_payloads"));
-    let carrier_census =
-        arena!(namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census"));
-
     let mut findings = Vec::new();
-    if carrier_census != brep::carrier_census(ctx, &shape_payloads)? {
-        findings.push(finding(
-            Check::PayloadIntegrity,
-            "FCStd carrier census does not match parsed shape payloads",
-            None,
-        ));
+    // A decode below `Design` states no carrier census.
+    if namespace.arenas().contains_key("carrier_census") {
+        let shape_payloads = match brep::parse_payloads(ctx, &properties, &entries) {
+            Ok(payloads) => payloads,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                return Ok(vec![finding(
+                    Check::PayloadIntegrity,
+                    format!("FCStd exact-shape payloads do not parse: {error}"),
+                    None,
+                )]);
+            }
+        };
+        let carrier_census = arena!(
+            namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census")
+        );
+        if carrier_census != brep::carrier_census(ctx, &shape_payloads)? {
+            findings.push(finding(
+                Check::PayloadIntegrity,
+                "FCStd carrier census does not match parsed shape payloads",
+                None,
+            ));
+        }
     }
     let object_ids = objects
         .iter()
@@ -658,7 +670,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
                 .iter()
                 .flat_map(|document| document.states.iter().map(|record| record.id.as_str())),
         )
-        .chain(shape_payloads.iter().map(|record| record.id.as_str()))
         .chain(string_table_ids.iter().map(String::as_str))
         .chain(element_maps.iter().map(|record| record.id.as_str()))
         .chain(entries.iter().map(crate::native::EntryRecord::id))
@@ -902,7 +913,30 @@ impl CodecBackend for FcstdCodec {
                 &mut scan.losses,
             )?;
             let mut entry_records = container::entry_records(ctx, &scan, &graph.properties)?;
-            let shape_payloads = brep::parse_payloads(ctx, &graph.properties, &entry_records)?;
+            let mut product_layer = product::transfer(
+                ctx,
+                &graph.objects,
+                &graph.properties,
+                &scan.data,
+                &mut transfer_losses,
+            )?;
+            let deferred = std::mem::take(&mut product_layer.deferred);
+            let joint_records =
+                joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
+            let (shape_payloads, discarded_owners) = if ctx.depth() < DecodeDepth::Design {
+                parse_listed_payloads(
+                    ctx,
+                    &graph,
+                    &entry_records,
+                    &product_layer.records,
+                    &joint_records,
+                )?
+            } else {
+                (
+                    brep::parse_payloads(ctx, &graph.properties, &entry_records)?,
+                    Vec::new(),
+                )
+            };
             let mut element_maps_given_up = Vec::new();
             let (string_tables, mut element_maps) = element_map::parse(
                 ctx,
@@ -916,25 +950,16 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "objects", &graph.objects)?;
             namespace.set_arena(ctx, "extensions", &graph.extensions)?;
             namespace.set_arena(ctx, "properties", &graph.properties)?;
-            namespace.set_arena(ctx, "shape_payloads", &shape_payloads)?;
-            namespace.set_arena(
-                ctx,
-                "carrier_census",
-                &brep::carrier_census(ctx, &shape_payloads)?,
-            )?;
+            if ctx.depth() >= DecodeDepth::Design {
+                namespace.set_arena(
+                    ctx,
+                    "carrier_census",
+                    &brep::carrier_census(ctx, &shape_payloads)?,
+                )?;
+            }
             namespace.set_arena(ctx, "string_tables", string_tables.as_slice())?;
-            let mut product_layer = product::transfer(
-                ctx,
-                &graph.objects,
-                &graph.properties,
-                &scan.data,
-                &mut transfer_losses,
-            )?;
-            let deferred = std::mem::take(&mut product_layer.deferred);
             let product_nodes = &product_layer.records;
             namespace.set_arena(ctx, "product_nodes", product_nodes)?;
-            let joint_records =
-                joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
             namespace.set_arena(ctx, "joints", &joint_records)?;
             let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
@@ -1156,6 +1181,25 @@ impl CodecBackend for FcstdCodec {
                 },
                 &mut transfer_losses,
             )?;
+            let displayed = discarded_owners
+                .iter()
+                .filter(|owner| {
+                    gui_graph.providers.iter().any(|provider| {
+                        provider
+                            .object
+                            .as_ref()
+                            .map(cadmpeg_core::text::NonBlankString::as_str)
+                            == Some(**owner)
+                    })
+                })
+                .count();
+            if displayed > 0 {
+                transfer_losses.push(loss::FreecadLossCode::AppearanceStateNotTransferred.note(
+                    format!(
+                        "{displayed} shape(s) held outside the current geometry are not transferred below the design depth; their appearance state remains in the GUI document and their shapes in the side entries of their shape properties"
+                    ),
+                ));
+            }
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
@@ -1209,6 +1253,13 @@ impl CodecBackend for FcstdCodec {
             } else {
                 std::collections::HashMap::new()
             };
+            // `state` takes a discarded shape's records out of the geometry
+            // and leaves its arenas in identity order, which the root
+            // definition lists its bodies in. A shape discarded before
+            // transfer leaves that order to this sort.
+            if !discarded_owners.is_empty() {
+                ir.geometry.finalize();
+            }
             let mut state_ids = std::collections::HashMap::new();
             design::v11::states::state(
                 ctx,
@@ -1375,16 +1426,6 @@ impl CodecBackend for FcstdCodec {
             cadmpeg_ir::products::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
-        // Only the FCStd writer reads this digest. Below `Full` it patches
-        // without one and reports the edits unverified, so the serialization and
-        // hash are not paid there.
-        if ctx.depth() == DecodeDepth::Design {
-            let digest = writer::target::uncarried_digest(ctx, &ir)?;
-            source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
-                digest,
-            );
-        }
         let mut body = {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
@@ -1406,6 +1447,24 @@ impl CodecBackend for FcstdCodec {
             source_fidelity,
         })
     }
+
+    /// Only this codec's writer reads this digest. Below `Design` it patches
+    /// without one and reports the edits unverified, so the serialization
+    /// and hash are not paid there.
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        if ctx.depth() == DecodeDepth::Design {
+            let digest = writer::target::uncarried_digest(ctx, &decoded.ir)?;
+            decoded.source_fidelity.codec_digests.insert(
+                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
+                digest,
+            );
+        }
+        Ok(())
+    }
 }
 
 impl EncoderBackend for FcstdCodec {
@@ -1413,7 +1472,7 @@ impl EncoderBackend for FcstdCodec {
     const NAME: &'static str = "FCStd";
     /// Reads design records for retained-document patches and uses neutral
     /// topology when no `FCStd` graph is present.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;
@@ -1434,5 +1493,35 @@ impl EncoderBackend for FcstdCodec {
 mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
+
+/// Below `Design` the decode keeps the current geometry only, and drops each
+/// intermediate shape (§5.4) that no product definition lists. Parse the
+/// payload of every other shape property, and return those payloads with the
+/// owner of each shape left out. The shapes left out stay in their side
+/// entries.
+fn parse_listed_payloads<'g>(
+    ctx: &DecodeContext<'_>,
+    graph: &'g persistence::Graph,
+    entries: &[native::EntryRecord],
+    records: &[native::ProductNodeRecord],
+    joints: &[native::joint::JointRecord],
+) -> Result<(Vec<brep::ShapePayloadRecord>, Vec<&'g str>), CodecError> {
+    let listed =
+        product::definition_shape_owners(records, joints, &graph.objects, &graph.properties)?;
+    let intermediate = design::intermediate_shape_owners(&graph.objects, &graph.properties);
+    let (payloads, left_out) =
+        brep::parse_payloads_where(ctx, &graph.properties, entries, |property| {
+            !design::holds_intermediate(property, &intermediate)
+                || (property.name == "Shape" && listed.contains(property.owner.as_str()))
+        })?;
+    Ok((
+        payloads,
+        left_out
+            .into_iter()
+            .map(|property| property.owner.as_str())
+            .collect(),
+    ))
+}
+
 #[cfg(test)]
 mod test_support;

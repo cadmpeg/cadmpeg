@@ -616,6 +616,16 @@ not create fabricated parameter identities. A binding whose expression text is e
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
 
+A CAM property bag is an `App::FeaturePython` object whose `Proxy`, an
+`App::PropertyPythonObject`, names class `PropertyBag` of module `Path.Base.PropertyBag`. A
+property bag in a Body membership list has a feature. Each property of that bag that stores a
+`group` attribute (a dynamic property), has type `App::PropertyLength`, `App::PropertyDistance`, or
+`App::PropertyAngle`, and stores a finite value is a parameter of the bag's feature with that value:
+a length in millimetres, or an angle stored in degrees. A property whose name already gives the
+feature a parameter keeps that parameter. An expression path `<<label>>.property` names the object
+whose label is `label` when exactly one object has that label. A path `name.property` names the
+object named `name`, or else the object whose label is `name` when exactly one object has that label.
+
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
 `.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
@@ -762,7 +772,7 @@ definition come only from the `Shape` property of its object. Other shape payloa
 the `Label` of its object, the name the user sees, and a feature whose object stores no `Label`
 states no name; the object's `name` attribute is its identity. A datum (`PartDesign::Plane`,
 `Line`, `Point`, or `CoordinateSystem`) is a feature: a container that lists it holds it as a
-member, and its `Shape` is its display shape, kept in its shape payload record. When `Shape` holds a
+member, and its `Shape` is its display shape, kept in its side entry. When `Shape` holds a
 non-null shape whose root location is a rigid transform, that transform is the restored
 `Placement` of the object
 and replaces the persisted `Placement` value. Otherwise the persisted `Placement` value applies. The
@@ -1114,8 +1124,17 @@ state is at the start of the Body container. A `Tip` that names an object with n
 object outside the Body, leaves rollback unspecified and states the current state after the Body
 container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Body membership gives each feature its product component.
-A sketch linked by a member also belongs to that component. A sketch used by
-members of two Bodies has no single product component. Suppressed, active,
+A Body listing in `Group` or `Model` takes precedence over operation use.
+For an unlisted sketch, local links from Body members select candidate Bodies.
+Operand carriers include `Profile`, `Sketch`, `Base`, `Source`, `Sections`, `Spine`,
+`Path`, and `AuxiliarySpine`. Other property links, including `ExternalGeometry`
+and `Support`, and object dependencies select candidates as a fallback, including
+when an operand payload is unreadable. Exactly one candidate gives the sketch
+that component. Zero or several candidates leave the component unset.
+`design.component-unstated` names the sketch, candidate Bodies, and operand or
+fallback links for each inferred component or component withheld between several
+candidates. Listed sketches keep their membership component without this loss.
+Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
@@ -1140,8 +1159,12 @@ holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolutio
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
-copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in its shape
-payload record. A persistent element name binds a record of the current geometry only. At
+copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
+entry of its shape property. A decode below `DecodeDepth::Design` keeps the current geometry
+only: it neither parses the payload of an intermediate shape that no product definition lists
+nor builds topology or an appearance asset for it, and reports the appearance state of those
+shapes as not transferred. A
+persistent element name binds a record of the current geometry only. At
 `DecodeDepth::Design`, mapped element-map names (including child-map chains)
 project as native `fcstd` entries in `Design.names` for current-geometry faces,
 edges, and vertices, and in each stored Body evaluation's `delta.names`. An
@@ -2010,9 +2033,13 @@ their Euclidean norm must be finite and positive, and the components are normali
 rotation matrix is formed. The non-selected representation is ignored. Duplicate carriers or
 values, a zero quaternion, or a non-finite quaternion norm are malformed.
 
-The native namespace holds one carrier-census record per exact-shape payload. Census records
-identify text versus binary framing, the declared topology version, recursive carrier-family
-counts, all eight topology families, and polygon and triangulation counts.
+At `DecodeDepth::Design` the native namespace holds one carrier-census record per exact-shape
+payload; a decode below `Design` holds no census, and the native validator checks the census only
+where the namespace holds one. Census records identify text versus binary framing, the declared topology version, recursive carrier-family
+counts, all eight topology families, and polygon and triangulation counts. The native namespace
+keeps no parsed copy of an exact-shape payload: the `entries` record of its side entry holds the
+payload bytes, and a reader parses them from there. The `native_ref` of an evaluation that a shape
+payload holds names the exact-shape property that references the side entry.
 
 Sketch point, line, circle, circular-arc, ellipse, and elliptical-arc carriers transfer only when
 all family-required numeric fields are present and finite. Ellipse orientation may be carried as a

@@ -31,8 +31,8 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap, face_outlines_cover_caps, oriented_loops, relation, Cap, PlaneFrame, AREA_AGREEMENT,
-    CAP_EDGES, PARALLEL_CAP,
+    face_cap, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, relation, Cap,
+    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -287,15 +287,15 @@ fn bind_one(
         .collect();
     let group = root.id.clone();
     let deleted = deleted_profile_faces(
-        preceding,
+        &preceding,
         (&changes.deleted, &changes.updated),
         members.len(),
         &resolved,
         tolerance,
     );
     let (rule, faces, inference) = match cap_profile_faces(&CapSearch {
-        preceding,
-        topology,
+        preceding: &preceding,
+        topology: &topology,
         inserted: &changes.inserted,
         length,
         members: members.len(),
@@ -401,9 +401,12 @@ enum Carrier<'a> {
 
 /// The surface carrier of each face of one topology.
 pub(super) struct FacePlanes<'a> {
+    topology: &'a AsmHistoricalTopology,
     surfaces: HashMap<i64, Option<i64>>,
     planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
     curved: HashSet<i64>,
+    /// The index of `topology`, once the loops of a face are read.
+    index: std::cell::OnceCell<HistoricalTopologyIndex<'a>>,
 }
 
 impl<'a> FacePlanes<'a> {
@@ -430,9 +433,11 @@ impl<'a> FacePlanes<'a> {
             .chain(topology.surface_radii.iter().map(|row| row.surface))
             .collect();
         Self {
+            topology,
             surfaces,
             planes,
             curved,
+            index: std::cell::OnceCell::new(),
         }
     }
 
@@ -463,20 +468,18 @@ impl<'a> FacePlanes<'a> {
 
     /// Whether `face` lies at `height` from `frame`: its plane row does, or
     /// its surface has no geometry row and every vertex it has does.
-    fn at_height(
-        &self,
-        topology: &AsmHistoricalTopology,
-        face: i64,
-        frame: &PlaneFrame,
-        height: f64,
-        tolerance: f64,
-    ) -> bool {
+    fn at_height(&self, face: i64, frame: &PlaneFrame, height: f64, tolerance: f64) -> bool {
         match self.carrier(face) {
             Carrier::Plane(plane) => {
                 parallel(plane.normal, frame)
                     && (frame.height(plane.origin) - height).abs() <= tolerance
             }
-            Carrier::Unknown => oriented_loops(topology, face).is_none_or(|loops| {
+            Carrier::Unknown => oriented_loops_indexed(
+                self.index
+                    .get_or_init(|| HistoricalTopologyIndex::new(self.topology)),
+                face,
+            )
+            .is_none_or(|loops| {
                 loops
                     .iter()
                     .flatten()
@@ -563,9 +566,7 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                 .faces
                 .iter()
                 .copied()
-                .filter(|face| {
-                    preceding_planes.at_height(preceding, *face, &frame, height, tolerance)
-                })
+                .filter(|face| preceding_planes.at_height(*face, &frame, height, tolerance))
                 .collect();
             if pool.is_empty() {
                 continue;
@@ -710,18 +711,17 @@ fn deleted_profile_faces(
     let planes = FacePlanes::of(preceding);
     let plane = planes.get(*resolved.first()?)?;
     let frame = PlaneFrame::of_plane(plane.origin, plane.normal)?;
-    if !faces.iter().all(|face| {
-        planes.get(*face).is_some() && planes.at_height(preceding, *face, &frame, 0.0, tolerance)
-    }) {
+    if !faces
+        .iter()
+        .all(|face| planes.get(*face).is_some() && planes.at_height(*face, &frame, 0.0, tolerance))
+    {
         return None;
     }
     let (mut changed, mut kept): (Vec<i64>, Vec<i64>) = preceding
         .faces
         .iter()
         .copied()
-        .filter(|face| {
-            !faces.contains(face) && planes.at_height(preceding, *face, &frame, 0.0, tolerance)
-        })
+        .filter(|face| !faces.contains(face) && planes.at_height(*face, &frame, 0.0, tolerance))
         .partition(|face| updated.contains(face));
     changed.sort_unstable();
     kept.sort_unstable();

@@ -144,7 +144,11 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     }
     let mut first_error = None;
     if !active.is_empty() {
-        let terminal_topologies = terminal_topologies(histories.get());
+        let terminal_held = terminal_topologies(histories.get());
+        let terminal_topologies: Vec<(i64, &AsmHistoricalTopology)> = terminal_held
+            .iter()
+            .map(|(state_id, topology)| (*state_id, &**topology))
+            .collect();
         let mut topology_queries = TopologyQueryCache::default();
         for (position, scope) in active {
             let Some(operand) = operands.get_mut(position) else {
@@ -172,7 +176,8 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             let Some(previous) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous) else {
                 return;
             };
             let states = history_state_index(history);
@@ -184,7 +189,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
                 ) else {
                     continue;
                 };
-                let Some(result_topology) = history.topology(state) else {
+                let Some(result_topology) = held.topology(history, state) else {
                     continue;
                 };
                 let transition = EdgeOperandTransition {
@@ -249,7 +254,9 @@ pub(super) fn keep_first_error(
 }
 
 /// The topology of each history's one terminal state.
-pub(super) fn terminal_topologies(histories: &[AsmHistory]) -> Vec<(i64, &AsmHistoricalTopology)> {
+pub(super) fn terminal_topologies(
+    histories: &[AsmHistory],
+) -> Vec<(i64, std::sync::Arc<AsmHistoricalTopology>)> {
     histories
         .iter()
         .filter_map(|history| {

@@ -18,6 +18,31 @@ kernel records; only the record header has fixed offsets (§3).
 | `0x80000001` | KERNEL_ACIS | variable | Kernel record holding one ACIS binary save stream. | §3 |
 | `0x80000002` | KERNEL_PARASOLID | variable | Kernel record holding one little-endian Parasolid transmit. | §3 |
 
+## `preview_bitmap_header`
+
+Spec §1.3 · layout: byte offsets · size: 54 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/preview.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `signature` | `bytes[2]` | little | spec | \| 0 \| 2 \| `signature` \| `BM`. \| · value `[66, 77]` |
+| 2 | 4 | `file_size` | `u32` | little | spec | \| 2 \| 4 \| `file_size` \| The stream length. \| |
+| 6 | 4 | `reserved` | `bytes[4]` | little | spec | \| 6 \| 4 \| `reserved` \| Two `u16` words `0`. \| · value `[0, 0, 0, 0]` |
+| 10 | 4 | `pixel_offset` | `u32` | little | spec | \| 10 \| 4 \| `pixel_offset` \| |
+| 14 | 4 | `header_size` | `u32` | little | spec | \| 14 \| 4 \| `header_size` \| `40`. \| · value `40` |
+| 18 | 4 | `width` | `i32` | little | spec | \| 18 \| 4 \| `width` \| |
+| 22 | 4 | `height` | `i32` | little | spec | \| 22 \| 4 \| `height` \| |
+| 26 | 2 | `planes` | `u16` | little | spec | \| 26 \| 2 \| `planes` \| `1`. \| · value `1` |
+| 28 | 2 | `bit_count` | `u16` | little | spec | \| 28 \| 2 \| `bit_count` \| `8` or `24`. \| |
+| 30 | 4 | `compression` | `u32` | little | spec | \| 30 \| 4 \| `compression` \| `0`: the pixels are not compressed. \| · value `0` |
+| 34 | 4 | `image_size` | `u32` | little | spec | \| 34 \| 4 \| `image_size` \| |
+| 38 | 4 | `x_pixels_per_metre` | `i32` | little | spec | \| 38 \| 4 \| `x_pixels_per_metre` \| |
+| 42 | 4 | `y_pixels_per_metre` | `i32` | little | spec | \| 42 \| 4 \| `y_pixels_per_metre` \| |
+| 46 | 4 | `colours_used` | `u32` | little | spec | \| 46 \| 4 \| `colours_used` \| `0`. \| · value `0` |
+| 50 | 4 | `colours_important` | `u32` | little | spec | \| 50 \| 4 \| `colours_important` \| |
+
 ## `frame_header`
 
 Spec §2 · layout: byte offsets · size: 20 B
@@ -137,4 +162,4 @@ Parsed by:
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
-| Parasolid kernel prologue | §3.1 | A lead byte, then a u16-length description and a u32-length schema token (parasolid.md §5); every later offset depends on those lengths. |
+| Parasolid kernel prologue | §3.1 | A lead byte, then a u16-length description and a u32-length schema token (parasolid.md §9); every later offset depends on those lengths. |
