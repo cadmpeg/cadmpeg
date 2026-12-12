@@ -370,8 +370,14 @@ fn project(
             direction,
             overrides,
         } => dressup::shell(removed, *thickness, *direction, overrides)?,
-        Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
-        Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
+        Operation::Thicken {
+            faces,
+            thickness,
+            controls,
+        } => dressup::thicken(faces, *thickness, *controls)?,
+        Operation::OffsetFaces {
+            faces, distance, ..
+        } => dressup::offset(faces, *distance)?,
         Operation::MoveFaces {
             faces,
             direction,

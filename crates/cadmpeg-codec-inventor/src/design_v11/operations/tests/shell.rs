@@ -67,6 +67,7 @@ fn shell_wall_and_thicken_bind_their_thickness() {
         matches!(plate.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
     );
     let thicken = operation::Operation::Thicken {
+        controls: None,
         faces: faces(),
         thickness: positive(2.0),
     };
