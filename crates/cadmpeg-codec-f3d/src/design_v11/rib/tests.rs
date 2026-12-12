@@ -306,9 +306,15 @@ fn a_parameter_that_is_not_the_literal_zero_stays_in_the_wall_finish_note() {
         ("DraftAngle", Quantity::ANGLE, 121, "3 deg", DRAFT_NOTE),
         ("FilletRadius", Quantity::LENGTH, 122, "1 mm", FILLET_NOTE),
     ] {
-        let nonzero =
-            literal_placed(finished(Some(0.0), Some(0.0)), role, quantity, record, text, 0.05)
-                .stated();
+        let nonzero = literal_placed(
+            finished(Some(0.0), Some(0.0)),
+            role,
+            quantity,
+            record,
+            text,
+            0.05,
+        )
+        .stated();
         let note_text = finish_note(&nonzero).expect("the wall finish note");
         assert!(note_text.contains(note), "{note_text}");
         let unset = placed(finished(Some(0.0), Some(0.0)), role, quantity, record, 0.0).stated();
