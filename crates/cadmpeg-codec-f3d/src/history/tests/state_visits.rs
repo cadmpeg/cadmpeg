@@ -28,7 +28,6 @@ fn decoded_histories() -> Vec<AsmHistory> {
                     &cadmpeg_core::decode::WorkBudget::new(
                         crate::history::binding::MAX_HISTORY_BINDING_WORK,
                     ),
-                    crate::history_records::RowIds::Minted,
                 )
                 .unwrap()
                 .unwrap()

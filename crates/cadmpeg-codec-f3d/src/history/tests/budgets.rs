@@ -203,7 +203,6 @@ fn skipped_history_does_not_charge_retained_bytes() {
             RefWidth::Eight,
             &mut remaining,
             &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-            crate::history_records::RowIds::Minted,
         )
         .unwrap()
         .unwrap();
@@ -233,7 +232,6 @@ fn skipped_history_leaves_room_for_the_next_smaller_stream() {
             RefWidth::Eight,
             &mut remaining,
             &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-            crate::history_records::RowIds::Minted,
         )
         .unwrap()
         .unwrap();
@@ -245,7 +243,6 @@ fn skipped_history_leaves_room_for_the_next_smaller_stream() {
             RefWidth::Eight,
             &mut remaining,
             &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-            crate::history_records::RowIds::Minted,
         )
         .unwrap()
         .unwrap();
@@ -275,7 +272,6 @@ fn history_past_its_binding_work_keeps_its_records_without_topology() {
                 RefWidth::Eight,
                 &mut { u64::MAX },
                 work,
-                crate::history_records::RowIds::Minted,
             )
             .unwrap()
             .unwrap()
@@ -324,7 +320,6 @@ fn bind_scaled_history(work: &WorkBudget) -> crate::history_records::AsmHistory 
             cadmpeg_asm::kernel_header::RefWidth::Eight,
             &mut { u64::MAX },
             work,
-            crate::history_records::RowIds::Minted,
         )
         .unwrap()
         .unwrap()

@@ -896,6 +896,8 @@ fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i6
             (200, record(149, 0, -1, 3, -1, 4)),
             (201, record(5, key, pattern, lump, wire, transform)),
         ]),
+        active_count: 0,
+        archived_ids: Vec::new(),
         subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
     });
     history
@@ -986,6 +988,8 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
         if archived {
             history.cache_record_archive(CachedRecordArchive {
                 archive,
+                active_count: 0,
+                archived_ids: Vec::new(),
                 subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
             });
         }

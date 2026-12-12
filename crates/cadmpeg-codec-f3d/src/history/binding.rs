@@ -170,6 +170,8 @@ pub(crate) fn bind_with_cache_and_preframed(
                 stats,
                 Some(crate::history_records::CachedRecordArchive {
                     archive,
+                    active_count,
+                    archived_ids,
                     subtypes: source_subtypes,
                 }),
             ));
@@ -289,6 +291,8 @@ pub(crate) fn bind_with_cache_and_preframed(
             stats,
             Some(crate::history_records::CachedRecordArchive {
                 archive,
+                active_count,
+                archived_ids,
                 subtypes: source_subtypes,
             }),
         ));
@@ -308,6 +312,8 @@ pub(crate) fn bind_with_cache_and_preframed(
                 stats,
                 Some(crate::history_records::CachedRecordArchive {
                     archive,
+                    active_count,
+                    archived_ids,
                     subtypes: source_subtypes,
                 }),
             ));
@@ -322,6 +328,8 @@ pub(crate) fn bind_with_cache_and_preframed(
         stats,
         Some(crate::history_records::CachedRecordArchive {
             archive,
+            active_count,
+            archived_ids,
             subtypes: source_subtypes,
         }),
     ))

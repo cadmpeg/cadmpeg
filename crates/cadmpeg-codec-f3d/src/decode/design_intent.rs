@@ -21,7 +21,7 @@ use super::prereqs::{
 use super::{push_loss_vec, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
-use crate::history_records::{AsmHistory, RowIds};
+use crate::history_records::AsmHistory;
 use crate::native::F3dNative;
 use crate::records::{
     bodies::DesignBodyBounds,
@@ -404,7 +404,7 @@ fn decode_asm_history(
     scan: &ContainerScan,
     history_brep: &container::BrepFacts,
     remaining_retained_bytes: &mut u64,
-    (binding_work, ids): (&WorkBudget, RowIds),
+    binding_work: &WorkBudget,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<AsmHistory>, CodecError> {
     let bytes = scan.entry_bytes(&history_brep.name)?;
@@ -415,9 +415,13 @@ fn decode_asm_history(
         history_ref_width(history_brep),
         remaining_retained_bytes,
         binding_work,
-        ids,
     ) {
-        Ok(history) => Ok(history),
+        Ok(mut history) => {
+            if let Some(history) = &mut history {
+                history.retain_state_headers();
+            }
+            Ok(history)
+        }
         Err(failure) => {
             given_up.push(scan.give_up_entry_span(
                 ctx,
@@ -448,13 +452,6 @@ struct HistoryBudget {
     retained: u64,
 }
 
-/// How [`decode_histories`] reads each history.
-#[derive(Clone, Copy)]
-struct HistoryReads {
-    workers: usize,
-    ids: RowIds,
-}
-
 impl Histories {
     fn read(
         &mut self,
@@ -462,7 +459,6 @@ impl Histories {
         scan: &ContainerScan<'_>,
         breps: &[&container::BrepFacts],
         budget: &mut HistoryBudget,
-        ids: RowIds,
     ) -> Result<(), CodecError> {
         for brep in breps {
             let work = WorkBudget::new(budget.work);
@@ -471,7 +467,7 @@ impl Histories {
                 scan,
                 brep,
                 &mut budget.retained,
-                (&work, ids),
+                &work,
                 &mut self.given_up,
             )?);
             self.unbound += usize::from(work.exhausted());
@@ -511,7 +507,7 @@ fn decode_histories(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     mut budget: HistoryBudget,
-    HistoryReads { workers, ids }: HistoryReads,
+    workers: usize,
 ) -> Result<Histories, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
@@ -526,7 +522,7 @@ fn decode_histories(
         let runs = ctx.fork_prefix(2, &groups, |local, group| {
             let mut remaining = share;
             let mut run = Histories::default();
-            run.read(local, scan, group, &mut remaining, ids).ok()?;
+            run.read(local, scan, group, &mut remaining).ok()?;
             if run.unbound != 0
                 || run
                     .decoded
@@ -545,14 +541,13 @@ fn decode_histories(
             histories.given_up.extend(run.given_up);
         }
     }
-    histories.read(ctx, scan, pending, &mut budget, ids)?;
+    histories.read(ctx, scan, pending, &mut budget)?;
     Ok(histories)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{container, decode_histories, Histories, HistoryBudget, MAX_HISTORY_BINDING_WORK};
-    use crate::history_records::RowIds;
     use crate::test_support::{
         body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
         with_decode_context, zip_fixture::with_scan,
@@ -592,16 +587,7 @@ mod tests {
         with_scan(&archive, |scan| {
             let read = |workers, budget| {
                 with_decode_context(|ctx| {
-                    let run = decode_histories(
-                        ctx,
-                        scan,
-                        budget,
-                        super::HistoryReads {
-                            workers,
-                            ids: RowIds::Minted,
-                        },
-                    )
-                    .unwrap();
+                    let run = decode_histories(ctx, scan, budget, workers).unwrap();
                     (
                         run.decoded,
                         run.unbound,
@@ -614,8 +600,14 @@ mod tests {
                 work: MAX_HISTORY_BINDING_WORK,
                 retained: u64::MAX,
             };
-            let serial = read(1, full);
+            let mut serial = read(1, full);
             assert_eq!(serial.0.len(), 3);
+            assert!(serial
+                .0
+                .iter()
+                .all(|history| history.holds_state_headers_only()
+                    && !history.changes.is_empty()
+                    && history.cached_record_archive().is_some()));
             assert_ne!(serial.0[0].id, serial.0[1].id);
             assert_eq!(read(2, full), serial);
             // Neither half can admit a stream, but the session can admit the first.
@@ -623,7 +615,7 @@ mod tests {
                 let mut left = full;
                 let first = container::history_breps(scan).next().unwrap();
                 Histories::default()
-                    .read(ctx, scan, &[first], &mut left, RowIds::Minted)
+                    .read(ctx, scan, &[first], &mut left)
                     .unwrap();
                 HistoryBudget {
                     work: full.work - left.work,
@@ -671,6 +663,11 @@ mod tests {
                 .iter()
                 .all(|history| history.binding_budget_exceeded));
             assert_eq!(read(2, no_bytes), skipped);
+            crate::history::discard_projection_caches(&mut serial.0);
+            assert!(serial
+                .0
+                .iter()
+                .all(|h| h.changes.is_empty() && h.cached_record_archive().is_none()));
         });
     }
 }
@@ -791,14 +788,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 work: MAX_HISTORY_BINDING_WORK,
                 retained: prereqs.history_retained_allowance,
             },
-            HistoryReads {
-                workers: (cadmpeg_core::parallelism() - 1)
-                    / crate::history::binding::MAX_BINDING_WORKERS,
-                ids: match geometry.path {
-                    DesignPath::Geometry => RowIds::Omitted,
-                    DesignPath::Bodyless => RowIds::Minted,
-                },
-            },
+            (cadmpeg_core::parallelism() - 1) / crate::history::binding::MAX_BINDING_WORKERS,
         );
         let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
@@ -1054,10 +1044,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &prereqs.design_body_bindings,
         &mut losses,
     )?;
-    if matches!(geometry.path, DesignPath::Geometry) {
-        for history in &mut design.asm_histories {
-            history.retain_state_headers();
-        }
+    for history in &mut design.asm_histories {
+        history.release_selection_inputs();
     }
     // These reads report source assumptions independently of the legacy feature projection.
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);

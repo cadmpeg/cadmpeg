@@ -33,6 +33,8 @@ pub(crate) struct AsmIdentityMemberships {
 /// historical topology binding and historical body extraction.
 pub(crate) struct CachedRecordArchive {
     pub(crate) archive: crate::history::HistoricalRecordArchive,
+    pub(crate) active_count: i64,
+    pub(crate) archived_ids: Vec<i64>,
     pub(crate) subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable,
 }
 

@@ -30,7 +30,9 @@ pub(crate) struct AsmHistory {
     pub(crate) materialized: MaterializedTopologies,
     /// Framing errors of the history records that
     /// [`Self::retain_state_headers`] dropped, in record order.
-    pub(crate) framing_errors: Vec<String>,
+    framing_errors: Vec<String>,
+    pub(crate) changes: Vec<cadmpeg_asm::history::DeltaStateView<'static>>,
+    snapshot_edges: Vec<(u64, u64)>,
 }
 
 impl AsmHistory {
@@ -50,6 +52,8 @@ impl AsmHistory {
             topology_scope: AsmTopologyScope::Complete,
             materialized: MaterializedTopologies::default(),
             framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         }
     }
 
@@ -85,6 +89,24 @@ impl AsmHistory {
     /// keeps the framing errors of the records. The source image holds the
     /// bytes of both verbatim.
     pub(crate) fn retain_state_headers(&mut self) {
+        self.snapshot_edges = self.snapshot_records().collect();
+        self.changes = self
+            .states
+            .iter()
+            .map(|state| cadmpeg_asm::history::DeltaStateView {
+                state_id: state.state_id,
+                node_index: state.node_index,
+                previous_ref: state.previous_ref,
+                next_ref: state.next_ref,
+                changes: state
+                    .bulletin_boards
+                    .iter()
+                    .flat_map(|board| &board.changes)
+                    .map(|change| crate::history::entity_change(change.kind))
+                    .collect(),
+                records: Vec::new(),
+            })
+            .collect();
         for state in &mut self.states {
             self.framing_errors.extend(
                 state
@@ -96,6 +118,32 @@ impl AsmHistory {
             state.bulletin_boards = Vec::new();
             state.records = Vec::new();
         }
+    }
+
+    pub(crate) fn snapshot_records(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.snapshot_edges.iter().copied().chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .map(|record| {
+                    let index = match &record.framing {
+                        AsmHistoryRecordFraming::Framed { index, .. } => *index,
+                        AsmHistoryRecordFraming::Opaque { .. } => 0,
+                    };
+                    // Non-edges also disqualify a duplicate index.
+                    let revision = record
+                        .revision_id
+                        .filter(|_| record.name() == "edge")
+                        .and_then(|id| u64::try_from(id).ok())
+                        .unwrap_or_default();
+                    (index, revision)
+                }),
+        )
+    }
+
+    pub(crate) fn release_selection_inputs(&mut self) {
+        self.snapshot_edges = Vec::new();
+        self.changes = Vec::new();
     }
 
     /// Whether the states keep no bulletin board and no history record.
@@ -155,6 +203,8 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
             topology_scope: wire.topology_scope,
             materialized: MaterializedTopologies::default(),
             framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         })
     }
 }
@@ -952,24 +1002,9 @@ impl From<AsmHistoryRecord> for AsmHistoryRecordWire {
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SharedText(Arc<str>);
 
-/// Whether a history read mints the native ids of the bulletin boards,
-/// entity changes and history records of its states.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowIds {
-    Minted,
-    /// The rows are dropped before a native id of them is read.
-    Omitted,
-}
-
 impl SharedText {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
-    }
-
-    /// The empty id of a row whose id is not minted.
-    pub(crate) fn omitted() -> Self {
-        static EMPTY: std::sync::LazyLock<Arc<str>> = std::sync::LazyLock::new(|| Arc::from(""));
-        Self(Arc::clone(&EMPTY))
     }
 
     /// The shared text, for an identity that keeps the same allocation.

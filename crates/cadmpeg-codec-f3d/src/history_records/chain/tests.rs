@@ -270,6 +270,8 @@ fn chain() -> AsmHistory {
         topology_scope: AsmTopologyScope::Complete,
         materialized: crate::history_records::MaterializedTopologies::default(),
         framing_errors: Vec::new(),
+        changes: Vec::new(),
+        snapshot_edges: Vec::new(),
     }
 }
 
@@ -1401,6 +1403,8 @@ fn retained_scope_cylinder_only_state_retains_topology_and_memberships() {
         topology_scope: AsmTopologyScope::Retained,
         materialized: crate::history_records::MaterializedTopologies::default(),
         framing_errors: Vec::new(),
+        changes: Vec::new(),
+        snapshot_edges: Vec::new(),
     };
 
     assert_eq!(history.check_transitions(), Ok(()));
@@ -1551,6 +1555,8 @@ fn linear_history(len: usize) -> AsmHistory {
         topology_scope: AsmTopologyScope::Complete,
         materialized: crate::history_records::MaterializedTopologies::default(),
         framing_errors: Vec::new(),
+        changes: Vec::new(),
+        snapshot_edges: Vec::new(),
     }
 }
 
