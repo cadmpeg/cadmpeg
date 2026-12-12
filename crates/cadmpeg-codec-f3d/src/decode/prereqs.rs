@@ -314,7 +314,13 @@ pub(super) fn decode(
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
         unbound: design_unbound_component_naming_spaces,
+        reference_contexts,
     } = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
+    if reference_contexts != 0 {
+        design_record_losses.push(crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note(
+            format!("{reference_contexts} unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID."),
+        ));
+    }
     let design_body_members = crate::design::decode::body::decode_body_members(scan)?;
     let mut xref_unread = Vec::new();
     let mut xref = match crate::xref::decode_with_scopes(
