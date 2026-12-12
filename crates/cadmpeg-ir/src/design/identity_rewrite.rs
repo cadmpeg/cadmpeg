@@ -32,7 +32,6 @@ impl<T: Ord + RewriteIdentities> RewriteIdentities for std::collections::BTreeSe
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("structured name set")?;
         for value in self {
             value.visit_identity_references(ctx, visitor)?;
         }
@@ -90,7 +89,6 @@ impl<T: Keyed + RewriteIdentities, O: MemberOrder> RewriteIdentities for Members
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("selection members")?;
         for value in self.as_slice() {
             value.visit_identity_references(ctx, visitor)?;
         }

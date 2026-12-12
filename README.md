@@ -80,6 +80,7 @@ Each format carries an integer level on the support ladder (L0 to L9). Run `cadm
 | [STEP Part 21](docs/format-support.md#step-part-21)                                                           | L8    | Full document  | Yes   |
 | [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                      | L5    | Shape complete | Yes   |
 | [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                    | L5    | Shape complete | Yes   |
+| [SolidCraft `.sc` and `.solidcraft`](docs/format-support.md#solidcraft-sc-and-solidcraft)                     | L5    | Shape complete | Yes   |
 | [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)               | L4    | Design records | No    |
 | [Onshape bundle](docs/format-support.md#onshape-bundle)                                                       | L4    | Design records | No    |
 | [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                              | L4    | Design records | Yes   |
@@ -94,6 +95,7 @@ Each format carries an integer level on the support ladder (L0 to L9). Run `cadm
 | [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                    | L2    | Geometry       | No    |
 | [SolidWorks eDrawings `.eprt` and `.easm`](docs/format-support.md#solidworks-edrawings-eprt-and-easm)         | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                          | L1    | Opened         | No    |
+| [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                   | L0    | Parsed         | Yes   |
 
 <!-- /generated: capability-lines -->
 

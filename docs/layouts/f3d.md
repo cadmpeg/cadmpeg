@@ -1693,6 +1693,17 @@ Spec §3.1 · layout: byte offsets · size: 95 B
 | 80 | 4 | `group_count` | `u32` | little | spec | Offset 80 stores u32 one · value `1` |
 | 84 | 11 | `group_reference` | `bytes[11]` | little | spec | offset 84 stores the marked body-group reference |
 
+## `scale_axis_owner_modern_head`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A modern owner-backed per-axis Scale stores zero bytes at offsets 11 through 19 |
+| 11 | 9 | `leading_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 11 through 19, u32 factor kind `1` at offset 20 |
+| 20 | 4 | `factor_kind` | `u32` | little | spec | u32 factor kind `1` at offset 20 · value `1` |
+| 24 | 9 | `trailing_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 24 through 32 |
+
 ## `scale_legacy_uniform_tail`
 
 Spec §3.1 · layout: byte offsets · size: 78 B
@@ -6803,6 +6814,22 @@ Relative to the primary Thread indexed header. The designation starts at offset 
 | 33 | 5 | `form_marker` | `bytes[5]` | little | spec | The [word-prefixed compact Thread] |
 | 38 | 4 | `form_token` | `bytes[4]` | little | spec | The [word-prefixed compact Thread] |
 
+## `marked_thread_hole_companion_flags`
+
+Spec §3.1 · layout: byte offsets · size: 3 B
+
+Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `1` |
+| 1 | 1 | `suppression_flag` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. |
+| 2 | 1 | `zero` | `u8` | little | spec | A marked form instead stores byte `01`, the suppression flag, and one zero byte there. · value `0` |
+
 ## `thread_hole_companion_tail`
 
 Spec §3.1 · layout: byte offsets · size: 88 B
@@ -8198,6 +8225,20 @@ Parsed by:
 | 29 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 29 |
 | 33 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 33 |
 
+## `surface_extend_short_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surfaces.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The short `SurfaceExtend` scope prologue |
+| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | fourteen zero bytes at offsets 11 through 24 |
+| 25 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 25 |
+| 29 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 29 |
+
 ## `surface_untrim_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 25 B
@@ -8739,6 +8780,24 @@ Offsets are relative to the end of the LP-UTF16 Hole kind. The record covers the
 | 4 | 8 | `zero_prefix` | `bytes[8]` | little | spec | A Hole scope can have a reciprocal tail. |
 | 12 | 4 | `member_count` | `u32` | little | spec | A Hole scope can have a reciprocal tail. |
 | 16 | 11 | `self_reference` | `bytes[11]` | little | spec | A Hole scope can have a reciprocal tail. |
+
+## `marked_reciprocal_hole_tail_end`
+
+Spec §3.1 · layout: byte offsets · size: 26 B
+
+Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag. · value `1` |
+| 1 | 1 | `second_suppression_flag` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 2 | 1 | `flag_padding` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 3 | 11 | `third_companion` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 14 | 11 | `closing_self_reference` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 25 | 1 | `terminator` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
 
 ## `assembly_compact_wide_scope`
 
@@ -12589,11 +12648,15 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 215 B
 
+Registered locator versions 4 and 5 share the suffix. Version-four admission leaves bytes 22 through 55 unconstrained.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `version_four_zero_run` | `bytes[10]` | little | spec | ten zero bytes at offsets 11 through 20 |
+| 21 | 1 | `version_four_null_byte` | `u8` | little | spec | a zero byte at 21 |
 | 56 | 1 | `construction_reference` | `u8` | little | spec | This null-construction matrix locator spans 215 bytes. |
 | 57 | 1 | `identity_flag` | `u8` | little | spec | This null-construction matrix locator spans 215 bytes. |
 | 58 | 128 | `transform` | `f64[16]` | little | spec | This null-construction matrix locator spans 215 bytes. |
@@ -12605,7 +12668,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..56` (56 B): Common wide prefix.
+- `0..11` (11 B): Indexed header.
+- `22..56` (34 B): Version-four admission imposes no constraint. Version five uses the wide prefix.
 
 ## `assembly_locator_prefix_two`
 
@@ -13697,6 +13761,7 @@ Spec §3.1 · layout: byte offsets · size: 34 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -13707,6 +13772,20 @@ Parsed by:
 | 25 | 1 | `selection_flag` | `u8` | little | spec | the selection flag byte at offset 25 |
 | 26 | 4 | `zero_word` | `u32` | little | spec | a zero u32 at offset 26 · value `0` |
 | 30 | 4 | `identity_count` | `u32` | little | spec | stores `N` at offset 30 |
+
+## `unstitch_group_tail`
+
+Spec §3.1 · layout: byte offsets · size: 94 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one_word` | `u32` | little | spec | u32 `1` with the face-group reference · value `1` |
+| 4 | 11 | `face_group` | `bytes[11]` | little | spec | the face-group reference |
+| 15 | 76 | `link_guid` | `bytes[76]` | little | spec | The 36-code-unit LP-UTF16 GUID `00000000-0000-0000-0000-000000000000` |
+| 91 | 3 | `zero_tail` | `bytes[3]` | little | spec | three zero bytes follow |
 
 ## `surface_delete_face_wide_prologue`
 
@@ -14199,6 +14278,23 @@ Parsed by:
 | 4 | 11 | `side_zero` | `bytes[11]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 | 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 | 23 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+
+## `edge_flange_reference_side_v7`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets are relative to the reference-side discriminator.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reference_side` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `4` |
+| 4 | 11 | `side_zero` | `bytes[11]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 23 | 4 | `radius_control_code` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `2` |
+| 27 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 
 ## `edge_flange_reference_groups_short`
 
@@ -15162,7 +15258,10 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 42 B
 
-The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows.
+The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -15178,6 +15277,22 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 | 29 | 4 | `scale_a` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 33 | 4 | `scale_b` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 37 | 5 | `zero_run_5` | `bytes[5]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `[0, 0, 0, 0, 0]` |
+
+## `sketch_conic_curve_members_head`
+
+Spec §3.1 · layout: byte offsets · size: 19 B
+
+Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `class_tag_length` | `u32` | little | spec | the indexed header with the conic's record index · value `3` |
+| 4 | 3 | `class_tag` | `bytes[3]` | little | spec | the indexed header with the conic's record index |
+| 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `sketch_item_relation_head`
 
@@ -16806,6 +16921,28 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `current_extrude_tapered_through_all_tail`
+
+Spec §3.1 · layout: byte offsets · size: 39 B
+
+Offsets are relative to the first-side extent word.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_side_extent` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `4` |
+| 4 | 1 | `separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+| 5 | 4 | `first_control` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `2` |
+| 9 | 4 | `target_option` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `1` |
+| 13 | 4 | `second_side_extent` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `4` |
+| 17 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `[0, 0]` |
+| 19 | 4 | `second_control` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `2` |
+| 23 | 11 | `second_taper_reference` | `bytes[11]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` |
+| 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+| 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+
 ## `geometric_relationship_linear_relation`
 
 Spec §Assembly operands · layout: byte offsets · size: 170 B
@@ -17004,6 +17141,209 @@ Parsed by:
 | 19 | 4 | `type_guid_length` | `u32` | little | spec | A cross-document typed reference element follows · value `36` |
 | 23 | 36 | `type_guid_ascii` | `bytes[36]` | little | spec | A cross-document typed reference element follows |
 
+## `operation_table_path_ordinals`
+
+Spec §1.4 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `marker` | `u8` | little | spec | byte `02`, a u32 equal to the path count · value `2` |
+| 1 | `count` | `u32` | little | spec | a u32 equal to the path count |
+| 2 | `ordinals` | `array` | little | spec | that many u32 path ordinals |
+
+## `cut_paste_identity_frame`
+
+Spec §3.1 · layout: byte offsets · size: 266 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `prefix` | `bytes[72]` | little | spec | The compact CutPaste prefix |
+| 72 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 148 | 3 | `zero_run` | `bytes[3]` | little | spec | The compact CutPaste prefix |
+| 151 | 4 | `reference_count` | `u32` | little | spec | The compact CutPaste prefix |
+| 155 | 11 | `relation_reference` | `bytes[11]` | little | spec | The compact CutPaste prefix |
+| 166 | 4 | `history_state` | `u32` | little | spec | The compact CutPaste prefix |
+| 170 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
+| 190 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+
+## `cut_paste_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 394 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `prefix` | `bytes[72]` | little | spec | The compact CutPaste prefix |
+| 72 | 128 | `target_matrix` | `f64[16]` | little | spec | The compact CutPaste prefix |
+| 200 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 276 | 3 | `zero_run` | `bytes[3]` | little | spec | The compact CutPaste prefix |
+| 279 | 4 | `reference_count` | `u32` | little | spec | The compact CutPaste prefix |
+| 283 | 11 | `relation_reference` | `bytes[11]` | little | spec | The compact CutPaste prefix |
+| 294 | 4 | `history_state` | `u32` | little | spec | The compact CutPaste prefix |
+| 298 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
+| 318 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+
+## `cut_paste_shifted_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 398 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 76 | `prefix` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 76 | 128 | `target_matrix` | `f64[16]` | little | spec | The compact CutPaste prefix |
+| 204 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+| 280 | 3 | `zero_run` | `bytes[3]` | little | spec | The compact CutPaste prefix |
+| 283 | 4 | `reference_count` | `u32` | little | spec | The compact CutPaste prefix |
+| 287 | 11 | `relation_reference` | `bytes[11]` | little | spec | The compact CutPaste prefix |
+| 298 | 4 | `history_state` | `u32` | little | spec | The compact CutPaste prefix |
+| 302 | 20 | `kind` | `bytes[20]` | little | spec | The compact CutPaste prefix |
+| 322 | 76 | `scope_tail` | `bytes[76]` | little | spec | The compact CutPaste prefix |
+
+## `cut_paste_typed_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 232 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed CutPaste prefix |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | The typed CutPaste prefix |
+| 21 | 51 | `removal_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 72 | 51 | `first_locator_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 123 | 1 | `companion_flag` | `u8` | little | spec | The typed CutPaste prefix |
+| 124 | 51 | `second_locator_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 175 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The typed CutPaste prefix |
+| 179 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 230 | 1 | `placement_flag` | `u8` | little | spec | The typed CutPaste prefix |
+| 231 | 1 | `identity_flag` | `u8` | little | spec | The typed CutPaste prefix |
+
+## `cut_paste_typed_identity_frame`
+
+Spec §3.1 · layout: byte offsets · size: 586 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 232 | `prefix` | `bytes[232]` | little | spec | The typed CutPaste prefix |
+| 232 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The typed CutPaste prefix |
+| 308 | 3 | `zero_run` | `bytes[3]` | little | spec | The typed CutPaste prefix |
+| 311 | 4 | `reference_count` | `u32` | little | spec | The typed CutPaste prefix |
+| 315 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 366 | 4 | `history_state` | `u32` | little | spec | The typed CutPaste prefix |
+| 370 | 20 | `kind` | `bytes[20]` | little | spec | The typed CutPaste prefix |
+| 390 | 196 | `scope_tail` | `bytes[196]` | little | spec | The typed CutPaste prefix |
+
+## `cut_paste_typed_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 714 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 232 | `prefix` | `bytes[232]` | little | spec | The typed CutPaste prefix |
+| 232 | 128 | `target_matrix` | `f64[16]` | little | spec | The typed CutPaste prefix |
+| 360 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The typed CutPaste prefix |
+| 436 | 3 | `zero_run` | `bytes[3]` | little | spec | The typed CutPaste prefix |
+| 439 | 4 | `reference_count` | `u32` | little | spec | The typed CutPaste prefix |
+| 443 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 494 | 4 | `history_state` | `u32` | little | spec | The typed CutPaste prefix |
+| 498 | 20 | `kind` | `bytes[20]` | little | spec | The typed CutPaste prefix |
+| 518 | 196 | `scope_tail` | `bytes[196]` | little | spec | The typed CutPaste prefix |
+
+## `cut_paste_typed_shifted_matrix_frame`
+
+Spec §3.1 · layout: byte offsets · size: 718 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 236 | `prefix` | `bytes[236]` | little | spec | The typed CutPaste prefix |
+| 236 | 128 | `target_matrix` | `f64[16]` | little | spec | The typed CutPaste prefix |
+| 364 | 76 | `occurrence_key` | `bytes[76]` | little | spec | The typed CutPaste prefix |
+| 440 | 3 | `zero_run` | `bytes[3]` | little | spec | The typed CutPaste prefix |
+| 443 | 4 | `reference_count` | `u32` | little | spec | The typed CutPaste prefix |
+| 447 | 51 | `relation_reference` | `bytes[51]` | little | spec | The typed CutPaste prefix |
+| 498 | 4 | `history_state` | `u32` | little | spec | The typed CutPaste prefix |
+| 502 | 20 | `kind` | `bytes[20]` | little | spec | The typed CutPaste prefix |
+| 522 | 196 | `scope_tail` | `bytes[196]` | little | spec | The typed CutPaste prefix |
+
+## `paste_typed_context_owner_tail`
+
+Spec §3.1 · layout: byte offsets · size: 172 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 51 | `collection_reference` | `bytes[51]` | little | spec | The typed context owner tail |
+| 51 | 51 | `companion_reference` | `bytes[51]` | little | spec | The typed context owner tail |
+| 102 | 11 | `paired_header` | `bytes[11]` | little | spec | The typed context owner tail |
+| 113 | 8 | `zero_run` | `bytes[8]` | little | spec | The typed context owner tail |
+| 121 | 51 | `component_reference` | `bytes[51]` | little | spec | The typed context owner tail |
+
+## `cut_paste_wide_world_locator`
+
+Spec §3.1 · layout: byte offsets · size: 225 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 11 | 28 | `zero_run_28` | `bytes[28]` | little | spec | The CutPaste wide world locator |
+| 39 | 4 | `prefix_word` | `u32` | little | spec | The CutPaste wide world locator |
+| 43 | 13 | `zero_run_13` | `bytes[13]` | little | spec | The CutPaste wide world locator |
+| 56 | 11 | `construction_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | The CutPaste wide world locator |
+| 68 | 128 | `source_world_matrix` | `f64[16]` | little | spec | The CutPaste wide world locator |
+| 196 | 1 | `zero_separator` | `u8` | little | spec | The CutPaste wide world locator |
+| 197 | 11 | `scope_backlink` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 208 | 11 | `wrapper_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 219 | 4 | `discriminator` | `u32` | little | spec | The CutPaste wide world locator |
+| 223 | 2 | `zero_tail` | `bytes[2]` | little | spec | The CutPaste wide world locator |
+
+## `cut_paste_wide_world_identity_locator`
+
+Spec §3.1 · layout: byte offsets · size: 97 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 11 | 28 | `zero_run_28` | `bytes[28]` | little | spec | The CutPaste wide world locator |
+| 39 | 4 | `prefix_word` | `u32` | little | spec | The CutPaste wide world locator |
+| 43 | 13 | `zero_run_13` | `bytes[13]` | little | spec | The CutPaste wide world locator |
+| 56 | 11 | `construction_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | The CutPaste wide world locator |
+| 68 | 1 | `zero_separator` | `u8` | little | spec | The CutPaste wide world locator |
+| 69 | 11 | `scope_backlink` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 80 | 11 | `wrapper_reference` | `bytes[11]` | little | spec | The CutPaste wide world locator |
+| 91 | 4 | `discriminator` | `u32` | little | spec | The CutPaste wide world locator |
+| 95 | 2 | `zero_tail` | `bytes[2]` | little | spec | The CutPaste wide world locator |
+
 ## `end_anchored_scope_tail_suffix`
 
 Spec §Records of a sketch-and-extrude design · layout: byte offsets · size: 15 B
@@ -17067,6 +17407,196 @@ Unstated regions:
 
 - `0..262` (262 B): Operation prefix and scope envelope.
 - `365..474` (109 B): History state, feature kind, and scope tail.
+
+## `circular_pattern_linked_axis_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 241 B
+
+The paired header starts at offset 241.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `8` |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 89 | 4 | `control` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `7` |
+| 93 | 1 | `spacing_flag` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `0` |
+| 94 | 24 | `negative_ones` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 118 | 4 | `selection_count` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 122 | 11 | `selection_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 133 | 11 | `selection_link_one` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 144 | 11 | `selection_link_two` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 155 | 4 | `auxiliary_count` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 159 | 11 | `auxiliary_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 170 | 8 | `role` | `u64` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 178 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 188 | 4 | `opaque_index` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 192 | 8 | `opaque_scalar` | `f64` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 200 | 4 | `opaque_index_repeat` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 204 | 11 | `index_plus_two_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 215 | 1 | `separator_flag` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 216 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 218 | 11 | `index_plus_one_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 229 | 1 | `scope_separator` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 230 | 11 | `scope_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+
+## `assembly_ownerless_as_built_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 334 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_alignment.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 11 | `first_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 32 | 11 | `second_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | An ownerless As-built scope |
+| 47 | 4 | `locator_count` | `u32` | little | spec | An ownerless As-built scope |
+| 51 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 62 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 73 | 11 | `joint_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 163 | 4 | `reference_count` | `u32` | little | spec | An ownerless As-built scope |
+
+Unstated regions:
+
+- `0..21` (21 B): Fields outside the connector reference run.
+- `84..163` (79 B): Fields outside the connector reference run.
+- `167..334` (167 B): Reference members, family name and scope tail.
+
+## `joint_origin_direct_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 388 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
+| 377 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 377 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
+## `assembly_ownerless_as_built_scope_378`
+
+Spec §Assembly operands · layout: byte offsets · size: 378 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 47 | 22 | `additional_owners` | `bytes[22]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 69 | 4 | `locator_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 73 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 84 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 95 | 11 | `joint_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 185 | 4 | `reference_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 189 | 77 | `reference_members` | `bytes[77]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+
+Unstated regions:
+
+- `0..43` (43 B): Fields outside the counted owner and connector runs.
+- `106..185` (79 B): Fields outside the counted owner and connector runs.
+- `266..378` (112 B): Scope state, family name and tail.
+
+## `assembly_placement_as_built_scope_382`
+
+Spec §Assembly operands · layout: byte offsets · size: 382 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 55 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 66 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 167 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 171 | 99 | `reference_members` | `bytes[99]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `77..167` (90 B): Fields outside the property and owner runs.
+- `270..382` (112 B): State, family name and scope tail.
+
+## `assembly_placement_as_built_scope_426`
+
+Spec §Assembly operands · layout: byte offsets · size: 426 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 22 | `additional_owners` | `bytes[22]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 73 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 77 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 88 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 189 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 193 | 121 | `reference_members` | `bytes[121]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `99..189` (90 B): Fields outside the property and owner runs.
+- `314..426` (112 B): State, family name and scope tail.
+
+## `assembly_version_four_guid_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 810 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 54 | 128 | `first_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 182 | 76 | `first_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 276 | 128 | `second_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 404 | 76 | `second_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 484 | 11 | `angle_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 495 | 11 | `z_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 506 | 11 | `x_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 517 | 11 | `y_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 538 | 11 | `first_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 549 | 11 | `second_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 560 | 11 | `joint_reference` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 650 | 4 | `reference_count` | `u32` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+
+Unstated regions:
+
+- `0..54` (54 B): Version-four prologue.
+- `258..276` (18 B): Connector separator.
+- `480..484` (4 B): Owner-run prefix.
+- `528..538` (10 B): Locator-run prefix.
+- `571..650` (79 B): Scope state before the reference table.
+- `654..810` (156 B): Four marked table references and version-four scope tail.
+
+## `base_feature_typed_result_scope_tail`
+
+Spec §3.1 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The scope tail GUID starts 79 bytes before the reference count. The kind starts 63 bytes after the count.
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `guid_to_reference_count` | `bytes[79]` | little | spec | LP-UTF16 GUID and the bytes before the reference count. |
+| 1 | `reference_count_to_kind` | `bytes[63]` | little | spec | Reference count, one typed reference, and eight bytes. |
 
 ## `coil_matrix_boolean_section`
 

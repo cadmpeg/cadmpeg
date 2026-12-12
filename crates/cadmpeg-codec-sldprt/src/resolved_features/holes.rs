@@ -1286,6 +1286,7 @@ pub(crate) fn feature_object_byte_ranges<'a>(
     for (input_index, feature) in histories
         .iter()
         .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         .enumerate()
     {
         let Some(name) = names.of(feature) else {
@@ -1575,6 +1576,14 @@ pub(super) fn reference_support_frame_with_cache(
         resolved_support_component_frame(plane_frames, plane_index, [context_start, start, end])
     {
         return Some(SupportFrame::stored(frame));
+    }
+    if !plane_index.holds_plane_record(start, end) {
+        if let Some(frame) = payload
+            .get(start..end)
+            .and_then(super::reference_geometry::profile_face_plane_frame)
+        {
+            return Some(SupportFrame::stored(frame));
+        }
     }
     let reference = plane_index
         .profile_source_route(context_start, start, end)

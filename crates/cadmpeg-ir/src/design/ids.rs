@@ -97,7 +97,7 @@ crate::ids::id_type!(
 
 crate::ids::id_type!(
     /// Identifies a design feature.
-    FeatureId, compose, into_string, key
+    FeatureId, compose, key
 );
 
 crate::ids::id_type!(
@@ -112,7 +112,7 @@ crate::ids::id_type!(
 
 crate::ids::id_type!(
     /// Identifies a neutral planar sketch.
-    SketchId, compose, into_string
+    SketchId, compose
 );
 
 crate::ids::id_type!(

@@ -319,7 +319,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                     (
                         key::TRANSFERRED_NATIVE_FILLET_EDGE_SELECTION_FEATURE_COUNT,
-                        matches!(round.edges, Operand::Native(_)),
+                        matches!(round.edges, Operand::Native(_) | Operand::Partial { .. }),
                     ),
                     (
                         key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_FEATURE_COUNT,
@@ -346,7 +346,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
                 (
                     key::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
-                    matches!(chamfer.edges, Operand::Native(_)),
+                    matches!(chamfer.edges, Operand::Native(_) | Operand::Partial { .. }),
                 ),
                 (
                     key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
@@ -446,10 +446,12 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         Operation::CurveEquation { .. } | Operation::Native { .. } => {
             tally.count(key::TRANSFERRED_NATIVE_FEATURE_COUNT);
         }
-        Operation::Sketch(_)
+        Operation::Wall { .. }
+        | Operation::Sketch(_)
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
         | Operation::StoredGeometry
+        | Operation::Shell { .. }
         | Operation::TreeNode(_)
         | Operation::Helix(Helix {
             axis: HelixAxis::Placed { .. },

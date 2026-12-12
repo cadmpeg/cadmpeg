@@ -4,7 +4,7 @@
 
 pub(crate) mod column;
 pub(crate) mod curve;
-mod domain;
+pub(crate) mod domain;
 pub(crate) mod placement;
 pub(crate) mod surface;
 
@@ -360,6 +360,7 @@ fn analytic_chart(geometry: &SolvedSurfaceGeometry, placement: Placement) -> Sha
                 major: torus.major_radius().get() * s,
                 minor: torus.minor_radius().get() * s,
                 sheet: None,
+                reversed: torus.parameter_frame_reversed(),
             })
         }
         SolvedSurfaceGeometry::Nurbs(_)

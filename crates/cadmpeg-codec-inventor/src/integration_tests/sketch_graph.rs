@@ -107,7 +107,7 @@ fn unlisted_and_inconsistent_arcs_retain_their_records_with_a_pinned_graph_loss(
             .decode(
                 &mut std::io::Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: DecodeDepth::Design,
+                    demand: DecodeDepth::Design.into(),
                     ..DecodeOptions::default()
                 },
             )

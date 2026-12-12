@@ -608,6 +608,38 @@ fn a_partner_of_a_bound_motion_record_is_not_unbound_wherever_it_stands() {
 }
 
 #[test]
+fn a_bare_reference_to_a_bound_motion_record_is_not_a_partner() {
+    let unbound = |first: u32, second: u32| {
+        let mut bytes = Vec::new();
+        joint(&mut bytes, 10, None);
+        scope(&mut bytes, 11, 10);
+        motion(&mut bytes, *b"395", 21, 10, &[2]);
+        header(&mut bytes, *b"432", 30);
+        bytes.extend_from_slice(&[0; 60]);
+        reference(&mut bytes, first);
+        reference(&mut bytes, second);
+        reference(&mut bytes, 21);
+        bytes.extend_from_slice(&[0; 9]);
+        freedom(&mut bytes, 2);
+        bytes.extend_from_slice(&[0; 8]);
+        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let (motions, unbound) = super::decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &records,
+            &HashMap::from([(11, true), (12, true), (13, false)]),
+            &AsBuiltJoints::default(),
+        );
+        assert_eq!(motions.len(), 1);
+        unbound
+    };
+    assert!(unbound(11, 11).is_empty());
+    assert_eq!(unbound(11, 12), [30]);
+    assert_eq!(unbound(13, 13), [30]);
+    assert_eq!(unbound(0, 21), [30]);
+}
+
+#[test]
 fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     use crate::records::feature::assembly::DesignAssemblyAlignment;
     use crate::records::feature::scope::{

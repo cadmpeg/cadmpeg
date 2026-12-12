@@ -98,8 +98,8 @@ fn resolve_with_bridge(
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
-        && ((selected.coincident && !selected.identity_unique)
-            || selected.island_absence
+        && ((selected.assumptions.coincident && !selected.identity_unique)
+            || selected.assumptions.island_absence
             || crossing_runs_assumed)
     {
         return Ok(None);
@@ -109,15 +109,175 @@ fn resolve_with_bridge(
         if crossing_runs_assumed {
             resolution.profile_work.note_crossing_runs_assumed();
         }
-        if selected.coincident && (allow_assumptions || !selected.identity_unique) {
+        if selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique) {
             resolution.profile_work.note_coincident_direction_assumed();
         }
-        if selected.island_absence {
+        if selected.assumptions.island_absence {
             resolution.profile_work.note_island_absence_assumed();
         }
         if selected.joined_rings != 0 {
             resolution.profile_work.note_piece_partition_assumed();
         }
+    }
+    Ok(profile)
+}
+
+/// The selection of the arc-bridge reading, or else of the later-curve
+/// boundary reading, with the loss of an arc bridge.
+pub(super) fn resolve_assumed_boundary(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    axis: Option<&cadmpeg_ir::design::construction::AxisValue>,
+) -> Result<
+    (
+        Option<PlanarProfileRef>,
+        Option<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    CodecError,
+> {
+    let bridged = resolve_arc_bridges(stream, profile, sketch, curves, entities, resolution)?;
+    if bridged.is_some() {
+        resolution.profile_work.finish_selection();
+        return Ok((
+            bridged,
+            Some(
+                crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
+                    .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
+            ),
+        ));
+    }
+    let selected =
+        resolve_later_curve_boundary(stream, profile, sketch, curves, entities, resolution, axis)?;
+    if selected.is_some() {
+        resolution.profile_work.finish_selection();
+    }
+    Ok((selected, None))
+}
+
+/// The face that every curve of a member list bounds when curves that the
+/// list does not name also bound it, as a last fallback after `resolve`
+/// found no walk. Only a caller that accepts this assumption calls it.
+///
+/// A boundary curve is later when its persistent identity is above every
+/// named identity of the selection. Curves with tail marker `1` are neither
+/// named nor later; they stay on the boundary. `resolve` and its fallbacks
+/// have already failed, so no certificate tests the face.
+///
+/// `axis` is the axis of a Revolve that turns fully. Faces that mirror one
+/// another about it can hold the same named curves, and the full turn of a
+/// face and of its mirror image is one body. The selection then takes the
+/// faces on one side of the axis.
+pub(super) fn resolve_later_curve_boundary(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    axis: Option<&cadmpeg_ir::design::construction::AxisValue>,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let Some(selection) = profile.planar_region_selection() else {
+        return Ok(None);
+    };
+    let Ok(owner) = u32::try_from(profile.entity_id.suffix()) else {
+        return Ok(None);
+    };
+    let Some(regions) = selection.resolution_regions() else {
+        return Ok(None);
+    };
+    let mut named = Vec::new();
+    for region in regions {
+        let mut ring = std::collections::HashSet::new();
+        for member in &region.members {
+            let Some(entity) =
+                sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
+            else {
+                return Ok(None);
+            };
+            ring.insert(entity.clone());
+        }
+        named.push(ring);
+    }
+    let identities = curves
+        .iter()
+        .filter(|curve| {
+            crate::ids::native_stream(&curve.id) == Some(stream)
+                && curve.owner_reference == Some(owner)
+        })
+        .map(|curve| {
+            (
+                crate::ids::neutral_sketch_curve_id(
+                    &sketch.id,
+                    curve.primary_id.get(),
+                    curve.secondary_id,
+                ),
+                curve.primary_id.get(),
+            )
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let identity = |entity: &SketchEntity| identities.get(entity.id()).copied();
+    let mut highest = 0;
+    for entity in entities.iter().filter(|entity| entity.sketch == sketch.id) {
+        if named.iter().any(|ring| ring.contains(entity.id())) {
+            let Some(id) = identity(entity) else {
+                return Ok(None);
+            };
+            highest = highest.max(id);
+        }
+    }
+    let ignored = unnamed_curves(curves, sketch, entities);
+    let mirror_axis = axis.and_then(|axis| {
+        let crate::design::sketches::SketchFrame {
+            origin,
+            normal,
+            u_axis,
+        } = sketch.frame;
+        let normal = normal.get().unit()?;
+        let u = u_axis.get().unit()?;
+        let v = normal.cross(u);
+        let direction = axis.direction.as_raw().unit()?;
+        if direction.dot(normal).abs() > resolution.angular_tolerance {
+            return None;
+        }
+        let offset = axis.origin.get().vector_from(origin.get());
+        Some(crate::design::geometry::MirrorAxis {
+            origin: Point2::new(offset.dot(u), offset.dot(v)),
+            direction: Point2::new(direction.dot(u), direction.dot(v)),
+            tolerance: resolution.linear_tolerance,
+        })
+    });
+    let later = entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
+        .filter(|entity| {
+            !ignored.contains(entity.id()) && !named.iter().any(|ring| ring.contains(entity.id()))
+        })
+        .filter(|entity| identity(entity).is_some_and(|id| id > highest))
+        .map(|entity| entity.id().clone())
+        .collect::<std::collections::HashSet<_>>();
+    let Some(regions) = crate::design::geometry::arrangement_regions_holding_named_curves(
+        sketch,
+        entities,
+        &named,
+        &crate::design::geometry::UnnamedBoundaryCurves {
+            later,
+            ignored,
+            mirror_axis,
+        },
+        resolution.linear_tolerance,
+        resolution.profile_work,
+        resolution.ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
+    if profile.is_some() {
+        resolution.profile_work.note_later_curve_boundary_assumed();
     }
     Ok(profile)
 }
@@ -179,9 +339,9 @@ pub(super) fn resolve_certified(
     for region in regions {
         for member in &region.members {
             let has_identity = curves.iter().any(|curve| {
-                crate::ids::native_stream(&curve.id) == Some(stream)
-                    && curve.owner_reference == Some(owner)
+                curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                    && crate::ids::native_stream(&curve.id) == Some(stream)
             });
             if !has_identity {
                 return Ok(None);
@@ -233,9 +393,9 @@ pub(super) fn resolve_stale(
         let mut members = Vec::new();
         for member in &region.members {
             let has_identity = curves.iter().any(|curve| {
-                crate::ids::native_stream(&curve.id) == Some(stream)
-                    && curve.owner_reference == Some(owner)
+                curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                    && crate::ids::native_stream(&curve.id) == Some(stream)
             });
             if has_identity {
                 let Some(entity) = sketch_profile_member_entity(
@@ -313,6 +473,79 @@ fn assign_region(
         }
     }
     false
+}
+
+pub(super) fn resolve_named(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    allow_assumptions: bool,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    if !allow_assumptions {
+        return Ok(None);
+    }
+    let Some(selection) = profile.planar_region_selection() else {
+        return Ok(None);
+    };
+    let Ok(owner) = u32::try_from(profile.entity_id.suffix()) else {
+        return Ok(None);
+    };
+    let Some(regions) = selection.resolution_regions() else {
+        return Ok(None);
+    };
+    let mut rings = Vec::new();
+    for region in regions {
+        let mut members = Vec::new();
+        for member in &region.members {
+            let Some(entity) =
+                sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
+            else {
+                return Ok(None);
+            };
+            members.push((
+                SketchEntityUse {
+                    entity: entity.clone(),
+                    reversed: member.incidence_flag,
+                },
+                member.incidence_values.map(u32::from),
+            ));
+        }
+        rings.push(members);
+    }
+    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_named_rings(
+        sketch,
+        entities,
+        &rings,
+        &unnamed_curves(curves, sketch, entities),
+        resolution.linear_tolerance,
+        resolution.profile_work,
+        resolution.ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    if !selected.permits_named_assumption(allow_assumptions) {
+        return Ok(None);
+    }
+    let island_absence = selected.assumptions.island_absence;
+    let coincident = selected.assumptions.coincident;
+    let joined_rings = selected.joined_rings;
+    let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
+    if result.is_some() {
+        if island_absence {
+            resolution.profile_work.note_island_absence_assumed();
+        }
+        if coincident {
+            resolution.profile_work.note_coincident_direction_assumed();
+        }
+        if joined_rings != 0 {
+            resolution.profile_work.note_piece_partition_assumed();
+        }
+    }
+    Ok(result)
 }
 
 /// Close a counted member ring that lists every curve of a region except one

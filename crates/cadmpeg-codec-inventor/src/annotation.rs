@@ -44,8 +44,8 @@ use records::{
     relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
     value, Measure, Record, Segment, Selector, ToleranceFeature, Value, DATUM_FEATURE, DATUM_OWNER,
     EDGE_ITEM, EDGE_SELECTOR, FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER,
-    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, NAMING_TABLE, PAIR_RELATION, SIZE_RELATION,
-    TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
+    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION,
+    SIZE_RELATION, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
 /// Internal centimetres per neutral millimetre.
@@ -304,11 +304,14 @@ struct Outcome {
     dimensions: usize,
     frames: usize,
     frames_native: usize,
+    leaders_native: usize,
     datum_systems_unresolved: usize,
     unresolved_targets: usize,
     malformed: Vec<Malformed>,
     needs_parameter: Vec<NeedsParameter>,
     tolerance_unresolved: usize,
+    hole_parameters_assumed: usize,
+    thread_diameters_assumed: usize,
 }
 
 impl Outcome {
@@ -521,6 +524,10 @@ fn project_segment(
         let Some(record) = segment.records.get(&label.owner) else {
             continue;
         };
+        if record.type_id == LEADER_OWNER {
+            outcome.leaders_native += 1;
+            continue;
+        }
         if record.type_id == FRAME_OWNER {
             annotations.extend(frame(
                 &scope,
@@ -586,14 +593,6 @@ fn dimension(
             "dimension value stores a measure other than that of its owner",
         );
     }
-    let Some(&model_value) = scope.parameters.get(&value.nominal_parameter) else {
-        outcome.needs_parameter.push(NeedsParameter {
-            segment_token: segment.token.clone(),
-            parameter: value.nominal_parameter,
-            annotation: annotation_id(segment, owner_ordinal)?,
-        });
-        return Ok(None);
-    };
     let kind = match measure {
         Measure::Linear => DimensionKind::Location,
         Measure::Angular => DimensionKind::Angular,
@@ -610,7 +609,21 @@ fn dimension(
     } else {
         1.0
     };
-    let nominal = PmiValue::new(model_value * scale, quantity);
+    let nominal = match value.thread_diameter {
+        Some(diameter) => diameter,
+        None => {
+            let Some(&model_value) = scope.parameters.get(&value.nominal_parameter) else {
+                outcome.needs_parameter.push(NeedsParameter {
+                    segment_token: segment.token.clone(),
+                    parameter: value.nominal_parameter,
+                    annotation: annotation_id(segment, owner_ordinal)?,
+                });
+                return Ok(None);
+            };
+            model_value * scale
+        }
+    };
+    let nominal = PmiValue::new(nominal, quantity);
     let Tolerance {
         tolerance: mut stated,
         resolved,
@@ -638,6 +651,12 @@ fn dimension(
     }
     let targets = targets(scope, &owner.intents, outcome);
     outcome.dimensions += 1;
+    if value.hole_parameters_assumed {
+        outcome.hole_parameters_assumed += 1;
+    }
+    if value.thread_diameter.is_some() {
+        outcome.thread_diameters_assumed += 1;
+    }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
         targets.into_iter().map(Into::into).collect(),
@@ -1190,6 +1209,12 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
             outcome.tolerance_unresolved
         )));
     }
+    if outcome.leaders_native > 0 {
+        losses.push(InventorLossCode::PmiLeaderNative.note(format!(
+            "{} leader annotations have unresolved text and target fields; they stay native",
+            outcome.leaders_native
+        )));
+    }
     if outcome.frames_native > 0 {
         losses.push(InventorLossCode::PmiFrameNative.note(format!(
             "{} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native",
@@ -1200,6 +1225,18 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
         losses.push(InventorLossCode::PmiDatumSystemUnresolved.note(format!(
             "{} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system",
             outcome.datum_systems_unresolved
+        )));
+    }
+    if outcome.thread_diameters_assumed > 0 {
+        losses.push(InventorLossCode::PmiThreadDiameterAssumed.note(format!(
+            "{} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; their nominal parameter, tap-drill, class, and tolerance fields are not read",
+            outcome.thread_diameters_assumed
+        )));
+    }
+    if outcome.hole_parameters_assumed > 0 {
+        losses.push(InventorLossCode::PmiHoleParametersAssumed.note(format!(
+            "{} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow",
+            outcome.hole_parameters_assumed
         )));
     }
     let malformed = outcome.malformed.len();

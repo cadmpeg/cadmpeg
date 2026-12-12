@@ -44,8 +44,7 @@ enum ShapePayloadForm {
 }
 
 /// One exact-shape property bound to its side entry.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "ShapePayloadRecordWire")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapePayloadRecord {
     /// Stable payload identity.
     pub(crate) id: String,
@@ -237,25 +236,6 @@ impl<'a> Tables<'a> {
 }
 
 impl ShapeSet {
-    fn section_counts(&self) -> BTreeMap<String, usize> {
-        [
-            ("Locations", self.locations.len()),
-            ("Curve2ds", self.curve2ds.len()),
-            ("Curves", self.curves.len()),
-            ("Polygon3D", self.polygons3d.len()),
-            (
-                "PolygonOnTriangulations",
-                self.polygons_on_triangulations.len(),
-            ),
-            ("Surfaces", self.surfaces.len()),
-            ("Triangulations", self.triangulations.len()),
-            ("TShapes", self.tshapes.len()),
-        ]
-        .into_iter()
-        .map(|(name, count)| (name.to_owned(), count))
-        .collect()
-    }
-
     fn shape_type_counts(&self) -> BTreeMap<String, usize> {
         const KINDS: [&str; 8] = [
             "vertex",
@@ -604,218 +584,6 @@ fn validate_optional_index(index: usize, length: usize, label: &str) -> Result<(
 
 fn validate_location_ref(location: LocationRef, length: usize, label: &str) -> Result<(), String> {
     validate_optional_index(location.index(), length, label)
-}
-
-#[derive(Deserialize)]
-struct ShapePayloadRecordWire {
-    id: String,
-    property: String,
-    entry: String,
-    form: ShapePayloadForm,
-    text: Option<TextFactsWire>,
-    binary: Option<BinaryFactsWire>,
-}
-
-#[derive(Deserialize)]
-struct TextFactsWire {
-    topology_version: u8,
-    section_counts: BTreeMap<String, usize>,
-    shape_types: BTreeMap<String, usize>,
-    locations: Vec<TextLocation>,
-    curve2ds: Vec<TextCurve2d>,
-    curves: Vec<TextCurve>,
-    surfaces: Vec<TextSurface>,
-    polygons3d: Vec<TextPolygon3d>,
-    polygons_on_triangulations: Vec<TextPolygonOnTriangulation>,
-    triangulations: Vec<TextTriangulation>,
-    tshapes: TextTShapes,
-    roots: Vec<TextShapeUse>,
-}
-
-#[derive(Deserialize)]
-struct BinaryFactsWire {
-    topology_version: u8,
-    locations: Vec<TextLocation>,
-    curve2ds: Vec<TextCurve2d>,
-    curves: Vec<TextCurve>,
-    polygons3d: Vec<TextPolygon3d>,
-    polygons_on_triangulations: Vec<TextPolygonOnTriangulation>,
-    surfaces: Vec<TextSurface>,
-    triangulations: Vec<TextTriangulation>,
-    tshapes: TextTShapes,
-    roots: Vec<TextShapeUse>,
-}
-
-/// The retained wire shape, borrowed from the record it states.
-///
-/// Reading owns the tables it builds; writing needs no copy of them. The text
-/// form states two censuses beside its tables, and they are derived, so only
-/// they are owned here.
-#[derive(Serialize)]
-struct ShapePayloadRecordOut<'a> {
-    id: &'a str,
-    property: &'a str,
-    entry: &'a str,
-    form: ShapePayloadForm,
-    text: Option<TextFactsOut<'a>>,
-    binary: Option<BinaryFactsOut<'a>>,
-}
-
-#[derive(Serialize)]
-struct TextFactsOut<'a> {
-    topology_version: u8,
-    section_counts: BTreeMap<String, usize>,
-    shape_types: BTreeMap<String, usize>,
-    locations: &'a [TextLocation],
-    curve2ds: &'a [TextCurve2d],
-    curves: &'a [TextCurve],
-    surfaces: &'a [TextSurface],
-    polygons3d: &'a [TextPolygon3d],
-    polygons_on_triangulations: &'a [TextPolygonOnTriangulation],
-    triangulations: &'a [TextTriangulation],
-    tshapes: &'a TextTShapes,
-    roots: &'a [TextShapeUse],
-}
-
-#[derive(Serialize)]
-struct BinaryFactsOut<'a> {
-    topology_version: u8,
-    locations: &'a [TextLocation],
-    curve2ds: &'a [TextCurve2d],
-    curves: &'a [TextCurve],
-    polygons3d: &'a [TextPolygon3d],
-    polygons_on_triangulations: &'a [TextPolygonOnTriangulation],
-    surfaces: &'a [TextSurface],
-    triangulations: &'a [TextTriangulation],
-    tshapes: &'a TextTShapes,
-    roots: &'a [TextShapeUse],
-}
-
-impl<'a> BinaryFactsOut<'a> {
-    fn new(facts: &'a ShapeSet, version: BinaryTopologyVersion) -> Self {
-        Self {
-            topology_version: version.number(),
-            locations: &facts.locations,
-            curve2ds: &facts.curve2ds,
-            curves: &facts.curves,
-            polygons3d: &facts.polygons3d,
-            polygons_on_triangulations: &facts.polygons_on_triangulations,
-            surfaces: &facts.surfaces,
-            triangulations: &facts.triangulations,
-            tshapes: &facts.tshapes,
-            roots: &facts.roots,
-        }
-    }
-}
-
-impl<'a> TextFactsOut<'a> {
-    fn new(facts: &'a ShapeSet, version: TextTopologyVersion) -> Self {
-        Self {
-            topology_version: version.number(),
-            section_counts: facts.section_counts(),
-            shape_types: facts.shape_type_counts(),
-            locations: &facts.locations,
-            curve2ds: &facts.curve2ds,
-            curves: &facts.curves,
-            surfaces: &facts.surfaces,
-            polygons3d: &facts.polygons3d,
-            polygons_on_triangulations: &facts.polygons_on_triangulations,
-            triangulations: &facts.triangulations,
-            tshapes: &facts.tshapes,
-            roots: &facts.roots,
-        }
-    }
-}
-
-impl TryFrom<BinaryFactsWire> for ShapeSet {
-    type Error = String;
-
-    fn try_from(value: BinaryFactsWire) -> Result<Self, Self::Error> {
-        let facts = Self {
-            locations: value.locations,
-            curve2ds: value.curve2ds,
-            curves: value.curves,
-            polygons3d: value.polygons3d,
-            polygons_on_triangulations: value.polygons_on_triangulations,
-            surfaces: value.surfaces,
-            triangulations: value.triangulations,
-            tshapes: value.tshapes,
-            roots: value.roots,
-        };
-        facts.validate()?;
-        Ok(facts)
-    }
-}
-
-impl Serialize for ShapePayloadRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (text, binary) = match &self.payload {
-            ShapePayload::Empty => (None, None),
-            ShapePayload::Text { facts, version } => {
-                (Some(TextFactsOut::new(facts, *version)), None)
-            }
-            ShapePayload::Binary { facts, version } => {
-                (None, Some(BinaryFactsOut::new(facts, *version)))
-            }
-        };
-        ShapePayloadRecordOut {
-            id: &self.id,
-            property: &self.property,
-            entry: &self.entry,
-            form: self.payload.form(),
-            text,
-            binary,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl TryFrom<ShapePayloadRecordWire> for ShapePayloadRecord {
-    type Error = String;
-
-    fn try_from(wire: ShapePayloadRecordWire) -> Result<Self, Self::Error> {
-        let payload = match (wire.form, wire.text, wire.binary) {
-            (ShapePayloadForm::Empty, None, None) => ShapePayload::Empty,
-            (ShapePayloadForm::Text, Some(text), None) => {
-                let version = TextTopologyVersion::try_from(text.topology_version)?;
-                let facts = ShapeSet {
-                    locations: text.locations,
-                    curve2ds: text.curve2ds,
-                    curves: text.curves,
-                    polygons3d: text.polygons3d,
-                    polygons_on_triangulations: text.polygons_on_triangulations,
-                    surfaces: text.surfaces,
-                    triangulations: text.triangulations,
-                    tshapes: text.tshapes,
-                    roots: text.roots,
-                };
-                facts.validate()?;
-                if text.section_counts != facts.section_counts() {
-                    return Err(
-                        "text shape-set section_counts disagrees with table lengths".to_owned()
-                    );
-                }
-                if text.shape_types != facts.shape_type_counts() {
-                    return Err("text shape-set shape_types disagrees with TShape kinds".to_owned());
-                }
-                ShapePayload::Text { version, facts }
-            }
-            (ShapePayloadForm::Binary, None, Some(binary)) => {
-                let version = BinaryTopologyVersion::try_from(binary.topology_version)?;
-                ShapePayload::Binary {
-                    version,
-                    facts: binary.try_into()?,
-                }
-            }
-            _ => return Err("shape payload form disagrees with text and binary facts".to_owned()),
-        };
-        Ok(Self {
-            id: wire.id,
-            property: wire.property,
-            entry: wire.entry,
-            payload,
-        })
-    }
 }
 
 /// Topological shape family.
@@ -2345,11 +2113,24 @@ pub(crate) fn parse_payloads(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
+    Ok(parse_payloads_where(ctx, properties, entries, |_| true)?.0)
+}
+
+/// [`parse_payloads`] for the exact-shape properties `parse` selects. Returns
+/// the payloads, and the properties with a side entry that `parse` passes
+/// over.
+pub(crate) fn parse_payloads_where<'p>(
+    ctx: &DecodeContext<'_>,
+    properties: &'p [PropertyRecord],
+    entries: &[EntryRecord],
+    parse: impl Fn(&PropertyRecord) -> bool,
+) -> Result<(Vec<ShapePayloadRecord>, Vec<&'p PropertyRecord>), CodecError> {
     let mut entries_by_name = BTreeMap::new();
     for entry in entries {
         entries_by_name.insert(entry.name(), entry);
     }
     let mut payloads = Vec::new();
+    let mut passed = Vec::new();
     for property in properties
         .iter()
         .filter(|property| property.type_name == "Part::PropertyPartShape")
@@ -2362,6 +2143,10 @@ pub(crate) fn parse_payloads(
                 "missing exact-shape entry {name}"
             )));
         };
+        if !parse(property) {
+            passed.push(property);
+            continue;
+        }
         let payload = if entry.data().is_empty() {
             ShapePayload::Empty
         } else if name
@@ -2381,7 +2166,7 @@ pub(crate) fn parse_payloads(
             payload,
         });
     }
-    Ok(payloads)
+    Ok((payloads, passed))
 }
 
 pub(crate) fn direct_shape_entry(

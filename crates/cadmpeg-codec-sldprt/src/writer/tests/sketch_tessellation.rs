@@ -20,6 +20,7 @@ use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
@@ -220,7 +221,7 @@ fn semantic_writer_applies_compressed_line_sketch_edits() {
             _ => None,
         })
         .flatten()
-        .filter(|value| (*value - 2.0).abs() < EPS_VALUE)
+        .filter(|value| (*value - to.v).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
@@ -420,6 +421,13 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
+    let mut expected_v = planar_curves(decoded.ir())
+        .filter_map(|curve| match curve {
+            PlanarCurve::Nurbs(curve) => Some(curve.control_points()[1].get().v + 250.0),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    expected_v.sort_by(f64::total_cmp);
     edit_curves(&mut decoded, |curve| {
         let PlanarCurve::Nurbs(curve) = curve else {
             return;
@@ -462,9 +470,15 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
         })
         .collect::<Vec<_>>();
     assert_eq!(splines.len(), 2);
-    assert!(splines
+    let mut written_v = splines
         .iter()
-        .all(|(points, _)| (points[1].get().v - 1250.0).abs() < EPS_PARAMETER));
+        .map(|(points, _)| points[1].get().v)
+        .collect::<Vec<_>>();
+    written_v.sort_by(f64::total_cmp);
+    assert!(written_v
+        .iter()
+        .zip(&expected_v)
+        .all(|(written, expected)| (written - expected).abs() < EPS_PARAMETER));
     assert!(splines
         .iter()
         .any(|(_, weights)| *weights == Some(vec![1.0, 0.75, 1.0])));
@@ -521,17 +535,18 @@ fn semantic_writer_preserves_opaque_auxiliary_blocks() {
 fn semantic_writer_round_trips_all_supported_lanes_together() {
     use cadmpeg_ir::appearance::AppearanceTarget;
 
-    let mut body = Vec::new();
-    body.extend(face_color_definition());
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(
+    let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
+    face_color_definition(&mut body_nodes);
+
+    body_nodes.record(&entity51(
         1,
         700,
         FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
+        &[10, 0, 0, 0, 0, 900],
     ));
-    body.extend(entity53_color(900, [0.25, 0.5, 0.75]));
-    body.extend(owned_triangle(0, 700, 0.0));
+    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+
+    let body = body_nodes.stream_body();
     let mut source = sldprt_with_body_and_material(&body, "Steel", [32, 64, 128]);
     source.extend(make_block(
         0x41,

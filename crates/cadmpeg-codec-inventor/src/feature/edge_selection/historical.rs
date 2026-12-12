@@ -458,6 +458,30 @@ pub(crate) fn project(
     Ok(())
 }
 
+pub(super) fn input_state_losses(
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let count = operations
+        .values()
+        .filter(|operation| {
+            matches!(
+                operation,
+                Operation::Fillet { .. } | Operation::Chamfer { .. }
+            ) && operation
+                .edges()
+                .into_iter()
+                .any(|edge| matches!(edge, EdgeRead::Historical { edges, .. } if !edges.is_empty()))
+        })
+        .count();
+    if count == 0 {
+        Vec::new()
+    } else {
+        vec![crate::loss::InventorLossCode::FeatureEdgeInputStateAssumed.note(format!(
+            "{count} feature(s) use matched edge revisions as input edges; the selection assumes that each revision belongs to the body before the selecting feature."
+        ))]
+    }
+}
+
 /// One note counting the features that use a selected input
 /// edge with several matched owners of identical geometry.
 pub(super) fn ambiguous_owner_losses(

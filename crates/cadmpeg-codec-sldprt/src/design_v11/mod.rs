@@ -58,7 +58,6 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitio
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::brep::replay_solves::ReplaySolves;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
@@ -70,10 +69,11 @@ use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::Persistent;
-pub(crate) use parameters::{displayed_length, DisplayedLength};
+pub(crate) use parameters::{bare_display_number, displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
 /// What the decoder reads of a part's operations from more than their
@@ -337,7 +337,7 @@ pub(crate) fn project(
                 lane,
                 own,
                 datums,
-                read::selections::Hops::read(lane, scan, persistent, active),
+                read::selections::Hops::read(lane, scan, persistent, active, &mut Vec::new()),
                 read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
                 ir.tolerances.angular.get(),
             ),
@@ -373,7 +373,7 @@ pub(crate) fn project(
         lanes,
         datums,
         datums,
-        read::selections::Hops::read(lanes, scan, persistent, active),
+        read::selections::Hops::read(lanes, scan, persistent, active, losses),
         objects,
         ir.tolerances.angular.get(),
     );

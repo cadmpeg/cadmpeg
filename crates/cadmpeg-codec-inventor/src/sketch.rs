@@ -2615,9 +2615,23 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            (
+            let decision = if members.iter().all(|member| {
+                matches!(
+                    member.curve.planar,
+                    Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
+                )
+            }) {
+                read::RelationDecision::Angle {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
+                    parameter,
+                    sector: cadmpeg_core::text::NonBlankString::new(format!(
+                        "inventor:angle-flags:{flags}"
+                    ))?,
+                }
+            } else {
                 native(
-                    cadmpeg_core::text::NonBlankString::new("angle_dimension")?,
+                    cadmpeg_core::nonblank_literal!("angle_dimension"),
                     members,
                     Some(parameter),
                     vec![
@@ -2628,12 +2642,10 @@ fn project_constraint(
                             second,
                         ),
                     ],
-                    // The record's own flags hold the supplement selection.
                     u64::from(flags),
-                ),
-                None,
-                members,
-            )
+                )
+            };
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Midpoint { entity, point, .. } => {
             let members = [resolve(point)?, resolve(entity)?];

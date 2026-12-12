@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
+use crate::layout::stream_end_trailer;
+
 /// Why a read stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -129,6 +131,15 @@ pub(crate) enum V {
     List(Vec<V>),
     Map(BTreeMap<String, V>),
     Ptr(Box<Ptr>),
+}
+
+/// The scale factors of a `moScale_c` object the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ScaleTail {
+    /// The feature's name, as its header gave it.
+    pub(crate) name: Option<String>,
+    /// The factors along the x, y, and z axes.
+    pub(crate) factors: [f64; 3],
 }
 
 #[derive(Debug, Clone)]
@@ -391,16 +402,22 @@ pub(crate) struct Reader<'b> {
     pub(crate) trace: Vec<Trace>,
     /// The file's `swVersion`.
     pub(crate) ver: Option<u32>,
+    pub(crate) compact_base_body: bool,
     /// Rule state shared across the rule modules.
     pub(crate) st: super::rules::State,
     /// Parameter objects read.
     pub(crate) parameters: Vec<ParameterRecord>,
+    /// Mate records read, as [`super::rules::feature::mate`] summarises them.
+    pub(crate) mates: Vec<V>,
     /// The rule nesting depth (`r.depth`): 1 for a top-level object.
     pub(crate) depth: usize,
     /// The flag position of a favourite handle followed by a view block (`FAVFLAG`).
     pub(crate) favflag: Option<usize>,
     /// The objects being read, outermost first: class and tag position.
     pub(crate) open: Vec<(Arc<str>, usize)>,
+    /// The positions at which the map and counter are exact, with them,
+    /// oldest first.
+    pub(crate) checkpoints: Vec<Checkpoint>,
     /// Where each profile-family object read ends, by its tag position.
     pub(crate) ends: HashMap<usize, usize>,
     /// The sketch profile bodies read.
@@ -411,6 +428,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    pub(crate) scale_tails: Vec<ScaleTail>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
@@ -418,11 +436,23 @@ pub(crate) struct Reader<'b> {
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
+    pub(crate) base_bodies: Vec<BaseBody>,
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BaseBody {
+    /// The id of the lane whose archive walk read the body; empty until a
+    /// lane binds it.
+    pub(crate) lane: String,
+    pub(crate) name: String,
+    pub(crate) assumed: bool,
+    pub(crate) tail_unread: bool,
+    pub(crate) properties: BTreeMap<String, String>,
 }
 
 /// A feature pattern's seed list as the walk read it (sldprt.md §2.3).
@@ -453,6 +483,20 @@ pub(crate) struct MarkOwner {
     pub(crate) owner: Option<String>,
 }
 
+/// The most exact positions a reader keeps.
+const CHECKPOINTS_KEPT: usize = 16;
+
+/// A position of the stream with the exact map and counter there.
+#[derive(Debug, Clone)]
+pub(crate) struct Checkpoint {
+    /// The position.
+    pub(crate) at: usize,
+    /// Map index to class name.
+    pub(crate) known: HashMap<u32, Arc<str>>,
+    /// The map counter.
+    pub(crate) counter: u32,
+}
+
 /// Reader state saved before a speculative read.
 pub(crate) struct Snapshot {
     p: usize,
@@ -461,7 +505,9 @@ pub(crate) struct Snapshot {
     known: HashMap<u32, Arc<str>>,
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
+    mates: Vec<V>,
     ver: Option<u32>,
+    compact_base_body: bool,
     st: super::rules::State,
     favflag: Option<usize>,
     depth: usize,
@@ -472,9 +518,11 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    scale_tails: usize,
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
+    base_bodies: usize,
     sheet_allowances: usize,
 }
 
@@ -498,8 +546,10 @@ impl<'b> Reader<'b> {
             objs: HashMap::new(),
             trace: Vec::new(),
             ver,
+            compact_base_body: false,
             st: super::rules::State::default(),
             parameters: Vec::new(),
+            mates: Vec::new(),
             depth: 0,
             favflag: None,
             open: Vec::new(),
@@ -509,14 +559,36 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
+            scale_tails: Vec::new(),
             layout_assumptions: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
+            base_bodies: Vec::new(),
             stop_site: None,
             last_tag: None,
+            checkpoints: Vec::new(),
         }
+    }
+
+    /// Records the position, map and counter as exact.
+    pub(crate) fn mark(&mut self) {
+        if self
+            .checkpoints
+            .last()
+            .is_some_and(|last| last.at == self.p)
+        {
+            self.checkpoints.pop();
+        }
+        if self.checkpoints.len() == CHECKPOINTS_KEPT {
+            self.checkpoints.remove(0);
+        }
+        self.checkpoints.push(Checkpoint {
+            at: self.p,
+            known: self.known.clone(),
+            counter: self.counter,
+        });
     }
 
     /// Saves the state a speculative read may change.
@@ -528,7 +600,9 @@ impl<'b> Reader<'b> {
             known: self.known.clone(),
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
+            mates: self.mates.clone(),
             ver: self.ver,
+            compact_base_body: self.compact_base_body,
             st: self.st.clone(),
             favflag: self.favflag,
             depth: self.depth,
@@ -539,9 +613,11 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            scale_tails: self.scale_tails.len(),
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
+            base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
         }
     }
@@ -554,7 +630,9 @@ impl<'b> Reader<'b> {
         self.known = snapshot.known;
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
+        self.mates = snapshot.mates;
         self.ver = snapshot.ver;
+        self.compact_base_body = snapshot.compact_base_body;
         self.st = snapshot.st;
         self.favflag = snapshot.favflag;
         self.depth = snapshot.depth;
@@ -568,11 +646,60 @@ impl<'b> Reader<'b> {
         self.positions.retain(|index, _| *index < counter);
         self.profile_inputs = snapshot.profile_inputs;
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.scale_tails.truncate(snapshot.scale_tails);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.stop_site = None;
+    }
+
+    pub(crate) fn copy_bytes(&self, at: usize, count: usize) -> Res<Vec<u8>> {
+        let mut view = View::over_retained(self.b);
+        view.seek(at).ok_or(Stop::End(at))?;
+        let count = view
+            .counted(u64_from_index(count), 1)
+            .ok_or(Stop::End(at))?
+            .get();
+        let mut bytes = self
+            .ctx
+            .alloc_filled(count, 0_u8, "read SLDPRT archive bytes")
+            .map_err(stopped)?;
+        bytes.copy_from_slice(view.take(count).ok_or(Stop::End(at))?);
+        Ok(bytes)
+    }
+
+    pub(crate) fn read_bytes(&mut self, count: usize) -> Res<Vec<u8>> {
+        let bytes = self.copy_bytes(self.p, count)?;
+        self.p = self.p.checked_add(count).ok_or(Stop::End(self.p))?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn hex_bytes(&self, bytes: &[u8]) -> Res<String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let count = u64_from_index(bytes.len())
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(4))
+            .ok_or_else(|| bad("native byte text length overflows"))?;
+        self.ctx
+            .retain_bytes(count, "retain SLDPRT native byte text")
+            .map_err(stopped)?;
+        let mut text = String::from("hex:");
+        for byte in bytes {
+            text.push(char::from(HEX[usize::from(byte >> 4)]));
+            text.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+        Ok(text)
+    }
+
+    pub(crate) fn u32_list_storage(&self, count: u32) -> Res<Vec<V>> {
+        let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
+        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 4, remaining)
+            .ok_or(Stop::End(self.p))?;
+        self.ctx
+            .alloc_filled(count, V::None, "read SLDPRT archive u32 list")
+            .map_err(stopped)
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
@@ -892,7 +1019,10 @@ impl<'b> Reader<'b> {
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
         if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
-            return Err(bad(format!("no CString at {}", self.p)));
+            return Err(match self.last_class() {
+                Some(class) => bad(format!("no CString at {} in {class}", self.p)),
+                None => bad(format!("no CString at {}", self.p)),
+            });
         }
         self.p += 3;
         let mut n = usize::from(self.u8()?);
@@ -924,6 +1054,14 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         let at = self.p - 2;
+        if w == 0xffff && self.at_stream_trailer(at) {
+            // The eight bytes that end the stream are no object: the pointer is null and the stream is read.
+            // Their owner is open item EV-24, so the reading is reported as an assumption.
+            self.layout_assumptions
+                .push("stream: assume the eight-byte end trailer".into());
+            self.p = self.b.len();
+            return Ok(Ptr::Null);
+        }
         self.last_tag = Some((at, w));
         let class: Arc<str> = if w == 0xffff {
             self.u16()?;
@@ -1076,6 +1214,15 @@ impl<'b> Reader<'b> {
 
     // --- Peeking at absolute offsets, with slice semantics. ---
 
+    /// Whether the eight bytes that end a stream start at `at` and are the stream's last bytes.
+    fn at_stream_trailer(&self, at: usize) -> bool {
+        at.checked_add(stream_end_trailer::LEN) == Some(self.b.len())
+            && self.eq(
+                at + stream_end_trailer::MARKER,
+                &stream_end_trailer::MARKER_VALUE,
+            )
+    }
+
     /// Whether the bytes at `at` equal `bytes`.
     pub(crate) fn eq(&self, at: usize, bytes: &[u8]) -> bool {
         at.checked_add(bytes.len())
@@ -1086,7 +1233,7 @@ impl<'b> Reader<'b> {
 
     /// Whether the `n` bytes at `at` are zero.
     pub(crate) fn zeros(&self, at: usize, n: usize) -> bool {
-        // An empty slice equals `bytes(0)` wherever it starts.
+        // Zero bytes are zero wherever they start.
         n == 0
             || at
                 .checked_add(n)
@@ -1123,6 +1270,24 @@ impl<'b> Reader<'b> {
     /// The little-endian u32 at `at`.
     pub(crate) fn pu32(&self, at: usize) -> Res<u32> {
         View::u32_le_at(self.b, at).ok_or(Stop::End(at))
+    }
+
+    /// The class that a class tag at `at` names: a u16 with bit 15 set, or
+    /// u16 `0x7fff` and a u32 with bit 31 set.
+    pub(crate) fn tagged_class_at(&self, at: usize) -> Option<&Arc<str>> {
+        let word = self.pu16(at).ok()?;
+        let index = if word == 0x7fff {
+            let long = self.pu32(at + 2).ok()?;
+            if long & 0x8000_0000 == 0 {
+                return None;
+            }
+            long & 0x7fff_ffff
+        } else if word & 0x8000 != 0 && word != 0xffff {
+            u32::from(word & 0x7fff)
+        } else {
+            return None;
+        };
+        self.known.get(&index)
     }
 
     /// The little-endian f64 at `at`.
@@ -1201,3 +1366,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

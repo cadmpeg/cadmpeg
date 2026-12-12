@@ -36,6 +36,12 @@ pub enum Format {
     /// `OpenUSD` `.usda` text layer, or a `.usdz` package.
     #[cfg(feature = "usd")]
     Usd,
+    /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
+    #[cfg(feature = "solidcraft")]
+    Solidcraft,
+    /// Parasolid transmit file `.x_b`.
+    #[cfg(feature = "xt")]
+    Xt,
 }
 
 impl Format {
@@ -63,6 +69,10 @@ impl Format {
             Self::Iges,
             #[cfg(feature = "usd")]
             Self::Usd,
+            #[cfg(feature = "solidcraft")]
+            Self::Solidcraft,
+            #[cfg(feature = "xt")]
+            Self::Xt,
         ]
         .into_iter()
     }
@@ -141,6 +151,7 @@ mod tests {
             "fcstd",
             "f3d",
             "sldprt",
+            "sldasm",
             "ipt",
             "iam",
             "catpart",
@@ -162,6 +173,8 @@ mod tests {
             "edrawings",
             "alibre",
             "usd",
+            "solidcraft",
+            "sc",
         ] {
             assert!(
                 Format::is_known_name(name).expect("embedded registry loads"),

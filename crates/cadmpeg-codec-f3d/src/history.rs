@@ -55,6 +55,7 @@ pub(crate) mod body_recipe_operands;
 mod cache;
 pub(crate) mod chamfer_blends;
 pub(crate) mod compact_lineage;
+mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;
 pub(crate) mod edge_recipe_scope;
@@ -304,14 +305,11 @@ fn read_states(
             }
         };
         let state_record_id = delta_state_record_id(&header, stream);
-        let Some((bulletin_boards, body_end)) = decode_bulletin_boards(
-            bytes,
-            header.body_start,
-            stream,
-            offset,
-            &state_record_id,
-            width,
-        ) else {
+        // The boards and records of the state share the text of its id.
+        let parent = crate::history_records::SharedText::from(state_record_id.as_str());
+        let Some((bulletin_boards, body_end)) =
+            decode_bulletin_boards(bytes, header.body_start, stream, offset, &parent, width)
+        else {
             return Err(cadmpeg_core::CodecError::malformed(format_args!(
                 "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
             )));
@@ -321,7 +319,7 @@ fn read_states(
             bytes,
             body_end,
             framing.delta_offsets.get(ordinal + 1).copied(),
-            (stream, &state_record_id),
+            (stream, &parent),
             width,
             &mut preframed_records,
         )?;
@@ -780,7 +778,7 @@ fn decode_bulletin_boards(
     position: usize,
     stream: &str,
     state_offset: usize,
-    state_id: &str,
+    state_id: &crate::history_records::SharedText,
     width: RefWidth,
 ) -> Option<(Vec<AsmBulletinBoard>, usize)> {
     let mut boards = Vec::<AsmBulletinBoard>::new();
@@ -795,9 +793,12 @@ fn decode_bulletin_boards(
                 "asm-bulletin-board",
                 format_args!("{state_offset:010}:{:06}", boards.len()),
             );
+            if let Some(board) = boards.last_mut() {
+                board.changes.shrink_to_fit();
+            }
             boards.push(AsmBulletinBoard {
-                id,
-                parent: state_id.to_owned(),
+                id: id.into(),
+                parent: state_id.clone(),
                 byte_offset: u64_from_index(offset),
                 owner_ref,
                 number,
@@ -816,13 +817,17 @@ fn decode_bulletin_boards(
             );
             let parent = board.id.clone();
             board.changes.push(AsmEntityChange {
-                id,
+                id: id.into(),
                 parent,
                 byte_offset: u64_from_index(offset),
                 kind: entity_change_kind(kind),
             });
         }
     })?;
+    if let Some(board) = boards.last_mut() {
+        board.changes.shrink_to_fit();
+    }
+    boards.shrink_to_fit();
     Some((boards, end))
 }
 
@@ -831,7 +836,7 @@ fn decode_history_records(
     bytes: &[u8],
     state_end: usize,
     next_delta: Option<usize>,
-    (stream, state_id): (&str, &str),
+    (stream, state_id): (&str, &crate::history_records::SharedText),
     width: RefWidth,
     preframed_records: &mut Vec<cadmpeg_asm::sab::Record>,
 ) -> Result<Vec<AsmHistoryRecord>, cadmpeg_core::CodecError> {
@@ -862,7 +867,7 @@ fn decode_history_records(
                     "asm-history-record",
                     format_args!("{:010}", record.offset),
                 );
-                let parent = state_id.to_owned();
+                let parent = state_id.clone();
                 let record_offset = record.offset;
                 let record_index = record.index;
                 let keep_preframed =
@@ -875,7 +880,7 @@ fn decode_history_records(
                     record.name
                 };
                 decoded.push(AsmHistoryRecord {
-                    id,
+                    id: id.into(),
                     parent,
                     revision_id: None,
                     byte_offset: u64_from_index(record_offset),
@@ -901,9 +906,9 @@ fn decode_history_records(
                 "asm-history-record",
                 format_args!("{start:010}"),
             );
-            let parent = state_id.to_owned();
+            let parent = state_id.clone();
             decoded.push(AsmHistoryRecord {
-                id,
+                id: id.into(),
                 parent,
                 revision_id: None,
                 byte_offset: u64_from_index(start),

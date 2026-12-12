@@ -279,6 +279,22 @@ pub(super) fn sketch_entities_in_order(
     sketches: &[sketch::SolvedSketch],
     entity_type: &str,
 ) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, entity_type, false)
+}
+
+pub(super) fn sketch_path_entities(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, "EDGE", true)
+}
+
+fn sketch_entity_selection(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+    entity_type: &str,
+    multiple_sketches: bool,
+) -> Reading<Entities> {
     let mut selected: Option<Entities> = None;
     for source in queries {
         for query in super::query::resolved_leaves(source)? {
@@ -296,9 +312,10 @@ pub(super) fn sketch_entities_in_order(
                 .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
             let sketch = id("sketch", native);
-            if selected
-                .as_ref()
-                .is_some_and(|selected| selected.sketch.as_str() != sketch)
+            if !multiple_sketches
+                && selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.sketch.as_str() != sketch)
             {
                 return Err("selections from multiple sketches are not supported yet".into());
             }
@@ -494,7 +511,10 @@ pub(super) fn validate_dependencies(
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
     history: &History,
+    report: &mut Report,
+    name: &str,
 ) -> Reading<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    let mut superseded = 0usize;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
     if matches!(operation, Operation::Sketch) && sketch::built_in_frame(source)
@@ -588,33 +608,48 @@ pub(super) fn validate_dependencies(
         }
         for source in rows(parameter, "queries")? {
             let mut query = source.clone();
+            let mut named = vec![source.clone()];
             if source
                 .get("queryString")
                 .and_then(Value::as_str)
                 .is_some_and(|text| text.contains("qCompressed("))
             {
                 let resolved = super::query::resolved(source)?;
-                for (key, value) in resolved
-                    .as_object()
-                    .ok_or("dependency query is not an object")?
-                {
-                    if query.get(key).is_some_and(|outer| outer != value) {
-                        return Err("feature dependency query fields contradict each other".into());
+                if resolved.get("queryType").and_then(Value::as_str) == Some("UNION") {
+                    named = super::query::resolved_leaves(source)?;
+                } else {
+                    for (key, value) in resolved
+                        .as_object()
+                        .ok_or("dependency query is not an object")?
+                    {
+                        if query.get(key).is_some_and(|outer| outer != value) {
+                            return Err(
+                                "feature dependency query fields contradict each other".into()
+                            );
+                        }
+                        query[key] = value.clone();
                     }
-                    query[key] = value.clone();
+                    named = vec![query.clone()];
                 }
             }
             let mut explicit = Vec::new();
-            if query.get("featureId").is_some() {
-                explicit.push(text(&query, "featureId")?.to_owned());
-            }
-            if query.get("operationId").is_some() {
-                for operation in rows(&query, "operationId")? {
-                    let (native, _) = operation
-                        .as_str()
-                        .and_then(|operation| operation.rsplit_once('.'))
-                        .ok_or("feature dependency operation is unresolved")?;
-                    explicit.push(native.to_owned());
+            for operand in &named {
+                if operand.get("featureId").is_some() {
+                    let native = text(operand, "featureId")?;
+                    if !explicit.iter().any(|known| known == native) {
+                        explicit.push(native.to_owned());
+                    }
+                }
+                if operand.get("operationId").is_some() {
+                    for operation in rows(operand, "operationId")? {
+                        let (native, _) = operation
+                            .as_str()
+                            .and_then(|operation| operation.rsplit_once('.'))
+                            .ok_or("feature dependency operation is unresolved")?;
+                        if !explicit.iter().any(|known| known == native) {
+                            explicit.push(native.to_owned());
+                        }
+                    }
                 }
             }
             let historical = match (operation, key) {
@@ -648,6 +683,7 @@ pub(super) fn validate_dependencies(
                 // feature may have re-identified it, and that feature produces the
                 // stored id.
                 let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
+                let untyped = query.get("historyType").is_none();
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
@@ -657,8 +693,17 @@ pub(super) fn validate_dependencies(
                         .as_str()
                         .ok_or("feature dependency deterministic id must be a string")?;
                     let producer = inputs.producer(ordinal, selected, kind)?;
+                    superseded += explicit
+                        .iter()
+                        .filter(|named| {
+                            *named != &producer
+                                && untyped
+                                && inputs.created_before(named, &producer)
+                        })
+                        .count();
                     if explicit.iter().any(|named| {
-                        named != &producer && !(created && inputs.created_before(named, &producer))
+                        named != &producer
+                            && !((created || untyped) && inputs.created_before(named, &producer))
                     }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
@@ -671,7 +716,7 @@ pub(super) fn validate_dependencies(
                         .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
                 }
-                if created {
+                if created || superseded > 0 {
                     for named in explicit.iter().rev() {
                         if !producers.contains(named) {
                             producers.insert(0, named.clone());
@@ -706,6 +751,13 @@ pub(super) fn validate_dependencies(
                 reference(&producer)?;
             }
         }
+    }
+    if superseded > 0 {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::ProducerAssumed,
+            "a selection names an earlier body feature without a creation history type; kept as a dependency together with the later feature that the rollback states prove produced the stored topology id, since the stored query does not say whether it names the creating or the modifying feature",
+        );
     }
     Ok(dependencies)
 }
@@ -792,7 +844,9 @@ pub(super) fn map(
         ("isPartial", Cause::Other),
         ("allowEdgeOverflow", Cause::Other),
     ] {
-        if enabled(feature, key)? {
+        if enabled(feature, key)?
+            && !(key == "allowEdgeOverflow" && text(feature, "featureType")? == "fillet")
+        {
             return Err(Refusal::new(cause, format!("{key} is not supported yet")));
         }
     }
@@ -838,6 +892,33 @@ pub(super) fn map(
                 Some("LENGTH") => ("lengthValue", Dimension::Length),
                 Some("ANGLE") => ("angleValue", Dimension::Angle),
                 Some("NUMBER") => ("numberValue", Dimension::Scalar),
+                Some("ANY") => {
+                    let source = parameter(feature, "anyValue")?;
+                    let dimensions = [Dimension::Scalar, Dimension::Length, Dimension::Angle];
+                    let dimension = dimensions
+                        .into_iter()
+                        .find(|dimension| {
+                            source
+                                .get("expression")
+                                .and_then(Value::as_str)
+                                .is_some_and(|text| {
+                                    super::expression::evaluate(text, *dimension, history).is_ok()
+                                })
+                        })
+                        .or_else(|| {
+                            dimensions.into_iter().find(|dimension| {
+                                super::expression::stored(source, *dimension).is_some()
+                                    && (*dimension != Dimension::Scalar
+                                        || source
+                                            .get("units")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("")
+                                            .is_empty())
+                            })
+                        })
+                        .ok_or("the ANY variable is not a supported numeric quantity")?;
+                    ("anyValue", dimension)
+                }
                 _ => return Err("this variable type is not supported yet".into()),
             };
             let source = parameter(feature, key)?;
@@ -876,7 +957,7 @@ pub(super) fn map(
                 usage.account(&["description"]);
             }
             usage.account(&["mode", "name", "variableType", key]);
-            for inactive in ["lengthValue", "angleValue", "numberValue"] {
+            for inactive in ["lengthValue", "angleValue", "numberValue", "anyValue"] {
                 if inactive != key {
                     usage.account(&[inactive]);
                 }

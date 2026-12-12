@@ -163,7 +163,7 @@ fn continued_lane(config: &[u8], stream: &Stream) -> (FeatureInputLane, Option<C
     ));
     let scan = scan(&file);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let (mut lanes, _, _, _, mut maps, _, _) = super::super::assembly::lanes(
+    let (mut lanes, _, _, _, mut maps, _, _, _) = super::super::assembly::lanes(
         &ctx,
         &scan,
         &mut cadmpeg_ir::annotations::Annotations::default(),
@@ -1198,4 +1198,12 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![Some(0), Some(1)]
     );
+}
+
+#[test]
+fn ambiguous_assignments_do_not_trigger_the_fallback() {
+    assert!(super::has_assignment(1, 2, |_, _| true));
+    assert_eq!(super::only_assignments(1, 2, |_, _| true), [None]);
+    assert!(!super::has_assignment(2, 2, |_, d| d == 0));
+    assert!(super::has_assignment(0, 0, |_, _| false));
 }

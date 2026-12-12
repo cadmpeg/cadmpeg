@@ -37,7 +37,8 @@ use self::v11::sketches::{
     StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
-use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
+use crate::loss::FreecadLossCode;
+use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 
 macro_rules! required {
     ($value:expr) => {
@@ -514,7 +515,7 @@ fn read_operation(
             binder::read(ctx, kind, owned, links, grouped)?.map(Read::Binder)
         }
         kind if is_pattern(kind) => {
-            pattern::read(ctx, kind, id, owned, pattern)?.map(Read::Pattern)
+            pattern::read(ctx, kind, id, owned, links, pattern)?.map(Read::Pattern)
         }
         kind if is_hole(kind) => {
             hole::read(ctx, id, owned, links, references, program_version)?.map(Read::Hole)
@@ -576,7 +577,7 @@ fn read_operation(
 }
 
 pub(crate) fn body_membership_property<'a>(
-    properties: &'a [&PropertyRecord],
+    properties: &[&'a PropertyRecord],
 ) -> Option<&'a PropertyRecord> {
     match (property(properties, "Group"), property(properties, "Model")) {
         (Some(group), None) | (None, Some(group)) if group.type_name == "App::PropertyLinkList" => {
@@ -1430,14 +1431,7 @@ fn append_operation_parameters(
         let Some(value) = scalar_value(ctx, property)? else {
             continue;
         };
-        let binding = expression_binding(properties, &property.name);
-        let (engine, expression) = match binding {
-            Some((engine, expression)) => (Some(engine), expression),
-            None => match scalar_text(ctx, property, str::to_owned)? {
-                Some(text) => (None, text),
-                None => (None, format!("{}", value.get())),
-            },
-        };
+        let (engine, expression) = stored_expression(ctx, properties, property, value)?;
         let mut parameter =
             property_parameter(object, owner.clone(), property, value, expression, engine)?;
         if matches!(
@@ -1452,7 +1446,72 @@ fn append_operation_parameters(
         }
         reads.push(parameter);
     }
+    if is_property_bag(object, properties) {
+        for property in properties.iter().copied().filter(|property| {
+            matches!(
+                property.type_name.as_str(),
+                "App::PropertyLength" | "App::PropertyDistance" | "App::PropertyAngle"
+            ) && matches!(
+                property.body,
+                PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        }) {
+            if reads.iter().any(|parameter| {
+                parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
+            }) {
+                continue;
+            }
+            let Some(value) = scalar_value(ctx, property)? else {
+                continue;
+            };
+            let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+            reads.push(property_parameter(
+                object,
+                owner.clone(),
+                property,
+                value,
+                expression,
+                engine,
+            )?);
+        }
+    }
     Ok(())
+}
+
+/// The expression of scalar property `property` with stored value `value`:
+/// the `ExpressionEngine` expression that binds it, with that engine's native
+/// reference, or else its stored text.
+fn stored_expression(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    property: &PropertyRecord,
+    value: FiniteReal,
+) -> Result<(Option<String>, String), CodecError> {
+    Ok(match expression_binding(properties, &property.name) {
+        Some((engine, expression)) => (Some(engine), expression),
+        None => match scalar_text(ctx, property, str::to_owned)? {
+            Some(text) => (None, text),
+            None => (None, format!("{}", value.get())),
+        },
+    })
+}
+
+/// Whether `object` is a CAM property bag: an `App::FeaturePython` object
+/// whose `App::PropertyPythonObject` `Proxy` names class `PropertyBag` of
+/// module `Path.Base.PropertyBag`.
+fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    object.type_name == "App::FeaturePython"
+        && property(properties, "Proxy").is_some_and(|proxy| {
+            proxy.type_name == "App::PropertyPythonObject"
+                && proxy.values().iter().any(|value| {
+                    value.attributes.get("class").map(String::as_str) == Some("PropertyBag")
+                        && value.attributes.get("module").map(String::as_str)
+                            == Some("Path.Base.PropertyBag")
+                })
+        })
 }
 
 /// Whether a class stores its `Angle` in degrees in a property that states no
@@ -1850,7 +1909,7 @@ fn parse_sketch(
                 .flatten()
             {
                 Some(nurbs) => nurbs,
-                None => sketch_geometry(&native_kind, &attributes)?,
+                None => sketch_geometry(&native_kind, &attributes, losses)?,
             };
             read_entities.push(ReadEntity::curve(
                 SketchEntityId::mint(design_identity_text(
@@ -3409,9 +3468,106 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
+/// The largest deviation of a stored sketch conic normal from the unit Z axis.
+const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
+
+/// The turn of a sketch conic's `gp_Ax2` frame in the sketch plane.
+///
+/// `FreeCAD` stores a sketch conic with its normal and `AngleXU`, the angle
+/// about that normal from the reference X axis that `gp_Ax2` selects for the
+/// normal to the conic's X axis. The conic's Y axis is the normal crossed with
+/// its X axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConicSense {
+    /// Normal `+Z`: reference X axis `+X`, local Y axis counterclockwise from local X.
+    Counterclockwise,
+    /// Normal `-Z`: reference X axis `-X`, local Y axis clockwise from local X.
+    Clockwise,
+}
+
+impl ConicSense {
+    fn read(attributes: &BTreeMap<String, String>) -> (Self, Option<(&'static str, &'static str)>) {
+        let component = |name: &str, absent: f64| match attributes.get(name) {
+            None => Some(absent),
+            Some(value) => value
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite()),
+        };
+        let components = [
+            ("NormalX", component("NormalX", 0.0)),
+            ("NormalY", component("NormalY", 0.0)),
+            ("NormalZ", component("NormalZ", 1.0)),
+        ];
+        let sense = if components[2].1.is_some_and(|z| z < 0.0) {
+            Self::Clockwise
+        } else {
+            Self::Counterclockwise
+        };
+        let assumption = components
+            .iter()
+            .find_map(|&(name, value)| value.is_none().then_some((name, "unreadable component")))
+            .or_else(|| {
+                components.iter().find_map(|&(name, value)| {
+                    let value = value?;
+                    let deviation = if name == "NormalZ" {
+                        (value.abs() - 1.0).abs()
+                    } else {
+                        value.abs()
+                    };
+                    (deviation > SKETCH_NORMAL_AXIAL_TOLERANCE).then_some((name, "off-axis normal"))
+                })
+            });
+        (sense, assumption)
+    }
+
+    fn read_reported(attributes: &BTreeMap<String, String>, losses: &mut Vec<LossNote>) -> Self {
+        let (sense, assumption) = Self::read(attributes);
+        if let Some((attribute, case)) = assumption {
+            let normal = match sense {
+                Self::Clockwise => "-Z",
+                Self::Counterclockwise => "+Z",
+            };
+            losses.push(
+                FreecadLossCode::SketchConicNormalAssumed
+                    .note(format!("{attribute}: {case}; assumed {normal} sense")),
+            );
+        }
+        sense
+    }
+
+    /// Charge the assumption that a stored axis angle or direction other
+    /// than `AngleXU` is a sketch angle under normal `-Z`.
+    fn report_unreflected(self, key: &str, losses: &mut Vec<LossNote>) {
+        if self == Self::Clockwise {
+            losses.push(FreecadLossCode::SketchConicNormalAssumed.note(format!(
+                "{key}: stored under normal -Z; read without reflection as a sketch angle"
+            )));
+        }
+    }
+
+    /// The sketch angle of the conic's X axis for a stored `AngleXU`.
+    fn axis_angle(self, angle_xu: f64) -> f64 {
+        match self {
+            Self::Counterclockwise => angle_xu,
+            Self::Clockwise => std::f64::consts::PI - angle_xu,
+        }
+    }
+
+    /// The counterclockwise sketch parameter interval, about the axis of
+    /// [`Self::axis_angle`], of a stored parameter interval.
+    fn parameter_range(self, [start, end]: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Counterclockwise => [start, end],
+            Self::Clockwise => [-end, -start],
+        }
+    }
+}
+
 fn sketch_geometry(
     kind: &str,
     attributes: &BTreeMap<String, String>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SketchCurve, CodecError> {
     if !kind.chars().any(|character| !character.is_whitespace()) {
         return Err(CodecError::malformed("native_kind must not be empty"));
@@ -3434,11 +3590,14 @@ fn sketch_geometry(
                 FiniteReal::new(number("StartAngle").or_else(|| number("FirstParameter"))?)?;
             let end = FiniteReal::new(number("EndAngle").or_else(|| number("LastParameter"))?)?;
             let frame_angle = FiniteReal::new(frame_angle)?;
+            let sense = ConicSense::read_reported(attributes, losses);
+            let axis = sense.axis_angle(frame_angle.get());
+            let [start, end] = sense.parameter_range([start.get(), end.get()]);
             Some(SketchCurve::Arc {
                 center,
                 radius,
-                start_angle: cadmpeg_ir::scalar::Angle::new(start.get() + frame_angle.get())?,
-                end_angle: cadmpeg_ir::scalar::Angle::new(end.get() + frame_angle.get())?,
+                start_angle: cadmpeg_ir::scalar::Angle::new(axis + start)?,
+                end_angle: cadmpeg_ir::scalar::Angle::new(axis + end)?,
             })
         })();
         return match admitted {
@@ -3446,7 +3605,7 @@ fn sketch_geometry(
             None => native(),
         };
     }
-    let project = || {
+    let mut project = || {
         Some(
             if matches!(
                 kind,
@@ -3468,14 +3627,28 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomEllipse" | "Part::GeomArcOfEllipse" | "Ellipse" | "ArcOfEllipse"
             ) {
-                let major_angle = number("MajorAngle")
-                    .or_else(|| number("AngleXU"))
-                    .or_else(|| Some(number("MajorAxisY")?.atan2(number("MajorAxisX")?)));
+                let sense = ConicSense::read_reported(attributes, losses);
+                let major_angle = match (
+                    number("MajorAngle"),
+                    number("AngleXU"),
+                    number("MajorAxisX").zip(number("MajorAxisY")),
+                ) {
+                    (Some(angle), _, _) => {
+                        sense.report_unreflected("MajorAngle", losses);
+                        Some(angle)
+                    }
+                    (None, Some(angle), _) => Some(sense.axis_angle(angle)),
+                    (None, None, Some((x, y))) => {
+                        sense.report_unreflected("MajorAxisX, MajorAxisY", losses);
+                        Some(y.atan2(x))
+                    }
+                    (None, None, None) => None,
+                };
                 let bounds = if matches!(kind, "Part::GeomArcOfEllipse" | "ArcOfEllipse") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
@@ -3517,18 +3690,24 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomHyperbola" | "Part::GeomArcOfHyperbola" | "Hyperbola" | "ArcOfHyperbola"
             ) {
+                let sense = ConicSense::read_reported(attributes, losses);
                 let bounds = if matches!(kind, "Part::GeomArcOfHyperbola" | "ArcOfHyperbola") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU").or_else(|| number("MajorAngle")),
+                    match number("AngleXU") {
+                        Some(angle) => Some(sense.axis_angle(angle)),
+                        None => number("MajorAngle").inspect(|_| {
+                            sense.report_unreflected("MajorAngle", losses);
+                        }),
+                    },
                     number("MajorRadius"),
                     number("MinorRadius"),
                     bounds,
@@ -3550,18 +3729,24 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomParabola" | "Part::GeomArcOfParabola" | "Parabola" | "ArcOfParabola"
             ) {
+                let sense = ConicSense::read_reported(attributes, losses);
                 let bounds = if matches!(kind, "Part::GeomArcOfParabola" | "ArcOfParabola") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU").or_else(|| number("AxisAngle")),
+                    match number("AngleXU") {
+                        Some(angle) => Some(sense.axis_angle(angle)),
+                        None => number("AxisAngle").inspect(|_| {
+                            sense.report_unreflected("AxisAngle", losses);
+                        }),
+                    },
                     number("Focal"),
                     bounds,
                 ) {
@@ -3576,6 +3761,7 @@ fn sketch_geometry(
                     _ => return None,
                 }
             } else if matches!(kind, "Part::GeomCircle" | "Circle") {
+                ConicSense::read_reported(attributes, losses);
                 match (number("CenterX"), number("CenterY"), number("Radius")) {
                     (Some(x), Some(y), Some(radius)) if radius > 0.0 => SketchCurve::Circle {
                         center: Point2::new(x, y),
@@ -3762,7 +3948,7 @@ fn preceding_profile_feature_dependencies<'a>(
 
 fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a PropertyRecord, &'a str)> {
     let mut selected = None;
-    for name in ["Profile", "Sketch", "Base", "Source"] {
+    for name in operand::PROFILE_CARRIERS {
         let Some(property) = property(properties, name) else {
             continue;
         };
@@ -3873,7 +4059,7 @@ fn vector_list_property(
     .unwrap_or(Ok(None))
 }
 
-fn property<'a>(properties: &'a [&PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
+fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
     properties
         .iter()
         .copied()
@@ -4640,16 +4826,38 @@ pub(crate) fn intermediate_payloads<'a>(
     properties: &'a [PropertyRecord],
     payloads: &'a [ShapePayloadRecord],
 ) -> Vec<IntermediatePayload<'a>> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
+    let members = intermediate_shape_owners(objects, properties);
     let mut property_by_id = HashMap::<&str, &PropertyRecord>::new();
+    for property in properties {
+        property_by_id
+            .entry(property.id.as_str())
+            .or_insert(property);
+    }
+    payloads
+        .iter()
+        .filter_map(|payload| {
+            let property = property_by_id.get(payload.property.as_str())?;
+            holds_intermediate(property, &members).then_some(IntermediatePayload {
+                payload,
+                owner: property.owner.as_str(),
+                property: property.name.as_str(),
+            })
+        })
+        .collect()
+}
+
+/// The objects whose `Shape` is an intermediate payload: every member of a
+/// `PartDesign::Body`, and every datum.
+pub(crate) fn intermediate_shape_owners<'a>(
+    objects: &'a [ObjectRecord],
+    properties: &'a [PropertyRecord],
+) -> HashSet<&'a str> {
+    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
         properties_by_owner
             .entry(property.owner.as_str())
             .or_default()
             .push(property);
-        property_by_id
-            .entry(property.id.as_str())
-            .or_insert(property);
     }
     let mut members = HashSet::new();
     for object in objects {
@@ -4671,19 +4879,13 @@ pub(crate) fn intermediate_payloads<'a>(
             );
         }
     }
-    payloads
-        .iter()
-        .filter_map(|payload| {
-            let property = property_by_id.get(payload.property.as_str())?;
-            (property.name != "Shape" || members.contains(property.owner.as_str())).then_some(
-                IntermediatePayload {
-                    payload,
-                    owner: property.owner.as_str(),
-                    property: property.name.as_str(),
-                },
-            )
-        })
-        .collect()
+    members
+}
+
+/// Whether shape property `property` holds an intermediate payload, where
+/// `owners` are the [`intermediate_shape_owners`].
+pub(crate) fn holds_intermediate(property: &PropertyRecord, owners: &HashSet<&str>) -> bool {
+    property.name != "Shape" || owners.contains(property.owner.as_str())
 }
 
 /// Mark the bodies of the intermediate payloads as not displayed. This runs

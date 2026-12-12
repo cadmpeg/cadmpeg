@@ -29,18 +29,28 @@ pub(crate) type AssembledLanes = (
     MarkSpans,
     ConfigurationMaps,
     WalkedPatterns,
+    Vec<crate::carchive::reader::BaseBody>,
     Vec<(String, [u8; 5])>,
 );
 
-/// A lane's walked mark records, its `Config-N` class map, and its walked
-/// feature patterns.
+/// A lane's walked mark records, its `Config-N` class map, its walked
+/// feature patterns, its imported base bodies, its sheet allowances, and its
+/// detail cabinet tails.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
     Vec<crate::carchive::PatternSeeds>,
+    Vec<crate::carchive::reader::BaseBody>,
     Vec<(String, [u8; 5])>,
-    Vec<crate::carchive::reader::CabinetTail>,
+    ArchiveTails,
 );
+
+/// The detail cabinet tails and the scale factors a lane's archive walk read.
+#[derive(Default)]
+struct ArchiveTails {
+    cabinets: Vec<crate::carchive::reader::CabinetTail>,
+    scales: Vec<crate::carchive::reader::ScaleTail>,
+}
 
 pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
     lane.id.contains(":config-objects#")
@@ -88,6 +98,7 @@ pub(crate) fn lanes(
     let mut mark_spans = MarkSpans::new();
     let mut configuration_maps = ConfigurationMaps::new();
     let mut walked_patterns = WalkedPatterns::new();
+    let mut base_bodies = Vec::new();
     let mut sheet_allowances = Vec::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
@@ -102,17 +113,24 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns, allowances, cabinets) = type_scalars_from_archive(
-                ctx,
-                scan,
-                section,
-                source.payload(),
-                &mut lane,
-                &mut exact,
-                losses,
-            )?;
+            let (marks, configuration, patterns, bodies, allowances, tails) =
+                type_scalars_from_archive(
+                    ctx,
+                    scan,
+                    section,
+                    source.payload(),
+                    &mut lane,
+                    &mut exact,
+                    losses,
+                )?;
+            base_bodies.extend(bodies.into_iter().map(|mut body| {
+                body.lane.clone_from(&lane.id);
+                body
+            }));
             sheet_allowances.extend(allowances);
-            for cabinet in cabinets {
+            let scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            super::scale_tail::store_scales(scales, histories);
+            for cabinet in tails.cabinets {
                 let mut features = histories
                     .iter_mut()
                     .flat_map(|history| &mut history.features)
@@ -179,6 +197,7 @@ pub(crate) fn lanes(
         mark_spans,
         configuration_maps,
         walked_patterns,
+        base_bodies,
         sheet_allowances,
     ))
 }
@@ -201,7 +220,14 @@ fn type_scalars_from_archive(
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
     let Some(config_name) = configuration_name(section) else {
-        return Ok((Vec::new(), None, Vec::new(), Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            ArchiveTails::default(),
+        ));
     };
     let Some(config) = scan.sections().find_map(|other| {
         other
@@ -209,28 +235,72 @@ fn type_scalars_from_archive(
             .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
             .map(|_| other.payload())
     }) else {
-        return Ok((Vec::new(), None, Vec::new(), Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            ArchiveTails::default(),
+        ));
     };
     let Some(count) = crate::archive::resolved_count(resolved) else {
-        return Ok((Vec::new(), None, Vec::new(), Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            ArchiveTails::default(),
+        ));
     };
-    let Some(map) = crate::archive::class_index_map(config, count, resolved, ctx)? else {
-        return Ok((Vec::new(), None, Vec::new(), Vec::new(), Vec::new()));
+    let version =
+        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
+    let (map, confirmed) = match crate::carchive::configuration_map(ctx, config, resolved, version)?
+    {
+        Some(Ok(map)) => map,
+        Some(Err(reached)) => {
+            losses.push(
+                SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(
+                    "the class-index scan of {config_name} ended at map counter {reached} \
+                     where {section} states {count}, so its archive walk did not run and \
+                     its scalars keep no parameter class"
+                )),
+            );
+            return Ok((
+                Vec::new(),
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                ArchiveTails::default(),
+            ));
+        }
+        None => {
+            return Ok((
+                Vec::new(),
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                ArchiveTails::default(),
+            ))
+        }
     };
-    let configuration = Some(ConfigurationMap::reconciled(count, &map));
-    let Some(version) =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
-    else {
+    let configuration = confirmed.then(|| ConfigurationMap::reconciled(count, &map));
+    let Some(version) = version else {
         return Ok((
             Vec::new(),
             configuration,
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            ArchiveTails::default(),
         ));
     };
     let Some(mut walk) =
         crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
+            .filter(|walk| confirmed || walk.status == crate::carchive::Status::End)
     else {
         return Ok((
             Vec::new(),
@@ -238,8 +308,10 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            ArchiveTails::default(),
         ));
     };
+    let bodies = std::mem::take(&mut walk.base_bodies);
     let allowances = std::mem::take(&mut walk.sheet_allowances);
     if !walk.native_body_lists.is_empty() {
         losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
@@ -250,7 +322,10 @@ fn type_scalars_from_archive(
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
-    let cabinets = std::mem::take(&mut walk.cabinet_tails);
+    let tails = ArchiveTails {
+        cabinets: std::mem::take(&mut walk.cabinet_tails),
+        scales: std::mem::take(&mut walk.scale_tails),
+    };
     exact
         .inputs
         .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
@@ -268,13 +343,13 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns, allowances, cabinets));
+        return Ok((marks, configuration, patterns, bodies, allowances, tails));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns, allowances, cabinets))
+    Ok((marks, configuration, patterns, bodies, allowances, tails))
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.

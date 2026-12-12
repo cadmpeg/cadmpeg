@@ -137,6 +137,8 @@ pub(crate) enum FreecadLossCode {
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
     SketchNurbsNative,
+    /// A sketch conic uses an assumed axial normal.
+    SketchConicNormalAssumed,
     /// Sketch constraint retains a native relation kind without neutral semantics.
     SketchNativeConstraint,
     /// A sketch constraint has both index and name expression bindings.
@@ -150,7 +152,7 @@ pub(crate) enum FreecadLossCode {
     /// A primitive style size could not enter the neutral appearance.
     AppearancePrimitiveSizeNotTransferred,
     /// The appearance or mesh of a shape held outside the current geometry
-    /// remains in its GUI or shape payload record.
+    /// remains in its GUI record or side entry.
     AppearanceStateNotTransferred,
     /// The declared persistence schema names no dialect this codec has a strategy for.
     SourceDialectUnverified,
@@ -188,6 +190,8 @@ pub(crate) enum FreecadLossCode {
     /// A sketch's attachment support names an object no design record
     /// restates; the plane's input is unread.
     DesignSketchSupportUnread,
+    /// Body membership is absent for a sketch.
+    DesignComponentUnstated,
     /// An external geometry links an object that no design record
     /// restates, or stores no link; its source is the native pick of the
     /// link, or unread.
@@ -267,6 +271,7 @@ impl FreecadLossCode {
             }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
+            Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
             Self::SketchNurbsNative => "sketch.nurbs-native",
             Self::SketchNativeConstraint => "sketch.native-constraint",
             Self::SketchConstraintBindingConflict => "sketch.constraint-binding-conflict",
@@ -297,6 +302,7 @@ impl FreecadLossCode {
             Self::FileVersionNoncanonical => "metadata.file-version-noncanonical",
             Self::FileVersionUnverified => "metadata.file-version-unverified",
             Self::ElementMapVersionUnresolved => "element-map.version-unresolved",
+            Self::DesignComponentUnstated => "design.component-unstated",
             Self::DesignSketchSupportUnread => "design.sketch-support-unread",
             Self::DesignSketchSourceUnread => "design.sketch-source-unread",
             Self::DesignSketchOffsetUnstated => "design.sketch-offset-unstated",
@@ -341,6 +347,7 @@ impl FreecadLossCode {
             | Self::DrawingGeometryFormatNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::DrawingAnnotationPositionFrameAssumed
+            | Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::ParameterExpressionEmpty
@@ -381,6 +388,7 @@ impl FreecadLossCode {
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified
             | Self::ElementMapVersionUnresolved
+            | Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
             | Self::DesignSketchSourceUnread
             | Self::DesignSketchOffsetUnstated
@@ -428,7 +436,8 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
-            Self::SketchExternalCacheUnresolved
+            Self::SketchConicNormalAssumed
+            | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
             | Self::SketchNurbsNative
@@ -460,7 +469,8 @@ impl FreecadLossCode {
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ElementMapVersionUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DesignSketchSupportUnread
+            Self::DesignComponentUnstated
+            | Self::DesignSketchSupportUnread
             | Self::DesignSketchSourceUnread
             | Self::DesignSketchOffsetUnstated
             | Self::DesignSketchOffsetUnbound
@@ -566,6 +576,7 @@ mod tests {
                 "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
+                "sketch.conic-normal-assumed",
                 "sketch.native-constraint",
                 "sketch.constraint-binding-conflict",
                 "sketch.external-reference-unresolved",
@@ -590,6 +601,7 @@ mod tests {
                 "metadata.file-version-unverified",
                 "element-map.version-unresolved",
                 "design.sketch-support-unread",
+                "design.component-unstated",
                 "design.sketch-source-unread",
                 "design.sketch-offset-unstated",
                 "design.sketch-offset-unbound",

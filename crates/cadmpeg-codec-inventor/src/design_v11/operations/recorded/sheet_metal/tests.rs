@@ -267,3 +267,14 @@ fn generated_attachments_keep_producer_and_local_name() {
         );
     }
 }
+
+#[test]
+fn corner_seam_keeps_its_native_source_kind() {
+    let seam = Operation::CornerSeam {
+        edges: EdgeRead::Native("synthetic".into()),
+    };
+    assert!(matches!(
+        kind(&seam, SketchData::default(), Nodes::EMPTY),
+        Ok(sheet::SheetMetalKind::Native(name)) if name.as_str() == "inventor:SheetMetalCornerSeam"
+    ));
+}

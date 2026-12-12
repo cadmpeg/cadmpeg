@@ -1379,6 +1379,15 @@ half-angle magnitude is `pi/2`, have no STEP surface: each face on the cone is
 left out with `geometry.unknown-surface-face-omitted`, the cone with
 `geometry.carrier-not-written`, and the rest of the file is written.
 
+A carrier that only constructs other geometry is not a shape loss when the
+file holds that geometry. The writer charges `geometry.construction-carrier-not-written`
+at Info, in place of `geometry.carrier-not-written`, for a carrier that is
+not written and that is named only by procedural curves whose own solved
+carriers are written, or only as the local curve of coedges whose edges are
+written on their own curves. A carrier that a face, an edge, a vertex, a
+procedural surface, a pcurve or a composite curve names keeps
+`geometry.carrier-not-written`.
+
 A NURBS `closed` or `periodic` field uses the STEP LOGICAL domain.
 TRUE and FALSE encode the property state. UNKNOWN is a valid LOGICAL value.
 A `POLYLINE` with `n` points is the degree-one NURBS with those points as
@@ -2789,7 +2798,11 @@ a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
 `pmi.aspect-direction-assumed` reports it. A datum is not a part of the feature
-that establishes it. A datum target is not a part of the feature on which it
+that establishes it. A datum feature with no usage and no part of its own takes
+the items that the usages of its datum identify when it names exactly one datum
+as related, no other datum relates to it, and each item of each usage of that
+datum decodes. `pmi.datum-feature-items-assumed` reports it (open item AP-19).
+A datum target is not a part of the feature on which it
 lies, and a member of a composite takes no part in this way.
 An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not
@@ -2998,6 +3011,43 @@ empty, and each quantity occurs at most once for a model element. A repeated
 reference to one item is one set member. Item order does not select a value.
 A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
+
+A material property is a `PROPERTY_DEFINITION` named `material property`
+whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
+Its description names the quantity: `material name` or `density of part`. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
+item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+its description, the text that ISO 10303-41 gives such an item, is the name
+of the part's material. For `density of part` the item is a
+`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
+unit. Either item may be a complex instance. The name is the last attribute
+of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
+unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
+where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
+partial. The property name
+`material property` and the quantity descriptions are case-insensitive;
+material names compare exactly.
+
+The decoder reads a material property of a product definition whose shape the
+product structure reads, or of such a shape. It reads a density whose unit is
+a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
+unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
+a `CONVERSION_BASED_UNIT` that is a `MASS_UNIT` and converts to one; the length unit is an `SI_UNIT` metre with
+any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+physical material, and the mass properties of the product definition carry
+the density and refer to the material. Properties of one quantity on one
+product definition read once when they state the same name, or densities of
+which every two lie within a relative difference of `1e-12`. The decoder reports each property
+that it does not read with `material.property-unread` and its reason: a
+description that names neither quantity, a definition that is not a read
+product definition or shape, no single linked representation, a
+representation whose item set is not one item record, an item of another
+type, an empty description of a name item, a density without a number and
+unit, a density unit of another form, or a density that is not positive. The
+properties read beside unread properties of their quantity on the same
+product definition are named in one more `material.property-unread`. Properties of one
+quantity on one product definition that state different values are not read,
+and one `material.property-unread` names them.
 
 ISO 10303-47 §6.2 defines the first compartment of a tolerance frame with one
 specific characteristic entity: `ANGULARITY_TOLERANCE`,

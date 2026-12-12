@@ -5,13 +5,16 @@ use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
 cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
+    SheetMetalNative,
     HistoryNotSupported,
+    HoleVersionUnsupported,
     ModifyFilletNative,
     MoveFaceNative,
     PatternNotSupported,
     PatternCenteredUnresolved,
     PatternDefaultMissing,
     SplitDeleteFaceNotSupported,
+    SplitConsumedToolRetained,
     DraftFormUnsupported,
     RibFormUnsupported,
     EncloseCellsUnresolved,
@@ -21,6 +24,7 @@ pub(super) enum OnshapeLossCode {
     ThickenFormUnsupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
+    SketchTextAssumed,
     VariableEvaluated,
     PartNotMatched,
     ConstraintNotSupported,
@@ -37,16 +41,22 @@ pub(super) enum OnshapeLossCode {
     DesignOperationUnresolved,
     DesignParameterUnprojected,
     ChamferSideAssumed,
+    ProducerAssumed,
+    FilletEndRadiusAssumed,
+    SplitSideAssumed,
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
     SnapshotUnreadable,
+    SnapshotInputStateAssumed,
     RecordMalformed,
     MemberUnreadable,
     EdgeGeometryUnsampled,
     StepUnreadable,
     StepTextUnavailable,
     RollbackUnread,
+    ExternalMemberMissing,
+    ExternalReferenceMismatch,
     AssemblyReferenceUnresolved,
     AssemblyRecordUnsupported,
     AssemblyRecordRepeated,
@@ -63,6 +73,7 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::SheetMetalNative => "sheet-metal.form-native",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
             Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
@@ -70,6 +81,7 @@ impl OnshapeLossCode {
             Self::TransformFormUnsupported => "transform.form-unsupported",
             Self::MirrorFormUnsupported => "mirror.form-unsupported",
             Self::ThickenFormUnsupported => "thicken.form-unsupported",
+            Self::SketchTextAssumed => "sketch.text-assumed",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
             Self::MoveFaceNative => "move-face.native",
@@ -77,8 +89,10 @@ impl OnshapeLossCode {
             Self::PatternDefaultMissing => "pattern.default-missing",
             Self::PatternCenteredUnresolved => "pattern.centered-unresolved",
             Self::PatternNotSupported => "pattern.not-supported",
+            Self::SplitConsumedToolRetained => "split.consumed-tool-retained",
             Self::SplitDeleteFaceNotSupported => "split-delete-face.not-supported",
             Self::HistoryNotSupported => "history.not-supported",
+            Self::HoleVersionUnsupported => "hole.version-unsupported",
             Self::VariableEvaluated => "history.variable-evaluated",
             Self::PartNotMatched => "history.part-not-matched",
             Self::ConstraintNotSupported => "sketch.constraint-not-supported",
@@ -95,16 +109,22 @@ impl OnshapeLossCode {
             Self::DesignOperationUnresolved => "history.design-operation-unresolved",
             Self::DesignParameterUnprojected => "history.parameter-not-projected",
             Self::ChamferSideAssumed => "history.chamfer-side-assumed",
+            Self::ProducerAssumed => "history.producer-assumed",
+            Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
+            Self::SplitSideAssumed => "history.split-side-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
             Self::SnapshotUnreadable => "snapshot.unreadable",
+            Self::SnapshotInputStateAssumed => "snapshot.input-state-assumed",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
             Self::StepTextUnavailable => "step.source-text-unavailable",
             Self::RollbackUnread => "history.rollback-unread",
+            Self::ExternalMemberMissing => "external.member-missing",
+            Self::ExternalReferenceMismatch => "external.reference-mismatch",
             Self::AssemblyReferenceUnresolved => "assembly.reference-unresolved",
             Self::AssemblyRecordUnsupported => "assembly.record-unsupported",
             Self::AssemblyRecordRepeated => "assembly.record-repeated",
@@ -144,5 +164,22 @@ impl OnshapeLossCode {
             ),
             message,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::ExternalMemberMissing.code(),
+            "external.member-missing"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExternalReferenceMismatch.code(),
+            "external.reference-mismatch"
+        );
     }
 }

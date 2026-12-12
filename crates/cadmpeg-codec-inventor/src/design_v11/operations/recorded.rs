@@ -269,17 +269,27 @@ fn project(
             origin,
             direction,
             angle,
+            symmetric,
             op,
             ..
         } => FeatureOperation::Revolve(Box::new(new::Revolve {
             profile: selections::state_profile(Some(profile), sketches)?,
             loops: None,
             axis: Some(swept::axis(*origin, *direction)?),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(Dimension::Literal(
-                    Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                ))),
+            span: Some(if *symmetric {
+                Span::Symmetric {
+                    amount: Some(Dimension::Literal(
+                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
+                    )),
+                    measure: Some(SymmetricMeasure::Total),
+                }
+            } else {
+                Span::Between {
+                    start: Box::new(Limit::AtOrigin),
+                    end: Box::new(Limit::Amount(Dimension::Literal(
+                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
+                    ))),
+                }
             }),
             fit: None,
             output: swept::output(*op, Some(true)),
@@ -354,7 +364,12 @@ fn project(
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
-        Operation::Shell { removed, thickness } => dressup::shell(removed, *thickness)?,
+        Operation::Shell {
+            removed,
+            thickness,
+            direction,
+            overrides,
+        } => dressup::shell(removed, *thickness, *direction, overrides)?,
         Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
         Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
         Operation::MoveFaces {
@@ -391,6 +406,7 @@ fn project(
         | Operation::Wall { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
+        | Operation::CornerSeam { .. }
         | Operation::Corner { .. }
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
@@ -400,6 +416,17 @@ fn project(
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
     };
+    let mut value = value;
+    if let (Operation::CornerSeam { edges }, FeatureOperation::SheetMetal(sheet)) =
+        (operation, &mut value)
+    {
+        if let Ok(selection) = selections::edges(edges) {
+            sheet.native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:seam_edges"),
+                cadmpeg_ir::design::options::NativeOption::OrderedSelection(selection),
+            );
+        }
+    }
     Ok((value, Vec::new()))
 }
 

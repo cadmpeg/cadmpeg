@@ -17,9 +17,9 @@
 //! advance monotonically from one end of the 3D interval to the other.
 
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::pcurve_tangent;
+use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::PcurveUse;
 
 use crate::budget::Reusable;
@@ -59,16 +59,19 @@ impl Span<'_> {
         Ok([point.u, point.v])
     }
 
-    /// The parameter-plane velocity at `t`.
-    pub(crate) fn duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
-        let call = Reusable::PcurveTangent(self.address(), t.to_bits());
-        let tangent = eval
-            .work
-            .evaluate_reusable(eval.ctx, call, |admission| {
-                pcurve_tangent(admission, self.geometry, t)
-            })?
-            .get();
-        Ok([tangent.u, tangent.v])
+    /// The parameter-plane point and velocity at `t`, from one evaluation.
+    pub(crate) fn uv_duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<([f64; 2], [f64; 2])> {
+        let call = Reusable::PcurvePointTangent(self.address(), t.to_bits());
+        let evaluated = eval.work.evaluate_reusable(eval.ctx, call, |admission| {
+            Ok::<_, EvaluationFailure<Point2>>(pcurve_point_and_tangent(
+                admission,
+                self.geometry,
+                t,
+            ))
+        })?;
+        let point = evaluated.point.map_err(MeasureFailure::from)?.get();
+        let tangent = evaluated.tangent.map_err(MeasureFailure::from)?.get();
+        Ok(([point.u, point.v], [tangent.u, tangent.v]))
     }
 
     /// The address of the pcurve geometry, which names it while the item
@@ -187,8 +190,7 @@ impl<'ir> UseFrame<'_, 'ir> {
 
     /// The model-space velocity of the mapped pcurve at `t`.
     fn mapped_velocity(&self, eval: &Eval<'_, '_>, span: &Span<'_>, t: f64) -> Measure<Vector3> {
-        let uv = span.uv(eval, t)?;
-        let duv = span.duv(eval, t)?;
+        let (uv, duv) = span.uv_duv(eval, t)?;
         let partials = self.chart.partials(eval, uv[0], uv[1])?;
         Ok(combine(&[(duv[0], partials.du), (duv[1], partials.dv)]))
     }
@@ -335,14 +337,27 @@ impl<'ir> UseFrame<'_, 'ir> {
         let (Some(a), Some(b)) = (soft(self.map(eval, a))?, soft(self.map(eval, b))?) else {
             return Ok(None);
         };
-        let near = |p: Point3, q: Point3| p.distance(q) <= self.alpha;
+        let reach = self.alpha.max(span.fit);
+        let near = |p: Point3, q: Point3| p.distance(q) <= reach;
         let forward = near(a, self.start) && near(b, self.end);
         let backward = near(b, self.start) && near(a, self.end);
         Ok(match (forward, backward) {
             (true, true) if self.closed => Some(Fit::Either),
-            (true, _) => Some(Fit::Forward),
-            (_, true) => Some(Fit::Backward),
-            _ => None,
+            // A side no longer than twice the allowance can fit both ways
+            // round; the reading whose ends lie nearer the vertices is the
+            // side's.
+            (true, true) => {
+                let forward = a.distance(self.start) + b.distance(self.end);
+                let backward = b.distance(self.start) + a.distance(self.end);
+                Some(if forward <= backward {
+                    Fit::Forward
+                } else {
+                    Fit::Backward
+                })
+            }
+            (true, false) => Some(Fit::Forward),
+            (false, true) => Some(Fit::Backward),
+            (false, false) => None,
         })
     }
 
@@ -442,8 +457,11 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// The pcurve parameter whose mapped point is `target`, from the first
-    /// seed that converges within the allowance.
+    /// The parameter of the mapped pcurve's point nearest `target`, from the
+    /// first seed whose Newton steps settle within the allowance. The steps
+    /// run until they stop contracting, so the parameter is the foot of
+    /// `target` to rounding, not the first step that comes within the
+    /// allowance: that one moves with every rounding of the map.
     fn solve(
         &self,
         eval: &Eval<'_, '_>,
@@ -453,6 +471,8 @@ impl<'ir> UseFrame<'_, 'ir> {
     ) -> Measure<Option<f64>> {
         for seed in seeds {
             let mut t = *seed;
+            let mut previous = f64::INFINITY;
+            let mut settled = None;
             for _ in 0..MAX_PCURVE_RECOVERY_STEPS {
                 let Some(uv) = soft(template.uv(eval, t))? else {
                     break;
@@ -462,7 +482,7 @@ impl<'ir> UseFrame<'_, 'ir> {
                 };
                 let gap = target.vector_from(point);
                 if gap.norm() <= self.alpha {
-                    return Ok(Some(t));
+                    settled = Some(t);
                 }
                 let Some(velocity) = soft(self.mapped_velocity(eval, template, t))? else {
                     break;
@@ -472,10 +492,14 @@ impl<'ir> UseFrame<'_, 'ir> {
                     break;
                 }
                 let step = gap.dot(velocity) / speed;
-                if !step.is_finite() || step == 0.0 {
+                if !step.is_finite() || step.abs() >= previous || t + step == t {
                     break;
                 }
+                previous = step.abs();
                 t += step;
+            }
+            if let Some(t) = settled {
+                return Ok(Some(t));
             }
         }
         Ok(None)

@@ -697,6 +697,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let histories = std::slice::from_ref(&history);
     let states = super::super::history_states::history_state_index(&history);
     let mut cache = TouchCache::new();
+    let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
         for (body, expected) in [(1, true), (2, false)] {
             let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
@@ -708,7 +709,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
                     (59, 64),
                     body,
                     &work,
-                    &mut cache,
+                    (&mut cache, &mut revisions),
                 ),
                 expected
             );
@@ -785,6 +786,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let histories = std::slice::from_ref(&history);
     let states = super::super::history_states::history_state_index(&history);
     let mut cache = TouchCache::new();
+    let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
     let initial = work.remaining();
     assert!(!changed_after_with_cache(
@@ -794,7 +796,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         (59, 64),
         2,
         &work,
-        &mut cache,
+        (&mut cache, &mut revisions),
     ));
     let miss = initial - work.remaining();
     let cached = work.remaining();
@@ -805,7 +807,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         (59, 64),
         2,
         &work,
-        &mut cache,
+        (&mut cache, &mut revisions),
     ));
     let hit = cached - work.remaining();
     assert_eq!(hit, history.states().len() + 2);
@@ -817,10 +819,11 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         &history.states()[0],
         1,
         &comparison,
+        &mut Revisions::new(&history),
     ));
     assert_eq!(
         miss - hit,
-        topology_slots(history.topology(&history.states()[0]).unwrap()).unwrap() + initial
+        topology_slots(&history.topology(&history.states()[0]).unwrap()).unwrap() + initial
             - comparison.remaining()
     );
 }
@@ -831,7 +834,7 @@ fn delta_slot_counts_size_the_shared_allowance() {
     let slots = history
         .states()
         .iter()
-        .map(|state| topology_slots(history.topology(state).unwrap()).unwrap())
+        .map(|state| topology_slots(&history.topology(state).unwrap()).unwrap())
         .sum();
     assert_eq!(
         tail_work(std::slice::from_ref(&history)).remaining(),
@@ -934,7 +937,12 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
     use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};
 
-    for (changed_body, identical, expected) in [(1, false, 0), (2, false, 1), (2, true, 0)] {
+    for (changed_body, identical, archived, expected) in [
+        (1, false, true, 0),
+        (2, false, true, 1),
+        (2, true, true, 0),
+        (2, true, false, 1),
+    ] {
         let source = three_state_history(false);
         let mut archive = HashMap::new();
         let states = source
@@ -975,10 +983,12 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
             .collect();
         let history =
             crate::test_support::history::history(source.id.clone(), 0, None, false, states);
-        history.cache_record_archive(CachedRecordArchive {
-            archive,
-            subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
-        });
+        if archived {
+            history.cache_record_archive(CachedRecordArchive {
+                archive,
+                subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
+            });
+        }
         let output = [body(2)];
         let first = FeatureId::mint("test:model:feature#first").unwrap();
         let last = FeatureId::mint("test:model:feature#last").unwrap();

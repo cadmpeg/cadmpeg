@@ -34,6 +34,7 @@ use result::FeatureResult;
 use sheet_metal::refusal::PlateError;
 
 pub(crate) mod base;
+mod bend_part;
 pub(crate) mod body_selection;
 pub(crate) mod chamfer;
 pub(crate) mod coil;
@@ -60,7 +61,9 @@ pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
 pub(crate) mod revolve;
+mod sheet_cut;
 pub(crate) mod sheet_metal;
+pub(crate) mod shell;
 pub(crate) mod source_options;
 pub(crate) mod split;
 pub(crate) mod stitch;
@@ -249,6 +252,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Operation records, before the body map resolves their operands.
@@ -417,6 +421,7 @@ pub(crate) enum PmDcFeatureEnumFamily {
     Auxiliary,
     PlateSide,
     Motion,
+    ShellDirection,
     ThickenControl13,
     ThickenControl14,
 }
@@ -1182,6 +1187,9 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         OBJECT_COLLECTION_TYPE => Some(parse_object_collection),
         BODY_SET_TYPE => Some(parse_body_set),
         FILLET_EDGE_SETS_TYPE => Some(parse_fillet_edge_sets),
+        [0xe4, 0x69, 0xa1, 0xb3, 0xd1, 0x11, 0x38, 0x29, 0x60, 0x00, 0x8c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0] => {
+            Some(parse_shell_direction)
+        }
         RDX_VARIABLE_TYPE => Some(parse_rdx_variable),
         SURFACE_BODY_TYPE => Some(parse_surface_body),
         PROFILE_SELECTION_TYPE | PLATE_PROFILE_SELECTION_TYPE => Some(parse_profile_selection),
@@ -1212,6 +1220,14 @@ fn property(
         header,
         kind,
     }
+}
+
+fn parse_shell_direction(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_enumeration(source, version, PmDcFeatureEnumFamily::ShellDirection)
 }
 
 fn parse_enumeration(
@@ -1901,6 +1917,13 @@ const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
     (
         [
+            0x07, 0xbf, 0x96, 0xd3, 0x34, 0x4d, 0x47, 0x45, 0xcb, 0x00, 0xa4, 0x85, 0x31, 0x19,
+            0x8c, 0xd7,
+        ],
+        "BendPart",
+    ),
+    (
+        [
             0x08, 0x43, 0xc7, 0xc2, 0x24, 0x4c, 0x2d, 0xee, 0x62, 0xb9, 0x5a, 0xb0, 0x11, 0x18,
             0xd1, 0x08,
         ],
@@ -1948,6 +1971,13 @@ const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
             0x1c, 0x12,
         ],
         "SheetMetalCorner",
+    ),
+    (
+        [
+            0x82, 0xdf, 0x98, 0x9f, 0xd3, 0x11, 0x00, 0x5b, 0x00, 0x08, 0x92, 0x8f, 0x8b, 0x1f,
+            0x0f, 0x69,
+        ],
+        "SheetMetalCornerSeam",
     ),
     (
         [
@@ -2077,7 +2107,7 @@ impl FeatureFamily {
     pub(crate) fn class_ids(self) -> &'static [ClassId] {
         match self {
             Self::Base => &[BASE_CLASS_ID, derived::CLASS_ID],
-            Self::Extrusion => &[EXTRUSION_CLASS_ID],
+            Self::Extrusion => &[EXTRUSION_CLASS_ID, sheet_cut::CLASS_ID],
             Self::SurfaceExtrusion => &[SURFACE_EXTRUSION_CLASS_ID],
             Self::Fillet => &[FILLET_CLASS_ID, CORNER_ROUND_CLASS_ID],
             Self::Chamfer => &[CHAMFER_CLASS_ID],
@@ -2104,6 +2134,7 @@ impl FeatureFamily {
     pub(crate) fn output_slot(self, source: &PmDcFeature) -> usize {
         match self {
             Self::Base => 1,
+            Self::Extrusion if source.properties.references().len() == 20 => 19,
             Self::Extrusion => 26,
             Self::SurfaceExtrusion => 16,
             Self::Fillet => 15,
@@ -2254,6 +2285,7 @@ pub(crate) fn project(
             refused_surface_lofts: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             thicken_losses: Vec::new(),
+            bend_part_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
                 .then(|| {
                     crate::loss::InventorLossCode::FeatureSheetMetalNativeUnexplained.note(format!(
@@ -2499,6 +2531,7 @@ pub(crate) fn project(
     let mut refused_surface_lofts = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut thicken_losses = Vec::new();
+    let mut bend_part_losses = Vec::new();
     let mut plate_refusals = sheet_metal::projection::Refusals::default();
     let mut contour_refusals = sheet_metal::contour::Refusals::default();
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
@@ -2511,6 +2544,14 @@ pub(crate) fn project(
             continue;
         }
         let mut label = label_of(feature.identity.record_ordinal);
+        if label.is_some_and(|label| native_kind(Some(label.class_id())) == "BendPart") {
+            match bend_part::options(feature, &index)? {
+                Ok(options) => {
+                    feature_options.insert(history_feature_id(&feature.identity)?, options);
+                }
+                Err(reason) => bend_part_losses.push(bend_part::refusal_note(&reason)),
+            }
+        }
         let revolve_loss_count = revolve_losses.len();
         let contour = contours.take(token, feature.identity.record_ordinal);
         let value = if let Some(outcome) = contour {
@@ -2633,6 +2674,14 @@ pub(crate) fn project(
         };
         match value {
             Some(result) => {
+                if label.is_some_and(|label| label.class_id() == sheet_cut::CLASS_ID) {
+                    if let Some(result) = &result {
+                        feature_options.insert(
+                            result.output_of.clone(),
+                            sheet_cut::controls(feature, &index),
+                        );
+                    }
+                }
                 neutral += 1;
                 let mut node = node::Node::feature(
                     &feature.identity,
@@ -3001,6 +3050,7 @@ pub(crate) fn project(
         refused_surface_lofts,
         split_losses,
         thicken_losses,
+        bend_part_losses,
         plate_losses: plate_refusals
             .losses(read)
             .into_iter()
@@ -3101,6 +3151,15 @@ pub(crate) fn unrecognized_class_losses(
             }
         }
     }
+    let bends = nodes
+        .native()
+        .filter(|(_, family)| *family == "BendPart")
+        .count();
+    let bend_loss = (bends != 0).then(|| {
+        crate::loss::InventorLossCode::FeatureBendPartOperandsNative.note(format!(
+            "Retained {bends} solid Bend Part feature(s) natively: native options retain radius, size mode, size, side, and selection records; model-space bend line, bend plane, fixed region, radius reference surface, and controls 4, 6, and 7 remain unresolved."
+        ))
+    });
     classes
         .into_iter()
         .map(|(class, count)| {
@@ -3108,6 +3167,7 @@ pub(crate) fn unrecognized_class_losses(
                 "Retained {count} feature(s) of unrecognized feature-label class {class} as native."
             ))
         })
+        .chain(bend_loss)
         .collect()
 }
 
@@ -3360,7 +3420,9 @@ fn project_extrusion(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    if source.properties.references().get(23)? != source.properties.references().get(1)? {
+    let cut = label.class_id() == sheet_cut::CLASS_ID;
+    let compact_cut = cut && source.properties.references().len() == 20;
+    if !cut && source.properties.references().get(23)? != source.properties.references().get(1)? {
         return None;
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
@@ -3375,7 +3437,12 @@ fn project_extrusion(
         origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
-    let result = match versioned_result(ctx, source, ResultSlots::EXTRUSION, index)? {
+    let slots = if compact_cut {
+        ResultSlots::COMPACT_CUT
+    } else {
+        ResultSlots::EXTRUSION
+    };
+    let result = match versioned_result(ctx, source, slots, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -3490,8 +3557,10 @@ fn project_revolve(
     let revolve::Operands {
         axis,
         angle,
+        symmetric,
         op,
         unresolved_control,
+        direction_assumed,
     } = revolve::indexed_operands(source, index).ok()?;
     let boundary = BoundaryProfile::new(source, label, 1, index)?;
     let result = if revolve::is_body_form(source) {
@@ -3522,6 +3591,7 @@ fn project_revolve(
         origin: axis.origin,
         direction: axis.direction,
         angle,
+        symmetric,
         op,
         unread_control: unresolved_control,
     };
@@ -3529,6 +3599,11 @@ fn project_revolve(
     if unresolved_control {
         losses.push(crate::loss::InventorLossCode::FeatureRevolveControlUnresolved.note(
             "Projected Inventor revolve with its true slot-16 control retained natively with unresolved meaning.",
+        ));
+    }
+    if direction_assumed {
+        losses.push(crate::loss::InventorLossCode::FeatureRevolveDirectionAssumed.note(
+            "Projected Inventor revolve with the most likely reading of its slot-5 direction control: value 1 reverses the work-axis span outside segment major version 16, and value 2 spans the slot-4 total angle symmetrically about the profile plane.",
         ));
     }
     Some(Ok(result))
@@ -3882,10 +3957,7 @@ fn extrusion_side(
             }
             match extent_target_plane(source, index, 11, 13, 18) {
                 Some(target) => Termination::ToPlane(target),
-                None if extent == EXTENT_TO => {
-                    extent_target_parametric_face(source, index, 11, 13, 18)?
-                }
-                None => return None,
+                None => extent_target_parametric_face(source, index, 11, 13, 18)?,
             }
         }
         _ => return None,
@@ -4035,7 +4107,7 @@ fn extent_target_plane(
     })
 }
 
-/// The extent-7 target that is a model face whose surface record has form 29
+/// The termination target that is a model face whose surface record has form 29
 /// or 73. The record stores no carrier that selects the face, so the
 /// termination names the surface record as a native face selection.
 fn extent_target_parametric_face(
@@ -4204,8 +4276,6 @@ fn project_chamfer(
     Some(Ok(result))
 }
 
-/// Project the ten-slot Shell branch with an empty selection list in slot 2 and null slot 4.
-/// Require distinct non-null removed faces, a positive length, and a resolved body result.
 fn project_shell(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4228,15 +4298,54 @@ fn project_shell(
         .references()
         .iter()
         .all(|reference| reference.index() != 0 && distinct.insert(reference.index()))
-        || !references(source, 2, PmDcFeatureReferenceFamily::SelectionList, index)?
-            .references()
-            .is_empty()
     {
         return None;
     }
     let thickness =
         cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(source, 3, index)?).ok()?;
+    let direction = enum16(source, 0, PmDcFeatureEnumFamily::ShellDirection, index);
+    let mut overrides = Vec::new();
+    for reference in
+        references(source, 2, PmDcFeatureReferenceFamily::SelectionList, index)?.references()
+    {
+        let selection = resolve_property(
+            source.identity.segment_token.as_str(),
+            reference.index(),
+            index,
+        )?;
+        let PmDcFeaturePropertyKind::ThickenSelection { faces, parameter } = selection.kind else {
+            return None;
+        };
+        let collection =
+            resolve_property(source.identity.segment_token.as_str(), faces.index(), index)?;
+        let PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::FaceCollection,
+            items,
+        } = &collection.kind
+        else {
+            return None;
+        };
+        if items.references().is_empty() {
+            return None;
+        }
+        let value = cadmpeg_ir::scalar::PositiveLength::try_from(length_reference(
+            source.identity.segment_token.as_str(),
+            parameter.index(),
+            index,
+        )?)
+        .ok()?;
+        let raw = index
+            .parameters
+            .get(&(
+                source.identity.segment_token.as_str(),
+                parameter.index().checked_sub(1)?,
+            ))?
+            .as_ref()?;
+        overrides.push((FaceRead::Native(collection.id()), value, raw.id()));
+    }
     let operation = Operation::Shell {
+        direction,
+        overrides,
         removed: if items.references().is_empty() {
             FaceRead::Empty
         } else {
@@ -4434,6 +4543,10 @@ impl ResultSlots {
         collection: 26,
         body: 14,
     };
+    const COMPACT_CUT: Self = Self {
+        collection: 19,
+        body: 14,
+    };
     const HOLE: Self = Self {
         collection: 24,
         body: 18,
@@ -4588,7 +4701,8 @@ fn enum16(
         PmDcFeatureEnumFamily::Fillet
         | PmDcFeatureEnumFamily::Chamfer
         | PmDcFeatureEnumFamily::PlateSide
-        | PmDcFeatureEnumFamily::Motion => 2,
+        | PmDcFeatureEnumFamily::Motion
+        | PmDcFeatureEnumFamily::ShellDirection => 2,
         PmDcFeatureEnumFamily::Auxiliary
         | PmDcFeatureEnumFamily::ThickenControl13
         | PmDcFeatureEnumFamily::ThickenControl14 => return None,
@@ -4741,6 +4855,14 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn solid_bend_part_class_has_a_distinct_native_family() {
+        let class = super::ClassId::try_from("07bf96d3344d4745cb00a48531198cd7".to_owned())
+            .expect("class id");
+        assert_eq!(super::native_kind(Some(class)), "BendPart");
+        assert!(super::FeatureFamily::from_class_id(class).is_none());
+    }
+
     mod holes;
     mod sheet_metal;
     mod surface_extrusion;
@@ -5709,6 +5831,16 @@ pub(crate) mod tests {
         generated_extrusion_at(16, 27, selections, policy)
     }
 
+    pub(super) fn generated_extrusion_with_class(
+        selections: &[u32],
+        policy: DecodePolicy,
+        class_id: ClassId,
+        slot_count: usize,
+    ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
+    {
+        generated_extrusion_for(16, slot_count, selections, policy, class_id)
+    }
+
     /// The generated extrusion as a feature record of segment major version
     /// `version` with `slot_count` property slots. From version 15 slot 26 is
     /// the result collection; in versions 10 and 13 slot 14 is the body
@@ -5718,6 +5850,17 @@ pub(crate) mod tests {
         slot_count: usize,
         selections: &[u32],
         policy: DecodePolicy,
+    ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
+    {
+        generated_extrusion_for(version, slot_count, selections, policy, EXTRUSION_CLASS_ID)
+    }
+
+    fn generated_extrusion_for(
+        version: u8,
+        slot_count: usize,
+        selections: &[u32],
+        policy: DecodePolicy,
+        class_id: ClassId,
     ) -> Option<Result<(super::operation::Operation, super::result::FeatureResult), CodecError>>
     {
         let raw_length = raw_parameter(70);
@@ -5798,7 +5941,11 @@ pub(crate) mod tests {
                 PmDcFeaturePropertyKind::Enumeration {
                     family: PmDcFeatureEnumFamily::PartOperation,
                     type_value: 5,
-                    value: 1,
+                    value: if class_id == super::sheet_cut::CLASS_ID {
+                        2
+                    } else {
+                        1
+                    },
                 },
             ),
             test_property(
@@ -5856,7 +6003,7 @@ pub(crate) mod tests {
         let result = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             (14, 8)
         } else {
-            (26, 7)
+            (if slot_count == 20 { 19 } else { 26 }, 7)
         };
         let feature = test_feature_at(
             version,
@@ -5871,11 +6018,18 @@ pub(crate) mod tests {
                 (5, 71),
                 (6, 5),
                 (7, 6),
-                (23, 2),
+                (
+                    if class_id == super::sheet_cut::CLASS_ID {
+                        1
+                    } else {
+                        23
+                    },
+                    2,
+                ),
                 result,
             ],
         );
-        let label = test_label(100, 5, EXTRUSION_CLASS_ID, &[51]);
+        let label = test_label(100, 5, class_id, &[51]);
         let raw_parameters = vec![raw_length, raw_taper];
         let index = test_projection_index(
             &properties,

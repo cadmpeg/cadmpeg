@@ -1,11 +1,15 @@
-//! An exact reader of the MFC `CArchive` object graph in a configuration's
-//! `Contents/Config-N-ResolvedFeatures` stream (`docs/formats/sldprt.md` § 2.3).
+//! A reader of the MFC `CArchive` object graph in a configuration's
+//! `Contents/Config-N-ResolvedFeatures` stream (`docs/formats/sldprt.md` §2.3).
 //!
 //! The stream continues the class map of `Contents/Config-N`: its leading u32
 //! is the map count at which that stream ended, and its class tags name that
-//! stream's indices ([`crate::archive::class_index_map`]). From there every
-//! object is read by its class's rule, so the map counter stays exact and a
-//! class tag inside the stream names one class.
+//! stream's indices ([`crate::archive::class_index_map`]). Each object is read
+//! by the rule of its class, and each object read adds to the class map, so a
+//! class tag inside the stream names one class. Where a rule's layout has
+//! alternative forms, the rule takes the form that an object start (a class
+//! declaration or the tag of a mapped class) follows; some rules search
+//! forward, within a bound, for the next object start. A rule that fits no
+//! form stops the walk.
 
 mod profile_inputs;
 use profile_inputs::recover_profile_inputs;
@@ -39,6 +43,7 @@ pub(crate) struct Walk {
     pub(crate) trace: Vec<reader::Trace>,
     /// Parameter objects read.
     pub(crate) parameters: Vec<reader::ParameterRecord>,
+    pub(crate) base_bodies: Vec<reader::BaseBody>,
     /// The sketch profile bodies read, each with the extent of the
     /// profile-family object that holds it.
     pub(crate) sketch_profiles: Vec<SketchProfile>,
@@ -47,6 +52,8 @@ pub(crate) struct Walk {
     pub(crate) marks: Vec<reader::MarkOwner>,
     pub(crate) native_body_lists: Vec<reader::V>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
+    /// The scale factors of the `moScale_c` objects read.
+    pub(crate) scale_tails: Vec<reader::ScaleTail>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
@@ -174,6 +181,26 @@ pub(crate) fn walk<'b>(
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
 ) -> Option<Walk> {
+    read(ctx, known, resolved, ver, names).map(|(walk, _)| walk)
+}
+
+/// What a walk leaves besides its [`Walk`].
+struct Rest {
+    /// The mate objects read, as [`rules::feature::mate`] summarises them.
+    mates: Vec<reader::V>,
+    /// The class map when the walk ended.
+    known: HashMap<u32, Arc<str>>,
+    /// The map counter when the walk ended.
+    counter: u32,
+}
+
+fn read<'b>(
+    ctx: &'b DecodeContext<'b>,
+    known: &BTreeMap<u32, String>,
+    resolved: &'b [u8],
+    ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
+) -> Option<(Walk, Rest)> {
     let counter = View::u32_le_at(resolved, 0)?;
     let known = known
         .iter()
@@ -208,7 +235,7 @@ pub(crate) fn walk<'b>(
             status = Status::Stop(refusal);
         }
     }
-    Some(Walk {
+    let walk = Walk {
         stop_site,
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
@@ -217,15 +244,69 @@ pub(crate) fn walk<'b>(
         sheet_allowances: r.sheet_allowances,
         profile_inputs: r.profile_inputs,
         parameters: r.parameters,
+        base_bodies: r.base_bodies,
         marks: r.marks,
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
+        scale_tails: r.scale_tails,
         layout_assumptions: r.layout_assumptions,
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]
         tops,
-    })
+    };
+    let rest = Rest {
+        mates: r.mates,
+        known: r.known,
+        counter: r.counter,
+    };
+    Some((walk, rest))
+}
+
+/// The walk of a configuration's `MatesList` stream.
+#[derive(Debug, Clone)]
+pub(crate) struct MateWalk {
+    pub(crate) status: Status,
+    /// The mate objects read, as [`rules::feature::mate`] summarises them.
+    pub(crate) mates: Vec<reader::V>,
+}
+
+/// Walk a configuration's `MatesList` stream `mates`, which continues the
+/// class map that its `ResolvedFeatures` stream `resolved` ends with when
+/// read from `map`. `None` when that walk does not reach the end of its
+/// stream or ends at another map count than the list's header states. A
+/// decode-context refusal is an error, not a stop.
+pub(crate) fn walk_mates(
+    ctx: &DecodeContext<'_>,
+    map: &BTreeMap<u32, String>,
+    resolved: &[u8],
+    mates: &[u8],
+    ver: Option<u32>,
+) -> Result<Option<MateWalk>, cadmpeg_core::CodecError> {
+    let Some((first, rest)) = read(ctx, map, resolved, ver, &[]) else {
+        return Ok(None);
+    };
+    if let Status::Stop(reader::Stop::Refused(limit)) = &first.status {
+        return Err((*limit).into());
+    }
+    if first.status != Status::End || View::u32_le_at(mates, 0) != Some(rest.counter) {
+        return Ok(None);
+    }
+    let known = rest
+        .known
+        .iter()
+        .map(|(&index, name)| (index, name.to_string()))
+        .collect::<BTreeMap<_, _>>();
+    let Some((walk, rest)) = read(ctx, &known, mates, ver, &[]) else {
+        return Ok(None);
+    };
+    if let Status::Stop(reader::Stop::Refused(limit)) = &walk.status {
+        return Err((*limit).into());
+    }
+    Ok(Some(MateWalk {
+        status: walk.status,
+        mates: rest.mates,
+    }))
 }
 
 /// Walk a configuration's `ResolvedFeatures` stream from `map`, the class
@@ -247,6 +328,98 @@ pub(crate) fn walk_configuration(
     Ok(walk)
 }
 
+/// A class map, and whether it reconciles with its stream's map count.
+pub(crate) type ConfirmedMap = (BTreeMap<u32, String>, bool);
+
+/// The class map of `config` that the walk of its `ResolvedFeatures` stream
+/// `resolved` reads with, and whether the map reconciles with the stream's
+/// map count. A map that only matches the count is unconfirmed. `Err` holds
+/// the map counter the class-index scan ended at when no map reconciles or
+/// matches the count.
+pub(crate) fn configuration_map(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    resolved: &[u8],
+    ver: Option<u32>,
+) -> Result<Option<Result<ConfirmedMap, i64>>, cadmpeg_core::CodecError> {
+    let Some(count) = crate::archive::resolved_features_count(resolved) else {
+        return Ok(None);
+    };
+    let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
+    Ok(Some(match exact {
+        ExactMap::Read(map) | ExactMap::Seeded(map) => Ok((map, true)),
+        ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
+            Ok(map) => Ok((map, true)),
+            Err(reached) => {
+                match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
+                    Some(map) => Ok((map, false)),
+                    None => Err(reached),
+                }
+            }
+        },
+    }))
+}
+
+/// The class map the configuration grammar gives.
+enum ExactMap {
+    /// The grammar read the whole stream and ended at the expected count.
+    Read(BTreeMap<u32, String>),
+    /// The class-map walk from the grammar's last exact position reached the
+    /// expected count.
+    Seeded(BTreeMap<u32, String>),
+    /// Neither.
+    None,
+}
+
+/// The class map of `config` read by the configuration grammar
+/// ([`rules::config::part`]). A part read to the stream's end gives its map
+/// when its counter is `count`. A part read in part gives the map the
+/// class-map walk takes from the latest exact position from which that walk
+/// reaches `count`.
+fn exact_class_index_map(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    resolved: &[u8],
+    count: u32,
+    ver: Option<u32>,
+) -> Result<ExactMap, cadmpeg_core::CodecError> {
+    let first = crate::archive::first_map_index(config);
+    let mut r = reader::Reader::new(ctx, config, 0, HashMap::new(), first, ver);
+    let read = r.ptr(Some(&["moPart_c", "moAssembly_c"]));
+    if let Err(reader::Stop::Refused(limit)) = read {
+        return Err(limit.into());
+    }
+    let checkpoints = std::mem::take(&mut r.checkpoints);
+    let Some(last) = checkpoints.last() else {
+        return Ok(ExactMap::None);
+    };
+    if read.is_ok() && last.at == config.len() && last.counter == count {
+        return Ok(ExactMap::Read(known_map(last)));
+    }
+    for checkpoint in checkpoints.iter().rev() {
+        let seed = crate::archive::Seed {
+            at: checkpoint.at,
+            known: known_map(checkpoint),
+            next: checkpoint.counter,
+        };
+        if let Some(map) =
+            crate::archive::seeded_class_index_map(config, count, resolved, ctx, seed)?
+        {
+            return Ok(ExactMap::Seeded(map));
+        }
+    }
+    Ok(ExactMap::None)
+}
+
+/// A checkpoint's class map.
+fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
+    checkpoint
+        .known
+        .iter()
+        .map(|(&index, name)| (index, name.to_string()))
+        .collect()
+}
+
 /// The version the walk reads a configuration with: the declared `swVersion`
 /// when it is a number, else the u32 at offset 22 of the `Config-N` stream
 /// when it lies in 9000..=40000. `None` when the file declares neither: the
@@ -256,4 +429,163 @@ pub(crate) fn walk_version(declared: Option<&str>, config: &[u8]) -> Option<u32>
         return Some(version);
     }
     View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value))
+}
+
+pub(crate) fn recover_base_body(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    name_offset: usize,
+    expected_name: &str,
+    version: Option<u32>,
+) -> Result<Option<reader::BaseBody>, cadmpeg_core::CodecError> {
+    use crate::layout::{
+        feature_object_block_tail_compact as compact, feature_object_block_tail_short as short,
+    };
+
+    ctx.charge_entities(1, "read standalone SLDPRT imported head")?;
+    let _guard = ctx.enter_nested_limit("read standalone SLDPRT imported head")?;
+    if let Some(body) = read_base_body(ctx, payload, name_offset, expected_name, version, None)? {
+        return Ok(Some(body));
+    }
+    let Some(search) = payload.get(name_offset..) else {
+        return Ok(None);
+    };
+    for relative in memchr::memmem::find_iter(search, &[0, 0xff, 0xff, 0, 0]) {
+        let marker = name_offset + relative;
+        for (length, compact) in [(short::LEN, false), (compact::LEN, true)] {
+            if !compact
+                && marker
+                    .checked_add(short::TWO)
+                    .and_then(|at| View::u16_le_at(payload, at))
+                    != Some(2)
+            {
+                continue;
+            }
+            let Some(head) = marker
+                .checked_add(length)
+                .filter(|start| *start < payload.len())
+            else {
+                continue;
+            };
+            if let Some(body) = read_base_body(
+                ctx,
+                payload,
+                name_offset,
+                expected_name,
+                version,
+                Some(BodyFrame {
+                    tail: marker,
+                    head,
+                    compact,
+                }),
+            )? {
+                return Ok(Some(body));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Clone, Copy)]
+struct BodyFrame {
+    tail: usize,
+    head: usize,
+    compact: bool,
+}
+
+fn read_base_body(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    name_offset: usize,
+    expected_name: &str,
+    version: Option<u32>,
+    body_offset: Option<BodyFrame>,
+) -> Result<Option<reader::BaseBody>, cadmpeg_core::CodecError> {
+    let mut r = reader::Reader::new(
+        ctx,
+        payload,
+        name_offset,
+        HashMap::new(),
+        0x8000_0000,
+        version,
+    );
+    r.compact_base_body = body_offset.is_some_and(|frame| frame.compact);
+    r.open.push((Arc::from("moBaseBody_c"), name_offset));
+    r.depth = 1;
+    let result = (|| {
+        expected_field_class(&mut r, "moNodeName_c")?;
+        let (name, mut properties) = if let Some(frame) = body_offset {
+            let name = match r.ptr(Some(&["moNodeName_c"]))? {
+                reader::Ptr::Obj { value, .. } => value.as_str().map(str::to_owned),
+                _ => None,
+            };
+            r.p = frame.head;
+            (
+                name,
+                rules::feature::base_body::basebody_head_fields(&mut r)?,
+            )
+        } else {
+            rules::feature::base_body::basebody_head(&mut r)?
+        };
+        if name.as_deref() != Some(expected_name)
+            || [("h", "1"), ("f", "0"), ("t", "0"), ("g", "0"), ("x", "0")]
+                .iter()
+                .any(|(key, value)| {
+                    properties
+                        .get(&format!("BaseBodyHead_{key}"))
+                        .map(String::as_str)
+                        != Some(*value)
+                })
+        {
+            return Ok(None);
+        }
+        if let Some(frame) = body_offset {
+            let bytes = r.copy_bytes(frame.tail, frame.head - frame.tail)?;
+            properties.insert("BaseBodyBlockTailData".into(), r.hex_bytes(&bytes)?);
+        }
+        let tail = expected_field_class(&mut r, "moPMarkRecord_c")
+            .and_then(|()| rules::feature::base_body::basebody_tail(&mut r, &mut properties));
+        let tail_unread = tail.is_err();
+        if let Err(reader::Stop::Refused(limit)) = tail {
+            return Err(reader::Stop::Refused(limit));
+        }
+        Ok(Some(reader::BaseBody {
+            lane: String::new(),
+            name: expected_name.to_owned(),
+            properties,
+            assumed: true,
+            tail_unread,
+        }))
+    })();
+    match result {
+        Ok(value) => Ok(value),
+        Err(reader::Stop::Refused(limit)) => Err(limit.into()),
+        Err(_) => Ok(None),
+    }
+}
+
+fn expected_field_class(r: &mut reader::Reader<'_>, expected: &str) -> reader::Res<()> {
+    let saved = r.p;
+    let index = (|| {
+        let token = r.u16()?;
+        Ok::<_, reader::Stop>(if token == 0x7fff {
+            let long = r.u32()?;
+            (long & 0x8000_0000 != 0).then_some(long & 0x7fff_ffff)
+        } else if token != 0xffff && token & 0x8000 != 0 {
+            Some(u32::from(token & 0x7fff))
+        } else {
+            None
+        })
+    })();
+    r.p = saved;
+    if let Some(index) = index? {
+        if let Some(class) = r.known.get(&index) {
+            if &**class != expected {
+                return Err(reader::bad("inconsistent imported field class"));
+            }
+        } else {
+            r.known.insert(index, Arc::from(expected));
+        }
+    }
+    Ok(())
 }

@@ -644,7 +644,7 @@ Parsed by:
 
 Spec §9 · layout: byte offsets · size: 22 B
 
-The occurrence keys follow at offset 22, then one zero trailer byte; later bytes are retained.
+The ordered occurrence keys follow at offset 22. The complete key array and one zero trailer byte fit within the payload; later bytes are retained.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/assembly.rs`
@@ -709,6 +709,9 @@ Parsed by:
 ## `pm_dc_edge_selector_prefix`
 
 Spec §13 · layout: byte offsets · size: 22 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2280,3 +2283,131 @@ Parsed by:
 | 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
 | 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
 | 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |
+
+## `pm_dc_sheet_metal_cut_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `operation` | `u32` | little | spec | Slot 0 references the part-operation enumeration `(5, 2)` |
+| 1 | `extent` | `u32` | little | spec | Slot 6 references an extent enumeration of type 11 |
+
+## `pm_dc_sheet_metal_cut_compact_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The result collection is slot 19. Other operand roles use the extrusion reading with a layout-assumption loss.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `result_collection` | `u32` | little | spec | a result object collection in slot 19 |
+| 1 | `distance` | `u32` | little | spec | Slot 4 references the distance parameter |
+| 2 | `taper` | `u32` | little | spec | Slot 5 references the taper parameter |
+| 3 | `cut_across_bends` | `u32` | little | spec | Slot 16 is the cut-across-bends Boolean |
+| 4 | `cut_normal_to_flat` | `u32` | little | spec | Slot 18 is the cut-normal-to-flat Boolean |
+
+## `pm_dc_sheet_metal_cut_long_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Slots 0 through 7 and 15 have the 20-property roles. The result collection is slot 26; the extrusion slot-23 copy is null.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `result_collection` | `u32` | little | spec | Slot 26 is its result object collection |
+| 1 | `cut_across_bends` | `u32` | little | spec | reads slot 31 as the cut-across-bends Boolean |
+| 2 | `cut_normal_to_flat` | `u32` | little | spec | slot 33 as the cut-normal-to-flat Boolean |
+
+## `pm_dc_sheet_metal_seam_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/corner.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `slot_0` | `u32` | little | spec | The Corner Seam slots are: |
+| 1 | `slot_1` | `u32` | little | spec | The Corner Seam slots are: |
+| 2 | `slot_2` | `u32` | little | spec | The Corner Seam slots are: |
+| 3 | `slot_3` | `u32` | little | spec | The Corner Seam slots are: |
+| 4 | `slot_4` | `u32` | little | spec | The Corner Seam slots are: |
+| 5 | `slot_5` | `u32` | little | spec | The Corner Seam slots are: |
+| 6 | `slot_12` | `u32` | little | spec | The Corner Seam slots are: |
+| 7 | `slot_13` | `u32` | little | spec | The Corner Seam slots are: |
+| 8 | `slot_18` | `u32` | little | spec | The Corner Seam slots are: |
+| 9 | `slot_19` | `u32` | little | spec | The Corner Seam slots are: |
+
+## `pm_dc_member_curve_weight_lane`
+
+Spec §12 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The weight lane follows the variable-length knot lane. Its count is independent of the pole count.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `weight_count` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
+| 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
+
+## `ole_typed_property_header`
+
+Spec §6 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type u16 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+
+## `ole_code_page_property`
+
+Spec §6 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type VT_I2 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+| 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
+| 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |
+
+## `meta_reverse_header`
+
+Spec §3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
+| 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |
+
+## `shell_operands`
+
+Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `slot_0` | `subrecord` | little | spec | \| 0 \| Shell direction enumeration \| |
+| 1 | `slot_1` | `subrecord` | little | spec | \| 1 \| Removed-face collection \| |
+| 2 | `slot_2` | `subrecord` | little | spec | \| 2 \| Unequal-thickness selection list \| |

@@ -568,13 +568,18 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 
     /// The gap two consecutive pieces may leave: the sum of their edges'
-    /// tolerances, at least the face's allowance.
+    /// tolerances or pcurve fit tolerances, at least the face's allowance.
     fn join_allowance(&self, from: &Piece<'ir>, to: &Piece<'ir>) -> f64 {
         let tau = |piece: &Piece<'ir>| {
+            let fit = match &piece.source {
+                piece::Source::Pcurve { span, .. } => span.fit,
+                _ => 0.0,
+            };
             piece
                 .coedge
                 .and_then(|coedge| self.edges.get(coedge.edge.as_str()))
                 .map_or(0.0, |edge| edge.tau)
+                .max(fit)
         };
         self.alpha.max(tau(from) + tau(to))
     }
@@ -605,32 +610,31 @@ impl<'ir> FaceFrame<'_, 'ir> {
         }
         if let Some(pole) = pole {
             if from != to {
-                self.check_segment(eval, from_point, to_point, from, to)?;
+                self.check_segment(eval, [from_point, to_point], [from, to], allowance)?;
             }
             return Ok(Some(Piece::pole(pole, from, to, from_point)));
         }
         if from == to {
             return Ok(None);
         }
-        self.check_segment(eval, from_point, to_point, from, to)?;
+        self.check_segment(eval, [from_point, to_point], [from, to], allowance)?;
         let singular = self.chart.singular_at(from_point, self.alpha)
             && self.chart.singular_at(to_point, self.alpha);
         Ok(Some(Piece::segment(from, to, from_point, singular)))
     }
 
     /// Require the straight parameter segment between two junction points to
-    /// map within the allowance of both.
+    /// map within the junction's allowance of both.
     fn check_segment(
         &self,
         eval: &Eval<'_, '_>,
-        from_point: Point3,
-        to_point: Point3,
-        from: [f64; 2],
-        to: [f64; 2],
+        [from_point, to_point]: [Point3; 2],
+        [from, to]: [[f64; 2]; 2],
+        allowance: f64,
     ) -> Measure<()> {
         let middle = [from[0].midpoint(to[0]), from[1].midpoint(to[1])];
         let reached = self.chart.partials(eval, middle[0], middle[1])?.point;
-        if reached.distance(from_point) > self.alpha || reached.distance(to_point) > self.alpha {
+        if reached.distance(from_point) > allowance || reached.distance(to_point) > allowance {
             return Err(MeasureFailure::unavailable(
                 UnavailableReason::BoundaryNotClosed,
                 None,

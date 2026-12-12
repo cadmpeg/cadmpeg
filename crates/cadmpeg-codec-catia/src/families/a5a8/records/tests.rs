@@ -66,6 +66,27 @@ fn owned_surface_tail_retains_descending_v_limits() {
         Some(tail.len())
     );
 }
+
+#[test]
+fn owned_surface_tail_orders_u_limits_by_patch() {
+    use crate::layout::surface_terminal_span_tail as layout;
+
+    let mut tail = a5_surface_tail();
+    tail.truncate(layout::SUFFIX);
+    tail.extend([0x01, 0, 0x09, 0x01, 0x05, 0x07, 0x07]);
+    tail[layout::CONTROLS + 1] = 0x0d;
+    let u_start = layout::PARAMETERS;
+    tail[u_start..u_start + 8].copy_from_slice(&3.0_f64.to_le_bytes());
+    tail[u_start + 8..u_start + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+    assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), false), None);
+    assert_eq!(
+        super::parse_surface_tail(&tail, 0, tail.len(), true),
+        Some(tail.len())
+    );
+    tail[layout::CONTROLS + 1] = 0x05;
+    assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), true), None);
+}
+
 #[test]
 fn owned_surface_tail_reads_compact_patch_identifiers() {
     for tail in [a5_surface_tail(), a5_surface_extrapolated_tail()] {
@@ -1091,6 +1112,26 @@ fn a5_surface_parser_accepts_additional_terminal_spans() {
 }
 
 #[test]
+fn owned_surface_retains_geometry_with_local_parameter_limits() {
+    use crate::layout::surface_terminal_span_tail as layout;
+
+    let mut tail = a5_surface_tail();
+    tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&0.125_f64.to_le_bytes());
+    tail.truncate(layout::SUFFIX);
+    tail.extend([0x04, 0x40, 0x00, 0x09, 0x01, 0x05, 0x07, 0x07]);
+    let bytes = a5_surface_stream_with_tail(&tail);
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
+        .expect("decode the bounded surface");
+    assert_eq!(surfaces.len(), 1);
+    assert!(refusal
+        .take_notes()
+        .iter()
+        .any(|note| { note.code.local_code() == "geometry.surface-parameters-not-transferred" }));
+}
+
+#[test]
 fn a5_surface_parser_reads_extended_array_marker_and_terminal() {
     let mut tail = a5_surface_extrapolated_tail();
     let terminal_index = tail.len() - 5;
@@ -1525,6 +1566,84 @@ fn owned_rolling_ball_uses_the_terminal_transverse_gauge() {
 }
 
 #[test]
+fn owned_rolling_ball_doubled_span_retains_the_reference_gauge_decodes_sites() {
+    let bytes = a5_freeform_curve_stream();
+    let mut tail = bytes[bytes.len() - 79..].to_vec();
+    tail[24..32].copy_from_slice(&le_f64(4.0));
+    tail[49..57].copy_from_slice(&le_f64(4.0));
+    tail[57] = 0x01;
+    tail.extend(le_f64(2.0));
+    tail.extend([0, 0]);
+    assert_eq!(
+        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
+        Some((2.0, Some(4.0)))
+    );
+    assert_eq!(
+        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
+        None
+    );
+    tail[79..87].copy_from_slice(&le_f64(4.0));
+    assert_eq!(
+        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
+        None
+    );
+}
+
+#[test]
+fn rolling_ball_construction_radius_admits_small_rail_correction() {
+    let positions = |second_radius| {
+        [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            second_radius,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            std::f64::consts::FRAC_PI_2,
+        ]
+        .map(|value| super::FiniteReal::new(value).expect("finite station"))
+    };
+    let (site, shift) =
+        super::project_rolling_ball_rails(positions(1.000_001), 1.0).expect("rail correction");
+    assert!((site.limit2.distance(site.center.get()) - 1.0).abs() < 1e-12);
+    assert!((shift - 0.000_001).abs() < 1e-12);
+    assert!(super::project_rolling_ball_rails(positions(1.00001), 1.0).is_none());
+}
+
+#[test]
+fn owned_rolling_ball_scalar_map_uses_the_terminal_span_decodes_sites() {
+    let bytes = a5_freeform_curve_stream();
+    let original_tail = &bytes[bytes.len() - 79..];
+    let mut tail = original_tail[..57].to_vec();
+    tail[24..32].copy_from_slice(&le_f64(1.0));
+    tail[49..57].copy_from_slice(&le_f64(1.0));
+    tail.extend([0x01, 0x01]);
+    for value in [0.0, 1.0, 1.0, 1.0, 0.0, 0.0] {
+        tail.extend(le_f64(value));
+    }
+    tail.extend(0u32.to_le_bytes());
+    tail.extend_from_slice(&original_tail[63..]);
+    tail.extend(le_f64(1.0));
+    tail.extend([0, 0]);
+    assert_eq!(
+        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
+        Some((1.0, Some(1.0)))
+    );
+    assert_eq!(
+        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
+        None
+    );
+    *tail.last_mut().expect("terminal") = 1;
+    assert_eq!(
+        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
+        None
+    );
+}
+
+#[test]
 fn a5_rolling_ball_scalar_tail_refuses_invalid_jet_and_terminal() {
     let original = a5_freeform_curve_stream();
     let tail_start = original.len() - 79;
@@ -1662,19 +1781,19 @@ fn a8_surface_header_reads_the_frame_object_id() {
 }
 
 #[test]
-fn owned_surface_tail_rejects_descending_u_until_chart_transfer() {
+fn owned_surface_tail_requires_ordered_patch_controls_for_descending_u() {
     use crate::layout::surface_terminal_span_tail as layout;
 
     let mut tail = a5_surface_tail();
     tail.truncate(layout::SUFFIX);
     tail.extend([0x01, 0, 0x09, 0x01, 0x05, 0x07, 0x07]);
-    tail[layout::CONTROLS + 1] = 0x0d;
+    tail[layout::CONTROLS + 1] = 0x01;
     let u_start = layout::PARAMETERS;
     tail[u_start..u_start + 8].copy_from_slice(&3.0_f64.to_le_bytes());
     tail[u_start + 8..u_start + 16].copy_from_slice(&1.0_f64.to_le_bytes());
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), false), None);
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), true), None);
-    tail[layout::CONTROLS + 1] = 0x05;
+    tail[layout::CONTROLS + 1] = 0x00;
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), true), None);
 }
 

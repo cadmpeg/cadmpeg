@@ -55,7 +55,7 @@ pub(super) fn kind(
             let profile = selections::state_profile(Some(profile), sketches)?;
             if !matches!(
                 &profile.picks,
-                cadmpeg_ir::design::selection::Picks::Named(_)
+                cadmpeg_ir::design::selection::Picks::Named(items) if !items.as_slice().is_empty()
             ) {
                 return Err("the attached plate profile is unresolved");
             }
@@ -96,6 +96,9 @@ pub(super) fn kind(
                 transition_radius: Dimension::Literal(bend.transition),
             }
         }
+        Operation::CornerSeam { .. } => sheet::SheetMetalKind::Native(
+            cadmpeg_core::nonblank_literal!("inventor:SheetMetalCornerSeam"),
+        ),
         Operation::Corner { bend } => {
             let source = nodes
                 .stated()

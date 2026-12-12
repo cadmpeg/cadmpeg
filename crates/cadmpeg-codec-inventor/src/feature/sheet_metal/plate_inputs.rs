@@ -132,7 +132,7 @@ pub(in crate::feature) fn read(
         return Ok(());
     };
     let history_states::Prepared::Ready(chain) =
-        history_states::prepare(ctx, &framed, bytes, header.width)?
+        history_states::prepare(ctx, &framed, bytes, header.width, None)?
     else {
         return Ok(());
     };

@@ -43,6 +43,7 @@ pub(super) enum Carrier<'a> {
         chart_end: f64,
         native_v_upper: Option<f64>,
         variable_radius: bool,
+        result_bounds: Option<[[f64; 2]; 2]>,
         max_rail_shift_mm: f64,
     },
     Cylinder(SpatialCylinder),
@@ -60,6 +61,10 @@ pub(super) enum Carrier<'a> {
 }
 
 impl Carrier<'_> {
+    pub(super) fn has_cropped_rolling_result(&self) -> bool {
+        matches!(self, Self::OwnedRollingBall { result_bounds: Some([_, [lo, _]]), .. } if *lo != 0.0)
+    }
+
     pub(super) fn rolling_ball_at_radius(
         jet: A5FreeformCurve,
         radius: f64,
@@ -72,8 +77,16 @@ impl Carrier<'_> {
             chart_end,
             native_v_upper,
             variable_radius: false,
+            result_bounds: None,
             max_rail_shift_mm,
         })
+    }
+
+    pub(super) fn with_result_bounds(mut self, bounds: [[f64; 2]; 2]) -> Self {
+        if let Self::OwnedRollingBall { result_bounds, .. } = &mut self {
+            *result_bounds = Some(bounds);
+        }
+        self
     }
 
     pub(super) fn extended_rolling_ball(jet: &A5FreeformCurve) -> Option<Self> {
@@ -87,6 +100,7 @@ impl Carrier<'_> {
                 chart_end,
                 native_v_upper: Some(upper),
                 variable_radius: true,
+                result_bounds: None,
                 max_rail_shift_mm: 0.0,
             })
         })
@@ -307,10 +321,10 @@ impl Carrier<'_> {
 
     pub(super) fn rolling_boundary_gap(&self, u: f64, v: f64) -> Option<f64> {
         let (definition, _) = self.rolling_definition()?;
-        if let Some(end) = self.extended_rolling_span() {
-            return (0.0..=end).contains(&v).then_some(0.0);
-        }
         let [u, s] = self.point([u, v]);
+        if let Some(end) = self.extended_rolling_span() {
+            return (0.0..=end).contains(&s).then_some(0.0);
+        }
         eval::rolling_ball_jet_boundary_gap(definition, u, s).ok()
     }
 
@@ -532,7 +546,7 @@ impl SpatialPlane {
             None
         };
         let origin_x = view.f64_le()?;
-        let compressed_origin = matches!((layout, mask), (0xb4, 0xd6));
+        let compressed_origin = matches!((layout, mask), (0xb4, 0xd6 | 0xde));
         let origin_y = if compressed_origin {
             0.0
         } else {
@@ -568,11 +582,10 @@ impl SpatialPlane {
         let (u, v) = match (layout, mask, frame) {
             (0x84, 0x00 | 0x10 | 0x20 | 0x40, None)
             | (0x94, 0x10 | 0x60 | 0x68, None)
-            | (0xa4, 0x50 | 0x58, None)
-            | (0xb4, 0x58, None)
-            | (0xe4, 0x50, None)
+            | (0xa4, 0x00 | 0x50 | 0x58, None)
+            | (0xb4 | 0xe4, 0x50 | 0x58, None)
             | (0xc4, 0x30 | 0x38 | 0x3c, None)
-            | (0xd4, 0x20, None) => (
+            | (0xd4, 0x20 | 0x68 | 0xe8, None) => (
                 direction(mask)?,
                 direction((layout & 0x70) | ((mask & 0x80) >> 4))?,
             ),
@@ -594,9 +607,13 @@ impl SpatialPlane {
                     UnitVector3::Z_AXIS,
                 )
             }
-            (0xb4, 0xd6, None) => (direction(mask)?, UnitVector3::Z_AXIS),
+            (0xb4, 0xd6 | 0xde, None) => (direction(mask)?, UnitVector3::Z_AXIS),
             (0x08, 0, Some(0x18)) => (direction(0)?, direction(0)?),
             (0x08, 0, Some(0x19)) => (direction(0)?, direction(0x10)?),
+            (0x08, 0, Some(0x1a)) => (direction(0)?, direction(0x20)?),
+            (0x08, 0x40 | 0x50 | 0x58 | 0xd0 | 0xd8, Some(0x1b)) => {
+                (direction(mask)?, direction(0x30 | ((mask & 0x80) >> 4))?)
+            }
             (0x08, 0x68 | 0xe8, Some(0x1d)) => {
                 (direction(mask)?, direction(0x50 | ((mask & 0x80) >> 4))?)
             }
@@ -1109,24 +1126,66 @@ mod tests {
         let chart = Carrier::Cylinder(cylinder);
         assert_eq!(chart.scale(), [2.0, 1.0]);
         assert_eq!(chart.bounds(), Some([[0.0, 1.0], [-2.0, 2.0]]));
+        let mut compact = bytes[..bytes.len() - 9].to_vec();
+        let u_offset = compact.len() - 32;
+        compact[u_offset..u_offset + 8].copy_from_slice(&0.0_f64.to_le_bytes());
+        compact.push(7);
+        let compact_chart =
+            Carrier::Cylinder(SpatialCylinder::read(&compact).expect("valid arc-length cylinder"));
+        assert_eq!(compact_chart.scale(), [2.0, 1.0]);
+        assert_eq!(compact_chart.bounds(), Some([[0.0, 1.0], [-2.0, 2.0]]));
+        compact.push(0);
+        assert!(SpatialCylinder::read(&compact).is_none());
+
         bytes[24] ^= 0x01;
         assert!(SpatialCylinder::read(&bytes).is_none());
     }
+
     #[test]
-    fn bounded_plane_refuses_unestablished_selectors() {
-        for (prefix, frame) in [
-            ([0xb4, 0xde], &[3.0_f64][..]),
-            ([0xb4, 0x50], &[3.0, 4.0, 5.0, -1.0, 1.0][..]),
-            ([0xe4, 0x58], &[3.0, 4.0, 5.0, 1.0][..]),
-            ([0xd4, 0x68], &[3.0, 4.0, 5.0, -1.0][..]),
-            ([0xd4, 0xe8], &[3.0, 4.0, 5.0][..]),
-            ([0xa4, 0x00], &[3.0, 4.0, 5.0, 0.0, 1.0, 0.0, 0.6, 0.8][..]),
+    fn bounded_plane_decodes_compact_offset_result_frames() {
+        for (prefix, frame, point) in [
+            ([0xb4, 0xde], &[3.0_f64][..], Point3::new(3.0, 2.0, 3.0)),
+            (
+                [0xb4, 0x50],
+                &[3.0, 4.0, 5.0, -1.0, 1.0][..],
+                Point3::new(3.0, 2.0, 8.0),
+            ),
+            (
+                [0xe4, 0x58],
+                &[3.0, 4.0, 5.0, 1.0][..],
+                Point3::new(6.0, 6.0, 5.0),
+            ),
+            (
+                [0xd4, 0xe8],
+                &[3.0, 4.0, 5.0][..],
+                Point3::new(5.0, 7.0, 5.0),
+            ),
+            (
+                [0xd4, 0x68],
+                &[3.0, 4.0, 5.0, -1.0][..],
+                Point3::new(5.0, 1.0, 5.0),
+            ),
+            (
+                [0xa4, 0x00],
+                &[3.0, 4.0, 5.0, 0.0, 1.0, 0.0, 0.6, 0.8][..],
+                Point3::new(4.8, 6.0, 7.4),
+            ),
         ] {
             let mut bytes = prefix.to_vec();
             for value in frame.iter().copied().chain([-4.0, 4.0, -6.0, 6.0]) {
                 bytes.extend(value.to_le_bytes());
             }
-            assert!(SpatialPlane::read(&bytes).is_none(), "prefix {prefix:02x?}");
+            let plane = SpatialPlane::read(&bytes).expect("bounded offset result");
+            assert_eq!(plane.bounds, Some([[-4.0, 4.0], [-6.0, 6.0]]));
+            assert!(
+                Carrier::Plane(plane)
+                    .evaluate([2.0, 3.0])
+                    .expect("plane point")
+                    .distance(point)
+                    < 1e-12
+            );
+            bytes.pop();
+            assert!(SpatialPlane::read(&bytes).is_none());
         }
     }
 
@@ -1192,6 +1251,26 @@ mod tests {
         let point = plane.evaluate([2.0, 5.0]).expect("chart point");
         assert!(point.distance(Point3::new(5.0, 7.0, 9.0)) < 1e-12);
     }
+
+    #[test]
+    fn bounded_plane_refuses_trailing_data_for_compact_selectors() {
+        for (prefix, frame) in [
+            ([0xb4, 0xde], &[3.0_f64][..]),
+            ([0xb4, 0x50], &[3.0, 4.0, 5.0, -1.0, 1.0][..]),
+            ([0xe4, 0x58], &[3.0, 4.0, 5.0, 1.0][..]),
+            ([0xd4, 0x68], &[3.0, 4.0, 5.0, -1.0][..]),
+            ([0xd4, 0xe8], &[3.0, 4.0, 5.0][..]),
+            ([0xa4, 0x00], &[3.0, 4.0, 5.0, 0.0, 1.0, 0.0, 0.6, 0.8][..]),
+        ] {
+            let mut bytes = prefix.to_vec();
+            for value in frame.iter().copied().chain([-4.0, 4.0, -6.0, 6.0]) {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(0);
+            assert!(SpatialPlane::read(&bytes).is_none(), "prefix {prefix:02x?}");
+        }
+    }
+
     #[test]
     fn bounded_plane_preserves_the_82_byte_a0_frame_and_its_signed_v_axis() {
         for sign in [-1.0_f64, 1.0] {
@@ -1213,7 +1292,74 @@ mod tests {
         }
     }
     #[test]
-    fn packed_plane_refuses_unestablished_frame_forms() {
+    fn unrestricted_plane_selectors_distinguish_stored_and_implicit_directions() {
+        for (prefix, axes, expected) in [
+            (
+                [8, 0, 0x18],
+                &[-1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0][..],
+                Point3::new(1.0, 7.0, 5.0),
+            ),
+            ([8, 0xe8, 0x1d], &[][..], Point3::new(5.0, 7.0, 5.0)),
+        ] {
+            let mut bytes = prefix.to_vec();
+            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()) {
+                bytes.extend(value.to_le_bytes());
+            }
+            let plane = SpatialPlane::read(&bytes).expect("unrestricted plane");
+            assert!(plane.bounds.is_none());
+            let point = Carrier::Plane(plane)
+                .evaluate([2.0, 3.0])
+                .expect("plane point");
+            assert!(point.distance(expected) < 1e-12);
+            let mut truncated = bytes.clone();
+            truncated.pop();
+            assert!(SpatialPlane::read(&truncated).is_none());
+            for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+            assert!(SpatialPlane::read(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn unbounded_plane_decodes_compact_direction_frames() {
+        for (prefix, axes, expected) in [
+            (
+                [8, 0, 0x1a],
+                &[0.0_f64, 1.0, 0.0, 1.0, 0.0][..],
+                Point3::new(6.0, 6.0, 5.0),
+            ),
+            (
+                [8, 0x40, 0x1b],
+                &[1.0, 0.0, 1.0][..],
+                Point3::new(5.0, 4.0, 8.0),
+            ),
+            (
+                [8, 0x50, 0x1b],
+                &[-1.0, 1.0][..],
+                Point3::new(3.0, 2.0, 8.0),
+            ),
+            ([8, 0x58, 0x1b], &[-1.0][..], Point3::new(3.0, 6.0, 2.0)),
+            ([8, 0xd0, 0x1b], &[-1.0][..], Point3::new(3.0, 2.0, 8.0)),
+            ([8, 0xd8, 0x1b], &[][..], Point3::new(3.0, 6.0, 8.0)),
+        ] {
+            let mut bytes = prefix.to_vec();
+            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()) {
+                bytes.extend(value.to_le_bytes());
+            }
+            let plane = SpatialPlane::read(&bytes).expect("unbounded compact frame");
+            assert!(plane.bounds.is_none());
+            let point = Carrier::Plane(plane)
+                .evaluate([2.0, 3.0])
+                .expect("plane point");
+            assert!(point.distance(expected) < 1e-12, "selector {prefix:02x?}");
+            bytes.push(0);
+            assert!(SpatialPlane::read(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn packed_plane_refuses_trailing_data_for_compact_frames() {
         for (prefix, axes) in [
             ([0x08, 0x00, 0x1a], vec![1.0_f64, 0.0, 0.0, 0.0, 1.0]),
             ([0x08, 0x40, 0x1b], vec![0.0, 1.0, 1.0]),
@@ -1226,6 +1372,7 @@ mod tests {
             for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes) {
                 bytes.extend(value.to_le_bytes());
             }
+            bytes.push(0);
             assert!(SpatialPlane::read(&bytes).is_none(), "prefix {prefix:02x?}");
         }
     }

@@ -178,6 +178,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
             <Feature Name="Right" id="4"/>
+            <Feature Name="Axis1" id="5"/>
             <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
             {before}
             {revolve_records}
@@ -189,6 +190,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         ("moRefPlane_c", "Front", 2),
         ("moRefPlane_c", "Top", 3),
         ("moRefPlane_c", "Right", 4),
+        ("moRefAxis_c", "Axis1", 5),
         ("moOriginProfileFeature_c", "Origin", 106),
     ];
     if sketch_first {
@@ -684,6 +686,29 @@ fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
 }
 
 #[test]
+fn a_revolve_after_only_planes_an_axis_an_origin_and_a_sketch_is_a_new_body() {
+    // The one revolve is the part's only member that can hold a body, so the
+    // design states it as a new body whatever its stored operation form, and
+    // names nothing unread.
+    for sketch_first in [true, false] {
+        let unstated = Turn {
+            op: None,
+            ..about_y()
+        };
+        let part = part_in_order(FULL, &with_centreline(), vec![unstated], sketch_first);
+        let (timeline, _, typed) = part.timeline();
+        timeline_feature(&timeline, "Axis1");
+        let revolve = timeline_feature(&timeline, "Revolve1");
+        let FeatureOperation::Revolve(read) = &revolve.definition.operation else {
+            panic!("expected revolve")
+        };
+        assert_eq!(read.output.boolean, Some(Boolean::NewBody));
+        assert_eq!(revolve.unstated, None);
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+    }
+}
+
+#[test]
 fn an_absent_profile_is_unread_and_a_later_profile_names_its_feature() {
     use cadmpeg_ir::design::selection::NativeOwner;
     let absent = Turn {
@@ -864,7 +889,7 @@ fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
 /// than the linear resolution states no axis, and the loss names it.
 #[test]
 fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
-    let resolution = crate::brep::graph::LINEAR_RESOLUTION_MM;
+    let resolution = cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
     for (z, named) in [
         (0.0, false),
         (0.5 * resolution, false),
@@ -883,4 +908,37 @@ fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
         assert_eq!(revolve.axis.unwrap().resolved.is_none(), named, "{z}");
         assert_eq!(!unread.is_empty(), named, "{z}");
     }
+}
+
+#[test]
+fn an_inherited_partial_revolve_keeps_profile_axis_boolean_and_angle() {
+    let part = part(
+        QUARTER,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Reversed)],
+    );
+    let base = part.objects();
+    let mut inherited = objects(
+        &part.native.feature_histories,
+        &part.native.feature_input_lanes,
+    );
+    for id in base.revolutions.inputs.keys() {
+        inherited
+            .revolutions
+            .inputs
+            .insert(id.clone(), RevolutionInput::default());
+    }
+    inherited.inherit(&base);
+    let (timeline, _, typed) =
+        typed_timeline_with_read(&part.ir, &part.native, None, inherited, &part.read);
+    let feature = timeline_feature(&timeline, "Revolve1");
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("typed revolve");
+    };
+    assert!(matches!(revolve.profile.picks, Picks::Named(_)));
+    let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
+    assert!((axis.direction.as_raw().y + 1.0).abs() < 1e-9);
+    assert!(matches!(revolve.span, Some(Span::Between { .. })));
+    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+    assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
 }

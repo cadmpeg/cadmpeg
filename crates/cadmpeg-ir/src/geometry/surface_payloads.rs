@@ -1133,6 +1133,10 @@ impl LinearSweepSurfaceConstruction {
     pub fn set_direction(&mut self, direction: DirectionAboveEpsilon) {
         self.direction = direction;
     }
+    /// Replace the directrix while preserving the sweep direction.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
 }
 
 impl TryFrom<LinearSweepSurfaceConstructionWire> for LinearSweepSurfaceConstruction {
@@ -2549,6 +2553,10 @@ impl BlendSurfacePayload {
     /// Set the resolved spine curve.
     pub fn set_spine(&mut self, spine: Option<CurveId>) {
         self.spine = spine;
+    }
+    /// Set the radius law.
+    pub fn set_radius(&mut self, radius: BlendRadiusLaw) {
+        self.radius = radius;
     }
 }
 
