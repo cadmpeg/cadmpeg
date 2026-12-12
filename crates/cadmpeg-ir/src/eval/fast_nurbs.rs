@@ -48,7 +48,7 @@ pub(super) const fn enabled() -> bool {
 }
 
 /// The highest degree with inline support.
-const MAX_DEGREE: usize = INLINE_SUPPORT - 1;
+const INLINE_DEGREE: usize = INLINE_SUPPORT - 1;
 
 /// The magnitudes a nonzero basis value, a weight and a nonzero coordinate
 /// may take. Every product of one of each, and every partial product the
@@ -136,10 +136,10 @@ pub(super) struct AxisBasis {
 impl AxisBasis {
     /// The basis at `t` with its derivatives through `order`, or `None`
     /// where the exact path decides another case: a degree above
-    /// [`MAX_DEGREE`], no span, or a recurrence term outside the normal
+    /// [`INLINE_DEGREE`], no span, or a recurrence term outside the normal
     /// range.
     fn at(knots: &[f64], degree: usize, count: usize, t: f64, order: usize) -> Option<Self> {
-        if degree > MAX_DEGREE {
+        if degree > INLINE_DEGREE {
             return None;
         }
         let mut steps = 0;
