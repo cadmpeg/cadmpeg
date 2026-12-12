@@ -309,7 +309,7 @@ fn edge_data_is_read_where_a_display_object_follows_the_last_edge() {
 }
 
 #[test]
-fn an_edge_object_ends_in_a_zero_word_from_version_18000() {
+fn an_edge_object_holds_a_zero_word_only_from_version_18000() {
     for count in [1, 2] {
         let mut with_word = edge_data(count, true);
         let end = with_word.len();
@@ -317,23 +317,19 @@ fn an_edge_object_ends_in_a_zero_word_from_version_18000() {
         let mut without = edge_data(count, false);
         let short_end = without.len();
         without.extend(flange_display());
-        for (bytes, version, expected) in [
-            (&with_word, WORD_VERSION, true),
-            (&without, WORDLESS_VERSION, true),
-            (&with_word, WORDLESS_VERSION, false),
-            (&without, WORD_VERSION, false),
+        // From 18000 an edge object can also end without its zero word.
+        for (bytes, version, read) in [
+            (&with_word, WORD_VERSION, Some(end)),
+            (&without, WORDLESS_VERSION, Some(short_end)),
+            (&with_word, WORDLESS_VERSION, None),
+            (&without, WORD_VERSION, Some(short_end)),
         ] {
             let at = with_version(bytes, Some(version), |r| (flange_edge_data(r), r.p));
-            let wanted = if expected {
-                if version == WORD_VERSION {
-                    end
-                } else {
-                    short_end
-                }
-            } else {
-                0
-            };
-            assert_eq!(at, (Ok(expected), wanted), "{count} {version}");
+            assert_eq!(
+                at,
+                (Ok(read.is_some()), read.unwrap_or(0)),
+                "{count} {version}"
+            );
         }
     }
 }

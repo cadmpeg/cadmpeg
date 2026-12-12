@@ -3,7 +3,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{SplitMode, TransformStep};
+use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
@@ -247,6 +247,7 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
             pitch: NonZeroLength::new(-2.5).unwrap(),
             start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
             clockwise: true,
+            taper: None,
         },
     );
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -275,6 +276,80 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         .iter()
         .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
     assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
+}
+
+#[test]
+fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
+    use cadmpeg_ir::design::ops::swept::HelixTaper;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    for taper in [Some(0.25), Some(-0.25), None] {
+        let dimension = if taper.is_some() {
+            r#"<Dimension Name="D6">14.3239deg</Dimension>"#
+        } else {
+            ""
+        };
+        let ir = part_with_history(
+            format!(
+                r#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension>{dimension}<Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#
+            )
+            .as_bytes(),
+            &[("moHelix_c", "Coil", 9)],
+        );
+        let native = crate::test_support::native::load_under(
+            ir.native.namespace("sldprt").unwrap(),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            ir.tolerances.linear,
+        )
+        .unwrap();
+        let record = native.feature_histories[0]
+            .features
+            .iter()
+            .find(|feature| feature.name == "Coil")
+            .unwrap();
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.helix_fits.insert(
+            record.id.clone(),
+            crate::resolved_features::helix::Fit {
+                origin: Point3::new(1.0, 2.0, 3.0),
+                axis: Vector3::new(0.0, 0.0, 1.0),
+                first: Point3::new(5.0, 2.0, 3.0),
+                radius: PositiveLength::new(4.0).unwrap(),
+                pitch: NonZeroLength::new(2.0).unwrap(),
+                start_angle: Angle::new(0.0).unwrap(),
+                clockwise: false,
+                taper: taper.map(|value| Angle::new(value).unwrap()),
+            },
+        );
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Coil");
+        let Operation::Curve(curve) = &feature.definition.operation else {
+            panic!("curve")
+        };
+        let CurveDefinition::Helix(helix) = &curve.definition else {
+            panic!("helix")
+        };
+        let HelixShape::Helix { taper: stated, .. } = &helix.shape else {
+            panic!("helix shape")
+        };
+        let inferred = typed
+            .inferred
+            .iter()
+            .any(|(id, path)| id == &feature.id && path.ends_with("shape.value.taper"));
+        match taper {
+            Some(value) if value > 0.0 => assert!(
+                matches!(stated, Some(HelixTaper::Angle(Dimension::Parameter(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
+                "{stated:?}"
+            ),
+            Some(_) => assert!(
+                matches!(stated, Some(HelixTaper::Angle(Dimension::Negated(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
+                "{stated:?}"
+            ),
+            None => assert!(stated.is_none()),
+        }
+        assert_eq!(inferred, taper.is_some());
+    }
 }
 
 #[test]
@@ -1448,4 +1523,114 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
             );
         },
     );
+}
+
+/// The scale of a record of class `moScale_c` whose `ScaleFactors` property is `factors`, and the
+/// operands that the decoder says it leaves unread.
+fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
+    let attribute = factors.map_or_else(String::new, |text| format!(r#" ScaleFactors="{text}""#));
+    let history =
+        format!(r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{attribute}/></Keywords>"#);
+    let ir = part_with_history(history.as_bytes(), &[("moScale_c", "Edge1", 9)]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let (timeline, _entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Edge1");
+    let Operation::TransformBodies(transform) = &feature.definition.operation else {
+        panic!("expected a body transformation")
+    };
+    let [step] = transform.transformation.steps.as_slice() else {
+        panic!("expected one step")
+    };
+    let unread = noted(&typed.operations, SldprtLossCode::DesignOperandUnread)
+        .map(|note| note.message.clone())
+        .unwrap_or_default();
+    (step.clone(), unread)
+}
+
+fn literal(value: f64) -> Dimension<cadmpeg_ir::scalar::NonZeroReal> {
+    Dimension::Literal(cadmpeg_ir::scalar::NonZeroReal::new(value).unwrap())
+}
+
+#[test]
+fn three_equal_scale_factors_are_one_uniform_factor_about_an_unread_center() {
+    let (step, unread) = scaled(Some("2.5,2.5,2.5"));
+    assert_eq!(
+        step,
+        TransformStep::Scale {
+            center: None,
+            factors: Some(ScaleFactors::Uniform(literal(2.5))),
+        }
+    );
+    assert!(unread.contains("the center of a scale"), "{unread}");
+    assert!(!unread.contains("factors"), "{unread}");
+}
+
+#[test]
+fn three_different_scale_factors_are_one_factor_per_axis_in_an_unread_frame() {
+    let (step, unread) = scaled(Some("2,0.5,4"));
+    assert_eq!(
+        step,
+        TransformStep::Scale {
+            center: None,
+            factors: Some(ScaleFactors::PerAxis {
+                factors: [Some(literal(2.0)), Some(literal(0.5)), Some(literal(4.0))],
+                frame: None,
+            }),
+        }
+    );
+    assert!(unread.contains("the frame of a per-axis scale"), "{unread}");
+}
+
+#[test]
+fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() {
+    for factors in [
+        None,
+        Some("2,2"),
+        Some("2,2,2,2"),
+        Some("2,0,2"),
+        Some("2,x,2"),
+    ] {
+        let (step, unread) = scaled(factors);
+        assert_eq!(
+            step,
+            TransformStep::Scale {
+                center: None,
+                factors: None,
+            },
+            "{factors:?}"
+        );
+        assert!(unread.contains("the factors of a scale"), "{unread}");
+    }
+}
+
+#[test]
+fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9"/><Revolve Name="Turn" Type="Revolve" id="10"/></Keywords>"#,
+        &[("moExtrusion_c", "Boss", 9), ("moRevolution_c", "Turn", 10)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss").definition.operation
+    else {
+        panic!("extrude")
+    };
+    assert_eq!(extrude.output.body, Some(BodyForm::Solid));
+    let feature = timeline_feature(&timeline, "Turn");
+    let Operation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("revolve")
+    };
+    assert_eq!(revolve.output.body, Some(BodyForm::Solid));
+    assert_eq!(revolve.output.boolean, None);
+    assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
 }

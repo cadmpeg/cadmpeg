@@ -151,7 +151,7 @@ fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
                 .and_then(|index| nodes.get(&index));
             matches!((definition, key), (Some(definition), Some(key))
                 if definition.kind() == kind::ATTRIB_DEF
-                    && key.kind() == kind::KEY
+                    && key.kind() == kind::ATT_DEF_ID
                     && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
         })
         .flat_map(|attribute| attribute.pointer_list("fields").unwrap_or_default())
@@ -169,7 +169,7 @@ fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
 }
 
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
-/// attribute on `body` (`docs/formats/solidedge.md` §8.1).
+/// attribute on `body` (`docs/formats/solidedge.md` §9.1).
 fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)
         .into_iter()
@@ -541,7 +541,7 @@ struct FaceRead {
 
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its body entry
-/// (§8.2); a body whose identifier it does not name has no stated display
+/// (§9.2); a body whose identifier it does not name has no stated display
 /// state or name.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,

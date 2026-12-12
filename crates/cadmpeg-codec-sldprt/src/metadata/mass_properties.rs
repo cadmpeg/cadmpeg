@@ -18,7 +18,9 @@ const PROPERTY_PREFIX: &str = "SW-MassProp-Config-";
 const METRES_CUBED_TO_MILLIMETRES_CUBED: f64 = 1_000_000_000.0;
 const METRES_SQUARED_TO_MILLIMETRES_SQUARED: f64 = 1_000_000.0;
 const SAVED_MASS_PROPERTY_FIELDS: usize = 14;
-const SAVED_DECIMAL_PLACES: usize = 6;
+const MIN_SAVED_DECIMAL_PLACES: usize = 1;
+// resource-cap: MAX_SAVED_DECIMAL_PLACES = 1
+const MAX_SAVED_DECIMAL_PLACES: usize = 17;
 const DECIMAL_HALF_UNIT: f64 = 0.5;
 const VOLUME_FIELD: usize = 3;
 const AREA_FIELD: usize = 4;
@@ -35,6 +37,7 @@ struct SavedMeasures {
 
 pub(crate) fn append(
     ctx: &DecodeContext<'_>,
+    scan: &crate::container::ContainerScan<'_>,
     ir: &mut CadIr,
     configurations: &[Configuration],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -58,8 +61,15 @@ pub(crate) fn append(
         not_compared(losses, "the active configuration is ambiguous");
         return Ok(());
     }
-    let Some(configuration_index) = configuration.source_index else {
-        not_compared(losses, "the active configuration has no source index");
+    let stored_index = configuration.name.as_deref().and_then(|name| {
+        match crate::container::manifest_configuration_index(scan, name) {
+            crate::container::ManifestConfigurationIndex::Resolved(index) => Some(index),
+            _ => None,
+        }
+    });
+    let stored_index = stored_index.and_then(|index| u32::try_from(index).ok());
+    let Some(configuration_index) = stored_index.or(configuration.source_index) else {
+        not_compared(losses, "the active configuration has no stored identifier");
         return Ok(());
     };
     let mut matching = None;
@@ -96,23 +106,24 @@ pub(crate) fn append(
         not_compared(losses, "the active configuration body set is unresolved");
         return Ok(());
     };
-    let [body_id] = bodies else {
-        not_compared(
-            losses,
-            "the active configuration does not have exactly one body",
-        );
-        return Ok(());
-    };
-    if ir.geometry.bodies.len() != 1 || ir.geometry.bodies[0].id != *body_id {
-        not_compared(
-            losses,
-            "the active configuration body does not resolve uniquely",
-        );
+    if bodies.is_empty() {
+        not_compared(losses, "the active configuration has no body");
         return Ok(());
     }
-    if ir.geometry.bodies[0].visible == Some(false) {
-        not_compared(losses, "the active configuration body is hidden");
-        return Ok(());
+    let mut body_ids = Vec::with_capacity(bodies.len());
+    for body_id in bodies {
+        let Some(body) = ir.geometry.bodies.iter().find(|body| body.id == *body_id) else {
+            not_compared(
+                losses,
+                "the active configuration body does not resolve uniquely",
+            );
+            return Ok(());
+        };
+        if body.visible == Some(false) {
+            not_compared(losses, "the active configuration body is hidden");
+            return Ok(());
+        }
+        body_ids.push(body_id.clone());
     }
 
     let Some(saved) = saved_measures(attribute) else {
@@ -123,9 +134,7 @@ pub(crate) fn append(
         return Ok(());
     };
 
-    let target = DeclaredTarget::Bodies {
-        bodies: vec![body_id.clone()],
-    };
+    let target = DeclaredTarget::Bodies { bodies: body_ids };
     let property_name = attribute.name.as_str();
     let volume_id = DeclaredMeasureId::mint(format!(
         "sldprt:data:declared_measure#saved-mass-property-config-{configuration_index}-volume"
@@ -223,7 +232,7 @@ fn saved_measures(attribute: &SourceAttribute) -> Option<SavedMeasures> {
     }
     let (volume, volume_error) = volume?;
     let (area, area_error) = area?;
-    if volume <= 0.0 || area <= 0.0 {
+    if volume < 0.0 || area < 0.0 {
         return None;
     }
     let volume = volume * METRES_CUBED_TO_MILLIMETRES_CUBED;
@@ -256,7 +265,7 @@ fn decimal_value_and_error(text: &str) -> Option<(f64, f64)> {
     let (whole, fractional) = unsigned.split_once('.')?;
     if whole.is_empty()
         || !whole.bytes().all(|byte| byte.is_ascii_digit())
-        || fractional.len() != SAVED_DECIMAL_PLACES
+        || !(MIN_SAVED_DECIMAL_PLACES..=MAX_SAVED_DECIMAL_PLACES).contains(&fractional.len())
         || fractional.bytes().any(|byte| !byte.is_ascii_digit())
     {
         return None;
@@ -306,8 +315,13 @@ mod tests {
         let parsed = decimal_value_and_error(" 0.003325 ").expect("decimal");
         assert_approx(parsed.0, 0.003_325, 1.0e-15);
         assert_approx(parsed.1, 0.000_000_5, 1.0e-18);
-        assert!(decimal_value_and_error("0.25").is_none());
-        assert!(decimal_value_and_error("0.2500000").is_none());
+        let two = decimal_value_and_error("0.25").expect("two places");
+        assert_approx(two.0, 0.25, 1.0e-15);
+        assert_approx(two.1, 0.005, 1.0e-18);
+        let sixteen = decimal_value_and_error("0.0690562500000000").expect("sixteen places");
+        assert_approx(sixteen.0, 0.069_056_25, 1.0e-15);
+        assert_approx(sixteen.1, 5.0e-17, 1.0e-24);
+        assert!(decimal_value_and_error("0.123456789012345678").is_none());
         assert!(decimal_value_and_error("+.250000").is_none());
         assert!(decimal_value_and_error(".250000").is_none());
         let property = attribute(
