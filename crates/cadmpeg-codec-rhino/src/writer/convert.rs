@@ -27,6 +27,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use super::exact::{self, ParameterMap, Spline};
+use ring_band::RingBand;
 use super::EPS_WRITE_DEGENERATE;
 
 /// A Brep scope with its carriers in 3DM form.
@@ -2389,6 +2390,42 @@ pub(super) fn convert_scope(
                     }
                 }
             }
+            if rule == PcurveRule::Rebuilt && !projected.hulls.contains_key(face.id.as_str()) {
+                let band = {
+                    let trims = LoopTrims {
+                        coedges: &face_coedges,
+                        pcurves: &face_pcurves,
+                        surface: origin,
+                        records: &pcurves,
+                        edges: &edges,
+                        vertices: &vertex_points,
+                        curves: &curves,
+                    };
+                    ring_band::ring_band(ctx, &surface.geometry, face.sense, &trims, &loop_ranges)
+                };
+                match band {
+                    Ok(RingBand::NotRings) => {}
+                    Ok(RingBand::Undecided(reason)) => return Err(reason),
+                    Ok(RingBand::Upper { index, turns }) => {
+                        if let Some((
+                            _,
+                            Some(CoedgePcurve {
+                                form: PcurveForm::Stated(spline),
+                                ..
+                            }),
+                        )) = face_pcurves.get_mut(index)
+                        {
+                            if turns != 0.0 {
+                                *spline = spline.shifted([0.0, turns * std::f64::consts::TAU]);
+                            }
+                        }
+                    }
+                    Err(refusal) => {
+                        limit = Some(refusal);
+                        return Err(String::new());
+                    }
+                }
+            }
             let splines = face_pcurves
                 .iter()
                 .filter_map(|(_, pcurve)| match &pcurve.as_ref()?.form {
@@ -2630,6 +2667,7 @@ pub(super) fn convert_scope(
 }
 
 mod analytic_pcurves;
+mod ring_band;
 
 #[cfg(test)]
 mod tests;
