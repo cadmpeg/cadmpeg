@@ -9,11 +9,18 @@ use crate::test_support::real;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Picks;
 
-/// `document` with a parameter of `role` that owner record `record` holds.
-fn placed(mut document: Document, role: &str, record: u32, value: f64) -> Document {
+/// `document` with a parameter of `role` and `quantity` that owner record
+/// `record` holds.
+fn placed(
+    mut document: Document,
+    role: &str,
+    quantity: Quantity,
+    record: u32,
+    value: f64,
+) -> Document {
     document = document.parameter(
         role,
-        ValueKind::Quantity(Quantity::LENGTH),
+        ValueKind::Quantity(quantity),
         ParameterValue::Number(real(value)),
     );
     let ordinal = document.parameters.len() - 1;
@@ -96,7 +103,7 @@ fn a_symmetric_rib_grows_in_its_plane_to_the_next_material() {
             .get(&cadmpeg_ir::codec_name!("f3d:root_fillet_radius")),
         Some(&NativeOption::Length(length(0.0)))
     );
-    assert!(stated.noted(F3dLossCode::FeatureRibWallFinishNative));
+    assert!(!stated.noted(F3dLossCode::FeatureRibWallFinishNative));
     assert_eq!(rib.extend_profile, None);
     let Some(Boolean::Apply {
         op: BooleanOp::Join,
@@ -141,7 +148,14 @@ fn a_one_side_rib_by_a_depth_states_no_side() {
 #[test]
 fn a_parameter_of_its_role_states_the_thickness_and_another_role_leaves_it_unstated() {
     let payload = || DesignScopePayload::Rib(Some(stored()));
-    let stated = placed(document(payload(), 0.0, 0.0), "Thickness", 120, 2.0).stated();
+    let stated = placed(
+        document(payload(), 0.0, 0.0),
+        "Thickness",
+        Quantity::LENGTH,
+        120,
+        2.0,
+    )
+    .stated();
     let FeatureOperation::Rib(rib) = &stated.operation else {
         panic!("expected a rib")
     };
@@ -149,7 +163,14 @@ fn a_parameter_of_its_role_states_the_thickness_and_another_role_leaves_it_unsta
         rib.thickness,
         Some(Thickness::Symmetric(Dimension::Parameter(_)))
     ));
-    let stated = placed(document(payload(), 0.0, 0.0), "FilletRadius", 120, 2.0).stated();
+    let stated = placed(
+        document(payload(), 0.0, 0.0),
+        "FilletRadius",
+        Quantity::LENGTH,
+        120,
+        2.0,
+    )
+    .stated();
     assert!(stated.lost("the thickness"));
     let FeatureOperation::Rib(rib) = &stated.operation else {
         panic!("expected a rib")
@@ -180,6 +201,87 @@ fn a_nonzero_root_fillet_is_unstated() {
     assert!(stated.lost("the root fillet"));
     let stated = document(DesignScopePayload::Rib(Some(stored())), 0.0, 0.0).stated();
     assert!(!stated.lost("the root fillet"));
+}
+
+/// A Rib whose draft-angle and root-fillet owners store `draft` and
+/// `fillet`, where `None` leaves the owner out.
+fn finished(draft: Option<f64>, fillet: Option<f64>) -> Document {
+    let owners = [(120, Some(0.2)), (121, draft), (122, fillet)]
+        .into_iter()
+        .filter_map(|(record, value)| Some((record, value?)));
+    Document::new([scope(DesignScopePayload::Rib(Some(stored())))])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 110, &[111], DesignOperandRole::BODIES_A),
+        ])
+        .owners(owners)
+}
+
+/// The note of the wall finish that the native options keep.
+fn finish_note(stated: &crate::design_v11::body::tests::Stated) -> Option<&str> {
+    let code = F3dLossCode::FeatureRibWallFinishNative.kind();
+    stated
+        .losses
+        .iter()
+        .find(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+}
+
+const DRAFT_NOTE: &str = "the draft angle of owner record 121";
+const FILLET_NOTE: &str = "the root fillet radius of owner record 122";
+
+#[test]
+fn a_zero_draft_angle_and_root_fillet_radius_keep_no_wall_finish_note() {
+    let stated = finished(Some(0.0), Some(0.0)).stated();
+    assert!(stated.complete());
+    assert_eq!(finish_note(&stated), None);
+    let FeatureOperation::Rib(rib) = &stated.operation else {
+        panic!("expected a rib")
+    };
+    assert_eq!((rib.draft.as_ref(), rib.root_fillet.as_ref()), (None, None));
+    assert!(rib
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:draft_angle")));
+    assert!(rib
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:root_fillet_radius")));
+}
+
+#[test]
+fn a_nonzero_draft_angle_stays_in_the_wall_finish_note() {
+    let stated = finished(Some(0.05), Some(0.0)).stated();
+    let note = finish_note(&stated).expect("the wall finish note");
+    assert!(note.contains(DRAFT_NOTE), "{note}");
+    assert!(!note.contains(FILLET_NOTE), "{note}");
+}
+
+#[test]
+fn a_nonzero_root_fillet_radius_stays_in_the_wall_finish_note() {
+    let stated = finished(Some(0.0), Some(0.1)).stated();
+    assert!(stated.lost("the root fillet"));
+    let note = finish_note(&stated).expect("the wall finish note");
+    assert!(note.contains(FILLET_NOTE), "{note}");
+    assert!(!note.contains(DRAFT_NOTE), "{note}");
+}
+
+#[test]
+fn a_wall_finish_without_a_stored_owner_value_is_not_zero() {
+    let stated = finished(None, Some(0.0)).stated();
+    assert!(stated.lost("the draft angle"));
+    assert_eq!(finish_note(&stated), None);
+    let stated = finished(Some(0.0), None).stated();
+    assert!(stated.lost("the root fillet radius"));
+    assert_eq!(finish_note(&stated), None);
+    for (role, quantity, record, note) in [
+        ("DraftAngle", Quantity::ANGLE, 121, DRAFT_NOTE),
+        ("FilletRadius", Quantity::LENGTH, 122, FILLET_NOTE),
+    ] {
+        let draft = (record != 121).then_some(0.0);
+        let fillet = (record != 122).then_some(0.0);
+        let stated = placed(finished(draft, fillet), role, quantity, record, 0.0).stated();
+        let note_text = finish_note(&stated).expect("the wall finish note");
+        assert!(note_text.contains(note), "{note_text}");
+    }
 }
 
 #[test]

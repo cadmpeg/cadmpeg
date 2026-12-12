@@ -119,29 +119,37 @@ fn owned<T>(
 }
 
 /// The draft angle and the root fillet radius, which the native options keep.
-/// The neutral rib states no root fillet, so a nonzero radius is unstated.
+/// A zero value is the wall finish that `draft: None` and `root_fillet: None`
+/// state. The neutral rib states no root fillet, so a nonzero radius is
+/// unstated.
 fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
     let mut kept = Vec::new();
     let draft = stored.draft_owner.value;
+    let draft_zero = evaluates_to_zero(source, draft);
     match owned(source, draft, "DraftAngle", Quantity::ANGLE, Angle::new) {
         Some(angle) => {
             options.insert(
                 cadmpeg_ir::codec_name!("f3d:draft_angle"),
                 NativeOption::Angle(angle),
             );
-            kept.push(format!("the draft angle of owner record {draft}"));
+            if !draft_zero {
+                kept.push(format!("the draft angle of owner record {draft}"));
+            }
         }
         None => source.unstated("the draft angle"),
     }
     let fillet = stored.fillet_owner.value;
+    let fillet_zero = evaluates_to_zero(source, fillet);
     match owned(source, fillet, "FilletRadius", Quantity::LENGTH, length) {
         Some(radius) => {
             options.insert(
                 cadmpeg_ir::codec_name!("f3d:root_fillet_radius"),
                 NativeOption::Length(radius),
             );
-            kept.push(format!("the root fillet radius of owner record {fillet}"));
+            if !fillet_zero {
+                kept.push(format!("the root fillet radius of owner record {fillet}"));
+            }
         }
         None => source.unstated("the root fillet radius"),
     }
@@ -162,6 +170,14 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
         );
     }
     options
+}
+
+/// Whether owner record `record` of the scope stores the evaluated value 0.
+fn evaluates_to_zero(source: &Source<'_>, record: u32) -> bool {
+    source
+        .read
+        .scalar_owner(source.scope, record)
+        .is_some_and(|owner| owner.evaluated_value().get() == 0.0)
 }
 
 fn positive(cm: f64) -> Option<PositiveLength> {
