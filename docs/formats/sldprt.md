@@ -3191,6 +3191,10 @@ stores `1` this way, a fillet path that lists faces 1 and 4 rounds the corner
 of the third and fourth lines. A record of a
 construction line is not a line of the polygon. The last line record whose u32
 at +80 is zero stores zero at +84.
+A decoded value-1 geometry-locus line with zero line-state, side and identity
+words is a terminal zero-tail polygon line. Its body can precede relation
+payload. A terminal zero-tail line remains the last polygon line when the
+object-link join does not resolve. Its zero side word names no successor.
 The first line record sweeps the one side identifier among the feature's
 side-class generated-surface identities that no +84 value of the profile
 names. The identifiers are not in record order, they can start above 1, and
@@ -3232,7 +3236,13 @@ generator, an unresolved face class or local identifier, or an incomplete
 four-face path. An unresolved surface-class table or terminal producer
 source is reported at selection scope.
 
+An ordered list of singleton face references equal to the four component-path
+entries carries the same face path and the same sketch generators.
+
 An entry's instance cell is the tag of its class in the feature-input stream.
+Only inline class declarations before the last first use of a repeated
+instance cell participate in the inline class-to-cell pairing. Later cached
+result classes without repeated cells do not take a cell in that pairing.
 The classes of this family that the stream declares take, in stream order, the
 cells that its identities carry, in ascending order. A class takes its cell in
 its turn also where the stream holds no first identity of the class inline
