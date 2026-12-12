@@ -38,7 +38,8 @@ use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::identity::XtIdScope;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::Graph;
-use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
@@ -3470,10 +3471,26 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             candidate_endpoints.insert((key.0.clone(), key.1.clone()), endpoints);
         }
         let mut replacements = Vec::new();
+        let mut pending = Vec::new();
+        let schedule = Schedule::default();
+        let started = (!schedule.runs_serially()).then(std::time::Instant::now);
+        let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>| -> Result<(), ResourceLimit> {
+            measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
+            for statement in pending.drain(..) {
+                if let Some(metadata) = statement.metadata() {
+                    replacements.push((
+                        statement.coedge,
+                        statement.source_index,
+                        (statement.geometry.clone(), metadata),
+                    ));
+                }
+            }
+            Ok(())
+        };
         for (coedge_id, edge_id, curve, surface, edge_tolerance, source_index) in coedge_candidates
         {
             let key = (curve, surface);
-            let Some(candidate_values) = candidates.get(&key) else {
+            let Some((ids, candidate_values)) = candidates.get_key_value(&key) else {
                 continue;
             };
             let [candidate] = candidate_values.as_slice() else {
@@ -3504,6 +3521,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 }
                 // A witness from another geometry phase is a shortcut. The
                 // endpoint evaluator resolves a disagreement with that proof.
+                flush(&mut pending)?;
                 let fallback = pcurve_surface_endpoints_with_index_and_budget(
                     &model_index,
                     &key.1,
@@ -3541,74 +3559,24 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                         && (interval[0] - lower > noise || upper - interval[1] > noise)
                 })
                 .unwrap_or(candidate.1);
-            let statement_budget = geometry_budget.phase(COMPLETED_PCURVE_STATEMENT_WORK);
-            let mut fit_ends = candidate_endpoints.get(&key).copied().flatten();
-            if interval != candidate.1 {
-                let first = pcurve_surface_point(
-                    &model_index,
-                    &key.1,
-                    &candidate.0,
-                    interval[0],
-                    &statement_budget,
-                )?;
-                let last = pcurve_surface_point(
-                    &model_index,
-                    &key.1,
-                    &candidate.0,
-                    interval[1],
-                    &statement_budget,
-                )?;
-                fit_ends = first.zip(last).map(|(first, last)| [first, last]);
-            }
-            // A lane completed against a blend admits its spine's tolerance
-            // at the ends; the pcurve states its own departure from the edge
-            // curve and from the edge's vertices, at least the edge tolerance.
-            let end_miss = fit_ends.map(|ends| {
-                let along = Point3::distance(ends[0], edge_endpoints[0])
-                    .max(Point3::distance(ends[1], edge_endpoints[1]));
-                let across = Point3::distance(ends[0], edge_endpoints[1])
-                    .max(Point3::distance(ends[1], edge_endpoints[0]));
-                along.min(across)
+            pending.push(MatchedPcurve {
+                coedge: coedge_id,
+                source_index,
+                ids,
+                geometry: &candidate.0,
+                interval,
+                trimmed: interval != candidate.1,
+                ends: candidate_endpoints.get(&key).copied().flatten(),
+                edge_endpoints,
+                edge_tolerance,
+                raised: candidate.2,
+                departure: None,
             });
-            let fit_tolerance = match (candidate.2, end_miss) {
-                (Some(_), Some(end_miss)) => completed_pcurve_departure(
-                    &model_index,
-                    (&key.0, &key.1),
-                    &candidate.0,
-                    (interval, interval != candidate.1),
-                    &statement_budget,
-                )?
-                .map(|departure| {
-                    (departure + LINEAR_RESOLUTION_MM)
-                        .max(end_miss)
-                        .max(edge_tolerance.unwrap_or(0.0))
-                })
-                .map(|stated| fit_tolerance.map_or(stated, |raised| raised.min(stated)))
-                .or(fit_tolerance),
-                _ => fit_tolerance,
-            };
-            let parameter_range = (super::pcurves::pcurve_parameter_range(&candidate.0)
-                != Some(interval))
-            .then_some(interval);
-            let metadata = (|| {
-                Some(cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                    None,
-                    parameter_range
-                        .map(|range| cadmpeg_ir::units::FiniteVector::new(range).ok_or(()))
-                        .transpose()
-                        .ok()?,
-                    fit_tolerance
-                        .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new)
-                        .transpose()
-                        .ok()?,
-                ))
-            })();
-            let Some(metadata) = metadata else {
-                continue;
-            };
-
-            replacements.push((coedge_id, source_index, (candidate.0.clone(), metadata)));
+            if pending.len() == STATEMENT_BATCH {
+                flush(&mut pending)?;
+            }
         }
+        flush(&mut pending)?;
         replacements
     };
     for (coedge_id, source_index, (geometry, metadata)) in replacements {
@@ -3699,6 +3667,177 @@ const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
 /// lane's parameter range.
 const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
 
+/// Bound the traces held while earlier coedges settle their blend samples.
+const STATEMENT_BATCH: usize = 128;
+
+struct MatchedPcurve<'a> {
+    coedge: cadmpeg_ir::ids::CoedgeId,
+    source_index: usize,
+    ids: &'a (CurveId, SurfaceId),
+    geometry: &'a PcurveGeometry,
+    interval: [f64; 2],
+    trimmed: bool,
+    ends: Option<[Point3; 2]>,
+    edge_endpoints: [Point3; 2],
+    edge_tolerance: Option<f64>,
+    raised: Option<f64>,
+    departure: Option<f64>,
+}
+
+impl MatchedPcurve<'_> {
+    fn can_measure_directly(&self) -> bool {
+        !self.trimmed && self.raised.is_some() && self.ends.is_some()
+    }
+
+    fn metadata(&self) -> Option<cadmpeg_ir::geometry::pcurve::PcurveMetadata> {
+        let parameter_range = (super::pcurves::pcurve_parameter_range(self.geometry)
+            != Some(self.interval))
+        .then_some(self.interval);
+        let fit_tolerance = match (self.raised, self.ends, self.departure) {
+            (Some(raised), Some(ends), Some(distance)) => {
+                let [a, b] = self.edge_endpoints;
+                let along = ends[0].distance(a).max(ends[1].distance(b));
+                let across = ends[0].distance(b).max(ends[1].distance(a));
+                let stated = (distance + LINEAR_RESOLUTION_MM)
+                    .max(along.min(across))
+                    .max(self.edge_tolerance.unwrap_or(0.0));
+                Some(raised.min(stated))
+            }
+            _ => self.raised.or(self.edge_tolerance),
+        };
+        Some(cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+            None,
+            parameter_range
+                .map(|range| cadmpeg_ir::units::FiniteVector::new(range).ok_or(()))
+                .transpose()
+                .ok()?,
+            fit_tolerance
+                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new)
+                .transpose()
+                .ok()?,
+        ))
+    }
+
+    fn finish(
+        &mut self,
+        index: &cadmpeg_ir::index::ModelIndex<'_>,
+        parent: &GeometryWorkBudget<'_>,
+        resume: Option<BlendSample>,
+    ) -> Result<Option<f64>, ResourceLimit> {
+        let budget = parent.phase(
+            resume
+                .as_ref()
+                .map_or(COMPLETED_PCURVE_STATEMENT_WORK, |s| s.remaining),
+        );
+        if resume.as_ref().is_some_and(|s| s.exhausted) {
+            budget.exhaust();
+        }
+        if self.trimmed {
+            let at = |t| pcurve_surface_point(index, &self.ids.1, self.geometry, t, &budget);
+            let first = at(self.interval[0])?;
+            let last = at(self.interval[1])?;
+            self.ends = first.zip(last).map(|(a, b)| [a, b]);
+        }
+        if self.raised.is_none() || self.ends.is_none() {
+            return Ok(None);
+        }
+        completed_pcurve_departure(
+            index,
+            (&self.ids.0, &self.ids.1),
+            self.geometry,
+            (self.interval, self.trimmed),
+            &budget,
+            resume,
+            |s| {
+                super::blend::blend_surface_point_inner_with_index_and_budget(
+                    index,
+                    &self.ids.1,
+                    s.uv.u,
+                    s.uv.v,
+                    1,
+                    &budget,
+                )
+            },
+        )
+    }
+}
+
+/// The first sample whose direct evaluation needs the ordered blend cache.
+struct BlendSample {
+    sample: usize,
+    departure: f64,
+    uv: Point2,
+    remaining: usize,
+    exhausted: bool,
+}
+
+enum ForkStop {
+    Blend(BlendSample),
+    Refused,
+}
+
+impl From<ResourceLimit> for ForkStop {
+    fn from(_: ResourceLimit) -> Self {
+        Self::Refused
+    }
+}
+
+enum Departure {
+    Complete(Option<f64>),
+    Serial(Option<BlendSample>),
+}
+
+fn measure_departures(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    budget: &GeometryWorkBudget<'_>,
+    statements: &mut [MatchedPcurve<'_>],
+    schedule: Schedule,
+    started: Option<std::time::Instant>,
+) -> Result<(), ResourceLimit> {
+    let mut done = 0;
+    while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
+        let statement = &mut statements[done];
+        statement.departure = statement.finish(index, budget, None)?;
+        done += 1;
+    }
+    let rest = &mut statements[done..];
+    let workers = rest
+        .iter()
+        .filter(|s| s.can_measure_directly())
+        .take(schedule.workers)
+        .count();
+    let forks = budget.ctx.fork_each(workers, rest, |ctx, statement| {
+        if !statement.can_measure_directly() {
+            return Some(Departure::Serial(None));
+        }
+        let work = GeometryWorkBudget::from_context(ctx, COMPLETED_PCURVE_STATEMENT_WORK);
+        match completed_pcurve_departure(
+            index,
+            (&statement.ids.0, &statement.ids.1),
+            statement.geometry,
+            (statement.interval, false),
+            &work,
+            None,
+            |s| Err(ForkStop::Blend(s)),
+        ) {
+            Ok(distance) => Some(Departure::Complete(distance)),
+            Err(ForkStop::Blend(sample)) => Some(Departure::Serial(Some(sample))),
+            Err(ForkStop::Refused) => None,
+        }
+    });
+    let mut forks = forks
+        .into_iter()
+        .map_while(|fork| budget.ctx.commit_fork(&fork).then_some(fork.value))
+        .fuse();
+    for statement in rest {
+        statement.departure = match forks.next().unwrap_or(Departure::Serial(None)) {
+            Departure::Complete(distance) => distance,
+            Departure::Serial(resume) => statement.finish(index, budget, resume)?,
+        };
+    }
+    Ok(())
+}
+
 /// The point of `surface` at the parameters of `pcurve` at `parameter`.
 fn pcurve_surface_point(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -3729,13 +3868,15 @@ fn pcurve_surface_point(
 /// sampled over the pcurve's range, or over `range` when the pcurve spans an
 /// edge interval inside its lane; each sample's foot on `curve` is searched
 /// from the same parameter in `range`. `None` when a sample does not evaluate.
-fn completed_pcurve_departure(
+fn completed_pcurve_departure<E: From<ResourceLimit>>(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     (curve, surface): (&CurveId, &SurfaceId),
     pcurve: &PcurveGeometry,
     (range, edge_interval): ([f64; 2], bool),
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    mut resume: Option<BlendSample>,
+    blend: impl Fn(BlendSample) -> Result<Option<Point3>, E>,
+) -> Result<Option<f64>, E> {
     let [lower, upper] = range;
     let Some([low, high]) = (if edge_interval {
         Some(range)
@@ -3756,28 +3897,40 @@ fn completed_pcurve_departure(
             geometry_budget,
         )
     };
-    let mut departure: f64 = 0.0;
-    for sample in 0..=COMPLETED_PCURVE_SAMPLES {
+    let mut departure = resume.as_ref().map_or(0.0, |s| s.departure);
+    for sample in resume.as_ref().map_or(0, |s| s.sample)..=COMPLETED_PCURVE_SAMPLES {
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
         let t = low + (high - low) * fraction;
-        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            geometry_budget.ctx,
-            pcurve,
-            t,
-        ))?
-        else {
-            return Ok(None);
+        let point = if let Some(paused) = resume.take() {
+            blend(paused)?
+        } else {
+            let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                geometry_budget.ctx,
+                pcurve,
+                t,
+            ))?
+            else {
+                return Ok(None);
+            };
+            super::blend::direct_surface_point_or(
+                index,
+                surface,
+                uv.u,
+                uv.v,
+                geometry_budget,
+                || {
+                    blend(BlendSample {
+                        sample,
+                        departure,
+                        uv: uv.get(),
+                        remaining: geometry_budget.remaining(),
+                        exhausted: geometry_budget.exhausted(),
+                    })
+                },
+            )?
         };
-        let Some(point) = super::blend::decoded_surface_point_inner_with_budget(
-            index,
-            surface,
-            uv.u,
-            uv.v,
-            0,
-            geometry_budget,
-        )?
-        else {
+        let Some(point) = point else {
             return Ok(None);
         };
         let mut parameter = t.clamp(lower, upper);
