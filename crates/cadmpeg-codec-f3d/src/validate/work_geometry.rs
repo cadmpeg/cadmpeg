@@ -101,7 +101,7 @@ pub(super) fn valid_work_point_construction(
 
 /// Whether the inputs of a `WorkPlane` frame are members of its reference
 /// table in table order and of the one form that its placement `refType`
-/// reads: for `refType` 3 entity selections, each registered as an input
+/// reads: for `refType` 2 and 3 entity selections, each registered as an input
 /// selection, with its identity after its record header and, where the record
 /// headers of its identity record and of the next record are stored, between
 /// them and ending at the next; for `refType` 11 recipe selections, each
@@ -141,6 +141,22 @@ fn valid_input_selections(
             };
             match (ref_type, selection) {
                 (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
+                    let offset = entity.primary_identity_offset;
+                    constructions::registered_input_selection(&registrations, record)
+                        && start < offset
+                        && record
+                            .checked_add(3)
+                            .and_then(header)
+                            .is_none_or(|identity| identity.byte_offset < offset)
+                        && record
+                            .checked_add(4)
+                            .and_then(header)
+                            .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
+                }
+                (
+                    crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE,
+                    DesignWorkPlaneInput::Entity(entity),
+                ) => {
                     let offset = entity.primary_identity_offset;
                     constructions::registered_input_selection(&registrations, record)
                         && start < offset

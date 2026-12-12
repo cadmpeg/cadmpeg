@@ -91,9 +91,6 @@ pub(super) fn joint_origin(
     ))
 }
 
-/// Placement `refType` of a plane offset from its parent plane.
-const OFFSET_REF_TYPE: u32 = 2;
-
 /// The offset of a work plane whose placement has `refType` 2 from its parent
 /// plane: the evaluated `AlongDistance` parameter that the placement's one
 /// value names, where the placement is in its checked solved form, every
@@ -107,7 +104,9 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
         source.scope,
         source.read.index.placements,
     )?;
-    if placement.fields.ref_type.value != OFFSET_REF_TYPE {
+    if placement.fields.ref_type.value
+        != crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE
+    {
         return None;
     }
     let owned = |reference: &crate::records::placement_construction::PlacementReference,
@@ -152,14 +151,7 @@ fn offset_parent_witness(
 
 fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
     use cadmpeg_ir::design::selection::PickTarget;
-    let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
-        return None;
-    };
-    let value = source
-        .held("AlongDistance")
-        .into_iter()
-        .find(|parameter| parameter.id == *id)
-        .and_then(evaluated)?;
+    let value = offset_value(source, distance)?;
     let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
     let mut pick = selections::picked(PickTarget::Native { within: None });
     pick.witness = Some(witness);
@@ -168,6 +160,98 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         cadmpeg_ir::Exactness::Inferred,
     );
     Some(source.selection(vec![pick], "the parent plane"))
+}
+
+/// The evaluated value of the `AlongDistance` parameter that `distance` names.
+fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> {
+    let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
+        return None;
+    };
+    source
+        .held("AlongDistance")
+        .into_iter()
+        .find(|parameter| parameter.id == *id)
+        .and_then(evaluated)
+}
+
+/// The origin plane that the placement path of an offset work plane names,
+/// with the record of that path: the plane's ordered reference table is its
+/// `AlongDistance` owner, the placement path, the placement, and an
+/// `ExtraOffset` owner, its one bound input selection is that path, a
+/// persistent entity selection whose primary identity is an origin plane, and
+/// the solved frame of the work plane is that origin plane moved by
+/// `distance` along its normal, within the document tolerances. `None`
+/// otherwise.
+fn offset_origin_parent(
+    source: &Source<'_>,
+    distance: f64,
+) -> Option<(u32, crate::design::decode::meta::OriginEntity)> {
+    use crate::design::decode::meta::OriginEntity;
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_ir::math::portable::Portable;
+    use cadmpeg_ir::math::Vector3;
+
+    let mut selections = source
+        .scope
+        .work_plane_frame()?
+        .input_selections
+        .as_deref()?
+        .iter();
+    let (Some(DesignWorkPlaneInput::Entity(selection)), None) =
+        (selections.next(), selections.next())
+    else {
+        return None;
+    };
+    let record = selection.record_index;
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    let [along] = placement.fields.values.members.as_slice() else {
+        return None;
+    };
+    let members = source
+        .scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<u32>>();
+    let [owner, path, lead, extra] = members.as_slice() else {
+        return None;
+    };
+    let stream = design_stream(source).ok()?;
+    if *path != record
+        || along.local_target() != Some(u64::from(*owner))
+        || u64::from(*lead) != placement.record_index
+        || !source
+            .held("ExtraOffset")
+            .iter()
+            .any(|parameter| source.is_owned_by(parameter, *extra))
+        || !sole_type(source, &stream, record)
+            .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
+    {
+        return None;
+    }
+    let entity = source
+        .read
+        .origin_entity(source.scope, selection.primary_identity)?;
+    let OriginEntity::Plane(plane) = entity else {
+        return None;
+    };
+    // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
+    let mut normal = [0.0; 3];
+    *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
+    let normal = Vector3::new(normal[0], normal[1], normal[2]);
+    let frame = work_plane(source.scope)?;
+    let origin = frame.origin.get();
+    let tolerances = source.read.tolerances;
+    let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
+    let frame_normal = Vector3::from(frame.normal);
+    let offset = Vector3::new(origin.x, origin.y, origin.z) - normal.scale(distance);
+    (frame_normal.dot(normal) > 0.0
+        && frame_normal.cross(normal).norm() <= angular.portable_sin()
+        && offset.norm() <= linear)
+        .then_some((record, entity))
 }
 
 /// The evaluated number of `parameter`.
@@ -835,9 +919,11 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
 }
 
 /// A work plane: the three vertices that construct it, else the inputs of its
-/// placement rule with their roles, else its offset from an unread parent
-/// plane, else the record that its frame refers to, whose part in the
-/// construction is unread.
+/// placement rule with their roles, else its offset from its parent plane:
+/// an origin plane that `offset_origin_parent` proves, else the plane that
+/// `offset_parent` infers, else an unread parent. Else the record that its
+/// frame refers to, whose part in the construction
+/// is unread.
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope);
@@ -868,6 +954,22 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
                 None => match plane_offset(source) {
                     Some(Ok(distance)) => {
+                        let origin = offset_value(source, &distance)
+                            .and_then(|value| offset_origin_parent(source, value));
+                        if let Some((record, entity)) = origin {
+                            let pick = source.read.origin_pick(source.scope, record, entity);
+                            let parent = source.selection(vec![pick], "the parent plane");
+                            Ok((
+                                None,
+                                vec![ConstructionInput {
+                                    value: Some(distance),
+                                    ..body::input(
+                                        parent,
+                                        Some((Subject::Whole, Relation::Offset)),
+                                    )
+                                }],
+                            ))
+                        } else {
                         let parent = offset_parent(source, &distance);
                         let note = if parent.is_some() {
                             (F3dLossCode::WorkPlaneOffsetParentInferred,
@@ -886,6 +988,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                                 )
                             }],
                         ))
+                        }
                     }
                     Some(Err(reason)) => {
                         Err(format!("; its offset is not stated because {reason}"))

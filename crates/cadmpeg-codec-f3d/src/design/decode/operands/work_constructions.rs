@@ -745,3 +745,53 @@ pub(crate) fn bind_work_plane_constructions(
     }
     Ok(losses)
 }
+
+/// Bind on the frame of each `WorkPlane` whose placement has `refType` 2 every
+/// reference member that `work_plane_input_selection` reads as an entity
+/// selection, in table order. A frame with no such member keeps no list.
+pub(crate) fn bind_offset_plane_parent_selections(
+    scan: &ContainerScan,
+    scopes: &mut [DesignParameterScope],
+    headers: &[DesignRecordHeader],
+    types: &[crate::records::entity_header::SegmentType],
+    placements: &[crate::records::placement_construction::DesignPlacementConstruction],
+) -> Result<(), CodecError> {
+    use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
+    let mut header_index = HashMap::new();
+    for header in headers {
+        let Some(stream) = native_stream(&header.id) else {
+            continue;
+        };
+        header_index.insert((stream, header.record_index), header);
+    }
+    for scope in scopes.iter_mut() {
+        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane
+            || scope.work_plane_frame().is_none()
+            || unique_placement(scope, placements)
+                .is_none_or(|placement| placement.fields.ref_type.value != OFFSET_REF_TYPE)
+        {
+            continue;
+        }
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let stream = stream.to_owned();
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, &stream)
+        else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let registrations = stream_registrations(types, &entry.name);
+        let selections = scope
+            .reference_members()
+            .values()
+            .filter_map(|record_index| header_index.get(&(stream.as_str(), *record_index)))
+            .filter_map(|header| work_plane_input_selection(bytes, &registrations, header))
+            .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity)
+            .collect::<Vec<_>>();
+        if let Some(frame) = scope.work_plane_frame_mut() {
+            frame.input_selections = (!selections.is_empty()).then_some(selections);
+        }
+    }
+    Ok(())
+}
