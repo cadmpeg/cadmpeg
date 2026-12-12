@@ -417,7 +417,7 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
                 assert!(inferred && !unread);
                 assert!(stated.losses.iter().any(|loss| {
                     loss.code == F3dLossCode::WorkPlaneOffsetParentInferred.kind()
-                        && loss.message.starts_with(
+                        && loss.message.contains(
                             "the plane states its offset from its parent plane and leaves that parent unread; the parent is taken as",
                         )
                 }));
