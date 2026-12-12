@@ -2397,6 +2397,44 @@ charges the loss `design.sheet-wall-first-flag-unread` for it, because the
 first flag, which a flange of two thicknesses may set, is unread; the pairs
 `0`, `1` and `0`, `0` carry no such loss.
 
+A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features
+(`moOneBend_c`) after it, and its parameters in a `moCompSheetmetalFeat_c`
+after them. The parameters lie in the bytes from the object of the conversion
+to the next object of a feature that is not a bend or a profile feature. An
+object name that names no feature does not end these bytes. From the end of the
+`moCompSheetmetalFeat_c` declaration, the parameters hold:
+
+- at +111, an f64: the thickness in metres;
+- at +119, the class of the fixed face (`moSingleFaceRef_w`) and its
+  reference, which ends in the component path of the face;
+- after the reference, the four f64 `-1`, `1`, `1`, `-1`;
+- two u32 `0` and a u32 whose role is open;
+- an f64: the relief ratio (`0.5` in the files known to the project);
+- an f64: the default inner bend radius in metres, which is the value of the
+  feature's `D1`;
+- an f64: the default gap in metres;
+- u32 `0` and a u32 count of bends;
+- that many bend elements.
+
+A bend element is the class of `moSingleBendData_c`, an f64 radius, a u32 flag,
+the class of `moLineRef_w` and the line reference. Flag `1` with radius `-1.0`
+takes the default radius, and flag `0` holds the bend's own radius in metres.
+In each line reference the record opens with the same two bytes after the
+class. A class is its declaration where the stream first writes it, and a
+class token after that, in each of these slots. The line reference holds a
+point and a direction, but they do not share the body's frame (CADIR v11
+part 11, item 56), so the decoder does not read the bend's edge from them.
+
+The decoder types the conversion as `SheetMetal::Convert` from `Faces` where
+every lane that holds the object reads it the same way and every bend takes
+the default radius: the thickness as a literal, the default radius bound to
+`D1` with `radius_side: Inside`, the fixed face from its component path, the
+body as the body of the fixed face, and one `Edge` bend per element whose edge
+is `Unread` and whose radius is `None`. The side, the relief and the rips are
+not read: the feature is marked `unstated: members` and charges
+`design.sheet-convert-unread`. A conversion with a bend of its own radius, or
+whose parameters are not read, stays native with the same loss.
+
 
 Sheet-metal dimensions (`swVersion` 19000). The Keywords history of a `moTemplateSheetMetal_c` feature (tag `Sheet-Metal`) holds `D1`, the bend radius (displayed `R<number>`), `D2`, the K-factor, and `Thickness`; the feature's scalar records give `D1`, `D2`, `D3` and `D6`, and have no record for `Thickness`. `D1` and `D2` are the sheet-metal feature's own bend radius and K-factor; `Thickness` is its thickness, a length rather than a dimensionless ratio. The `PMISemanticDataDB` records `D1@Sheet-Metal` (`Radial`), `D2@Sheet-Metal` (empty subtype), `D3@Sheet-Metal` (`Linear`), `D6@Sheet-Metal` (empty subtype) and `Thickness@Sheet-Metal` (`Linear`) state them, the lengths as f64 metres and the ratios as themselves. The Keywords text of `Thickness` is a bare number in the document's length unit rounded to the document's length precision, so a part of 2 mm in a document of inches and two places shows `0.08`; the `Thickness@Sheet-Metal` record states `0.002`, and the parameter's length is 2 mm (§5, the rule for a record and a bare Keywords number). A `moSheetMetal_c` feature after the template (`Sheet-Metal3`) holds copies of `D1`, `D2`, `D3` and `D6` as scalar records and `PMISemanticDataDB` records, with no Keywords parameter. A base flange (`moSMBaseFlange_c`, tag `Base-Flange`) holds one scalar record `D1`, its bend radius. An edge flange (`moEdgeFlange_c`, tag `Edge-Flange`) writes its feature object and a `moOneBend_c` child (tag `EdgeBend`), then a `moMultiEdgeFlangeDataPerEdge_c`. The child's dimensions are `D1`, its bend radius (`Radial`), `D4`, its angle (`Angle`), `D5`, `D8` and `D9`. The edge flange's own dimensions follow the child: `D1`, its own radius (`Radial`), `D2`, its own K-factor (empty subtype), `D3` and `D6`, lengths (`Linear`), and `D7`, its flange length (`Linear`); its Keywords parameters are `D4` and `D7` only. The child's `D1` is the inner radius of the bend's cylindrical face. An edge flange's own `D1` and `D2` are stored whatever radius and K-factor the bend has (open item DI-93).
 

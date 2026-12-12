@@ -17,6 +17,7 @@
 
 mod base_flange;
 mod configurations;
+mod convert;
 mod driven;
 mod edge_flange;
 mod equations;
@@ -290,6 +291,7 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
+    let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -397,6 +399,7 @@ pub(crate) fn project(
             base_flanges: &base_flanges,
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
+            conversions: &conversions,
         },
     };
     let state = |timeline: &mut tree::Timeline| {

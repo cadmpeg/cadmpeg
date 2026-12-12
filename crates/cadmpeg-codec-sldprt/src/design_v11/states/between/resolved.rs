@@ -13,6 +13,7 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
 use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Span};
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Members, Picked, Picks, Selection};
@@ -270,6 +271,11 @@ impl Resolve<'_> {
             FeatureOperation::Emboss(emboss) => {
                 if let Some(face) = &mut emboss.face {
                     self.picks("face", face);
+                }
+            }
+            FeatureOperation::SheetMetal(sheet) => {
+                if let SheetMetalKind::Convert(convert) = &mut sheet.kind {
+                    self.picks("kind.value.fixed", &mut convert.fixed);
                 }
             }
             FeatureOperation::Thread(thread) => self.picks("face", &mut thread.face),

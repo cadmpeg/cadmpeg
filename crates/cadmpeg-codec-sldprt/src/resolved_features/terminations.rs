@@ -1955,6 +1955,27 @@ fn compact_termination_reference_offsets(
     Ok(candidates)
 }
 
+/// The marker and the component path of the `moSingleFaceRef_w` child whose
+/// class ends at `body`, where the bytes up to `end` hold one reference.
+pub(super) fn declared_single_face_path(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    body: usize,
+    end: usize,
+) -> Result<Option<(usize, Vec<FeatureInputComponentPathEntry>)>, cadmpeg_core::CodecError> {
+    // The modern marker follows the declared child's fixed body header.
+    let Some(search_start) = body.checked_add(11) else {
+        return Ok(None);
+    };
+    match compact_termination_reference_offsets(ctx, payload, search_start, end, true)? {
+        ReferenceOffsets::One(marker) => {
+            Ok(compact_termination_reference_path_at(ctx, payload, marker)?
+                .map(|path| (marker, path)))
+        }
+        ReferenceOffsets::Empty | ReferenceOffsets::Ambiguous => Ok(None),
+    }
+}
+
 enum ReferenceOffsets {
     Empty,
     One(usize),
