@@ -247,6 +247,15 @@ fn text_font_definition(
     (cursor == parameter_end).then_some(TextFontDefinition { supersedes })
 }
 
+/// What the passes before the presentation pass state.
+#[derive(Clone, Copy)]
+pub(super) struct Earlier<'a> {
+    /// The Directory sequence of each projected record.
+    pub(super) sequences: &'a super::geometry::SourceSequences,
+    /// The entities those passes admitted.
+    pub(super) admitted: &'a BTreeSet<u32>,
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -254,8 +263,12 @@ pub(super) fn project(
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
-    sequences: &super::geometry::SourceSequences,
+    earlier: &Earlier<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
+    let Earlier {
+        sequences,
+        admitted,
+    } = *earlier;
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
@@ -717,6 +730,7 @@ pub(super) fn project(
             entries: &entries,
             records: &records,
             decoded: &decoded,
+            admitted,
             sequences,
         },
         &resolve,

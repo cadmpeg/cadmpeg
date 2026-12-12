@@ -13,7 +13,7 @@ use super::{read_desktop, refuses, to_value};
 use crate::design::construction::SourceMode;
 use crate::design::dimension::Dimension;
 use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
-use crate::design::names::{NameTable, TopoName};
+use crate::design::names::{NameTable, SplitSide, TopoName};
 use crate::design::options::{Boolean, BooleanOp, Hand};
 use crate::design::refs::{Evaluated, StateRef};
 use crate::design::selection::{
@@ -158,6 +158,93 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     assert_eq!(
         to_value(&picked(1)),
         json!({"target": {"kind": "entity", "value": entity}})
+    );
+}
+
+/// `side` and `piece` are separate keys. Each may be present alone, both may
+/// be present, and neither key is written when absent. An omitted `side`
+/// reads as absence. An explicit null is refused, and under a permissive
+/// read it is repaired to absence, on the same rule as `piece`.
+#[test]
+fn a_split_states_side_and_piece_as_separate_keys() {
+    const NULL_RULE: &str = "this key states a value or is left out; it does not state null";
+    let from = to_value(&fixtures::generated(1));
+    for (piece, side) in [
+        (None, None),
+        (Some(3), None),
+        (None, Some(SplitSide::Left)),
+        (Some(3), Some(SplitSide::Positive)),
+    ] {
+        let name = TopoName::Split {
+            feature: None,
+            from: Box::new(fixtures::generated(1)),
+            piece,
+            side,
+        };
+        let value = to_value(&name);
+        assert_eq!(
+            value["value"].get("piece").is_some(),
+            piece.is_some(),
+            "{value}"
+        );
+        assert_eq!(
+            value["value"].get("side").is_some(),
+            side.is_some(),
+            "{value}"
+        );
+        assert_eq!(read_desktop::<TopoName>(&value.to_string()).unwrap(), name);
+    }
+    let omitted = json!({"kind": "split", "value": {"from": from.clone(), "piece": 4}});
+    let TopoName::Split {
+        piece: Some(4),
+        side: None,
+        ..
+    } = read_desktop::<TopoName>(&omitted.to_string()).unwrap()
+    else {
+        panic!("an omitted side is absent");
+    };
+    let piece_null = json!({"kind": "split", "value": {"from": from.clone(), "piece": null}});
+    let side_null = json!({"kind": "split", "value": {"from": from, "side": null}});
+    let piece_refusal = refuses::<TopoName>(&piece_null.to_string());
+    let side_refusal = refuses::<TopoName>(&side_null.to_string());
+    assert!(
+        piece_refusal.contains(&format!("piece: {NULL_RULE}")),
+        "{piece_refusal}"
+    );
+    assert!(
+        side_refusal.contains(&format!("side: {NULL_RULE}")),
+        "{side_refusal}"
+    );
+    let (piece_read, piece_repairs) =
+        cadmpeg_core::read_session::run(|| read_desktop::<TopoName>(&piece_null.to_string()));
+    let (side_read, side_repairs) =
+        cadmpeg_core::read_session::run(|| read_desktop::<TopoName>(&side_null.to_string()));
+    assert!(matches!(
+        piece_read,
+        Ok(TopoName::Split {
+            piece: None,
+            side: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        side_read,
+        Ok(TopoName::Split {
+            piece: None,
+            side: None,
+            ..
+        })
+    ));
+    assert_eq!(piece_repairs.len(), 1);
+    assert_eq!(side_repairs.len(), 1);
+    assert_eq!(
+        piece_repairs[0].repair,
+        cadmpeg_core::read_session::Repair::Spelling
+    );
+    assert_eq!(piece_repairs[0].repair, side_repairs[0].repair);
+    assert_eq!(
+        piece_repairs[0].what.replace("`piece`", "`field`"),
+        side_repairs[0].what.replace("`side`", "`field`")
     );
 }
 

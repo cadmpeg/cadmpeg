@@ -636,6 +636,19 @@ fn pcurve_for_selector_recursive(
             }
         }
     }
+    if let Some(context) = par_int_cur_supports(ctx, toks, Some(table), true) {
+        let context = propagate_resource!(context);
+        if matches!(
+            context.supports.get(slot),
+            Some(Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                _
+            ))))
+        ) {
+            if let Some(pcurve) = context.pcurves.get(slot)?.as_ref() {
+                return Some(Ok((pcurve.clone(), true)));
+            }
+        }
+    }
     let has_typed_construction = crate::nurbs::toks::owned_construction_subtype(toks).is_some();
     if let Some(decoded) = procedural_curve_resolving_refs(ctx, toks, table) {
         let decoded = match decoded {
@@ -2012,19 +2025,51 @@ pub(crate) fn par_int_cur_isoline(
     scope: &[Token],
     reference_context: Option<&SubtypeTable>,
 ) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
+    let ParametricCurveSupports { supports, pcurves } =
+        propagate_resource!(par_int_cur_supports(ctx, scope, reference_context, false)?);
+    // The support-slot selector puts the parametric support and its parameter
+    // curve in the same slot and nulls the other; a support without its pcurve,
+    // or two occupied slots, is not this construction.
+    let occupied: Vec<usize> = (0..2)
+        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
+        .collect();
+    let [slot] = occupied.as_slice() else {
+        return None;
+    };
+    let (Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support))), Some(pcurve)) =
+        (&supports[*slot], &pcurves[*slot])
+    else {
+        return None;
+    };
+    surface_isoline_along(ctx.into(), support, pcurve)
+        .transpose()
+        .map(|result| result.map_err(Into::into))
+}
+
+struct ParametricCurveSupports {
+    supports: [Option<SurfaceGeometry>; 2],
+    pcurves: [Option<PcurveNurbs>; 2],
+}
+
+fn par_int_cur_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scope: &[Token],
+    reference_context: Option<&SubtypeTable>,
+    summary_only: bool,
+) -> Option<Result<ParametricCurveSupports, cadmpeg_core::CodecError>> {
     let (start, _) =
         crate::nurbs::toks::find_owned_subtype_marker(scope, &["par_int_cur", "parcur"])?;
     let mut cur = Cur::at(scope, start + 2);
     (cur.take_long()? > 0).then_some(())?;
-    match cur.take_enum()? {
-        1 => {
+    match (cur.take_enum()?, summary_only) {
+        (1, _) => {
             cur.take_long()?;
             cur.take_long()?;
             cur.take_f64()?;
             cur.take_f64()?;
             cur.take_f64()?;
         }
-        2 => {
+        (2, false) => {
             cur.take_range_value()?;
             cur.take_range_value()?;
         }
@@ -2051,23 +2096,7 @@ pub(crate) fn par_int_cur_isoline(
         nullable_embedded_pcurve(&mut cur)?.value(),
         nullable_embedded_pcurve(&mut cur)?.value(),
     ];
-    // The support-slot selector puts the parametric support and its parameter
-    // curve in the same slot and nulls the other; a support without its pcurve,
-    // or two occupied slots, is not this construction.
-    let occupied: Vec<usize> = (0..2)
-        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
-        .collect();
-    let [slot] = occupied.as_slice() else {
-        return None;
-    };
-    let (Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support))), Some(pcurve)) =
-        (&supports[*slot], &pcurves[*slot])
-    else {
-        return None;
-    };
-    surface_isoline_along(ctx.into(), support, pcurve)
-        .transpose()
-        .map(|result| result.map_err(Into::into))
+    Some(Ok(ParametricCurveSupports { supports, pcurves }))
 }
 
 /// The support isoline a uv pcurve selects, or `None` when the pcurve is not an
@@ -3367,6 +3396,93 @@ mod cache_form_tests {
     use crate::sab::Token;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::Point3;
+
+    #[test]
+    fn summary_parametric_curve_exposes_its_support_pcurve() {
+        use crate::nurbs::toks::SubtypeTable;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::math::Point2;
+
+        let mut tokens = vec![
+            Token::SubtypeOpen,
+            Token::Ident("parcur".into()),
+            Token::Long(1),
+            Token::Enum(1),
+            Token::Long(0),
+            Token::Long(0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Enum(0),
+            Token::Ident("spline".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+        ];
+        for _ in 0..2 {
+            tokens.extend([
+                Token::Double(0.0),
+                Token::Long(1),
+                Token::Double(1.0),
+                Token::Long(1),
+            ]);
+        }
+        for point in [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ] {
+            tokens.extend(point.map(Token::Double));
+        }
+        tokens.extend([
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::Ident("null_surface".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Ident("nullbs".into()),
+            Token::False,
+            Token::False,
+            Token::SubtypeClose,
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let table = SubtypeTable::from_records(&[]);
+        let (curve, native_chart) = super::pcurve_for_selector_with_chart(&ctx, &tokens, 1, &table)
+            .unwrap()
+            .unwrap();
+        assert!(native_chart);
+        assert_eq!(
+            curve
+                .control_points()
+                .into_iter()
+                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .collect::<Vec<_>>(),
+            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]
+        );
+        assert!(super::pcurve_for_selector_with_chart(&ctx, &tokens, 2, &table).is_none());
+        ctx.finish_session().unwrap();
+    }
 
     #[test]
     fn cache_first_support_decodes_the_solved_nurbs_support() {

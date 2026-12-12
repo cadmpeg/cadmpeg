@@ -2,7 +2,10 @@
 //! Lower operations on bodies.
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use serde_json::Value;
 
@@ -31,7 +34,7 @@ pub(super) fn bodies(
             if pick.context.is_some() || pick.native.is_some() {
                 return Err(refuse());
             }
-            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)
+            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)?
                 .filter(|body| lineage.active_bodies.contains(body))
                 .cloned()
                 .ok_or_else(refuse)
@@ -39,11 +42,19 @@ pub(super) fn bodies(
         .collect()
 }
 
+struct LoweredSeeds {
+    bodies: Vec<String>,
+    features: Vec<u64>,
+    seed_features: Vec<FeatureId>,
+    join: bool,
+}
+
 fn seeds(
+    ir: &cadmpeg_ir::document::CadIr,
     lineage: &Lineage,
     seeds: &cadmpeg_ir::design::ops::body::PatternSeeds,
-    id: u64,
-) -> Result<(Vec<String>, Vec<u64>, bool), CodecError> {
+    pattern_id: u64,
+) -> Result<LoweredSeeds, CodecError> {
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::selection::PickTarget;
     match seeds {
@@ -55,37 +66,56 @@ fn seeds(
             if names.is_empty() {
                 return Err(refuse());
             }
-            Ok((names, vec![], join.unwrap_or(false)))
+            Ok(LoweredSeeds {
+                bodies: names,
+                features: vec![],
+                seed_features: vec![],
+                join: join.unwrap_or(false),
+            })
         }
-        PatternSeeds::Features {
-            features,
-            method: None,
-        } if features.at == Anchor::Input && features.native.is_none() => {
+        PatternSeeds::Features { features, method }
+            if features.at == Anchor::Input && features.native.is_none() =>
+        {
             let Picks::Named(picks) = &features.picks else {
                 return Err(refuse());
             };
-            let ids = picks
-                .as_slice()
-                .iter()
-                .map(|pick| {
-                    if pick.context.is_some() || pick.native.is_some() {
-                        return Err(refuse());
-                    }
-                    let PickTarget::FeatureResult(feature) = &pick.target else {
-                        return Err(refuse());
-                    };
-                    lineage
-                        .features
-                        .get(feature)
-                        .copied()
-                        .filter(|target| *target < id)
-                        .ok_or_else(refuse)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if ids.is_empty() {
+            let mut ids = Vec::new();
+            let mut replays = Vec::new();
+            let mut seed_ids = Vec::new();
+            for pick in picks.as_slice() {
+                if pick.context.is_some() || pick.domain.is_some() {
+                    return Err(refuse());
+                }
+                let PickTarget::FeatureResult(feature) = &pick.target else {
+                    return Err(refuse());
+                };
+                lineage.require_feature(feature)?;
+                let written = lineage
+                    .features
+                    .get(feature)
+                    .copied()
+                    .filter(|target| *target < pattern_id)
+                    .ok_or_else(refuse)?;
+                let operation = ir
+                    .design
+                    .features
+                    .iter()
+                    .find(|item| &item.id == feature)
+                    .map(|item| &item.definition.operation)
+                    .ok_or_else(refuse)?;
+                replays.push(crate::seed_replay::seed_replay(operation));
+                ids.push(written);
+                seed_ids.push(feature.clone());
+            }
+            if ids.is_empty() || !crate::seed_replay::admits_method(method.as_ref(), &replays) {
                 return Err(refuse());
             }
-            Ok((vec![], ids, false))
+            Ok(LoweredSeeds {
+                bodies: vec![],
+                features: ids,
+                seed_features: seed_ids,
+                join: false,
+            })
         }
         _ => Err(refuse()),
     }
@@ -98,10 +128,69 @@ fn run_supported<Q>(run: &cadmpeg_ir::design::ops::shared::PatternRun<Q>) -> boo
         && run.increments.is_empty()
 }
 
+/// A second axis Fusion stores for a one-direction pattern: no resolved
+/// direction, one instance, and a zero pitch or span.
+fn inactive_linear(
+    ir: &cadmpeg_ir::document::CadIr,
+    linear: &cadmpeg_ir::design::ops::shared::LinearRun,
+) -> bool {
+    use cadmpeg_ir::design::ops::shared::Spacing;
+    if linear.direction.resolved.is_some() {
+        return false;
+    }
+    let (count, distance) = match &linear.run.spacing {
+        Spacing::Pitch { count, pitch } => (count.as_ref(), pitch.as_ref()),
+        Spacing::Span { count, span } => (count.as_ref(), span.as_ref()),
+        _ => return false,
+    };
+    count_is_one(ir, count) && length_is_zero(ir, distance)
+}
+
+fn count_is_one(
+    ir: &cadmpeg_ir::document::CadIr,
+    count: Option<&cadmpeg_ir::design::dimension::Dimension<u32>>,
+) -> bool {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    match count {
+        Some(Dimension::Literal(1)) => true,
+        Some(Dimension::Parameter(id)) => ir.design.parameters.iter().any(|parameter| {
+            &parameter.id == id
+                && match parameter.value.as_ref() {
+                    Some(ParameterValue::Integer(1)) => true,
+                    Some(ParameterValue::Number(number)) => number.get() == 1.0,
+                    _ => false,
+                }
+        }),
+        _ => false,
+    }
+}
+
+fn length_is_zero(
+    ir: &cadmpeg_ir::document::CadIr,
+    distance: Option<&cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length>>,
+) -> bool {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    match distance {
+        Some(Dimension::Literal(length)) => length.get() == 0.0,
+        Some(Dimension::Parameter(id)) => ir.design.parameters.iter().any(|parameter| {
+            &parameter.id == id
+                && matches!(
+                    parameter.value.as_ref(),
+                    Some(ParameterValue::Number(number)) if number.get() == 0.0
+                )
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn pattern(
-    lineage: &Lineage,
+    ir: &cadmpeg_ir::document::CadIr,
+    lineage: &mut Lineage,
     pattern: &cadmpeg_ir::design::ops::body::Pattern,
     id: u64,
+    feature: &FeatureId,
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
@@ -113,7 +202,12 @@ pub(super) fn pattern(
     {
         return Err(refuse());
     }
-    let (bodies, features, join) = seeds(lineage, &pattern.seeds, id)?;
+    let LoweredSeeds {
+        bodies,
+        features,
+        seed_features,
+        join,
+    } = seeds(ir, lineage, &pattern.seeds, id)?;
     let count = |value| super::expr::dimension(value, &lineage.parameters, f64::from, "");
     let length = |value| {
         super::expr::dimension(
@@ -124,8 +218,14 @@ pub(super) fn pattern(
         )
     };
     let record = match &pattern.layout {
-        PatternLayout::Linear(layout) if layout.seed_only.is_none() => {
+        PatternLayout::Linear(layout)
+            if matches!(
+                layout.seed_only,
+                None | Some(cadmpeg_ir::design::dimension::Dimension::Literal(false))
+            ) =>
+        {
             let mut output = json!({"type":"rectangular"});
+            let mut emitted = false;
             for (index, linear) in [Some(&layout.first), layout.second.as_ref()]
                 .into_iter()
                 .enumerate()
@@ -135,6 +235,9 @@ pub(super) fn pattern(
                 };
                 if !run_supported(&linear.run) {
                     return Err(refuse());
+                }
+                if inactive_linear(ir, linear) {
+                    continue;
                 }
                 let direction = linear.direction.resolved.ok_or_else(refuse)?;
                 let dir = cadmpeg_ir::math::Vector3::from(direction);
@@ -153,6 +256,10 @@ pub(super) fn pattern(
                     }
                     _ => return Err(refuse()),
                 }
+                emitted = true;
+            }
+            if !emitted {
+                return Err(refuse());
             }
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"pattern","features":features,"bodies":bodies,"join":join,"pattern":output})
         }
@@ -250,7 +357,69 @@ pub(super) fn pattern(
         }
         _ => return Err(refuse()),
     };
+    if !suppressed {
+        note_pattern_effect(ir, lineage, feature, &bodies, &seed_features, join);
+    }
     Ok(record)
+}
+
+fn allocates_body(operation: &FeatureOperation) -> bool {
+    match operation {
+        FeatureOperation::Extrude(extrude) => {
+            matches!(extrude.output.boolean, Some(Boolean::NewBody))
+        }
+        FeatureOperation::Revolve(revolve) => {
+            matches!(revolve.output.boolean, Some(Boolean::NewBody))
+        }
+        FeatureOperation::Primitive(primitive) => {
+            matches!(primitive.output.boolean, Some(Boolean::NewBody))
+        }
+        _ => false,
+    }
+}
+
+fn note_pattern_effect(
+    ir: &cadmpeg_ir::document::CadIr,
+    lineage: &mut Lineage,
+    feature: &FeatureId,
+    bodies: &[String],
+    seed_features: &[FeatureId],
+    join: bool,
+) {
+    lineage.unavailable_features.insert(feature.clone());
+    for seed in seed_features {
+        let operation = ir
+            .design
+            .features
+            .iter()
+            .find(|item| &item.id == seed)
+            .map(|item| &item.definition.operation);
+        if operation.is_some_and(allocates_body) {
+            mark_bodies_untracked(lineage);
+        } else if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
+            for body in targets {
+                lineage.seal_body(&body);
+            }
+        } else {
+            let active = lineage.active_bodies.clone();
+            for body in active {
+                lineage.seal_body(&body);
+            }
+        }
+    }
+    if !bodies.is_empty() {
+        if join {
+            for body in bodies {
+                lineage.seal_body(body);
+            }
+        }
+        mark_bodies_untracked(lineage);
+    }
+}
+
+fn mark_bodies_untracked(lineage: &mut Lineage) {
+    lineage.body_counter_unavailable = true;
+    lineage.has_untracked_bodies = true;
 }
 
 pub(super) fn scale(
@@ -338,7 +507,7 @@ pub(super) fn remove(
         .as_slice()
         .iter()
         .map(|pick| {
-            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)
+            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)?
                 .filter(|body| lineage.active_bodies.contains(body))
                 .cloned()
                 .ok_or_else(refuse)
@@ -360,9 +529,10 @@ pub(super) fn remove(
 }
 
 pub(super) fn motion(
-    lineage: &Lineage,
+    lineage: &mut Lineage,
     transform: &cadmpeg_ir::design::ops::body::TransformBodies,
     id: u64,
+    feature: &FeatureId,
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
@@ -423,6 +593,12 @@ pub(super) fn motion(
         [] if output.get("angle").is_some() => json!(["0 mm", "0 mm", "0 mm"]),
         _ => return Err(refuse()),
     };
+    if !suppressed {
+        lineage.unavailable_features.insert(feature.clone());
+        for body in &selected {
+            lineage.seal_body(body);
+        }
+    }
     Ok(output)
 }
 

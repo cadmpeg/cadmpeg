@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::names::{
     Base64Bytes, CodecId, GenerationRole, Generator, HoleFaceRole, InstanceIndex, NameEntry,
-    NameKind, NameTable, NativeName, NativeNameValue, TopoName,
+    NameKind, NameTable, NativeName, NativeNameValue, SplitSide, TopoName,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, CornerRound, Hand, LimitOffset, LoopNesting, NativeOption,
@@ -72,6 +72,7 @@ fn every_design_type_has_a_schema() {
     generates::<Generator>(&mut generator);
     generates::<GenerationRole>(&mut generator);
     generates::<HoleFaceRole>(&mut generator);
+    generates::<SplitSide>(&mut generator);
     generates::<Ordered>(&mut generator);
     generates::<Unordered>(&mut generator);
     generates::<Members<Picked, Ordered>>(&mut generator);

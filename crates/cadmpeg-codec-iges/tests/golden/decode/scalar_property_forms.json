@@ -1071,7 +1071,26 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "presentation.level-function-not-projected",
+            "kind": "metadata_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "level function D3: no stated body, face, or carrier lies on level 0, so the level has no layer to describe",
+        "provenance": {
+          "format": "iges",
+          "offset": 405,
+          "stream": "iges",
+          "tag": "directory_entry:D3"
+        },
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "entities=14",
       "entity.406.form.2=1",
@@ -1109,7 +1128,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#3"
           },
           "source": "D3"
