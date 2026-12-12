@@ -342,6 +342,25 @@ fn the_feature_after_a_state_of_the_active_configuration_resolves_in_it() {
 }
 
 #[test]
+fn the_first_feature_after_a_state_that_is_not_stateless_resolves_in_it() {
+    let sketch = |name: &str| {
+        let id =
+            cadmpeg_ir::design::ids::SketchId::mint(format!("sldprt:model:sketch#{name}")).unwrap();
+        feature(name, FeatureOperation::Sketch(id))
+    };
+    let features = [
+        feature("a", dome(&[1])),
+        sketch("s"),
+        sketch("t"),
+        feature("b", dome(&[2])),
+    ];
+    let found = read(&features, StateBase::Empty, EvaluationStatus::Current).unwrap();
+    assert_eq!(found.feature, features[3].id);
+    assert_eq!(found.at, after(&features[0]));
+    assert!(read(&features[..3], StateBase::Empty, EvaluationStatus::Current).is_none());
+}
+
+#[test]
 fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let a = feature("a", dome(&[1]));
     let stored = |configuration: Option<&ConfigurationId>, content| Evaluation {

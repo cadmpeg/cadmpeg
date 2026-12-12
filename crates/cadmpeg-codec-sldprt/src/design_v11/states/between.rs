@@ -713,14 +713,19 @@ impl Reader<'_, '_> {
 }
 
 impl Reader<'_, '_> {
-    /// The feature after `feature` where it reads `state`, the active
-    /// configuration's, and a pick of it resolves there.
+    /// The first feature after `feature` that is not stateless (§5.4), where
+    /// it reads `state`, the active configuration's, and a pick of it
+    /// resolves there.
     fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Option<Resolved> {
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
             return None;
         }
         let index = self.features.iter().position(|held| &held.id == feature)?;
-        let next = self.features.get(index.checked_add(1)?)?;
+        let next = self
+            .features
+            .iter()
+            .skip(index.checked_add(1)?)
+            .find(|held| !super::stateless(held))?;
         let (operation, derived) = resolved::resolved(&next.definition.operation, state)?;
         Some(Resolved {
             feature: next.id.clone(),
