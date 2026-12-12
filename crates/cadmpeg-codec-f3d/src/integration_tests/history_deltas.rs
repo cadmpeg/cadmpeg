@@ -182,9 +182,16 @@ fn history_deltas_match_snapshots() {
             let bytes = scan.entry_bytes(&brep.name).unwrap();
             // The oracle compares bound topology, so binding runs without its work cap.
             let work = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
-            if let Some(mut history) =
-                crate::history::decode(&ctx, bytes, &brep.name, width, &mut allowance, &work)
-                    .unwrap()
+            if let Some(mut history) = crate::history::decode(
+                &ctx,
+                bytes,
+                &brep.name,
+                width,
+                &mut allowance,
+                &work,
+                crate::history_records::RowIds::Minted,
+            )
+            .unwrap()
             {
                 assert!(
                     history

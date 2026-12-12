@@ -28,6 +28,9 @@ pub(crate) struct AsmHistory {
     states: Vec<AsmDeltaState>,
     pub(crate) topology_scope: AsmTopologyScope,
     pub(crate) materialized: MaterializedTopologies,
+    /// Framing errors of the history records that
+    /// [`Self::retain_state_headers`] dropped, in record order.
+    pub(crate) framing_errors: Vec<String>,
 }
 
 impl AsmHistory {
@@ -46,6 +49,7 @@ impl AsmHistory {
             states,
             topology_scope: AsmTopologyScope::Complete,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
         }
     }
 
@@ -64,6 +68,41 @@ impl AsmHistory {
 
     pub(crate) fn history_entry_count(&self) -> Option<i64> {
         self.preamble.map(|preamble| preamble.history_entry_count)
+    }
+
+    /// The errors of the history records whose framing failed, in record
+    /// order, including those of records that were dropped.
+    pub(crate) fn framing_errors(&self) -> impl Iterator<Item = &str> {
+        self.framing_errors.iter().map(String::as_str).chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .filter_map(AsmHistoryRecord::framing_error),
+        )
+    }
+
+    /// Drops the bulletin boards and history records of every state and
+    /// keeps the framing errors of the records. The source image holds the
+    /// bytes of both verbatim.
+    pub(crate) fn retain_state_headers(&mut self) {
+        for state in &mut self.states {
+            self.framing_errors.extend(
+                state
+                    .records
+                    .iter()
+                    .filter_map(AsmHistoryRecord::framing_error)
+                    .map(str::to_owned),
+            );
+            state.bulletin_boards = Vec::new();
+            state.records = Vec::new();
+        }
+    }
+
+    /// Whether the states keep no bulletin board and no history record.
+    pub(crate) fn holds_state_headers_only(&self) -> bool {
+        self.states
+            .iter()
+            .all(|state| state.bulletin_boards.is_empty() && state.records.is_empty())
     }
 }
 
@@ -115,6 +154,7 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
             states: wire.states,
             topology_scope: wire.topology_scope,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
         })
     }
 }
@@ -912,9 +952,24 @@ impl From<AsmHistoryRecord> for AsmHistoryRecordWire {
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SharedText(Arc<str>);
 
+/// Whether a history read mints the native ids of the bulletin boards,
+/// entity changes and history records of its states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowIds {
+    Minted,
+    /// The rows are dropped before a native id of them is read.
+    Omitted,
+}
+
 impl SharedText {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The empty id of a row whose id is not minted.
+    pub(crate) fn omitted() -> Self {
+        static EMPTY: std::sync::LazyLock<Arc<str>> = std::sync::LazyLock::new(|| Arc::from(""));
+        Self(Arc::clone(&EMPTY))
     }
 
     /// The shared text, for an identity that keeps the same allocation.

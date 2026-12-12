@@ -1056,9 +1056,7 @@ fn report_design_projection_gaps(
     for error in native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
-        .flat_map(|state| &state.records)
-        .filter_map(|record| record.framing_error())
+        .flat_map(crate::history_records::AsmHistory::framing_errors)
     {
         push_loss_vec(
             &mut report.losses,

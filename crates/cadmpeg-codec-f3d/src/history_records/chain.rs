@@ -1822,6 +1822,11 @@ impl AsmHistory {
         self.materialized.record_archive.get().map(Box::as_ref)
     }
 
+    /// Drop the cached record archive and subtype table.
+    pub(crate) fn release_record_archive(&mut self) {
+        self.materialized.record_archive = OnceLock::new();
+    }
+
     /// The native ids of the states that hold a body.
     pub(crate) fn body_states(&self) -> Vec<&str> {
         let Some(order) = self

@@ -13,7 +13,7 @@
 use crate::bytes::int_at;
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
-    AsmHistoryRecord, AsmPreamble,
+    AsmHistoryRecord, AsmPreamble, RowIds,
 };
 use cadmpeg_asm::history::{
     delta_state_offsets, frame_state_records, read_delta_state_header, snapshot_revision_ids,
@@ -201,11 +201,12 @@ pub(crate) fn decode(
     width: RefWidth,
     remaining_retained_bytes: &mut u64,
     binding_work: &cadmpeg_core::decode::WorkBudget,
+    ids: RowIds,
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
     decode_framed(
         ctx,
         bytes,
-        stream,
+        (stream, ids),
         width,
         remaining_retained_bytes,
         binding_work,
@@ -235,13 +236,14 @@ pub(crate) struct HistoryFailure {
 fn decode_framed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    stream: &str,
+    (stream, ids): (&str, RowIds),
     width: RefWidth,
     remaining_retained_bytes: &mut u64,
     binding_work: &cadmpeg_core::decode::WorkBudget,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
     let framing = HistoryFraming::scan(bytes, stream);
-    let Some((mut states, preframed_records)) = read_states(ctx, bytes, stream, width, &framing)?
+    let Some((mut states, preframed_records)) =
+        read_states(ctx, bytes, (stream, ids), width, &framing)?
     else {
         return Ok(None);
     };
@@ -288,7 +290,7 @@ type ReadStates = (Vec<AsmDeltaState>, Vec<cadmpeg_asm::sab::Record>);
 fn read_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    stream: &str,
+    (stream, ids): (&str, RowIds),
     width: RefWidth,
     framing: &HistoryFraming,
 ) -> Result<Option<ReadStates>, cadmpeg_core::CodecError> {
@@ -307,9 +309,14 @@ fn read_states(
         let state_record_id = delta_state_record_id(&header, stream);
         // The boards and records of the state share the text of its id.
         let parent = crate::history_records::SharedText::from(state_record_id.as_str());
-        let Some((bulletin_boards, body_end)) =
-            decode_bulletin_boards(bytes, header.body_start, stream, offset, &parent, width)
-        else {
+        let Some((bulletin_boards, body_end)) = decode_bulletin_boards(
+            bytes,
+            header.body_start,
+            (stream, ids),
+            offset,
+            &parent,
+            width,
+        ) else {
             return Err(cadmpeg_core::CodecError::malformed(format_args!(
                 "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
             )));
@@ -319,7 +326,7 @@ fn read_states(
             bytes,
             body_end,
             framing.delta_offsets.get(ordinal + 1).copied(),
-            (stream, &parent),
+            (stream, &parent, ids),
             width,
             &mut preframed_records,
         )?;
@@ -345,7 +352,8 @@ pub(crate) fn decode_unbound(
     width: RefWidth,
 ) -> Result<Option<(Vec<AsmDeltaState>, HistoricalRecordArchive)>, cadmpeg_core::CodecError> {
     let framing = HistoryFraming::scan(bytes, stream);
-    let Some((states, preframed_records)) = read_states(ctx, bytes, stream, width, &framing)?
+    let Some((states, preframed_records)) =
+        read_states(ctx, bytes, (stream, RowIds::Minted), width, &framing)?
     else {
         return Ok(None);
     };
@@ -359,6 +367,73 @@ pub(crate) fn decode_unbound(
     let archive =
         decode_record_archive_with_preframed(ctx, &states, bytes, width, Some(&mut preframed))?;
     Ok(archive.map(|archive| (states, archive)))
+}
+
+/// The states of the ASM history of the BREP stream `bytes` with their
+/// bulletin boards and history records, read without binding historical
+/// topology; `None` where the stream holds no history.
+fn decode_state_children(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    stream: &str,
+) -> Result<Option<Vec<AsmDeltaState>>, cadmpeg_core::CodecError> {
+    let width =
+        cadmpeg_asm::asm_header::parse(bytes).map_or(RefWidth::Eight, |header| header.width);
+    let framing = HistoryFraming::scan(bytes, stream);
+    Ok(
+        read_states(ctx, bytes, (stream, RowIds::Minted), width, &framing)?
+            .map(|(states, _)| states),
+    )
+}
+
+/// The BREP stream that holds the ASM history `history_id`.
+pub(crate) fn history_stream(history_id: &str) -> Option<&str> {
+    history_id
+        .strip_prefix(crate::ids::SCHEME_PREFIX)
+        .and_then(|id| id.rsplit_once(":asm-history#"))
+        .map(|(stream, _)| stream)
+}
+
+/// Fill the bulletin boards and history records of each history of
+/// `histories` that keeps its state headers alone, from its BREP stream in
+/// `scan`. A history whose stream does not hold its states stays as it is.
+pub(crate) fn restore_state_children(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &crate::container::ContainerScan<'_>,
+    histories: &mut [AsmHistory],
+) -> Result<(), cadmpeg_core::CodecError> {
+    for history in histories {
+        if !history.holds_state_headers_only() {
+            continue;
+        }
+        let Some(stream) = history_stream(&history.id) else {
+            continue;
+        };
+        let Some(bytes) = scan
+            .entry_view(stream)
+            .map(cadmpeg_core::decode::View::window)
+        else {
+            continue;
+        };
+        let children = match decode_state_children(ctx, bytes, stream) {
+            Ok(Some(children)) => children,
+            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+            Ok(None) | Err(_) => continue,
+        };
+        if children.len() != history.states().len()
+            || children
+                .iter()
+                .zip(history.states())
+                .any(|(child, state)| child.id != state.id)
+        {
+            continue;
+        }
+        for (state, child) in history.states_mut().iter_mut().zip(children) {
+            state.bulletin_boards = child.bulletin_boards;
+            state.records = child.records;
+        }
+    }
+    Ok(())
 }
 
 /// Decode the header-only index of one ASM history stream.
@@ -776,7 +851,7 @@ fn entity_change_kind(kind: EntityChange) -> AsmEntityChangeKind {
 fn decode_bulletin_boards(
     bytes: &[u8],
     position: usize,
-    stream: &str,
+    (stream, ids): (&str, RowIds),
     state_offset: usize,
     state_id: &crate::history_records::SharedText,
     width: RefWidth,
@@ -788,16 +863,18 @@ fn decode_bulletin_boards(
             owner_ref,
             number,
         } => {
-            let id = crate::ids::native_scoped_id(
-                stream,
-                "asm-bulletin-board",
-                format_args!("{state_offset:010}:{:06}", boards.len()),
-            );
+            let id = row_id(ids, || {
+                crate::ids::native_scoped_id(
+                    stream,
+                    "asm-bulletin-board",
+                    format_args!("{state_offset:010}:{:06}", boards.len()),
+                )
+            });
             if let Some(board) = boards.last_mut() {
                 board.changes.shrink_to_fit();
             }
             boards.push(AsmBulletinBoard {
-                id: id.into(),
+                id,
                 parent: state_id.clone(),
                 byte_offset: u64_from_index(offset),
                 owner_ref,
@@ -810,14 +887,16 @@ fn decode_bulletin_boards(
             else {
                 return;
             };
-            let id = crate::ids::native_scoped_id(
-                stream,
-                "asm-entity-change",
-                format_args!("{state_offset:010}:{ordinal:06}:{:06}", board.changes.len()),
-            );
+            let id = row_id(ids, || {
+                crate::ids::native_scoped_id(
+                    stream,
+                    "asm-entity-change",
+                    format_args!("{state_offset:010}:{ordinal:06}:{:06}", board.changes.len()),
+                )
+            });
             let parent = board.id.clone();
             board.changes.push(AsmEntityChange {
-                id: id.into(),
+                id,
                 parent,
                 byte_offset: u64_from_index(offset),
                 kind: entity_change_kind(kind),
@@ -836,7 +915,7 @@ fn decode_history_records(
     bytes: &[u8],
     state_end: usize,
     next_delta: Option<usize>,
-    (stream, state_id): (&str, &crate::history_records::SharedText),
+    (stream, state_id, ids): (&str, &crate::history_records::SharedText, RowIds),
     width: RefWidth,
     preframed_records: &mut Vec<cadmpeg_asm::sab::Record>,
 ) -> Result<Vec<AsmHistoryRecord>, cadmpeg_core::CodecError> {
@@ -862,11 +941,13 @@ fn decode_history_records(
                 })?;
                 let raw_bytes = source.to_vec();
 
-                let id = crate::ids::native_scoped_id(
-                    stream,
-                    "asm-history-record",
-                    format_args!("{:010}", record.offset),
-                );
+                let id = row_id(ids, || {
+                    crate::ids::native_scoped_id(
+                        stream,
+                        "asm-history-record",
+                        format_args!("{:010}", record.offset),
+                    )
+                });
                 let parent = state_id.clone();
                 let record_offset = record.offset;
                 let record_index = record.index;
@@ -880,7 +961,7 @@ fn decode_history_records(
                     record.name
                 };
                 decoded.push(AsmHistoryRecord {
-                    id: id.into(),
+                    id,
                     parent,
                     revision_id: None,
                     byte_offset: u64_from_index(record_offset),
@@ -901,14 +982,16 @@ fn decode_history_records(
         } => {
             let raw_bytes = bytes[start..limit].to_vec();
             let mut decoded = Vec::new();
-            let id = crate::ids::native_scoped_id(
-                stream,
-                "asm-history-record",
-                format_args!("{start:010}"),
-            );
+            let id = row_id(ids, || {
+                crate::ids::native_scoped_id(
+                    stream,
+                    "asm-history-record",
+                    format_args!("{start:010}"),
+                )
+            });
             let parent = state_id.clone();
             decoded.push(AsmHistoryRecord {
-                id: id.into(),
+                id,
                 parent,
                 revision_id: None,
                 byte_offset: u64_from_index(start),
@@ -917,6 +1000,13 @@ fn decode_history_records(
             });
             Ok(decoded)
         }
+    }
+}
+
+fn row_id(ids: RowIds, mint: impl FnOnce() -> String) -> crate::history_records::SharedText {
+    match ids {
+        RowIds::Minted => mint().into(),
+        RowIds::Omitted => crate::history_records::SharedText::omitted(),
     }
 }
 

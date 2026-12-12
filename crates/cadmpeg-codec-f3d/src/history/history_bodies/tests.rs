@@ -231,6 +231,7 @@ fn run(
         width,
         &mut allowance,
         &WorkBudget::new(1 << 20),
+        crate::history_records::RowIds::Minted,
     )
     .unwrap()
     .unwrap();
@@ -421,6 +422,7 @@ fn invalid_body_topology_reports_the_undecoded_body() {
             width,
             &mut allowance,
             &WorkBudget::new(1 << 20),
+            crate::history_records::RowIds::Minted,
         )
         .unwrap()
         .unwrap();

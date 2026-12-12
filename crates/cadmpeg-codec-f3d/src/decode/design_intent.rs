@@ -21,7 +21,7 @@ use super::prereqs::{
 use super::{push_loss_vec, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
-use crate::history_records::AsmHistory;
+use crate::history_records::{AsmHistory, RowIds};
 use crate::native::F3dNative;
 use crate::records::{
     bodies::DesignBodyBounds,
@@ -404,7 +404,7 @@ fn decode_asm_history(
     scan: &ContainerScan,
     history_brep: &container::BrepFacts,
     remaining_retained_bytes: &mut u64,
-    binding_work: &WorkBudget,
+    (binding_work, ids): (&WorkBudget, RowIds),
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<AsmHistory>, CodecError> {
     let bytes = scan.entry_bytes(&history_brep.name)?;
@@ -415,6 +415,7 @@ fn decode_asm_history(
         history_ref_width(history_brep),
         remaining_retained_bytes,
         binding_work,
+        ids,
     ) {
         Ok(history) => Ok(history),
         Err(failure) => {
@@ -447,6 +448,13 @@ struct HistoryBudget {
     retained: u64,
 }
 
+/// How [`decode_histories`] reads each history.
+#[derive(Clone, Copy)]
+struct HistoryReads {
+    workers: usize,
+    ids: RowIds,
+}
+
 impl Histories {
     fn read(
         &mut self,
@@ -454,6 +462,7 @@ impl Histories {
         scan: &ContainerScan<'_>,
         breps: &[&container::BrepFacts],
         budget: &mut HistoryBudget,
+        ids: RowIds,
     ) -> Result<(), CodecError> {
         for brep in breps {
             let work = WorkBudget::new(budget.work);
@@ -462,7 +471,7 @@ impl Histories {
                 scan,
                 brep,
                 &mut budget.retained,
-                &work,
+                (&work, ids),
                 &mut self.given_up,
             )?);
             self.unbound += usize::from(work.exhausted());
@@ -502,7 +511,7 @@ fn decode_histories(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     mut budget: HistoryBudget,
-    workers: usize,
+    HistoryReads { workers, ids }: HistoryReads,
 ) -> Result<Histories, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
@@ -517,7 +526,7 @@ fn decode_histories(
         let runs = ctx.fork_prefix(2, &groups, |local, group| {
             let mut remaining = share;
             let mut run = Histories::default();
-            run.read(local, scan, group, &mut remaining).ok()?;
+            run.read(local, scan, group, &mut remaining, ids).ok()?;
             if run.unbound != 0
                 || run
                     .decoded
@@ -536,13 +545,14 @@ fn decode_histories(
             histories.given_up.extend(run.given_up);
         }
     }
-    histories.read(ctx, scan, pending, &mut budget)?;
+    histories.read(ctx, scan, pending, &mut budget, ids)?;
     Ok(histories)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{container, decode_histories, Histories, HistoryBudget, MAX_HISTORY_BINDING_WORK};
+    use crate::history_records::RowIds;
     use crate::test_support::{
         body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
         with_decode_context, zip_fixture::with_scan,
@@ -582,7 +592,16 @@ mod tests {
         with_scan(&archive, |scan| {
             let read = |workers, budget| {
                 with_decode_context(|ctx| {
-                    let run = decode_histories(ctx, scan, budget, workers).unwrap();
+                    let run = decode_histories(
+                        ctx,
+                        scan,
+                        budget,
+                        super::HistoryReads {
+                            workers,
+                            ids: RowIds::Minted,
+                        },
+                    )
+                    .unwrap();
                     (
                         run.decoded,
                         run.unbound,
@@ -604,7 +623,7 @@ mod tests {
                 let mut left = full;
                 let first = container::history_breps(scan).next().unwrap();
                 Histories::default()
-                    .read(ctx, scan, &[first], &mut left)
+                    .read(ctx, scan, &[first], &mut left, RowIds::Minted)
                     .unwrap();
                 HistoryBudget {
                     work: full.work - left.work,
@@ -772,7 +791,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 work: MAX_HISTORY_BINDING_WORK,
                 retained: prereqs.history_retained_allowance,
             },
-            (cadmpeg_core::parallelism() - 1) / crate::history::binding::MAX_BINDING_WORKERS,
+            HistoryReads {
+                workers: (cadmpeg_core::parallelism() - 1)
+                    / crate::history::binding::MAX_BINDING_WORKERS,
+                ids: match geometry.path {
+                    DesignPath::Geometry => RowIds::Omitted,
+                    DesignPath::Bodyless => RowIds::Minted,
+                },
+            },
         );
         let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
@@ -1028,6 +1054,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &prereqs.design_body_bindings,
         &mut losses,
     )?;
+    if matches!(geometry.path, DesignPath::Geometry) {
+        for history in &mut design.asm_histories {
+            history.retain_state_headers();
+        }
+    }
     // These reads report source assumptions independently of the legacy feature projection.
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     crate::design::features::read(
@@ -1248,6 +1279,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         geometry.primary_brep,
     );
+    for history in &mut design.asm_histories {
+        history.release_record_archive();
+    }
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {

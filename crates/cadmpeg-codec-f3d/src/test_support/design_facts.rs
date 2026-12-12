@@ -111,6 +111,7 @@ pub(crate) fn source_histories(bytes: &[u8]) -> Vec<crate::history_records::AsmH
                         &cadmpeg_core::decode::WorkBudget::new(
                             crate::history::binding::MAX_HISTORY_BINDING_WORK,
                         ),
+                        crate::history_records::RowIds::Minted,
                     )
                     .unwrap()
                     .expect("history")

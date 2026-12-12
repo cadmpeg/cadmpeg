@@ -956,9 +956,9 @@ fn the_cube_is_one_base_feature_item_of_the_timeline() {
 
 #[test]
 fn the_history_is_one_insertion_state() {
-    let (_, ir) = write(&scoped_cube());
-    let native = f3d_native(&ir);
-    let [history] = native.asm_histories.as_slice() else {
+    let (_, ir, bytes) = write_bytes(&scoped_cube());
+    let histories = crate::test_support::history::with_state_children(&bytes, &ir);
+    let [history] = histories.as_slice() else {
         panic!("one ASM history");
     };
     let preamble = history.preamble.expect("a history preamble");
