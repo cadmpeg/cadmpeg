@@ -1329,6 +1329,9 @@ pub(crate) struct Projection {
     /// For each parsed explicit B-rep input entity, the entities that read
     /// it. An input that a given-up entity reads is dropped with it.
     pub(crate) supports: BTreeMap<u32, BTreeSet<u32>>,
+    /// The view and sheet records of the drawing pass, views first, for
+    /// [`super::drawing::admit`] once every other record is charged.
+    pub(crate) drawings: Vec<super::drawing::PendingDrawing>,
 }
 
 fn positive_sequence(value: i64) -> Option<u32> {
@@ -3110,13 +3113,14 @@ pub(crate) fn project_geometry(
     )?
     .merge_into(&mut decoded, &mut losses);
 
+    let mut drawings = Vec::new();
     super::drawing::project(
-        ir,
         directory,
         parameters,
         trailing_pointer_analysis,
         global,
         ctx,
+        &mut drawings,
     )?
     .merge_into(&mut decoded, &mut losses);
 
@@ -3132,6 +3136,7 @@ pub(crate) fn project_geometry(
         boundary_vertex_derivations,
         sequences,
         supports,
+        drawings,
     })
 }
 
