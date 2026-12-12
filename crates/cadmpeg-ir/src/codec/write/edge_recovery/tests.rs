@@ -327,7 +327,7 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
 }
 
 #[test]
-fn a_nonplanar_pcurve_is_fitted_with_reported_sampled_residual() {
+fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
     use crate::geometry::CurveGeometry;
     use crate::index::{ModelIndex, StandardIndex};
 
@@ -345,10 +345,19 @@ fn a_nonplanar_pcurve_is_fitted_with_reported_sampled_residual() {
             .geometry,
         CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(_))
     ));
-    assert_eq!(
-        recovered.sampled_fits,
-        vec![ir.geometry.edges[0].id.clone()]
-    );
+    assert!(recovered.sampled_fits.is_empty());
+    let crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(nurbs)) =
+        &index
+            .curves(curve.as_str(), StandardIndex)
+            .unwrap()
+            .geometry
+    else {
+        panic!("bounded spline")
+    };
+    for span in nurbs.knots().windows(2) {
+        let angle = std::f64::consts::FRAC_PI_2 * (span[1] - span[0]);
+        assert!(angle * angle / 8.0 <= recovered.residual_limit);
+    }
     let midpoint =
         crate::eval::model_curve_point_by_id(EvaluationAdmission::Standard, &index, curve, 0.5)
             .unwrap()
@@ -499,4 +508,18 @@ fn planar_circles_recover_in_both_edge_directions() {
             assert!(actual.distance(expected) < 1.0e-10);
         }
     }
+}
+
+#[test]
+fn certified_helix_refuses_at_the_subdivision_cap() {
+    let mut ir = cylinder_pcurve(
+        Point2::new(std::f64::consts::FRAC_PI_2, 1.0),
+        Point3::new(0.0, 1.0, 1.0),
+    );
+    ir.geometry.edges[0].tolerance = crate::scalar::PositiveLength::new(1.0e-15);
+    let recovered = recover(&ir);
+    assert_eq!(
+        recovered.document.geometry.edges[0].carrier,
+        EdgeCarrier::Free
+    );
 }

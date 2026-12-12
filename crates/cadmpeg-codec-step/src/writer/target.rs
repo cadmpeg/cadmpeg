@@ -109,9 +109,29 @@ pub(crate) fn recover_tolerant_edges<'a>(
         .filter(|(_, edge)| {
             edge.tolerance.is_some()
                 && pcurve_edges.contains(&edge.id)
-                && edge
-                    .curve()
-                    .is_some_and(|curve| unknown_curves.contains(curve))
+                && edge.curve().is_some_and(|curve| {
+                    unknown_curves.contains(curve)
+                        || ir
+                            .geometry
+                            .curves
+                            .iter()
+                            .find(|c| &c.id == curve)
+                            .is_some_and(|c| {
+                                if let CurveGeometry::Procedural { construction, .. } = &c.geometry
+                                {
+                                    ir.geometry
+                                        .procedural_curves
+                                        .iter()
+                                        .find(|p| &p.id == construction)
+                                        .and_then(|p| p.cache_fit_tolerance())
+                                        .is_some_and(|fit| {
+                                            edge.tolerance.is_some_and(|t| fit.get() > t.get())
+                                        })
+                                } else {
+                                    false
+                                }
+                            })
+                })
         })
         .map(|(ordinal, _)| ordinal)
         .collect();
@@ -124,9 +144,70 @@ pub(crate) fn recover_tolerant_edges<'a>(
     }
     let recovered =
         cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&working, context)?;
-    let recovered_edges = recovered.recovered_edges;
+    let mut recovered_edges = recovered.recovered_edges;
     let mut document = recovered.document.into_owned();
     for ordinal in replaced {
+        let original = &ir.geometry.edges[ordinal];
+        let unknown = original
+            .curve()
+            .is_some_and(|id| unknown_curves.contains(id));
+        if !unknown && recovered_edges.contains(&original.id) {
+            let new_index = cadmpeg_ir::index::ModelIndex::new_model_only(&document);
+            let replacement = &document.geometry.edges[ordinal];
+            let refusal = std::cell::Cell::new(None);
+            let disagrees = (|| {
+                let old_range = original.param_range()?.get();
+                let new_range = replacement.param_range()?.get();
+                let tolerance = original.tolerance?.get();
+                for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let at = |index: &cadmpeg_ir::index::ModelIndex<'_>, id, range: [f64; 2]| {
+                        cadmpeg_ir::eval::finite_or_refusal(
+                            cadmpeg_ir::eval::model_curve_point_by_id(
+                                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+                                index,
+                                id,
+                                range[0] * (1.0 - fraction) + range[1] * fraction,
+                            ),
+                        )
+                        .unwrap_or_else(|limit| {
+                            refusal.set(Some(limit));
+                            None
+                        })
+                        .map(|p| p.get())
+                    };
+                    let old_curve = ir
+                        .geometry
+                        .curves
+                        .iter()
+                        .find(|c| Some(&c.id) == original.curve())?;
+                    let old = cadmpeg_ir::eval::finite_or_refusal(
+                        cadmpeg_ir::eval::decode::curve_point_solved(
+                            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+                            old_curve.geometry.solved_cache()?,
+                            old_range[0] * (1.0 - fraction) + old_range[1] * fraction,
+                        ),
+                    )
+                    .unwrap_or_else(|limit| {
+                        refusal.set(Some(limit));
+                        None
+                    })?
+                    .get();
+                    if old.distance(at(&new_index, replacement.curve()?, new_range)?)
+                        > 2.0 * tolerance
+                    {
+                        return Some(true);
+                    }
+                }
+                Some(false)
+            })()
+            .unwrap_or(false);
+            if let Some(limit) = refusal.get() {
+                return Err(limit);
+            }
+            if !disagrees || recovered.sampled_fits.contains(&original.id) {
+                recovered_edges.remove(&original.id);
+            }
+        }
         if !recovered_edges.contains(&document.geometry.edges[ordinal].id) {
             document.geometry.edges[ordinal].carrier = ir.geometry.edges[ordinal].carrier.clone();
         }

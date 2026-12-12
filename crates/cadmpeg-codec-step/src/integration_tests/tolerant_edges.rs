@@ -51,7 +51,7 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
         ),
     ];
     for surface_geometry in surfaces {
-        for missing in [true, false] {
+        for mode in 0..3 {
             let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
             let coedge = ir
                 .geometry
@@ -119,7 +119,7 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
             });
-            if missing {
+            if mode == 0 {
                 ir.geometry.edges[0].carrier = EdgeCarrier::Free;
             } else {
                 let id = ir.geometry.edges[0].curve().unwrap().clone();
@@ -131,6 +131,73 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                     .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
                     cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
                 );
+            }
+            if mode >= 2 {
+                use cadmpeg_ir::geometry::intersection_curves::{
+                    IntcurveSupportContext, IntcurveSupportSide,
+                };
+                use cadmpeg_ir::geometry::procedural_curves::{
+                    ProceduralCurveDefinition, SupportPcurve,
+                };
+                use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+                let construction: cadmpeg_ir::ids::ProceduralCurveId =
+                    "test:tolerant:construction#0".try_into().unwrap();
+                let context = IntcurveSupportContext::without_discontinuities(
+                    [
+                        IntcurveSupportSide {
+                            surface: Some(surface_id.clone()),
+                            pcurve: Some(SupportPcurve::new(
+                                ir.geometry.pcurves.last().unwrap().geometry.clone(),
+                                Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                            )),
+                        },
+                        IntcurveSupportSide {
+                            surface: None,
+                            pcurve: None,
+                        },
+                    ],
+                    [0.0, 1.0],
+                )
+                .unwrap();
+                ir.geometry
+                    .procedural_curves
+                    .push(cadmpeg_ir::geometry::ProceduralCurve::new(
+                        construction.clone(),
+                        ProceduralCurveDefinition::SurfaceCurve {
+                            family: SurfaceCurveFamily::Parametric {
+                                context,
+                                tail: None,
+                            },
+                            fit_tolerance: Some(
+                                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.1)
+                                    .unwrap(),
+                            ),
+                        },
+                    ));
+                let id = ir.geometry.edges[0].curve().unwrap().clone();
+                let cache = cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
+                    cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+                            points: vec![
+                                Point3::new(20.0, 20.0, 20.0),
+                                Point3::new(21.0, 20.0, 20.0),
+                            ],
+                        },
+                        false,
+                    )
+                    .unwrap(),
+                );
+                ir.geometry
+                    .curves
+                    .iter_mut()
+                    .find(|c| c.id == id)
+                    .unwrap()
+                    .geometry = cadmpeg_ir::geometry::CurveGeometry::Procedural {
+                    construction,
+                    cache: (mode == 2).then_some(cache),
+                };
             }
             let tolerance = 1.0e-5;
             ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance);
@@ -162,6 +229,12 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 refused.geometry.edges[0].carrier
             );
             let recovered = crate::writer::target::recover_tolerant_edges(&ir, &context).unwrap();
+            if mode == 2 {
+                assert_ne!(
+                    recovered.document.geometry.edges[0].carrier,
+                    ir.geometry.edges[0].carrier
+                );
+            }
             let edge = &recovered.document.geometry.edges[0];
             let curve = recovered
                 .document
@@ -172,7 +245,8 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 .unwrap();
             let range = edge.param_range().unwrap().get();
             for (i, point) in expected.iter().enumerate() {
-                let t = range[0] + (range[1] - range[0]) * i as f64 / 128.0;
+                let t =
+                    range[0] + (range[1] - range[0]) * f64::from(u32::try_from(i).unwrap()) / 128.0;
                 let actual = decode::curve_point(EvaluationAdmission::Standard, &curve.geometry, t)
                     .unwrap()
                     .get();
