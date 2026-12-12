@@ -5038,9 +5038,8 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             F3dLossCode::SurfaceShapeNotDecoded,
             format_args!(
                 "{} face(s) rest on spline/procedural surfaces whose shape was not decoded into a \
-             typed carrier (no inline cached B-spline block: the cache is reached through a \
-             subtype reference, or the record is a procedural form this codec does not \
-             evaluate); the face, its loops, and trims are emitted with an unknown-geometry \
+             typed carrier (the resolved subtype has no supported solved B-spline cache \
+             or evaluable construction); the face, its loops, and trims are emitted with an unknown-geometry \
              surface linking to the preserved record bytes. Topology is transferred; the \
              underlying surface shape is not. Native kinds: {}.",
                 s.unknown_surface_faces(),
