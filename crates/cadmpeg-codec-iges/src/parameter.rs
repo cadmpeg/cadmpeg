@@ -1966,7 +1966,7 @@ fn units_data_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-fn drawing_primary_end(record: &ParameterRecord, form: i64) -> usize {
+pub(crate) fn drawing_primary_end(record: &ParameterRecord, form: i64) -> usize {
     let view_width = match form {
         0 => 3,
         1 => 4,

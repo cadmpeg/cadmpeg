@@ -247,6 +247,7 @@ pub(crate) struct ResolvedGlobal {
     drafting_standard: i64,
     numeric: NumericDeclarations,
     minimum_resolution: NonNegativeReal,
+    unit_mm: Option<PositiveReal>,
     length_factor_mm: Option<PositiveReal>,
     line_weight_scale: Option<LineWeightScale>,
     declaration: VersionDeclaration,
@@ -277,6 +278,8 @@ impl GlobalRecord {
 /// Length-valued Global view. It exists only when the millimetre factor resolved.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProjectedGlobal {
+    /// The millimetre length of the model unit, before the model scale.
+    unit_mm: PositiveReal,
     length_factor_mm: PositiveReal,
     minimum_resolution_mm: f64,
     precision: RealPrecision,
@@ -995,6 +998,18 @@ fn delegated_unit_factor_mm(name: &str) -> Option<f64> {
     }
 }
 
+/// The millimetre length of the unit that a Type 406 Form 17 drawing-units
+/// property states: its flag, or for flag 3 its unit name.
+pub(crate) fn drawing_unit_factor_mm(flag: i64, name: &[u8]) -> Option<f64> {
+    if flag == 3 {
+        std::str::from_utf8(name)
+            .ok()
+            .and_then(delegated_unit_factor_mm)
+    } else {
+        enumerated_unit_factor_mm(flag)
+    }
+}
+
 const fn enumerated_unit_factor_mm(flag: i64) -> Option<f64> {
     match flag {
         1 => Some(25.4),
@@ -1511,6 +1526,7 @@ impl Resolution {
             model_scale: scale,
             units_flag,
             units_name,
+            unit_mm: unit_mm.and_then(PositiveReal::new),
             length_factor_mm,
         }
     }
@@ -1521,6 +1537,8 @@ struct LengthUnit {
     model_scale: Option<PositiveReal>,
     units_flag: Option<i64>,
     units_name: Option<String>,
+    /// The millimetre length of the model unit, before the model scale.
+    unit_mm: Option<PositiveReal>,
     length_factor_mm: Option<PositiveReal>,
 }
 
@@ -1634,6 +1652,7 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
         model_scale,
         units_flag,
         units_name,
+        unit_mm,
         length_factor_mm,
     } = resolution.length_unit(global_table);
     let line_weight_scale = resolution.line_weight_scale(global_table);
@@ -1689,6 +1708,7 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
             double_significance,
         },
         minimum_resolution,
+        unit_mm,
         length_factor_mm,
         line_weight_scale,
         declaration,
@@ -1701,6 +1721,7 @@ impl ResolvedGlobal {
     pub(crate) fn length_context(&self) -> Option<ProjectedGlobal> {
         let length_factor_mm = self.length_factor_mm?;
         Some(ProjectedGlobal {
+            unit_mm: self.unit_mm?,
             length_factor_mm,
             minimum_resolution_mm: self.minimum_resolution.get() * length_factor_mm.get(),
             precision: self.real_precision(),
@@ -1884,6 +1905,11 @@ impl ProjectedGlobal {
 
     pub(crate) fn length_factor_mm(&self) -> f64 {
         self.length_factor_mm.get()
+    }
+
+    /// The millimetre length of the model unit, before the model scale.
+    pub(crate) fn unit_mm(&self) -> f64 {
+        self.unit_mm.get()
     }
 
     pub(crate) fn minimum_resolution_mm(&self) -> f64 {

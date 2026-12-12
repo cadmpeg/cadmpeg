@@ -310,6 +310,13 @@ minter!(
     "curve"
 );
 minter!(
+    /// The drawing record named by this key.
+    drawing,
+    cadmpeg_ir::drawings::DrawingId,
+    "model",
+    "drawing"
+);
+minter!(
     /// The edge named by this key.
     edge,
     EdgeId,

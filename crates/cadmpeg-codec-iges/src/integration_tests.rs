@@ -978,9 +978,18 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 "{name}: {:#?}",
                 result.report().losses
             );
+        } else if name == "drawing" {
+            assert_eq!(
+                loss_codes,
+                vec![IgesLossCode::DrawingAnnotationsNotProjected.kind()],
+                "{name}: {:#?}",
+                result.report().losses
+            );
         } else {
             assert!(
-                loss_codes.is_empty(),
+                loss_codes
+                    .iter()
+                    .all(|code| *code == IgesLossCode::ViewScaleUnitAssumed.kind()),
                 "{name}: {:#?}",
                 result.report().losses
             );

@@ -106,13 +106,13 @@ pub(super) fn walk_body_closures(
     let shell_wire_edges = KeyedRows::new(&topology.shell_wire_edges);
     let shell_free_vertices = KeyedRows::new(&topology.shell_free_vertices);
     let face_loops = KeyedRows::new(&topology.face_loops);
-    let loop_coedges = KeyedRows::new(&topology.loop_coedges);
-    let coedges = KeyedRows::new(&topology.coedge_topology);
-    let edges = KeyedRows::new(&topology.edge_vertices);
-    let face_surfaces = KeyedRows::new(&topology.face_surfaces);
+    let loop_coedges = KeyedRows::indexed(&topology.loop_coedges);
+    let coedges = KeyedRows::indexed(&topology.coedge_topology);
+    let edges = KeyedRows::indexed(&topology.edge_vertices);
+    let face_surfaces = KeyedRows::indexed(&topology.face_surfaces);
     let edge_curves = KeyedRows::new(&topology.edge_curves);
     let coedge_pcurves = KeyedRows::new(&topology.coedge_pcurves);
-    let vertex_points = KeyedRows::new(&topology.vertex_points);
+    let vertex_points = KeyedRows::indexed(&topology.vertex_points);
     let mut shell_edges = ShellRanks::new(&edges);
     let mut shell_vertices = ShellRanks::new(&vertex_points);
     for &body in bodies {
@@ -131,14 +131,16 @@ pub(super) fn walk_body_closures(
                 }
                 for &face in shell_faces.members(shell)? {
                     reach(body, face);
-                    reach(body, face_surfaces.get(face)?.carrier);
-                    for &loop_ in face_loops.members(face)? {
+                    let face_rank = face_surfaces.rank(face)?;
+                    reach(body, face_surfaces.at(face_rank).carrier);
+                    for &loop_ in &face_loops.get_at_rank(face, face_rank)?.member_refs {
                         reach(body, loop_);
                         for &coedge in loop_coedges.members(loop_)? {
                             reach(body, coedge);
-                            shell_edges.visit(edges.rank(coedges.get(coedge)?.edge)?);
+                            let rank = coedges.rank(coedge)?;
+                            shell_edges.visit(edges.rank(coedges.at(rank).edge)?);
                             if let Some(pcurve) = coedge_pcurves
-                                .get(coedge)
+                                .get_at_rank(coedge, rank)
                                 .and_then(|binding| binding.carrier)
                             {
                                 reach(body, pcurve);
@@ -153,7 +155,7 @@ pub(super) fn walk_body_closures(
                         shell_vertices.visit(vertex_points.rank(vertex)?);
                     }
                     if let Some(curve) = edge_curves
-                        .get(edge.edge)
+                        .get_at_rank(edge.edge, rank)
                         .and_then(|binding| binding.carrier)
                     {
                         reach(body, curve);

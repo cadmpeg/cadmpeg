@@ -144,6 +144,7 @@ pub(super) fn mesh(
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
     let mut unmeshed = Vec::new();
+    let mut renumbered = Vec::new();
     let mut kept = std::collections::BTreeSet::new();
     let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
     let mut fresh = Vec::new().into_iter();
@@ -169,20 +170,22 @@ pub(super) fn mesh(
         };
         let first = triangles.len();
         // Points in the order the triangles first reach them.
-        let mut renumbered = std::collections::BTreeMap::new();
+        renumbered.clear();
+        renumbered.resize(mesh.positions.len(), None);
         for corners in &mesh.triangles {
             let mut triangle = [0_u32; 3];
             for (slot, corner) in triangle.iter_mut().zip(corners) {
-                let next = positions.len();
-                let index = *renumbered.entry(*corner).or_insert(next);
-                if index == next {
-                    positions.push(mesh.positions[*corner]);
-                    normals.push(mesh.normals[*corner]);
+                if let Some(index) = renumbered[*corner] {
+                    *slot = index;
+                    continue;
                 }
-                let Ok(index) = u32::try_from(index) else {
+                let Ok(index) = u32::try_from(positions.len()) else {
                     unmeshed.push(format!("{face}: the mesh exceeds the u32 index range"));
                     return (None, unmeshed);
                 };
+                renumbered[*corner] = Some(index);
+                positions.push(mesh.positions[*corner]);
+                normals.push(mesh.normals[*corner]);
                 *slot = index;
             }
             triangles.push(triangle);
