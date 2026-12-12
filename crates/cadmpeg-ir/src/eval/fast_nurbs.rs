@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Separable binary64 evaluation of NURBS points and first derivatives.
+//! Separable binary64 evaluation of NURBS surface points and partials.
 //!
 //! The basis values and derivative bases are the ones [`super::basis`] forms,
-//! bit for bit. The poles are contracted one parameter direction at a time in
-//! plain binary64 (`v`, then `u`), so each pole is read once for the point and
-//! both first derivatives. Every operation is a plain `+`, `-`, `*` or `/` in
-//! a fixed order, so the result is the same on every target.
+//! bit for bit. The poles, less one reference pole, are contracted one
+//! parameter direction at a time in plain binary64 (`v`, then `u`), so each
+//! pole is read once for the point and every partial. The reference pole is
+//! the one with the largest blend, so the terms scale with the size of the
+//! local patch and not with its distance from the origin. Every operation is
+//! a plain `+`, `-`, `*` or `/` in a fixed order, so the result is the same
+//! on every target.
 //!
-//! A point or partial is accepted only where the rounding bounds of this pass
-//! and of the exact path's binary64 pass together stay below `2^-40` of its
-//! largest coordinate: that coordinate must be at least `n * 2^-13` times the
-//! sum of the term magnitudes of every coordinate, with `n` the sum of both
-//! passes' rounding counts. A coordinate that every local pole shares is that
-//! coordinate, with zero derivatives. Otherwise the evaluation states no value
-//! here, and the caller takes the exact path.
+//! A point or a set of partials of one order is accepted only where the
+//! rounding bound of this pass stays below `2^-40` of its largest
+//! coordinate: that coordinate must be at least `n * 2^-13` times the
+//! largest sum of term magnitudes, with `n` the rounding count of the pass.
+//! An accepted vector is then within `2^-40` of its largest coordinate of
+//! the rational evaluation over the same basis in exact arithmetic.
+//! Otherwise the evaluation states no value here, and the caller takes the
+//! exact path.
 //!
 //! The work an evaluation reports is the work the exact path charges for the
 //! same evaluation, including the replays of its binary64 lane pass, so a
@@ -64,8 +68,22 @@ const COORDINATE_RANGE: [f64; 2] = [
 const SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
 
 /// The unit of the acceptance ratio: one rounding count's share of a
-/// `2^-40` relative difference.
+/// `2^-40` relative bound.
 const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
+
+/// The point of a surface evaluation, its first partials along `u` and `v`
+/// and its second partials along `uu`, `uv` and `vv`, as indices into the
+/// sums of one contraction.
+const POINT: usize = 0;
+const DU: usize = 1;
+const DV: usize = 2;
+const DUU: usize = 3;
+const DUV: usize = 4;
+const DVV: usize = 5;
+const SUMS: usize = 6;
+
+/// The derivative levels along `u` and `v` that blend each sum.
+const LEVELS: [[usize; 2]; SUMS] = [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]];
 
 /// A pole of either grid form, read as a homogeneous point.
 trait GridPole: Copy {
@@ -97,7 +115,7 @@ impl GridPole for WeightedPole3<FinitePoint3> {
     }
 }
 
-/// One parameter direction's span, basis values and derivative basis at a
+/// One parameter direction's span, basis values and derivative bases at a
 /// parameter, as [`super::basis`] forms them.
 #[derive(Clone, Copy)]
 pub(super) struct AxisBasis {
@@ -105,26 +123,33 @@ pub(super) struct AxisBasis {
     degree: usize,
     /// The steps of the span search.
     steps: usize,
-    values: [f64; INLINE_SUPPORT],
-    slopes: [f64; INLINE_SUPPORT],
+    /// The basis values, then its first and second derivatives through the
+    /// order asked for.
+    levels: [[f64; INLINE_SUPPORT]; 3],
 }
 
 impl AxisBasis {
-    /// The basis at `t`, or `None` where the exact path decides another case:
-    /// a degree above [`MAX_DEGREE`], no span, or a recurrence term outside
-    /// the normal range.
-    fn at(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<Self> {
+    /// The basis at `t` with its derivatives through `order`, or `None`
+    /// where the exact path decides another case: a degree above
+    /// [`MAX_DEGREE`], no span, or a recurrence term outside the normal
+    /// range.
+    fn at(knots: &[f64], degree: usize, count: usize, t: f64, order: usize) -> Option<Self> {
         if degree > MAX_DEGREE {
             return None;
         }
         let mut steps = 0;
         let span = bspline_span_counting(knots, degree, count, t, &mut steps)?;
-        let mut values = [0.0; INLINE_SUPPORT];
-        let mut lower = [0.0; INLINE_SUPPORT];
+        let mut levels = [[0.0; INLINE_SUPPORT]; 3];
+        // The bases of degree `degree - 1` and `degree - 2`.
+        let mut lower = [[0.0; INLINE_SUPPORT]; 2];
+        let values = &mut levels[0];
         values[0] = 1.0;
         for j in 1..=degree {
             if j == degree {
-                lower = values;
+                lower[0] = *values;
+            }
+            if j + 1 == degree {
+                lower[1] = *values;
             }
             let mut saved = 0.0;
             for r in 0..j {
@@ -149,55 +174,48 @@ impl AxisBasis {
             }
             values[j] = saved;
         }
-        let mut slopes = [0.0; INLINE_SUPPORT];
-        if degree > 0 {
-            let degree_real = f64_from_index(degree)?;
-            for (local, slope) in slopes[..=degree].iter_mut().enumerate() {
-                let index = span - degree + local;
-                let left_denominator = knots[index + degree] - knots[index];
-                let right_denominator = knots[index + degree + 1] - knots[index + 1];
-                if !left_denominator.is_finite() || !right_denominator.is_finite() {
-                    return None;
-                }
-                let left = if left_denominator == 0.0 || local == 0 {
-                    0.0
-                } else {
-                    degree_real * lower[local - 1] / left_denominator
-                };
-                let right = if right_denominator == 0.0 || local == degree {
-                    0.0
-                } else {
-                    degree_real * lower[local] / right_denominator
-                };
-                *slope = left - right;
-            }
+        if order >= 1 && degree > 0 {
+            levels[1] = derivative_level(knots, degree, span, &lower[0])?;
+        }
+        if order >= 2 && degree > 1 {
+            let lower_slopes = derivative_level(knots, degree - 1, span, &lower[1])?;
+            levels[2] = derivative_level(knots, degree, span, &lower_slopes)?;
         }
         let basis = Self {
             span,
             degree,
             steps,
-            values,
-            slopes,
+            levels,
         };
-        basis
-            .values()
-            .iter()
-            .chain(basis.slopes())
+        (0..=order.min(2))
+            .flat_map(|level| basis.level(level))
             .all(|value| *value == 0.0 || in_range(*value, BASIS_RANGE))
             .then_some(basis)
     }
 
     pub(super) fn values(&self) -> &[f64] {
-        &self.values[..=self.degree]
+        self.level(0)
     }
 
-    fn slopes(&self) -> &[f64] {
-        &self.slopes[..=self.degree]
+    fn level(&self, level: usize) -> &[f64] {
+        &self.levels[level][..=self.degree]
     }
 
     /// The first pole this basis blends.
     fn first(&self) -> usize {
         self.span - self.degree
+    }
+
+    /// The local pole with the largest basis value.
+    fn largest(&self) -> usize {
+        let values = self.values();
+        (1..values.len()).fold(0, |largest, local| {
+            if values[local].abs() > values[largest].abs() {
+                local
+            } else {
+                largest
+            }
+        })
     }
 
     /// The work of the exact path's span search, basis and finite check.
@@ -206,13 +224,50 @@ impl AxisBasis {
         self.steps + basis_work(self.degree) + if support > 2 { support } else { 0 }
     }
 
-    /// The work of the exact path's derivative basis.
+    /// The work of the exact path's first derivative basis.
     fn slope_work(&self) -> usize {
+        slope_work(self.degree)
+    }
+
+    /// The work of the exact path's second derivative basis.
+    fn curvature_work(&self) -> usize {
         match self.degree {
-            0 => 1,
-            degree => basis_work(degree - 1) + degree + 1,
+            0 | 1 => 0,
+            degree => slope_work(degree - 1) + degree + 1,
         }
     }
+}
+
+/// The derivative basis of `degree` over `lower`, the basis of the degree
+/// below it, as [`super::basis`] forms it over finite knot differences.
+fn derivative_level(
+    knots: &[f64],
+    degree: usize,
+    span: usize,
+    lower: &[f64; INLINE_SUPPORT],
+) -> Option<[f64; INLINE_SUPPORT]> {
+    let degree_real = f64_from_index(degree)?;
+    let mut level = [0.0; INLINE_SUPPORT];
+    for (local, slope) in level[..=degree].iter_mut().enumerate() {
+        let index = span - degree + local;
+        let left_denominator = knots[index + degree] - knots[index];
+        let right_denominator = knots[index + degree + 1] - knots[index + 1];
+        if !left_denominator.is_finite() || !right_denominator.is_finite() {
+            return None;
+        }
+        let left = if left_denominator == 0.0 || local == 0 {
+            0.0
+        } else {
+            degree_real * lower[local - 1] / left_denominator
+        };
+        let right = if right_denominator == 0.0 || local == degree {
+            0.0
+        } else {
+            degree_real * lower[local] / right_denominator
+        };
+        *slope = left - right;
+    }
+    Some(level)
 }
 
 /// The work of the exact path's basis of `degree`: its inline storage and
@@ -226,6 +281,14 @@ fn basis_work(degree: usize) -> usize {
         0
     };
     storage + recurrence
+}
+
+/// The work of the exact path's first derivative basis of `degree`.
+fn slope_work(degree: usize) -> usize {
+    match degree {
+        0 => 1,
+        degree => basis_work(degree - 1) + degree + 1,
+    }
 }
 
 /// `ratio * factor` where it is zero or normal.
@@ -244,14 +307,17 @@ fn in_range(value: f64, [low, high]: [f64; 2]) -> bool {
     low <= magnitude && magnitude <= high
 }
 
-/// A surface point with its first partials when they were asked for and
-/// accepted, and the work the exact path charges for each.
+/// A surface point with the partials of each order asked for that was
+/// accepted with every order below it, and the work the exact path charges
+/// for each.
 pub(super) struct SurfaceLanes {
     pub(super) bases: [AxisBasis; 2],
     pub(super) point: [FiniteReal; 3],
     pub(super) point_work: usize,
-    /// The partials along `u` and `v`, with their work.
+    /// The partials along `u` and `v`.
     pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
+    /// The partials along `uu`, `uv` and `vv`.
+    pub(super) second: Option<([[FiniteReal; 3]; 3], usize)>,
 }
 
 /// The four homogeneous lanes of a contraction and the sums of their term
@@ -271,69 +337,71 @@ impl Lanes {
             self.magnitude[lane] += magnitude * lanes.magnitude[lane];
         }
     }
+
+    /// These lanes, whose coordinates were taken less `reference`, with the
+    /// reference added back: the lanes the exact path sums, with their
+    /// magnitudes bounded from above.
+    fn untranslated(&self, reference: [f64; 3]) -> Self {
+        let mut lanes = *self;
+        for (axis, reference) in reference.into_iter().enumerate() {
+            lanes.sum[axis] += reference * self.sum[3];
+            lanes.magnitude[axis] += reference.abs() * self.magnitude[3];
+        }
+        lanes
+    }
 }
 
-/// The contractions of one pole pass: the point lanes and, when asked for,
-/// the `u` and `v` derivative lanes.
-struct Contraction {
-    point: Lanes,
-    du: Lanes,
-    dv: Lanes,
-    /// Whether every local pole has the first pole's coordinate on an axis.
-    constant: [bool; 3],
-    first_pole: FinitePoint3,
-}
-
-/// Contract the poles local to `bases`, or `None` for a pole outside the
-/// grid or a weight or coordinate outside the accepted ranges.
-fn contract<P: GridPole, const FIRST: bool>(
+/// Contract the poles local to `bases`, less the reference pole, through
+/// the partials of `ORDER`, with that pole's coordinates. `None` states a
+/// pole outside the grid or a weight or coordinate outside the accepted
+/// ranges.
+fn contract<P: GridPole, const ORDER: usize>(
     rows: &[Vec<P>],
     bases: &[AxisBasis; 2],
-) -> Option<Contraction> {
+) -> Option<([Lanes; SUMS], [f64; 3])> {
     let [u_basis, v_basis] = bases;
     let columns = v_basis.first()..v_basis.first() + v_basis.degree + 1;
     let rows = rows.get(u_basis.first()..u_basis.first() + u_basis.degree + 1)?;
-    let first_pole = rows.first()?.get(columns.start)?.point();
-    let mut contraction = Contraction {
-        point: Lanes::default(),
-        du: Lanes::default(),
-        dv: Lanes::default(),
-        constant: [true; 3],
-        first_pole,
-    };
-    let corner = [first_pole.x, first_pole.y, first_pole.z];
+    let reference = rows
+        .get(u_basis.largest())?
+        .get(columns.start + v_basis.largest())?
+        .point();
+    let reference = [reference.x, reference.y, reference.z];
+    let levels = ORDER.min(2) + 1;
+    let mut sums = [Lanes::default(); SUMS];
     let mut admitted = true;
-    for ((row, &u_value), &u_slope) in rows.iter().zip(u_basis.values()).zip(u_basis.slopes()) {
-        let mut along = Lanes::default();
-        let mut along_slope = Lanes::default();
-        let row = row.get(columns.clone())?;
-        for ((pole, &v_value), &v_slope) in row.iter().zip(v_basis.values()).zip(v_basis.slopes()) {
+    for (a, row) in rows.iter().enumerate() {
+        let mut along = [Lanes::default(); 3];
+        for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
             let point = pole.point();
             let weight = pole.weight();
             admitted &= weight > 0.0 && in_range(weight, WEIGHT_RANGE);
-            let coordinates = [point.x, point.y, point.z];
             let mut pole_lanes = Lanes::default();
-            for axis in 0..3 {
-                let coordinate = coordinates[axis];
+            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
                 admitted &= coordinate == 0.0 || in_range(coordinate, COORDINATE_RANGE);
-                contraction.constant[axis] &= coordinate == corner[axis];
-                pole_lanes.sum[axis] = coordinate * weight;
+                pole_lanes.sum[axis] = (coordinate - reference[axis]) * weight;
                 pole_lanes.magnitude[axis] = pole_lanes.sum[axis].abs();
             }
             pole_lanes.sum[3] = weight;
             pole_lanes.magnitude[3] = weight;
-            along.add(v_value, &pole_lanes);
-            if FIRST {
-                along_slope.add(v_slope, &pole_lanes);
+            for (level, along) in along.iter_mut().enumerate().take(levels) {
+                along.add(v_basis.levels[level][b], &pole_lanes);
             }
         }
-        contraction.point.add(u_value, &along);
-        if FIRST {
-            contraction.du.add(u_slope, &along);
-            contraction.dv.add(u_value, &along_slope);
+        for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS).take(sum_count(ORDER)) {
+            sum.add(u_basis.levels[u_level][a], &along[v_level]);
         }
     }
-    admitted.then_some(contraction)
+    admitted.then_some((sums, reference))
+}
+
+/// The sums a contraction through the partials of `order` forms.
+const fn sum_count(order: usize) -> usize {
+    match order {
+        0 => 1,
+        1 => 3,
+        _ => SUMS,
+    }
 }
 
 /// Whether the exact path's binary64 pass replays lane `lane` of the sum of
@@ -349,13 +417,12 @@ fn exact_pass_replays<P: GridPole>(
     let mut largest = 0.0_f64;
     for (row, &u_value) in rows[first[0]..].iter().zip(u) {
         for (pole, &v_value) in row[first[1]..].iter().zip(v) {
-            let weight = pole.weight();
             if u_value == 0.0 || v_value == 0.0 {
                 continue;
             }
             let point = pole.point();
             let factor = [point.x, point.y, point.z, 1.0][lane];
-            let term = u_value * v_value * weight * factor;
+            let term = u_value * v_value * pole.weight() * factor;
             sum += term;
             if term.abs() > largest {
                 largest = term.abs();
@@ -384,11 +451,11 @@ fn replays<P: GridPole>(
         .count()
 }
 
-/// The point, and the first partials when `FIRST`, of `surface` at the
+/// The point of `surface`, with its partials through `ORDER`, at the
 /// parameters `at`, which the caller has mapped into a periodic domain.
-/// `charged` states an admission that counts work steps.
-/// `None` states a case the exact path decides.
-pub(super) fn surface_lanes<const FIRST: bool>(
+/// `charged` states an admission that counts work steps. `None` states a
+/// point that the exact path decides.
+pub(super) fn surface_lanes<const ORDER: usize>(
     surface: &NurbsSurface,
     at: [f64; 2],
     charged: bool,
@@ -398,108 +465,173 @@ pub(super) fn surface_lanes<const FIRST: bool>(
         usize::try_from(surface.v_degree()).ok()?,
     ];
     let bases = [
-        AxisBasis::at(surface.u_knots(), degrees[0], surface.u_count(), at[0])?,
-        AxisBasis::at(surface.v_knots(), degrees[1], surface.v_count(), at[1])?,
+        AxisBasis::at(
+            surface.u_knots(),
+            degrees[0],
+            surface.u_count(),
+            at[0],
+            ORDER,
+        )?,
+        AxisBasis::at(
+            surface.v_knots(),
+            degrees[1],
+            surface.v_count(),
+            at[1],
+            ORDER,
+        )?,
     ];
     match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => grid_lanes::<_, FIRST>(rows, &bases, charged),
-        NurbsPoleGrid::Rational { rows } => grid_lanes::<_, FIRST>(rows, &bases, charged),
+        NurbsPoleGrid::Polynomial { rows } => grid_lanes::<_, ORDER>(rows, &bases, charged),
+        NurbsPoleGrid::Rational { rows } => grid_lanes::<_, ORDER>(rows, &bases, charged),
     }
 }
 
-fn grid_lanes<P: GridPole, const FIRST: bool>(
+/// The partials of a contraction and the sums of their term magnitudes over
+/// the weight, by sum.
+struct Partials {
+    values: [[f64; 3]; SUMS],
+    scales: [[f64; 3]; SUMS],
+}
+
+impl Partials {
+    /// The point less the reference and the partials of `sums`. Each partial
+    /// subtracts the weight derivatives times the lower orders, in the order
+    /// [`super::rational::Homogeneous::project`] subtracts them.
+    fn of(sums: &[Lanes; SUMS], order: usize) -> Self {
+        let weight = sums[POINT].sum[3];
+        let weights = sums.map(|lanes| lanes.sum[3]);
+        let weight_scales = sums.map(|lanes| lanes.magnitude[3]);
+        let mut values = [[0.0; 3]; SUMS];
+        let mut scales = [[0.0; 3]; SUMS];
+        // A partial is its numerator over the weight; its bound adds the
+        // weight's bound times the partial.
+        let mut quotient = |sum: usize, axis: usize, numerator: f64, scale: f64| {
+            let value = numerator / weight;
+            values[sum][axis] = value;
+            scales[sum][axis] = (scale + value.abs() * weight_scales[POINT]) / weight.abs();
+            (value, scales[sum][axis])
+        };
+        for axis in 0..3 {
+            let lanes = sums.map(|lanes| lanes.sum[axis]);
+            let magnitudes = sums.map(|lanes| lanes.magnitude[axis]);
+            let point = quotient(POINT, axis, lanes[POINT], magnitudes[POINT]);
+            if order == 0 {
+                continue;
+            }
+            let mut first = [point; SUMS];
+            for sum in [DU, DV] {
+                first[sum] = quotient(
+                    sum,
+                    axis,
+                    lanes[sum] - weights[sum] * point.0,
+                    magnitudes[sum] + weight_scales[sum] * point.1,
+                );
+            }
+            if order == 1 {
+                continue;
+            }
+            for (sum, corrections) in [
+                (DUU, [[DU, DU], [DU, DU]]),
+                (DUV, [[DU, DV], [DV, DU]]),
+                (DVV, [[DV, DV], [DV, DV]]),
+            ] {
+                let [[left_weight, left], [right_weight, right]] = corrections;
+                quotient(
+                    sum,
+                    axis,
+                    lanes[sum]
+                        - weights[sum] * point.0
+                        - weights[left_weight] * first[left].0
+                        - weights[right_weight] * first[right].0,
+                    magnitudes[sum]
+                        + weight_scales[sum] * point.1
+                        + weight_scales[left_weight] * first[left].1
+                        + weight_scales[right_weight] * first[right].1,
+                );
+            }
+        }
+        Self { values, scales }
+    }
+
+    /// The vector of `sum` where it is accepted.
+    fn accepted(&self, sum: usize, acceptance: f64) -> Option<[FiniteReal; 3]> {
+        accepted(self.values[sum], self.scales[sum], acceptance)
+    }
+}
+
+/// `values` where their rounding bound, `scales` before the acceptance
+/// ratio, stays below `2^-40` of their largest coordinate.
+fn accepted(values: [f64; 3], scales: [f64; 3], acceptance: f64) -> Option<[FiniteReal; 3]> {
+    let largest = values
+        .iter()
+        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+    let scale = scales
+        .iter()
+        .fold(0.0_f64, |scale, value| scale.max(*value));
+    (largest >= acceptance * scale).then_some(())?;
+    FiniteReal::array(values)
+}
+
+fn grid_lanes<P: GridPole, const ORDER: usize>(
     rows: &[Vec<P>],
     bases: &[AxisBasis; 2],
     charged: bool,
 ) -> Option<SurfaceLanes> {
-    let contraction = contract::<P, FIRST>(rows, bases)?;
+    let (sums, reference) = contract::<P, ORDER>(rows, bases)?;
+    if !sums[POINT].sum[3].is_normal() {
+        return None;
+    }
     let [u_basis, v_basis] = bases;
     let terms = (u_basis.degree + 1) * (v_basis.degree + 1);
-    let rounding_count = 2 * (u_basis.degree + v_basis.degree) + 2 * terms + 30;
-    let acceptance = f64_from_index(rounding_count)? * ACCEPTANCE_UNIT;
-    let first = [u_basis.first(), v_basis.first()];
-    let lane_work = |lanes: &Lanes, blends: [&[f64]; 2]| {
-        if charged {
-            terms * (5 + replays(rows, first, blends, lanes))
-        } else {
-            0
+    let acceptance = f64_from_index(2 * (u_basis.degree + v_basis.degree) + 30)? * ACCEPTANCE_UNIT;
+    let first_pole = [u_basis.first(), v_basis.first()];
+    let sum_work = |sum: usize| {
+        if !charged {
+            return 0;
         }
+        let [u_level, v_level] = LEVELS[sum];
+        let blends = [u_basis.level(u_level), v_basis.level(v_level)];
+        terms * (5 + replays(rows, first_pole, blends, &sums[sum].untranslated(reference)))
     };
-    let Contraction {
-        point: lanes,
-        du,
-        dv,
-        constant,
-        first_pole,
-    } = contraction;
-    let weight = lanes.sum[3];
-    if !weight.is_normal() {
-        return None;
-    }
-    let corner = [first_pole.x, first_pole.y, first_pole.z];
-    // Each vector is accepted as a whole: the rounding bound of every
-    // coordinate that varies stays below `2^-40` of the largest coordinate.
-    let accepted = |values: [f64; 3], scales: [f64; 3]| {
-        let largest = values
-            .iter()
-            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
-        let scale = scales
-            .iter()
-            .fold(0.0_f64, |scale, value| scale.max(*value));
-        largest >= acceptance * scale
-    };
-    let mut point = [0.0; 3];
-    let mut point_scales = [0.0; 3];
-    for axis in 0..3 {
-        if constant[axis] {
-            point[axis] = corner[axis];
-        } else {
-            point[axis] = lanes.sum[axis] / weight;
-            point_scales[axis] = lanes.magnitude[axis] / weight;
-        }
-    }
-    if !accepted(point, point_scales) {
-        return None;
-    }
-    let point = FiniteReal::array(point)?;
-    let point_work = u_basis.value_work()
-        + v_basis.value_work()
-        + lane_work(&lanes, [u_basis.values(), v_basis.values()]);
-    let first_order = if FIRST {
-        let partial = |derivative: &Lanes| -> Option<[FiniteReal; 3]> {
-            let mut partial = [0.0; 3];
-            let mut scales = [0.0; 3];
-            for axis in 0..3 {
-                if constant[axis] {
-                    continue;
-                }
-                let numerator = derivative.sum[axis] - point[axis].get() * derivative.sum[3];
-                partial[axis] = numerator / weight;
-                scales[axis] = (derivative.magnitude[axis]
-                    + point_scales[axis] * derivative.magnitude[3])
-                    / weight;
-            }
-            accepted(partial, scales).then_some(())?;
-            FiniteReal::array(partial)
-        };
-        match (partial(&du), partial(&dv)) {
-            (Some(du_lanes), Some(dv_lanes)) => {
-                let work = u_basis.slope_work()
-                    + v_basis.slope_work()
-                    + lane_work(&du, [u_basis.slopes(), v_basis.values()])
-                    + lane_work(&dv, [u_basis.values(), v_basis.slopes()]);
-                Some(([du_lanes, dv_lanes], work))
-            }
-            _ => None,
-        }
+    let partials = Partials::of(&sums, ORDER);
+    let offset = partials.values[POINT];
+    let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
+    let point = accepted(point, partials.scales[POINT], acceptance)?;
+    let point_work = u_basis.value_work() + v_basis.value_work() + sum_work(POINT);
+    let first = if ORDER >= 1 {
+        partials
+            .accepted(DU, acceptance)
+            .zip(partials.accepted(DV, acceptance))
+            .map(|(du, dv)| {
+                let work =
+                    u_basis.slope_work() + v_basis.slope_work() + sum_work(DU) + sum_work(DV);
+                ([du, dv], work)
+            })
     } else {
         None
+    };
+    let second = match (ORDER >= 2, &first) {
+        (true, Some(_)) => (|| {
+            let lanes = [
+                partials.accepted(DUU, acceptance)?,
+                partials.accepted(DUV, acceptance)?,
+                partials.accepted(DVV, acceptance)?,
+            ];
+            let work = u_basis.curvature_work()
+                + v_basis.curvature_work()
+                + sum_work(DUU)
+                + sum_work(DUV)
+                + sum_work(DVV);
+            Some((lanes, work))
+        })(),
+        _ => None,
     };
     Some(SurfaceLanes {
         bases: *bases,
         point,
         point_work,
-        first: first_order,
+        first,
+        second,
     })
 }
 

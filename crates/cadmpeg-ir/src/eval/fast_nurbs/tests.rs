@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{surface_lanes, AxisBasis, SurfaceLanes};
 use crate::eval::admission::EvaluationAdmission;
-use crate::eval::{basis, decode, nurbs_surface_local_exact, nurbs_surface_parameters};
+use crate::eval::{basis, decode, nurbs_surface_parameters, SurfaceSecondPartials};
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::math::Point3;
-use crate::scalar::FiniteReal;
+use crate::scalar::{FiniteReal, NonZeroReal};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::WorkBudget;
 
 thread_local! {
@@ -112,22 +113,148 @@ fn random_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     }
 }
 
-/// The exact path's point and first partials, unsliced.
-fn exact_first_order(surface: &NurbsSurface, at: [f64; 2]) -> Option<[[f64; 3]; 3]> {
-    let scratch = decode::Scratch::new(EvaluationAdmission::Standard);
-    let local = nurbs_surface_local_exact(&scratch, surface, at).ok()?;
-    let order = local.first_order_exact(&scratch);
-    let [du, dv] = order.first.ok()?;
-    Some([
-        [order.point.x, order.point.y, order.point.z],
-        [du.x, du.y, du.z],
-        [dv.x, dv.y, dv.z],
-    ])
+/// A double-double value: an unevaluated sum of two binary64 values.
+#[derive(Clone, Copy)]
+struct Dd(f64, f64);
+
+impl Dd {
+    fn new(value: f64) -> Self {
+        Self(value, 0.0)
+    }
+
+    fn sum(a: f64, b: f64) -> Self {
+        let s = a + b;
+        let v = s - a;
+        Self(s, (a - (s - v)) + (b - v))
+    }
+
+    fn quick(a: f64, b: f64) -> Self {
+        let s = a + b;
+        Self(s, b - (s - a))
+    }
+
+    fn split(a: f64) -> (f64, f64) {
+        let c = 134_217_729.0 * a;
+        let high = c - (c - a);
+        (high, a - high)
+    }
+
+    fn product(a: f64, b: f64) -> Self {
+        let p = a * b;
+        let (a_high, a_low) = Self::split(a);
+        let (b_high, b_low) = Self::split(b);
+        Self(
+            p,
+            ((a_high * b_high - p) + a_high * b_low + a_low * b_high) + a_low * b_low,
+        )
+    }
+
+    fn add(self, other: Self) -> Self {
+        let s = Self::sum(self.0, other.0);
+        Self::quick(s.0, s.1 + self.1 + other.1)
+    }
+
+    fn sub(self, other: Self) -> Self {
+        self.add(Self(-other.0, -other.1))
+    }
+
+    fn mul(self, other: Self) -> Self {
+        let p = Self::product(self.0, other.0);
+        Self::quick(p.0, p.1 + (self.0 * other.1 + self.1 * other.0))
+    }
+
+    fn div(self, other: Self) -> Self {
+        let first = self.0 / other.0;
+        let rest = self.sub(other.mul(Self::new(first)));
+        let second = rest.0 / other.0;
+        let rest = rest.sub(other.mul(Self::new(second)));
+        let third = rest.0 / other.0;
+        Self::quick(first, second).add(Self::new(third))
+    }
 }
 
-fn fast_first_order(lanes: &SurfaceLanes) -> Option<[[f64; 3]; 3]> {
-    let ([du, dv], _) = lanes.first?;
-    Some([lanes.point, du, dv].map(|lanes| lanes.map(FiniteReal::get)))
+/// The point and the partials `u`, `v`, `uu`, `uv` and `vv` of `surface`
+/// over the bases of `lanes`, in double-double arithmetic.
+fn truth(surface: &NurbsSurface, lanes: &SurfaceLanes) -> [[f64; 3]; 6] {
+    let [u_basis, v_basis] = &lanes.bases;
+    let mut sums = [[Dd::new(0.0); 4]; 6];
+    for a in 0..=u_basis.degree {
+        for b in 0..=v_basis.degree {
+            let (i, j) = (u_basis.first() + a, v_basis.first() + b);
+            let pole = surface.pole(i, j).unwrap();
+            let weight = surface.weight(i, j).map_or(1.0, NonZeroReal::get);
+            for (sum, [u_level, v_level]) in sums.iter_mut().zip(super::LEVELS) {
+                let blend = Dd::product(u_basis.levels[u_level][a], v_basis.levels[v_level][b])
+                    .mul(Dd::new(weight));
+                for (lane, factor) in [pole.x, pole.y, pole.z, 1.0].into_iter().enumerate() {
+                    sum[lane] = sum[lane].add(blend.mul(Dd::new(factor)));
+                }
+            }
+        }
+    }
+    let weight = |sum: usize| sums[sum][3];
+    let mut result = [[0.0; 3]; 6];
+    for axis in 0..3 {
+        let lane = |sum: usize| sums[sum][axis];
+        let point = lane(0).div(weight(0));
+        let du = lane(1).sub(weight(1).mul(point)).div(weight(0));
+        let dv = lane(2).sub(weight(2).mul(point)).div(weight(0));
+        // Each correction is a weight derivative and the partial it scales.
+        let second = |sum: usize, corrections: [(usize, Dd); 2]| {
+            corrections
+                .into_iter()
+                .fold(
+                    lane(sum).sub(weight(sum).mul(point)),
+                    |numerator, (at, partial)| numerator.sub(weight(at).mul(partial)),
+                )
+                .div(weight(0))
+        };
+        let duu = second(3, [(1, du), (1, du)]);
+        let duv = second(4, [(1, dv), (2, du)]);
+        let dvv = second(5, [(2, dv), (2, dv)]);
+        for (order, value) in [point, du, dv, duu, duv, dvv].into_iter().enumerate() {
+            result[order][axis] = value.0 + value.1;
+        }
+    }
+    result
+}
+
+/// The exact path's point and partials, unsliced.
+fn exact_jet(surface: &NurbsSurface, at: [f64; 2]) -> Option<[[f64; 3]; 6]> {
+    EXACT_ONLY.set(true);
+    let jet = crate::eval::nurbs_surface_second_partials(
+        EvaluationAdmission::Standard,
+        surface,
+        at[0],
+        at[1],
+    );
+    EXACT_ONLY.set(false);
+    jet.ok().map(|jet| jet_values(&jet))
+}
+
+fn jet_values(jet: &SurfaceSecondPartials<FinitePoint3, FiniteVector3>) -> [[f64; 3]; 6] {
+    [
+        [jet.point.x, jet.point.y, jet.point.z],
+        [jet.du.x, jet.du.y, jet.du.z],
+        [jet.dv.x, jet.dv.y, jet.dv.z],
+        [jet.duu.x, jet.duu.y, jet.duu.z],
+        [jet.duv.x, jet.duv.y, jet.duv.z],
+        [jet.dvv.x, jet.dvv.y, jet.dvv.z],
+    ]
+}
+
+/// The point and the partials the fast path accepted, by order.
+fn fast_jet(lanes: &SurfaceLanes) -> Vec<[f64; 3]> {
+    let mut jet = vec![lanes.point];
+    if let Some(([du, dv], _)) = lanes.first {
+        jet.extend([du, dv]);
+        if let Some(([duu, duv, dvv], _)) = lanes.second {
+            jet.extend([duu, duv, dvv]);
+        }
+    }
+    jet.into_iter()
+        .map(|vector| vector.map(FiniteReal::get))
+        .collect()
 }
 
 /// Whether every local pole of `surface` at `at` has one coordinate on `axis`.
@@ -149,16 +276,37 @@ fn largest(vector: [f64; 3]) -> f64 {
         .fold(0.0, |largest, value| largest.max(value.abs()))
 }
 
-/// Over `count` random evaluations: the largest difference of an accepted
-/// fast point or partial from the exact one, relative to the exact one's
-/// largest coordinate; the share of evaluations accepted; and the largest
-/// relative magnitude of an exact partial's coordinate on an axis whose
-/// local poles share one coordinate.
-fn compare_with_exact(seed: u64, count: usize, extent: f64, offset: f64) -> (f64, f64, f64) {
+/// The difference of `vector` from `reference`, relative to the largest
+/// coordinate of `reference`.
+fn relative(vector: [f64; 3], reference: [f64; 3]) -> f64 {
+    let offsets = [0, 1, 2].map(|axis| vector[axis] - reference[axis]);
+    if largest(offsets) == 0.0 {
+        0.0
+    } else {
+        largest(offsets) / largest(reference)
+    }
+}
+
+/// The differences and shares of [`compare`].
+#[derive(Debug, Default)]
+struct Comparison {
+    /// The largest relative difference of an accepted vector from the
+    /// double-double evaluation, by order.
+    from_truth: [f64; 3],
+    /// The largest relative difference of an accepted vector from the exact
+    /// path, by order.
+    from_exact: [f64; 3],
+    /// The shares of evaluations whose point, first partials and second
+    /// partials were accepted.
+    accepted: [f64; 3],
+}
+
+/// Compare `count` random fast evaluations with the double-double
+/// evaluation and with the exact path.
+fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
     let mut random = Lcg(seed);
-    let mut difference = 0.0_f64;
-    let mut constant_noise = 0.0_f64;
-    let mut accepted = 0_usize;
+    let mut comparison = Comparison::default();
+    let mut accepted = [0_usize; 3];
     for _ in 0..count {
         let surface = random_surface(&mut random, extent, offset);
         let at = [
@@ -166,39 +314,43 @@ fn compare_with_exact(seed: u64, count: usize, extent: f64, offset: f64) -> (f64
             random_parameter(&mut random, surface.v_knots()),
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
-        let Some(lanes) = surface_lanes::<true>(&surface, at, true) else {
+        let Some(lanes) = surface_lanes::<2>(&surface, at, true) else {
             continue;
         };
-        let point_only = surface_lanes::<false>(&surface, at, true).unwrap();
-        assert_eq!(point_only.point, lanes.point, "{surface:?} at {at:?}");
-        assert_eq!(point_only.point_work, lanes.point_work);
-        let Some(fast) = fast_first_order(&lanes) else {
-            continue;
-        };
-        let exact = exact_first_order(&surface, at).expect("the exact path has partials");
-        accepted += 1;
-        for order in 0..3 {
-            let mut offsets = [0.0; 3];
-            for axis in 0..3 {
-                if constant_axis(&surface, &lanes, axis) {
-                    if order == 0 {
-                        assert_eq!(fast[0][axis], exact[0][axis], "{surface:?} at {at:?}");
-                    } else {
-                        assert_eq!(fast[order][axis], 0.0);
-                        constant_noise =
-                            constant_noise.max(exact[order][axis].abs() / largest(exact[order]));
-                    }
-                } else {
-                    offsets[axis] = fast[order][axis] - exact[order][axis];
+        for order in [0, 1] {
+            let lower = if order == 0 {
+                surface_lanes::<0>(&surface, at, true).unwrap()
+            } else {
+                surface_lanes::<1>(&surface, at, true).unwrap()
+            };
+            assert_eq!(lower.point, lanes.point, "{surface:?} at {at:?}");
+            assert_eq!(lower.point_work, lanes.point_work);
+            if order == 1 {
+                assert_eq!(lower.first, lanes.first);
+            }
+        }
+        let fast = fast_jet(&lanes);
+        let truth = truth(&surface, &lanes);
+        let exact = exact_jet(&surface, at).expect("the exact path has partials");
+        accepted[0] += 1;
+        accepted[1] += usize::from(fast.len() > 1);
+        accepted[2] += usize::from(fast.len() > 3);
+        for (order, vector) in fast.iter().enumerate() {
+            for (axis, coordinate) in vector.iter().enumerate() {
+                if constant_axis(&surface, &lanes, axis) && order > 0 {
+                    assert_eq!(*coordinate, 0.0, "{surface:?} at {at:?}");
                 }
             }
-            if largest(offsets) != 0.0 {
-                difference = difference.max(largest(offsets) / largest(exact[order]));
-            }
+            let rank = [0, 1, 1, 2, 2, 2][order];
+            let from_truth = relative(*vector, truth[order]);
+            comparison.from_truth[rank] = comparison.from_truth[rank].max(from_truth);
+            comparison.from_exact[rank] =
+                comparison.from_exact[rank].max(relative(*vector, exact[order]));
         }
     }
     let share = |count: usize| f64::from(u32::try_from(count).unwrap());
-    (difference, share(accepted) / share(count), constant_noise)
+    comparison.accepted = accepted.map(|accepted| share(accepted) / share(count));
+    comparison
 }
 
 #[test]
@@ -212,12 +364,14 @@ fn fast_basis_is_the_exact_basis() {
         let degree = degree.min(knots.len() / 2 - 1);
         let count = knots.len() - degree - 1;
         let t = random_parameter(&mut random, &knots);
-        let Some(fast) = AxisBasis::at(&knots, degree, count, t) else {
+        let Some(fast) = AxisBasis::at(&knots, degree, count, t, 2) else {
             continue;
         };
         let values = basis::bspline_basis(&scratch, &knots, degree, fast.span, t).unwrap();
         let slopes =
             basis::bspline_basis_derivative(&scratch, &knots, degree, fast.span, t).unwrap();
+        let curvatures =
+            basis::bspline_basis_second_derivative(&scratch, &knots, degree, fast.span, t).unwrap();
         let bits = |values: &[f64]| {
             values
                 .iter()
@@ -225,21 +379,48 @@ fn fast_basis_is_the_exact_basis() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(bits(fast.values()), bits(&values), "{knots:?} at {t}");
-        assert_eq!(bits(fast.slopes()), bits(&slopes), "{knots:?} at {t}");
+        assert_eq!(bits(fast.level(1)), bits(&slopes), "{knots:?} at {t}");
+        assert_eq!(bits(fast.level(2)), bits(&curvatures), "{knots:?} at {t}");
     }
 }
 
 #[test]
 fn fast_surface_stays_within_the_relative_bound() {
-    let (difference, accepted, _) = compare_with_exact(11, 6000, 2.0, 0.0);
-    assert!(difference < EPS_FAST_RELATIVE, "{difference}");
-    assert!(accepted > 0.5, "{accepted}");
+    let comparison = compare(11, 6000, 2.0, 0.0);
+    assert!(
+        comparison
+            .from_truth
+            .iter()
+            .all(|difference| *difference < EPS_FAST_RELATIVE),
+        "{comparison:?}"
+    );
+    assert!(
+        comparison
+            .from_exact
+            .iter()
+            .all(|difference| *difference < EPS_FAST_RELATIVE),
+        "{comparison:?}"
+    );
+    assert!(comparison.accepted[2] > 0.5, "{comparison:?}");
 }
 
+/// The exact path's partials of a small patch far from the origin keep a
+/// rounding error of that distance, so only its points are compared.
 #[test]
 fn fast_surface_far_from_the_origin_stays_within_the_relative_bound() {
-    let (difference, _, _) = compare_with_exact(13, 4000, 1.0, 500.0);
-    assert!(difference < EPS_FAST_RELATIVE, "{difference}");
+    let comparison = compare(13, 4000, 1.0, 500.0);
+    assert!(
+        comparison
+            .from_truth
+            .iter()
+            .all(|difference| *difference < EPS_FAST_RELATIVE),
+        "{comparison:?}"
+    );
+    assert!(
+        comparison.from_exact[0] < EPS_FAST_RELATIVE,
+        "{comparison:?}"
+    );
+    assert!(comparison.accepted[2] > 0.5, "{comparison:?}");
 }
 
 #[test]
@@ -253,9 +434,12 @@ fn fast_surface_is_the_same_on_every_thread() {
                     random_parameter(&mut random, surface.u_knots()),
                     random_parameter(&mut random, surface.v_knots()),
                 ];
-                surface_lanes::<true>(&surface, at, true)
-                    .and_then(|lanes| fast_first_order(&lanes))
-                    .map(|lanes| lanes.map(|lanes| lanes.map(f64::to_bits)))
+                surface_lanes::<2>(&surface, at, true).map(|lanes| {
+                    fast_jet(&lanes)
+                        .into_iter()
+                        .map(|vector| vector.map(f64::to_bits))
+                        .collect::<Vec<_>>()
+                })
             })
             .collect::<Vec<_>>()
     };
@@ -268,27 +452,11 @@ fn fast_surface_is_the_same_on_every_thread() {
     }
 }
 
-/// A bicubic patch with poles `scale` apart in `x` and `y` from `origin`,
-/// and `z` from `height`.
-fn bicubic(
-    height: impl Fn(usize, usize) -> f64,
-    scale: f64,
-    origin: f64,
-    weight: Option<f64>,
-) -> NurbsSurface {
+/// A bicubic patch with the poles of `pole` and one weight.
+fn bicubic(pole: impl Fn(f64, f64) -> Point3, weight: Option<f64>) -> NurbsSurface {
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let points = (0..4)
-        .map(|i| {
-            (0..4)
-                .map(|j| {
-                    Point3::new(
-                        scale * f64::from(u32::try_from(i).unwrap()) + origin,
-                        scale * f64::from(u32::try_from(j).unwrap()) + origin,
-                        height(i, j),
-                    )
-                })
-                .collect()
-        })
+        .map(|i| (0..4).map(|j| pole(index(i), index(j))).collect())
         .collect();
     let weights = weight.map(|weight| vec![vec![weight; 4]; 4]);
     NurbsSurface::from_lanes(
@@ -300,24 +468,33 @@ fn bicubic(
     .unwrap()
 }
 
+fn index(index: usize) -> f64 {
+    f64::from(u32::try_from(index).unwrap())
+}
+
 #[test]
 fn fast_surface_keeps_a_constant_axis() {
     for weight in [None, Some(0.7)] {
-        let surface = bicubic(|_, _| 10.000_000_000_000_002, 1.0, 0.0, weight);
-        let lanes = surface_lanes::<true>(&surface, [0.3, 0.6], true).unwrap();
-        let ([du, dv], _) = lanes.first.unwrap();
-        assert_eq!(lanes.point[2].get(), 10.000_000_000_000_002);
-        assert_eq!(du[2].get(), 0.0);
-        assert_eq!(dv[2].get(), 0.0);
+        let surface = bicubic(
+            |i, j| Point3::new(i * i + j, j * j - i * j, 10.000_000_000_000_002),
+            weight,
+        );
+        let lanes = surface_lanes::<2>(&surface, [0.3, 0.6], true).unwrap();
+        assert!(lanes.second.is_some());
+        let jet = fast_jet(&lanes);
+        assert_eq!(jet[0][2], 10.000_000_000_000_002);
+        for partial in &jet[1..] {
+            assert_eq!(partial[2], 0.0);
+        }
     }
 }
 
 #[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
     // A point that cancels to the origin at the parameter.
-    let centred = bicubic(|_, _| 0.0, 1.0, -1.5, None);
-    assert!(surface_lanes::<false>(&centred, [0.5, 0.5], true).is_none());
-    assert!(surface_lanes::<false>(&centred, [0.3, 0.5], true).is_some());
+    let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
+    assert!(surface_lanes::<0>(&centred, [0.5, 0.5], true).is_none());
+    assert!(surface_lanes::<0>(&centred, [0.3, 0.5], true).is_some());
     for (scale, weight) in [
         (1.0e300, None),
         (1.0e-310, None),
@@ -325,45 +502,49 @@ fn fast_surface_refuses_cancellation_and_extreme_scales() {
         (1.0, Some(1.0e250)),
     ] {
         let surface = bicubic(
-            |i, j| scale * f64::from(u32::try_from(i + j).unwrap()),
-            scale,
-            0.0,
+            |i, j| Point3::new(scale * i, scale * j, scale * (i + j)),
             weight,
         );
         assert!(
-            surface_lanes::<false>(&surface, [0.3, 0.6], true).is_none(),
+            surface_lanes::<0>(&surface, [0.3, 0.6], true).is_none(),
             "{scale} {weight:?}"
         );
     }
 }
 
-/// The outcome of `nurbs_surface_partials` under a slice of `budget`
+/// The outcome of `nurbs_surface_partials`, or of
+/// `nurbs_surface_second_partials` for a `jet`, under a slice of `budget`
 /// steps, and the budget it leaves.
-fn sliced_partials(
+fn sliced(
     surface: &NurbsSurface,
     at: [f64; 2],
     budget: usize,
     exact: bool,
-) -> (Option<[[f64; 3]; 3]>, String, usize) {
+    jet: bool,
+) -> (Option<Vec<[f64; 3]>>, String, usize) {
     EXACT_ONLY.set(exact);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let parent = WorkBudget::new(budget);
     let outcome = EvaluationAdmission::Decode(&ctx).within_work_slice(&parent, |admission| {
-        crate::eval::nurbs_surface_partials(admission, surface, at[0], at[1])
+        if jet {
+            crate::eval::nurbs_surface_second_partials(admission, surface, at[0], at[1])
+                .map(|jet| jet_values(&jet).to_vec())
+        } else {
+            crate::eval::nurbs_surface_partials(admission, surface, at[0], at[1]).map(|partials| {
+                vec![
+                    [partials.point.x, partials.point.y, partials.point.z],
+                    [partials.du.x, partials.du.y, partials.du.z],
+                    [partials.dv.x, partials.dv.y, partials.dv.z],
+                ]
+            })
+        }
     });
     EXACT_ONLY.set(false);
-    let values = outcome.as_ref().ok().map(|partials| {
-        [
-            [partials.point.x, partials.point.y, partials.point.z],
-            [partials.du.x, partials.du.y, partials.du.z],
-            [partials.dv.x, partials.dv.y, partials.dv.z],
-        ]
-    });
     let kind = match &outcome {
         Ok(_) => "value".to_owned(),
         Err(failure) => format!("{failure:?}"),
     };
-    (values, kind, parent.remaining())
+    (outcome.ok(), kind, parent.remaining())
 }
 
 #[test]
@@ -376,33 +557,38 @@ fn fast_surface_charges_and_refuses_as_the_exact_path() {
             random_parameter(&mut random, surface.u_knots()),
             random_parameter(&mut random, surface.v_knots()),
         ];
-        let unlimited = 1 << 40;
-        let (exact_values, _, remaining) = sliced_partials(&surface, at, unlimited, true);
-        let charged = unlimited - remaining;
         let mapped = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
-        let fast = surface_lanes::<true>(&surface, mapped, true);
-        let Some((_, first_work)) = fast.as_ref().and_then(|lanes| lanes.first) else {
+        let Some(fast) = surface_lanes::<2>(&surface, mapped, true) else {
             continue;
         };
-        assert_eq!(fast.as_ref().unwrap().point_work + first_work, charged);
+        let (Some((_, first_work)), Some((_, second_work))) = (fast.first, fast.second) else {
+            continue;
+        };
         checked += 1;
-        for budget in (0..=charged + 1).chain([unlimited]) {
-            let fast = sliced_partials(&surface, at, budget, false);
-            let exact = sliced_partials(&surface, at, budget, true);
-            assert_eq!(
-                (&fast.1, fast.2),
-                (&exact.1, exact.2),
-                "budget {budget} of {charged}"
-            );
-            if budget < charged {
-                assert_eq!(fast.0, exact.0);
+        for (jet, work) in [
+            (false, fast.point_work + first_work),
+            (true, fast.point_work + first_work + second_work),
+        ] {
+            let unlimited = 1 << 40;
+            let (exact_values, _, remaining) = sliced(&surface, at, unlimited, true, jet);
+            let charged = unlimited - remaining;
+            assert_eq!(work, charged, "jet {jet}");
+            for budget in (0..=charged + 1).chain([unlimited]) {
+                let fast = sliced(&surface, at, budget, false, jet);
+                let exact = sliced(&surface, at, budget, true, jet);
+                assert_eq!(
+                    (&fast.1, fast.2),
+                    (&exact.1, exact.2),
+                    "jet {jet}, budget {budget} of {charged}"
+                );
+                if budget < charged {
+                    assert_eq!(fast.0, exact.0);
+                }
             }
-        }
-        let (fast_values, _, _) = sliced_partials(&surface, at, unlimited, false);
-        let (fast_values, exact_values) = (fast_values.unwrap(), exact_values.unwrap());
-        for (fast, exact) in fast_values.iter().zip(&exact_values) {
-            let offsets = [0, 1, 2].map(|axis| fast[axis] - exact[axis]);
-            assert!(largest(offsets) <= EPS_FAST_RELATIVE * largest(*exact));
+            let (fast_values, _, _) = sliced(&surface, at, unlimited, false, jet);
+            for (fast, exact) in fast_values.unwrap().iter().zip(&exact_values.unwrap()) {
+                assert!(relative(*fast, *exact) <= EPS_FAST_RELATIVE);
+            }
         }
     }
 }

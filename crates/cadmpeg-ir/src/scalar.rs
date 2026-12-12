@@ -1145,14 +1145,6 @@ impl crate::units::FinitePoint3 {
     }
 }
 
-/// The largest component magnitudes of a vector whose squared norm is a
-/// binary64 sum that does not overflow, and which a smaller square that
-/// underflows changes by less than its rounding.
-const UNIT_NORMAL_RANGE: [f64; 2] = [
-    f64::from_bits((1023 - 500) << 52),
-    f64::from_bits((1023 + 500) << 52),
-];
-
 impl crate::units::FiniteVector3 {
     /// Return the components as finite reals. The vector admits only finite
     /// components, so nothing is checked. The route lives beside
@@ -1193,7 +1185,9 @@ impl crate::units::FiniteVector3 {
     /// none for the zero vector. Callers that impose a geometric length
     /// threshold must check it separately.
     ///
-    /// The vector is charted by the binade of its largest component
+    /// A vector whose largest magnitude is in
+    /// [`crate::math::PLAIN_UNIT_RANGE`] is divided by the square root of
+    /// the binary64 sum of its squares. Any other vector is charted by the binade of its largest component
     /// ([`Self::binade_chart`]), so the norm stays in range: the largest
     /// charted magnitude is at least one half and none reaches one, so the
     /// chart's norm lies in `[1/2, √3)`. Each unit component is a charted
@@ -1207,13 +1201,9 @@ impl crate::units::FiniteVector3 {
         use crate::math::sum::ScaledValue;
         let vector = self.get();
         let largest = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
-        if (UNIT_NORMAL_RANGE[0]..=UNIT_NORMAL_RANGE[1]).contains(&largest) {
-            let length = (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt();
-            return Some(crate::math::Vector3::new(
-                vector.x / length,
-                vector.y / length,
-                vector.z / length,
-            ));
+        let [low, high] = crate::math::PLAIN_UNIT_RANGE;
+        if (low..=high).contains(&largest) {
+            return Some(vector.plain_unit());
         }
         let ([x, y, z], exponent) = self.binade_chart()?;
         let length = crate::math::Vector3::new(x.0, y.0, z.0).norm();

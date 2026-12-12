@@ -620,49 +620,16 @@ impl UnitVector3 {
         ))
     }
     /// The direction divided by its length with the arithmetic of
-    /// [`Vector3::unit_nonzero`], for a reader whose output bits follow that
-    /// arithmetic.
-    ///
-    /// `unit_nonzero` multiplies each component by the power of two that
-    /// puts the largest magnitude in `[0.5, 1)` and divides the result by
-    /// the `hypot` length of the three results. A component whose result is
-    /// below the normal range is divided from its original value instead:
-    /// the quotient of the two significands is rounded once, then the power
-    /// of two is applied with one more rounding.
+    /// [`FiniteVector3::unit_nonzero`], for a reader whose output bits
+    /// follow that arithmetic.
     ///
     /// The admission holds the length within `1e-9` of one, so the largest
-    /// magnitude is in `[0.5, 2)` and the power of two is one below one and
-    /// one half from one. The multiplied components are finite, the length
-    /// is in `[0.5, √3)`, and every quotient is finite: no step refuses.
-    /// Multiplying a small component by `2^64` is exact and keeps it and its
-    /// quotient by the length normal, so that quotient rounds the same
-    /// significand quotient. One multiplication by the remaining power of
-    /// two then gives the same final rounding. The quotients have unit
-    /// length to rounding, which keeps the admission.
+    /// magnitude is in `[0.5, 2)`, where `unit_nonzero` divides each
+    /// component by the square root of the binary64 sum of the squares. The
+    /// quotients have unit length to rounding, which keeps the admission.
     #[must_use]
     pub fn to_unit_length_charted(self) -> Self {
-        let value = self.0;
-        let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-        let exponent = i32::from(largest >= 1.0);
-        let chart_scale = 2.0_f64.powi(-exponent);
-        let chart = Vector3::new(
-            value.x * chart_scale,
-            value.y * chart_scale,
-            value.z * chart_scale,
-        );
-        let length = chart.norm();
-        let component = |original: f64, charted: f64| {
-            if original != 0.0 && charted.abs() < f64::MIN_POSITIVE {
-                original * 2.0_f64.powi(64) / length * 2.0_f64.powi(-64 - exponent)
-            } else {
-                charted / length
-            }
-        };
-        Self(Vector3::new(
-            component(value.x, chart.x),
-            component(value.y, chart.y),
-            component(value.z, chart.z),
-        ))
+        Self(self.0.plain_unit())
     }
     /// Reverse the direction.
     #[must_use]
