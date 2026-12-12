@@ -2741,23 +2741,38 @@ fn collect_membership(
         ctx,
         scan,
         source,
-        (&types, &serializers),
+        (&types, &serializers, &form_scope_records(scope, scopes)),
         (facts, groups),
         ordinary,
         losses,
     )
 }
 
+/// The record indices of the Form scopes in the stream of `scope`.
+fn form_scope_records(
+    scope: &DesignParameterScope,
+    scopes: &[DesignParameterScope],
+) -> HashSet<u64> {
+    scopes
+        .iter()
+        .filter(|other| {
+            other.kind() == crate::records::feature::scope::DesignFeatureKind::Form
+                && native_stream(&other.id) == native_stream(&scope.id)
+        })
+        .map(|other| u64::from(other.record_index))
+        .collect()
+}
+
 fn body_membership(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     source: FormSource<'_>,
-    admission: (&FormRecordTypes, &FormCageSerializers),
+    admission: (&FormRecordTypes, &FormCageSerializers, &HashSet<u64>),
     state: (&mut FormFacts, &mut ReferenceGroups),
     ordinary: Option<FormMembership>,
     losses: &mut Vec<LossNote>,
 ) -> Result<FormMembership, CodecError> {
-    let (types, serializers) = admission;
+    let (types, serializers, form_scopes) = admission;
     let (facts, groups) = state;
     let FormSource {
         bytes,
@@ -2767,6 +2782,7 @@ fn body_membership(
     } = source;
     let mut slots = Vec::new();
     let mut foreign_surfaces = HashSet::new();
+    let mut foreign_proven = true;
     let mut closed = !types.unsupported_bodies;
     if types.unsupported_bodies {
         note(
@@ -2814,6 +2830,22 @@ fn body_membership(
                     .filter(|run| !run.is_null_only())
                     .collect::<Vec<_>>()[..]
                 {
+                    let foreign_owner = run.references[0]
+                        .as_ref()
+                        .and_then(FormReference::local)
+                        .is_some_and(|(owner, inline)| {
+                            form_scopes.contains(&owner)
+                                && types.reference_matches(owner, None, inline)
+                        });
+                    if !foreign_owner
+                        || !types.reference_matches(
+                            u64::from(body),
+                            Some(FORM_BODY_TYPE_GUID),
+                            None,
+                        )
+                    {
+                        foreign_proven = false;
+                    }
                     if let Some((surface, inline)) =
                         run.references[2].as_ref().and_then(FormReference::local)
                     {
@@ -2823,10 +2855,13 @@ fn body_membership(
                                 Some(FORM_SURFACE_TYPE_GUID),
                                 inline,
                             )
+                            && !foreign_surfaces.insert(surface)
                         {
-                            foreign_surfaces.insert(surface);
+                            foreign_proven = false;
                         }
                     }
+                } else {
+                    foreign_proven = false;
                 }
                 continue;
             }
@@ -2995,6 +3030,7 @@ fn body_membership(
     if slots.is_empty() {
         let foreign_cages = if ordinary.is_none()
             && closed
+            && foreign_proven
             && facts.observations.is_empty()
             && !types.unsupported_serializers
             && serializers_have_one_frame(types, serializers, source.records)
@@ -3042,10 +3078,10 @@ fn body_membership(
     })
 }
 
-/// Whether the scope references one or more version-0 Form selection groups,
-/// each other referenced record is a Form result owner of type version 1 or 2,
-/// and each group has an untyped owner reference that names the scope and a
-/// framed member run that declares zero members.
+/// Whether the scope references one or more version-0 Form selection groups
+/// and no more than one other record, a Form result owner of type version 1
+/// or 2, and each group has an untyped owner reference that names the scope and
+/// a framed member run that declares zero members.
 fn declares_no_tracking_member(
     ctx: &DecodeContext<'_>,
     source: FormSource<'_>,
@@ -3053,9 +3089,11 @@ fn declares_no_tracking_member(
 ) -> Result<bool, CodecError> {
     let scope = u64::from(source.scope.record_index);
     let mut tracked = false;
+    let mut result_owner = false;
     for &group in source.scope.reference_members().values() {
         let Some(&version) = types.selection_groups.get(&group) else {
-            if types.is_form_result_owner(u64::from(group)) {
+            if types.is_form_result_owner(u64::from(group)) && !result_owner {
+                result_owner = true;
                 continue;
             }
             return Ok(false);
@@ -3116,11 +3154,13 @@ fn serializers_have_one_frame(
     })
 }
 
-/// The cage entries of the Design asset folder, when the container has one
-/// and each of its cage entries is the archive entry of exactly one bound Form
-/// serializer frame, that frame is registered and type-valid and names the
-/// registered cage surface in the only non-null reference run of a Form body
-/// record with another owner, and no two cage entries name one surface.
+/// The cage entries of the Design asset folder, when the container has one,
+/// each bound Form serializer frame names a cage surface of a Form body record
+/// with another owner, and each cage entry is the archive entry of exactly one
+/// bound Form serializer frame, that frame is registered and type-valid and
+/// names the registered cage surface in the only non-null reference run of a
+/// Form body record with another owner, and no two cage entries name one
+/// surface.
 fn cage_entries_of_other_owners<'a>(
     scan: &'a ContainerScan,
     types: &FormRecordTypes,
@@ -3128,6 +3168,13 @@ fn cage_entries_of_other_owners<'a>(
     foreign_surfaces: &HashSet<u64>,
 ) -> Option<Vec<&'a str>> {
     let folder = scan.design_asset_folder()?;
+    if !serializers
+        .entries
+        .keys()
+        .all(|surface| foreign_surfaces.contains(surface))
+    {
+        return None;
+    }
     let mut claims = HashMap::<String, Vec<(u64, &FormSerializer)>>::new();
     for (&surface, entries) in &serializers.entries {
         for serializer in entries {

@@ -1076,6 +1076,7 @@ fn body_construction_with_losses(
         cages,
         &[FIRST_CAGE_UUID, SECOND_CAGE_UUID],
         None,
+        &[],
     )
 }
 
@@ -1089,6 +1090,7 @@ fn body_construction_in(
     cages: &[cadmpeg_ir::SubdSurface],
     entries: &[&str],
     ordinary: Option<&FormMembership>,
+    form_scopes: &[u32],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1137,7 +1139,11 @@ fn body_construction_in(
                 ctx,
                 scan,
                 source,
-                (&types, &serializers),
+                (
+                    &types,
+                    &serializers,
+                    &form_scopes.iter().copied().map(u64::from).collect(),
+                ),
                 (&mut facts, &mut groups),
                 ordinary.cloned(),
                 &mut losses,

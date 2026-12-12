@@ -27,6 +27,7 @@ struct EmptyForm {
     second_body: Option<Vec<u8>>,
     first_serializer: Option<Vec<u8>>,
     wide_serializer: Option<u64>,
+    form_scopes: Vec<u32>,
 }
 
 impl Default for EmptyForm {
@@ -47,6 +48,7 @@ impl Default for EmptyForm {
             second_body: None,
             first_serializer: None,
             wide_serializer: None,
+            form_scopes: vec![201],
         }
     }
 }
@@ -98,6 +100,7 @@ impl EmptyForm {
             &[],
             &self.entries,
             self.ordinary.as_ref(),
+            &self.form_scopes,
         )
     }
 }
@@ -160,6 +163,26 @@ fn inline_surface_body_frame(guid: &str) -> Vec<u8> {
     frame.extend_from_slice(guid.as_bytes());
     frame.extend_from_slice(&[0, 0]);
     push_marked(&mut frame, 501);
+    push_material_envelope(&mut frame, "PrismMaterial-018_physmat_aspects:Prism-256");
+    frame.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0x3f]);
+    frame.extend_from_slice(&indexed_frame(b"258", 500, 30));
+    frame
+}
+
+/// Body record 500 of Form 201 whose owner reference stores the inline type
+/// `guid`.
+fn inline_owner_body_frame(guid: &str) -> Vec<u8> {
+    let mut frame = indexed_frame(b"274", 500, 11);
+    frame.extend(std::iter::repeat_n(0xa5, 23));
+    push_material_envelope(&mut frame, "PrismMaterial-018");
+    frame.push(1);
+    frame.extend_from_slice(&201u64.to_le_bytes());
+    frame.extend_from_slice(&u32::try_from(guid.len()).unwrap().to_le_bytes());
+    frame.extend_from_slice(guid.as_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    for reference in [22, 496, 501] {
+        push_marked(&mut frame, reference);
+    }
     push_material_envelope(&mut frame, "PrismMaterial-018_physmat_aspects:Prism-256");
     frame.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0x3f]);
     frame.extend_from_slice(&indexed_frame(b"258", 500, 30));
@@ -265,6 +288,30 @@ fn a_form_whose_serializer_has_a_paired_header_owns_no_cage() {
     .read();
     assert!(construction.membership_is_complete());
     assert_eq!(assumed(&losses), 1);
+}
+
+/// The Form scope set of a scope holds the Form scopes of its stream and no
+/// scope of another kind or stream.
+#[test]
+fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let scopes = [
+        form_scope(201, vec![207]),
+        DesignParameterScope::empty(
+            "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:scope#202",
+            DesignFeatureKind::BaseFeature,
+            202,
+        ),
+        DesignParameterScope::empty(
+            "f3d:FusionAssetName[Active]/Design2/BulkStream.dat:scope#203",
+            DesignFeatureKind::Form,
+            203,
+        ),
+    ];
+    assert_eq!(
+        super::super::form_scope_records(&form_scope(220, vec![226]), &scopes),
+        std::collections::HashSet::from([201])
+    );
 }
 
 /// Each condition of the empty-Form reading, when it fails, keeps the open
@@ -588,6 +635,73 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
                 extra: vec![second_claimant_serializer_frame(296, THIRD_CAGE_UUID)],
                 serializers: vec![299, 499, 599],
                 entries: vec![FIRST_CAGE_UUID, SECOND_CAGE_UUID, THIRD_CAGE_UUID],
+                ..base()
+            },
+        ),
+        (
+            "a body record whose owner is not a Form scope",
+            EmptyForm {
+                second_body: Some(form_body_frame(500, 23, [230, 22, 496, 501], None)),
+                ..base()
+            },
+        ),
+        (
+            "a body record whose owner is a Form scope of no known scope list",
+            EmptyForm {
+                form_scopes: Vec::new(),
+                ..base()
+            },
+        ),
+        (
+            "a body owner reference with an inline type that its owner does not have",
+            EmptyForm {
+                second_body: Some(inline_owner_body_frame(SCENE_TYPE)),
+                ..base()
+            },
+        ),
+        (
+            "a body record also registered under another type",
+            EmptyForm {
+                extra_types: vec![(CONTAINER_TYPE, 4, vec![500])],
+                ..base()
+            },
+        ),
+        (
+            "two body records of another owner that name one surface",
+            EmptyForm {
+                second_body: Some(form_body_frame(500, 23, [201, 22, 296, 501], None)),
+                extra: vec![form_body_frame(700, 23, [201, 22, 496, 701], None)],
+                bodies: vec![500, 300, 700],
+                ..base()
+            },
+        ),
+        (
+            "a registered serializer with an inactive entry and a surface that no body names",
+            EmptyForm {
+                extra: vec![second_claimant_serializer_frame(596, THIRD_CAGE_UUID)],
+                serializers: vec![299, 499, 599],
+                surfaces: vec![296, 496, 596],
+                ..base()
+            },
+        ),
+        (
+            "a body record of another owner with two reference runs and no serializer",
+            EmptyForm {
+                extra: vec![form_body_frame(
+                    700,
+                    23,
+                    [201, 22, 696, 701],
+                    Some([201, 22, 697, 701]),
+                )],
+                bodies: vec![500, 300, 700],
+                ..base()
+            },
+        ),
+        (
+            "two Form result owners",
+            EmptyForm {
+                references: vec![226, 230, 231],
+                extra_types: vec![(RESULT_OWNER_TYPE, 2, vec![230, 231])],
                 ..base()
             },
         ),
