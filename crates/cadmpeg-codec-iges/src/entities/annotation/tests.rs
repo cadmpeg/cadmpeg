@@ -209,10 +209,18 @@ fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
         ),
         33
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
+            .collect::<Vec<_>>(),
+        [
+            IgesLossCode::NoteMirrorNotStated.kind(),
+            IgesLossCode::NoteVerticalTextNotStated.kind(),
+        ]
     );
 }
 

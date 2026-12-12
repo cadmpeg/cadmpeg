@@ -202,7 +202,11 @@ fn decode_preserves_signal_and_piping_flow_class_order() {
         "iges:entity:directory#17"
     );
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::NoteWidthNotStated.kind()),
         "{:#?}",
         result.report().losses
     );

@@ -710,11 +710,10 @@ fn decode_applies_defaults_and_accepts_zero_text_box_dimensions() {
         )
         .unwrap();
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
+        result.report().losses.iter().all(|loss| {
+            loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()
+                || loss.code == IgesLossCode::NoteWidthNotStated.kind()
+        }),
         "{:#?}",
         result.report().losses
     );

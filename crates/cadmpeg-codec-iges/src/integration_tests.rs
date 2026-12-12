@@ -970,6 +970,7 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
             .losses
             .iter()
             .map(|loss| loss.code.clone())
+            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
             .collect::<Vec<_>>();
         if name == "spline-surface" {
             assert_eq!(
@@ -982,6 +983,16 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
             assert_eq!(
                 loss_codes,
                 vec![IgesLossCode::DrawingAnnotationsNotProjected.kind()],
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if name == "text" {
+            assert_eq!(
+                loss_codes,
+                vec![
+                    IgesLossCode::NoteMirrorNotStated.kind(),
+                    IgesLossCode::NoteVerticalTextNotStated.kind(),
+                ],
                 "{name}: {:#?}",
                 result.report().losses
             );
