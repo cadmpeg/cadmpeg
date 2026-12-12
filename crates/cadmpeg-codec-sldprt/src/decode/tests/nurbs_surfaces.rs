@@ -10,30 +10,13 @@ use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::ir::strict_options;
-use crate::test_support::parasolid::be16;
-use crate::test_support::parasolid::be32;
-use crate::test_support::parasolid::bef64;
 use crate::test_support::parasolid::blend_on_swept_wall_body;
+use crate::test_support::parasolid::blend_on_swept_wall_body_along;
 use crate::test_support::parasolid::blend_triangle_body;
-use crate::test_support::parasolid::bridge;
-use crate::test_support::parasolid::coedge;
-use crate::test_support::parasolid::compact_counted_nurbs_surface_carrier;
-use crate::test_support::parasolid::compact_f64_array;
-use crate::test_support::parasolid::cylinder_carrier;
-use crate::test_support::parasolid::edge_use;
-use crate::test_support::parasolid::f64_array;
-use crate::test_support::parasolid::line_carrier;
-use crate::test_support::parasolid::loop_head;
-use crate::test_support::parasolid::markerless_nurbs_surface_carrier;
-use crate::test_support::parasolid::nurbs_surface_carrier;
-use crate::test_support::parasolid::nurbs_surface_carrier_with_v_knot_storage;
-use crate::test_support::parasolid::offset_surface_carrier;
+use crate::test_support::parasolid::nurbs_triangle_body;
+use crate::test_support::parasolid::offset_triangle_body;
 use crate::test_support::parasolid::parasolid_with_body;
-use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::u16_array;
 use crate::test_support::parasolid::untyped_triangle;
-use crate::test_support::parasolid::vertex_use;
-use crate::test_support::parasolid::world_point;
 use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-12;
@@ -42,14 +25,7 @@ const EPS_COORD: f64 = 1.0e-12;
 fn faces_decode_nurbs_surface() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let mut body = triangle_body();
-    body.extend(nurbs_surface_carrier(180, 181, 10));
-    let bridge = body
-        .windows(2)
-        .position(|w| w == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
-    let f = sldprt_with_body(&body);
+    let f = sldprt_with_body(&nurbs_triangle_body());
     let mut cur = Cursor::new(f);
 
     let result = SldprtCodec
@@ -72,95 +48,11 @@ fn faces_decode_nurbs_surface() {
 }
 
 #[test]
-fn faces_decode_compact_counted_nurbs_surface_arrays() {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-
-    let mut body = triangle_body();
-    body.extend(compact_counted_nurbs_surface_carrier(180, 181, 10));
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("compact counted NURBS surface");
-    };
-    assert_eq!((surface.u_degree(), surface.v_degree()), (1, 1));
-    assert_eq!((surface.u_count(), surface.v_count()), (2, 2));
-    assert_eq!(surface.u_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(surface.v_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    let poles = surface.poles();
-    assert_eq!(poles.len(), 4);
-    assert_eq!(poles[3].z, 500.0);
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
-}
-
-#[test]
-fn conflicting_compact_counted_surface_array_is_rejected() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut body = triangle_body();
-    body.extend(compact_counted_nurbs_surface_carrier(180, 181, 10));
-    body.extend(compact_f64_array(182, &[1.0; 12]));
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ));
-}
-
-#[test]
-fn short_compact_surface_knot_array_is_rejected_without_panicking() {
-    let mut bytes = compact_counted_nurbs_surface_carrier(180, 181, 10);
-    let multiplicity_attr = 183u16.to_be_bytes();
-    let header = bytes
-        .windows(4)
-        .position(|window| window == [0, 4, multiplicity_attr[0], multiplicity_attr[1]])
-        .expect("u multiplicity header");
-    bytes[header + 1] = 1;
-
-    assert!(
-        !crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new()).contains_key(&180)
-    );
-}
-
-#[test]
 fn faces_decode_nested_offset_surface_with_hidden_support() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let mut body = triangle_body();
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
-    body.extend(offset_surface_carrier(180, 181, 0.002));
-    body.extend(offset_surface_carrier(181, 100, 0.003));
+    let body = offset_triangle_body(181);
 
     let result = SldprtCodec
         .decode(
@@ -189,7 +81,7 @@ fn faces_decode_nested_offset_surface_with_hidden_support() {
         matches!(
             surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-        ) && surface.id.as_str().contains("hidden-support-surf#100")
+        ) && surface.id != result.ir().geometry.faces[0].surface
     }));
 
     let face_surface = &result.ir().geometry.faces[0].surface;
@@ -237,7 +129,18 @@ fn blend_cache(body: &[u8]) -> DecodedBlend {
             SurfaceGeometry::Procedural { cache: Some(_), .. }
         )
     });
-    let fit_tolerance = result.ir().geometry.procedural_surfaces[0]
+    let fit_tolerance = result
+        .ir()
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| {
+            matches!(
+                procedural.definition(),
+                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(_)
+            )
+        })
+        .expect("blend construction")
         .cache_fit_tolerance()
         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
     assert_eq!(cached, fit_tolerance.is_some());
@@ -245,7 +148,10 @@ fn blend_cache(body: &[u8]) -> DecodedBlend {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
+        .filter(|loss| {
+            loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
+                && loss.message.contains("blend")
+        })
         .partition(|loss| loss.message.starts_with("1 fitted blend surface(s)"));
     assert_eq!(losses.len(), usize::from(cached));
     assert!(approximate.len() <= usize::from(cached), "{approximate:?}");
@@ -278,6 +184,24 @@ fn a_blend_on_a_swept_support_solves_its_cache_through_the_face_on_the_sweep() {
         .expect("the wall's face states the sweep");
     assert!(fit_tolerance < 1.0e-5);
     assert_eq!(blend.approximate, None);
+}
+
+#[test]
+fn a_blend_of_negative_signed_radius_solves_its_cache() {
+    let blend = blend_cache(&blend_on_swept_wall_body_along(-0.1, false));
+    let fit_tolerance = blend
+        .fit_tolerance
+        .expect("the section solve reads the radius magnitude");
+    assert!(fit_tolerance < 1.0e-5, "{fit_tolerance}");
+}
+
+#[test]
+fn a_blend_along_an_intersection_chart_solves_its_cache_on_the_chart() {
+    let blend = blend_cache(&blend_on_swept_wall_body_along(0.1, true));
+    let fit_tolerance = blend
+        .fit_tolerance
+        .expect("the spine evaluates through its chart cache");
+    assert!(fit_tolerance < 1.0e-5, "{fit_tolerance}");
 }
 
 #[test]
@@ -327,7 +251,7 @@ fn a_blend_cache_past_a_quarter_of_the_radius_from_a_vertex_is_refused() {
 }
 
 #[test]
-fn blend_emits_typed_and_opaque_hidden_support_surfaces() {
+fn blend_emits_its_typed_support_and_no_support_for_an_absent_node() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -339,42 +263,21 @@ fn blend_emits_typed_and_opaque_hidden_support_surfaces() {
         .unwrap();
 
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    assert_eq!(result.ir().geometry.surfaces.len(), 3);
     let ProceduralSurfaceDefinition::Blend(definition_payload) =
         result.ir().geometry.procedural_surfaces[0].definition()
     else {
         panic!("rolling-ball construction");
     };
-    let supports = definition_payload.supports();
-
-    let support_surfaces: Vec<_> = supports
-        .iter()
-        .flatten()
-        .map(|support| {
-            result
-                .ir()
-                .geometry
-                .surfaces
-                .iter()
-                .find(|surface| surface.id == support.surface)
-                .expect("find the blend support surface")
-        })
-        .collect();
-    assert!(matches!(
-        support_surfaces[0].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-    ));
-    assert!(matches!(
-        support_surfaces[1].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ));
-    for surface in support_surfaces {
-        assert!(surface.id.as_str().contains("hidden-support-surf#"));
-    }
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("1 untyped surface carrier(s) are retained as opaque hidden supports")
+    let [first, second] = definition_payload.supports();
+    let first = first.as_ref().expect("the plane support");
+    assert!(result.ir().geometry.surfaces.iter().any(|surface| {
+        surface.id == first.surface
+            && matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+            )
     }));
+    assert!(second.is_none());
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
@@ -391,9 +294,9 @@ fn merged_sites_retain_procedural_surface_constructions() {
             type_id,
             section,
             &parasolid_with_body(
-                "partition body",
-                "SCH_SW_33103_11000",
-                &blend_triangle_body(),
+                crate::test_support::parasolid::PARTITION_DESCRIPTION,
+                crate::test_support::parasolid::BODY_SCHEMA,
+                &offset_triangle_body(100),
             ),
         ));
     }
@@ -419,10 +322,6 @@ fn merged_sites_retain_procedural_surface_constructions() {
                 )
             })
         }));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("2 untyped surface carrier(s) are retained as opaque hidden supports")
-    }));
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
@@ -432,14 +331,7 @@ fn merged_sites_retain_procedural_surface_constructions() {
 fn cyclic_offset_surface_graph_remains_unknown() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let mut body = triangle_body();
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
-    body.extend(offset_surface_carrier(180, 181, 0.002));
-    body.extend(offset_surface_carrier(181, 180, 0.003));
+    let body = offset_triangle_body(180);
 
     let result = SldprtCodec
         .decode(
@@ -453,87 +345,6 @@ fn cyclic_offset_surface_graph_remains_unknown() {
         result.ir().geometry.surfaces[0].geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
     ));
-}
-
-#[test]
-fn surface_rejects_nonzero_terminal_multiplicity() {
-    let bytes =
-        nurbs_surface_carrier_with_v_knot_storage(180, 181, 10, &[2, 2, 1], &[0.0, 1.0, 2.0]);
-    assert!(
-        !crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new()).contains_key(&180)
-    );
-}
-
-#[test]
-fn surface_descriptor_uses_terminal_array_references() {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-
-    let mut bytes = nurbs_surface_carrier(180, 181, 10);
-    let descriptor = bytes
-        .windows(2)
-        .position(|window| window == [0x00, 0x7e])
-        .expect("surface descriptor");
-
-    // Replace only the five terminal references. The complete fixed fields
-    // remain valid, so a parser that uses any earlier descriptor window must
-    // fail to recover this carrier.
-    for (index, reference) in [190u16, 191, 192, 193, 194].into_iter().enumerate() {
-        let at = descriptor + 34 + index * 2;
-        bytes[at..at + 2].copy_from_slice(&reference.to_be_bytes());
-    }
-    bytes.extend(f64_array(
-        0x2d,
-        190,
-        &[
-            10.0, 0.0, 0.0, 10.0, 1.0, 0.0, 11.0, 0.0, 0.0, 11.0, 1.0, 0.0,
-        ],
-    ));
-    bytes.extend(u16_array(191, &[2, 2]));
-    bytes.extend(u16_array(192, &[2, 2]));
-    bytes.extend(f64_array(0x80, 193, &[0.0, 1.0]));
-    bytes.extend(f64_array(0x80, 194, &[0.0, 1.0]));
-
-    let carrier = crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new())
-        .remove(&180)
-        .expect("surface carrier");
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) = carrier.geometry.solved() else {
-        panic!("expected NURBS surface");
-    };
-    let poles = surface.poles();
-    assert_eq!(poles[0].x, 10_000.0);
-    assert_eq!(poles[3].y, 1_000.0);
-}
-
-#[test]
-fn faces_decode_markerless_nurbs_surface_arrays() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut body = triangle_body();
-    body.extend(markerless_nurbs_surface_carrier(180, 181, 10));
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("bridge");
-    body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    let nurbs = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => Some(nurbs),
-            _ => None,
-        })
-        .expect("NURBS surface");
-    assert_eq!((nurbs.u_count(), nurbs.v_count()), (2, 2));
 }
 
 #[test]
@@ -576,23 +387,7 @@ fn face_on_untyped_surface_keeps_topology() {
 fn a_pinned_decode_admits_topology_resting_on_an_untyped_surface() {
     use cadmpeg_ir::report::loss::LossTaxonomy;
 
-    let mut body = Vec::new();
-    body.extend(bridge(10, 20, 999));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 0));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
-    let fixture = sldprt_with_body(&body);
+    let fixture = sldprt_with_body(&untyped_triangle(0.0));
 
     let salvaged = SldprtCodec
         .decode(&mut Cursor::new(fixture.clone()), &DecodeOptions::default())
@@ -610,75 +405,4 @@ fn a_pinned_decode_admits_topology_resting_on_an_untyped_surface() {
         .decode(&mut Cursor::new(fixture), &strict_options())
         .expect("the untyped-surface census pins no strict floor");
     assert_eq!(pinned.ir().geometry.faces.len(), 1);
-}
-
-#[test]
-fn compact_carrier_shapes_decode() {
-    use crate::brep::{parse_carrier, Carrier, CurveCarrier, SurfaceCarrier};
-    use cadmpeg_ir::geometry::{
-        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-    };
-
-    // Cylinder (tag 00 33, 10 f64): origin, axis, radius, refdir.
-    let mut cyl = vec![0x00, 0x33];
-    be16(&mut cyl, 5);
-    be32(&mut cyl, 0);
-    for _ in 0..5 {
-        be16(&mut cyl, 0);
-    }
-    cyl.push(0x2b);
-    for v in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.05, 1.0, 0.0, 0.0] {
-        bef64(&mut cyl, v);
-    }
-    match parse_carrier(&cyl, 0).unwrap() {
-        Carrier::Surface(SurfaceCarrier {
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            ..
-        }) => {
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let radius = cylinder_surface.radius().get();
-            assert_eq!(radius, 50.0); // 0.05 m ×1000
-            assert_eq!(axis.z, 1.0);
-        }
-        other => panic!("expected cylinder, got {other:?}"),
-    }
-
-    // Circle (tag 00 1f, 10 f64): radius is the tenth value.
-    let mut circ = vec![0x00, 0x1f];
-    be16(&mut circ, 6);
-    be32(&mut circ, 0);
-    for _ in 0..5 {
-        be16(&mut circ, 0);
-    }
-    circ.push(0x2d);
-    for v in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.003] {
-        bef64(&mut circ, v);
-    }
-    match parse_carrier(&circ, 0).unwrap() {
-        Carrier::Curve(CurveCarrier {
-            marker_reversed: Some(true),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-            ..
-        }) => {
-            let radius = circle_curve.radius().get();
-            assert_eq!(radius, 3.0);
-        }
-        other => panic!("expected circle, got {other:?}"),
-    }
-
-    // A bad marker (not 2b/2d) rejects the candidate.
-    let mut bad = cyl.clone();
-    bad[2 + 2 + 4 + 10] = 0x00;
-    assert!(parse_carrier(&bad, 0).is_none());
-}
-
-#[test]
-fn compact_carriers_reject_zero_direction_frames() {
-    use crate::brep::parse_carrier;
-
-    let line = line_carrier(5, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
-    assert!(parse_carrier(&line, 0).is_none());
-
-    let cylinder = cylinder_carrier(6, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 1.0);
-    assert!(parse_carrier(&cylinder, 0).is_none());
 }

@@ -24,11 +24,12 @@ use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use crate::binding::{self, Place, ResultSpan};
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS};
 use crate::loss::IronCadLossCode;
+use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
+use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::tree::{Kernel, KernelRecord};
-use crate::{acis, container, dialect, frame, kernel, parasolid, placement, tree, units};
-use cadmpeg_codec_sldprt::transmit::TransmitGeometry;
+use crate::{acis, container, dialect, frame, kernel, parasolid, placement, preview, tree, units};
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
 use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
@@ -110,7 +111,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         for part in bodies.given_up {
             losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
         }
-        return Ok(Decoded {
+        let mut decoded = Decoded {
             ir,
             body: {
                 let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -118,9 +119,26 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 body
             },
             source_fidelity,
-        });
+        };
+        preview_last(ctx, &snapshot, &mut decoded)?;
+        return Ok(decoded);
     }
-    transfer(ctx, ir, bodies, scene, losses, digest)
+    let mut decoded = transfer(ctx, ir, bodies, scene, losses, digest)?;
+    preview_last(ctx, &snapshot, &mut decoded)?;
+    Ok(decoded)
+}
+
+/// States the scene preview after every other part of the scene, so that it
+/// takes only the retained-byte budget the scene leaves.
+fn preview_last(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    if ctx.container_only() {
+        return Ok(());
+    }
+    preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
 }
 
 /// The part and assembly records, the scene units, and the assemblies of the
@@ -199,6 +217,7 @@ fn transfer(
             withheld: Vec::new(),
         },
     };
+    let acis_unknowns = unknowns.len();
     for decoded in parasolid {
         let geometry = decoded.geometry;
         ir.geometry.bodies.extend(geometry.bodies);
@@ -241,10 +260,9 @@ fn transfer(
             stats.helix_axes_assumed
         )));
     }
-    if !unknowns.is_empty() {
+    if acis_unknowns > 0 {
         losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
-            "{} ACIS record(s) have no typed projection; source records retained",
-            unknowns.len()
+            "{acis_unknowns} ACIS record(s) have no typed projection; source records retained"
         )));
     }
     let geometry_transferred = !(ir.geometry.surfaces.is_empty()
@@ -603,13 +621,13 @@ fn settle(
             }
             Ok(PendingBody::Parasolid(mut decoded)) => {
                 let prefix = parasolid::identity_prefix(namespace);
-                for loss in std::mem::take(&mut decoded.losses) {
+                for message in std::mem::take(&mut decoded.losses) {
                     losses.push(IronCadLossCode::ParasolidBodyPartial.note(format!(
-                        "{carrier}: {}: {}",
-                        loss.code,
-                        parasolid::rewrite_message(&loss.message, &prefix)
+                        "{carrier}: {}",
+                        parasolid::rewrite_message(&message, &prefix)
                     )));
                 }
+                bodies.given_up.append(&mut decoded.given_up);
                 bodies.results.push((
                     ordinal,
                     decoded
@@ -1128,9 +1146,15 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
         let CompoundEntry::Stream(stream) = entry else {
             continue;
         };
-        let read = [BREP_DATA, PUBLIC_ACCESS, DOCUMENT_DATA, SHAPE_CONTENTS]
-            .iter()
-            .any(|name| stream.path().eq_ignore_ascii_case(name));
+        let read = [
+            BREP_DATA,
+            PUBLIC_ACCESS,
+            DOCUMENT_DATA,
+            SHAPE_CONTENTS,
+            PREVIEW,
+        ]
+        .iter()
+        .any(|name| stream.path().eq_ignore_ascii_case(name));
         if read || stream.logical_size() == 0 || stream.chain_error().is_some() {
             continue;
         }

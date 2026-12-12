@@ -1367,3 +1367,123 @@ fn short_unresolved_variable_lanes_preserve_independent_full_width_coordinate() 
         }
     }
 }
+
+const NAMELESS_PLACEMENT: &[u8] = b"\xe3\x07NONAME\0\x01\xf6\xe1\xf6\x4d\xf6";
+const NAMELESS_FRAME: &[u8] = b"\xf7\x80\xbc\x0f\x18\xe6\x0f\x18\x10\x18\xe6\xe1\xe3\xe1\xe3";
+
+#[test]
+fn nameless_placement_header_states_its_sketch_plane() {
+    let section = crate::feature::definitions::positional_section_3d(
+        NAMELESS_PLACEMENT,
+        0,
+        NAMELESS_PLACEMENT.len(),
+    )
+    .expect("the NONAME header starts a placement record");
+    assert_eq!(section.sketch_plane_entity_id, Some(77));
+}
+
+#[test]
+fn unlabelled_section_location_frame_is_the_compact_body_before_the_close() {
+    let mut payload = NAMELESS_PLACEMENT.to_vec();
+    payload.extend_from_slice(NAMELESS_FRAME);
+    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let frame = crate::feature::definitions::unlabelled_section_location_frame(
+        &payload,
+        0,
+        payload.len(),
+        &cache,
+    )
+    .expect("one class reference and compact body before the close");
+    assert_eq!(
+        frame.owner,
+        crate::feature::definitions::FeatureParameterFrameOwner::SectionLocation
+    );
+    assert_eq!(
+        frame
+            .decoded_values
+            .map(cadmpeg_ir::units::FiniteVector::get),
+        Some([1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    );
+}
+
+#[test]
+fn unlabelled_section_location_frame_needs_the_nameless_header() {
+    let mut payload = b"\xe3\x07S2D0001\0\x01\xf6\xe1\xf6\x4d\xf6".to_vec();
+    payload.extend_from_slice(NAMELESS_FRAME);
+    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    assert!(
+        crate::feature::definitions::unlabelled_section_location_frame(
+            &payload,
+            0,
+            payload.len(),
+            &cache
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn two_nameless_frame_candidates_state_no_frame() {
+    let mut payload = NAMELESS_PLACEMENT.to_vec();
+    payload.extend_from_slice(NAMELESS_FRAME);
+    payload.extend_from_slice(NAMELESS_FRAME);
+    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    assert!(
+        crate::feature::definitions::unlabelled_section_location_frame(
+            &payload,
+            0,
+            payload.len(),
+            &cache
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn bounded_section_replay_states_unique_unlabelled_frame_without_placement_header() {
+    let mut payload = b"\xe3S2D0003\0".to_vec();
+    payload.extend_from_slice(NAMELESS_FRAME);
+    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let frame = crate::feature::definitions::unlabelled_section_location_frame(
+        &payload,
+        0,
+        payload.len(),
+        &cache,
+    )
+    .expect("one complete section frame");
+    assert_eq!(
+        frame
+            .decoded_values
+            .map(cadmpeg_ir::units::FiniteVector::get),
+        Some([1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    );
+    payload.extend_from_slice(NAMELESS_FRAME);
+    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    assert!(
+        crate::feature::definitions::unlabelled_section_location_frame(
+            &payload,
+            0,
+            payload.len(),
+            &cache,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn unlabelled_frame_requires_complete_numeric_section_name() {
+    for header in [b"\xe3S2D\0".as_slice(), b"\xe3S2Dword\0", b"\xe3S2D0003"] {
+        let mut payload = header.to_vec();
+        payload.extend_from_slice(NAMELESS_FRAME);
+        let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+        assert!(
+            crate::feature::definitions::unlabelled_section_location_frame(
+                &payload,
+                0,
+                payload.len(),
+                &cache,
+            )
+            .is_none()
+        );
+    }
+}

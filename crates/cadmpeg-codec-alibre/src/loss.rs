@@ -59,6 +59,8 @@ pub(crate) enum AlibreLossCode {
     HistoryConstraintUnmapped,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
+    HistorySpatialGeometryUnmapped,
+    HistorySpatialConstraintUnmapped,
     /// A driving dimension holds annotation geometry that the history does not map.
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
@@ -73,6 +75,8 @@ pub(crate) enum AlibreLossCode {
     HistorySweepSettingsUnmapped,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
     HistoryDirectionFlagAssumed,
+    /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
+    HistoryVariableFilletDirectionAssumed,
     /// A state of the list is unreadable and gives no feature.
     HistoryStateUnread,
     /// A state stores an index that disagrees with its position in the state list.
@@ -111,7 +115,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
-    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it.
+    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
+    /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
     /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,
@@ -148,6 +153,8 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceStreamsUndecoded => "source.streams-undecoded",
+            Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
+            Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
             Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
@@ -158,6 +165,9 @@ impl AlibreLossCode {
             Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
             Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
+            Self::HistoryVariableFilletDirectionAssumed => {
+                "history.variable-fillet-direction-assumed"
+            }
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
@@ -207,6 +217,8 @@ impl AlibreLossCode {
             | Self::SourceStreamsUndecoded
             | Self::HistoryOperationUnmapped
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
@@ -215,6 +227,7 @@ impl AlibreLossCode {
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
+            | Self::HistoryVariableFilletDirectionAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -268,6 +281,8 @@ impl AlibreLossCode {
             }
             Self::HistoryOperationUnmapped
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
@@ -276,6 +291,7 @@ impl AlibreLossCode {
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
+            | Self::HistoryVariableFilletDirectionAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -348,6 +364,8 @@ mod tests {
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
                 "history.sketch-geometry-unmapped",
+                "history.spatial-sketch-geometry-unmapped",
+                "history.spatial-sketch-constraint-unmapped",
                 "history.dimension-annotation-unmapped",
                 "history.edge-selection-unresolved",
                 "history.face-selection-unresolved",
@@ -355,6 +373,7 @@ mod tests {
                 "history.chamfer-settings-unmapped",
                 "history.sweep-settings-unmapped",
                 "history.direction-flag-assumed",
+                "history.variable-fillet-direction-assumed",
                 "history.state-unread",
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",

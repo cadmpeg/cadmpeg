@@ -95,8 +95,11 @@ fn parasolid_schema_evidence_emits_a_kernel_layer() {
         .find(|matched| matched.format() == PARASOLID_FORMAT)
         .expect("the framed Parasolid stream emits a layer");
 
-    assert_eq!(kernel.dialect().as_str(), "parasolid:sch-sw-33103");
-    assert_eq!(kernel.declared()["schema"], "SCH_SW_33103_11000");
+    assert_eq!(kernel.dialect().as_str(), "parasolid:format-13006");
+    assert_eq!(
+        kernel.declared()["schema"],
+        crate::test_support::parasolid::BODY_SCHEMA
+    );
     assert_eq!(kernel.instance(), None);
     assert_eq!(kernel.admission(), &Admission::Admitted);
 }
@@ -105,14 +108,18 @@ fn parasolid_schema_evidence_emits_a_kernel_layer() {
 fn format_13006_is_admitted_for_a_versioned_solidworks_host() {
     let description = b"boundary_polyline mesh";
     let schema = b"SCH_3201255_32001_13006";
-    let mut stream = b"PS\0\0".to_vec();
+    let mut stream = b"PS".to_vec();
     stream.extend(
-        u16::try_from(description.len())
-            .expect("description fits u16")
+        u32::try_from(description.len())
+            .expect("description fits u32")
             .to_be_bytes(),
     );
     stream.extend_from_slice(description);
-    stream.push(u8::try_from(schema.len()).expect("schema fits u8"));
+    stream.extend(
+        u32::try_from(schema.len())
+            .expect("schema fits u32")
+            .to_be_bytes(),
+    );
     stream.extend_from_slice(schema);
     stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
     stream.extend(6u32.to_be_bytes());

@@ -349,6 +349,17 @@ region carries connected, closed, directed boundary loops. A hole lies
 inside its outer loop. Boundary interiors are disjoint. Directed sides
 select the material side of each boundary.
 Region selections can restrict the parameter interval of an exact curve.
+A boundary edge of a line carries two `INTERSECT` vertices in its own
+`TOPOLOGY` disambiguation, each with the sides `-1` and `1`. Each vertex names
+the line and one other sketch line. A vertex that does not name the line
+exactly once retains the native operation. The other line crosses the stored segment
+of the line inside its own stored segment. The boundary keeps the part of the
+line between the two crossings, as fractions of the stored segment from its
+start to its end. A crossing at an end of the segment is that end.
+A compressed region query whose expanded form is a `UNION` of `FACE`
+`IMPRINT` queries selects each face as one region. It stores one
+deterministic id for each face, and the expanded faces name the sketch
+operations that the extrude depends on.
 Loop closure follows stored curve endpoints and parameter intervals. Analytic
 intersection and containment of closed boundaries establish hole nesting.
 Directed carrier turns establish loop sense.
@@ -1127,3 +1138,19 @@ or isoHoleTableEx parameter carries the resolved table entry.
 
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row retains the
 operation as unresolved with hole.version-unsupported.
+
+### Sweep path sketch frames
+
+A sweep resolves its profile and path independently. Each selected path edge
+keeps its source sketch identity. Path connectivity uses endpoints in model
+coordinates from each source sketch frame. Connected edges form one open or
+closed chain. Repeated edges, construction curves, branches and disconnected
+chains retain the native operation. Each source sketch precedes the sweep.
+
+### Loft section order
+
+A solid loft stores sections in `sheetProfilesArray.items`, with queries in
+`sheetProfileEntities`. A surface loft uses `wireProfilesArray.items` and
+`wireProfileEntities`. Array order is section order. Each section resolves its
+own sketch and plane. Two or more sections form a loft design operation.
+Unsupported section controls retain a loss that names the control.

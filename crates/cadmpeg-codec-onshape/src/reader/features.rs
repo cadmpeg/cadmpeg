@@ -279,6 +279,22 @@ pub(super) fn sketch_entities_in_order(
     sketches: &[sketch::SolvedSketch],
     entity_type: &str,
 ) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, entity_type, false)
+}
+
+pub(super) fn sketch_path_entities(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, "EDGE", true)
+}
+
+fn sketch_entity_selection(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+    entity_type: &str,
+    multiple_sketches: bool,
+) -> Reading<Entities> {
     let mut selected: Option<Entities> = None;
     for source in queries {
         for query in super::query::resolved_leaves(source)? {
@@ -296,9 +312,10 @@ pub(super) fn sketch_entities_in_order(
                 .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
             let sketch = id("sketch", native);
-            if selected
-                .as_ref()
-                .is_some_and(|selected| selected.sketch.as_str() != sketch)
+            if !multiple_sketches
+                && selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.sketch.as_str() != sketch)
             {
                 return Err("selections from multiple sketches are not supported yet".into());
             }
@@ -591,33 +608,48 @@ pub(super) fn validate_dependencies(
         }
         for source in rows(parameter, "queries")? {
             let mut query = source.clone();
+            let mut named = vec![source.clone()];
             if source
                 .get("queryString")
                 .and_then(Value::as_str)
                 .is_some_and(|text| text.contains("qCompressed("))
             {
                 let resolved = super::query::resolved(source)?;
-                for (key, value) in resolved
-                    .as_object()
-                    .ok_or("dependency query is not an object")?
-                {
-                    if query.get(key).is_some_and(|outer| outer != value) {
-                        return Err("feature dependency query fields contradict each other".into());
+                if resolved.get("queryType").and_then(Value::as_str) == Some("UNION") {
+                    named = super::query::resolved_leaves(source)?;
+                } else {
+                    for (key, value) in resolved
+                        .as_object()
+                        .ok_or("dependency query is not an object")?
+                    {
+                        if query.get(key).is_some_and(|outer| outer != value) {
+                            return Err(
+                                "feature dependency query fields contradict each other".into()
+                            );
+                        }
+                        query[key] = value.clone();
                     }
-                    query[key] = value.clone();
+                    named = vec![query.clone()];
                 }
             }
             let mut explicit = Vec::new();
-            if query.get("featureId").is_some() {
-                explicit.push(text(&query, "featureId")?.to_owned());
-            }
-            if query.get("operationId").is_some() {
-                for operation in rows(&query, "operationId")? {
-                    let (native, _) = operation
-                        .as_str()
-                        .and_then(|operation| operation.rsplit_once('.'))
-                        .ok_or("feature dependency operation is unresolved")?;
-                    explicit.push(native.to_owned());
+            for operand in &named {
+                if operand.get("featureId").is_some() {
+                    let native = text(operand, "featureId")?;
+                    if !explicit.iter().any(|known| known == native) {
+                        explicit.push(native.to_owned());
+                    }
+                }
+                if operand.get("operationId").is_some() {
+                    for operation in rows(operand, "operationId")? {
+                        let (native, _) = operation
+                            .as_str()
+                            .and_then(|operation| operation.rsplit_once('.'))
+                            .ok_or("feature dependency operation is unresolved")?;
+                        if !explicit.iter().any(|known| known == native) {
+                            explicit.push(native.to_owned());
+                        }
+                    }
                 }
             }
             let historical = match (operation, key) {

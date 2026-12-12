@@ -3235,7 +3235,7 @@
           "kind": "namespaced",
           "value": {
             "code": "cache.model-undecoded",
-            "kind": "geometry_not_transferred",
+            "kind": "feature_history_retained",
             "namespace": "solidcraft"
           }
         },
