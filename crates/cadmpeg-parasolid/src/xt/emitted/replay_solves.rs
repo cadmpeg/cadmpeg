@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_projection::{SupportFeet, SurfaceKey};
 use cadmpeg_ir::geometry::nurbs::{
@@ -59,6 +59,8 @@ pub struct ReplaySolves {
     /// Only one state at a time starts workers for the blend faces. Other
     /// states visit their faces directly and share the fits in progress.
     pub(super) blend_workers: Mutex<()>,
+    /// Only one state at a time starts workers for its blend rail orders.
+    rail_workers: Mutex<()>,
     projections: Arc<Projections>,
     feet: Arc<SupportFeet>,
     pub(super) spines: SolvedSpines,
@@ -241,6 +243,35 @@ impl ReplaySolves {
     /// Share the carrier projections of the current state and its replay.
     pub fn with_projections<T>(&self, run: impl FnOnce() -> T) -> T {
         self.projections.scope(|| self.feet.scope(run))
+    }
+
+    /// The rail orders `read` gives for `items`, in order. One state at a
+    /// time reads its items on up to `workers` threads that share its projections.
+    /// From the first item a worker cannot read, in the other states, and without
+    /// `solves`, the items are read in order on `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the refusal of `read`.
+    pub(crate) fn rail_starts<I: Sync>(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        workers: usize,
+        items: &[I],
+        read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
+    ) -> Result<Vec<Option<usize>>, ResourceLimit> {
+        let permit = solves.and_then(|solves| Some((solves, solves.rail_workers.try_lock().ok()?)));
+        let mut starts = match &permit {
+            Some((solves, _)) => ctx.fork_prefix(workers, items, |ctx, item| {
+                solves.with_projections(|| read(ctx, item)).ok()
+            }),
+            None => Vec::new(),
+        };
+        drop(permit);
+        for item in items.get(starts.len()..).unwrap_or_default() {
+            starts.push(read(ctx, item)?);
+        }
+        Ok(starts)
     }
 
     /// Start the next state. The entries the earlier states used stay until
