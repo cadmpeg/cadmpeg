@@ -588,10 +588,12 @@ pub(crate) fn read(
     }
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
-    projection.state_listed_mirrors(
-        &listed_mirrors(ctx, keywords)?,
-        mirror_streams(&configuration_payloads, active_configuration_index(scan)),
-    );
+    if ctx.depth() != DecodeDepth::Geometry {
+        projection.state_listed_mirrors(
+            &listed_mirrors(ctx, keywords)?,
+            mirror_streams(&configuration_payloads, active_configuration_index(scan)),
+        );
+    }
     Ok(Some(projection))
 }
 
