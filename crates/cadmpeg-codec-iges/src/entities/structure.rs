@@ -935,7 +935,7 @@ fn property_fields_valid(
     };
     match entry.form {
         2 => exact(3) && (2..=4).all(|index| integer_range(index, 0..=2)),
-        3 => exact(2) && record.integer(2).is_some() && record.string(3).is_some(),
+        3 => exact(2) && record.integer_or(2, 0).is_some() && record.string(3).is_some(),
         4 => {
             exact(2)
                 && integer_range(2, 0..=2)

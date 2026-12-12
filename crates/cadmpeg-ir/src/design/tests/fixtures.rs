@@ -22,7 +22,7 @@ use crate::design::ids::{ContainerId, ProcessParameterId, PublicationId};
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::design::names::{
     Base64Bytes, GenerationRole, Generator, HoleFaceRole, InstanceIndex, NameEntry, NameKind,
-    NameTable, NativeName, NativeNameValue, TopoName,
+    NameTable, NativeName, NativeNameValue, SplitSide, TopoName,
 };
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::{
@@ -235,6 +235,7 @@ pub(super) fn topo_names() -> Vec<TopoName> {
             feature: Some(feature(7)),
             from: Box::new(leaf.clone()),
             piece: Some(1),
+            side: None,
         },
         TopoName::Merged {
             feature: None,
@@ -284,6 +285,17 @@ pub(super) fn hole_face_roles() -> Vec<HoleFaceRole> {
         HoleFaceRole::HeadWall,
         HoleFaceRole::HeadFloor,
         HoleFaceRole::HeadCone,
+    ]
+}
+
+pub(super) fn split_sides() -> Vec<SplitSide> {
+    vec![
+        SplitSide::Positive,
+        SplitSide::Negative,
+        SplitSide::Inside,
+        SplitSide::Outside,
+        SplitSide::Left,
+        SplitSide::Right,
     ]
 }
 
