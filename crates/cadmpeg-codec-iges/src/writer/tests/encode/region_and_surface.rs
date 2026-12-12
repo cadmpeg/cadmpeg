@@ -1299,24 +1299,67 @@ fn a_face_name_that_no_name_property_encodes_is_charged() {
     assert!(face_names(round_trip.ir()).is_empty());
 }
 
-#[test]
-fn unnamed_faces_write_the_same_bytes_as_before_face_names() {
+/// The trimmed Directory labels of the Type 510 entities of `ir`.
+fn face_labels(ir: &CadIr) -> Vec<String> {
+    ir.native.namespace("iges").expect("IGES native").arenas()["entities"]
+        .iter()
+        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(510))
+        .map(|record| {
+            let bytes =
+                crate::test_support::native_bytes(&record.field("label").expect("Directory label"));
+            String::from_utf8(bytes)
+                .expect("ASCII label")
+                .trim()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The distinct Type 510 labels, sorted, and the face names that a write of
+/// the void solid whose first face is named `name` reads back with. An
+/// unnamed face takes the label `FACE`.
+fn written_face(name: &str) -> (Vec<String>, Vec<String>) {
     let decoded = IgesCodec
         .decode(
             &mut Cursor::new(explicit_void_solid_file().0),
             &DecodeOptions::default(),
         )
         .expect("source solid");
-    let ir = decoded.ir().clone();
-    assert!(face_names(&ir).is_empty());
-    let first = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
-    let mut named_then_cleared = ir.clone();
-    named_then_cleared.geometry.faces[0].name = Some("X".into());
-    named_then_cleared.geometry.faces[0].name = None;
-    let second = crate::writer::tests::synthesize(&named_then_cleared, IgesVersion::V5_3)
-        .expect("synthesis");
-    assert_eq!(first.bytes, second.bytes);
-    assert!(!first.losses.iter().any(|loss| {
-        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
-    }));
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some(name.into());
+    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    let mut labels = face_labels(round_trip.ir());
+    labels.sort();
+    labels.dedup();
+    (labels, face_names(round_trip.ir()))
+}
+
+#[test]
+fn a_short_face_name_is_also_the_face_label() {
+    assert_eq!(
+        written_face("SHORT"),
+        (
+            vec!["FACE".to_owned(), "SHORT".to_owned()],
+            vec!["SHORT".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn a_face_name_longer_than_a_label_writes_no_label() {
+    assert_eq!(
+        written_face("NINE CHAR"),
+        (vec!["FACE".to_owned()], vec!["NINE CHAR".to_owned()])
+    );
+}
+
+#[test]
+fn a_face_name_with_a_leading_space_writes_no_label() {
+    assert_eq!(
+        written_face(" LEAD"),
+        (vec!["FACE".to_owned()], vec![" LEAD".to_owned()])
+    );
 }

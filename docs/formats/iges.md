@@ -821,7 +821,7 @@ A positive Directory line-weight number selects that numbered increment in the u
 
 A Manifold Solid B-rep Object or orphan Shell color binds to its body. A Face color binds to that face and overrides the body color for that face. Trimmed and bounded surface colors bind to their generated sheet body and face. The blank-status field determines body visibility. A free curve's or surface's Directory color, level, blank status, and entity label stay in its native entity record: its source-object association holds only its identity.
 
-The valid Type 406 Form 15 Name properties in the property group of a Type 510 Face state the name of the face, as those of the entity of a body state the name of the body: a property with `NP` other than `1`, an empty name, or a byte other than a printable ASCII character or a space is not a name, and the Directory label of the face is not its name. A face whose valid Name properties state different names states no name and charges `iges/presentation.face-name-ambiguous`. A face that a Type 143, 144, or 108 Form 1 states takes no name from a Name property.
+The valid Type 406 Form 15 Name properties in the property group of a Type 510 Face state the name of the face, as those of the entity of a body state the name of the body: a property with `NP` other than `1`, an empty name, or a byte other than a printable ASCII character or a space is not a name, and the Directory label of the face is not its name. Only a Type 510 face takes a name from a Name property. BNA-01 states what the decoder does with conflicting valid names.
 
 ## Byte accounting
 

@@ -544,7 +544,7 @@ impl Held {
             }
         }
         // A written Type 406 Form 15 states each source name property of its
-        // owner whose value the decoder took as the owner's body name.
+        // owner whose value the decoder took as the owner's body or face name.
         for (index, entity) in entities.iter().enumerate() {
             if entity.type_code != 406 {
                 continue;

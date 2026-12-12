@@ -21,7 +21,9 @@ use crate::loss::IgesLossCode;
 use crate::writer::Synthesis;
 
 /// One loss for each written body whose name a Type 406 Form 15 cannot
-/// state, for each body whose colour the entities of its faces do not state,
+/// state, for each named face that a Type 143 or 144 writes or whose name a
+/// Type 406 Form 15 cannot state, for each body whose colour the entities of
+/// its faces do not state,
 /// and for each other body and each face whose colour a written Directory
 /// entry states without its opacity.
 pub(in crate::writer) fn losses(

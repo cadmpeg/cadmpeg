@@ -957,6 +957,28 @@ fn a_body_name_written_on_a_trimmed_surface_restates_the_shell_name() {
         .filter(|loss| loss.starts_with("IGES face name "))
         .collect::<Vec<_>>();
     assert_eq!(face_names.len(), 1, "{:#?}", checked.losses);
+    let named = |ir: &cadmpeg_ir::CadIr| {
+        (
+            ir.geometry
+                .faces
+                .iter()
+                .filter_map(|face| face.name.clone())
+                .collect::<Vec<_>>(),
+            ir.geometry
+                .bodies
+                .iter()
+                .filter_map(|body| body.name.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        named(&checked.source),
+        (vec!["FACENAME".to_owned()], vec!["BODYNAME".to_owned()])
+    );
+    assert_eq!(
+        named(&checked.output),
+        (Vec::new(), vec!["BODYNAME".to_owned()])
+    );
     assert!(face_names[0]
         .contains("the Type 143 or 144 that writes the face states the name of its sheet body"));
 }
