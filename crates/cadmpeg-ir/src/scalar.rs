@@ -1145,6 +1145,14 @@ impl crate::units::FinitePoint3 {
     }
 }
 
+/// The largest component magnitudes of a vector whose squared norm is a
+/// binary64 sum that does not overflow, and which a smaller square that
+/// underflows changes by less than its rounding.
+const UNIT_NORMAL_RANGE: [f64; 2] = [
+    f64::from_bits((1023 - 500) << 52),
+    f64::from_bits((1023 + 500) << 52),
+];
+
 impl crate::units::FiniteVector3 {
     /// Return the components as finite reals. The vector admits only finite
     /// components, so nothing is checked. The route lives beside
@@ -1197,6 +1205,16 @@ impl crate::units::FiniteVector3 {
     #[must_use]
     pub fn unit_nonzero(self) -> Option<crate::math::Vector3> {
         use crate::math::sum::ScaledValue;
+        let vector = self.get();
+        let largest = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
+        if (UNIT_NORMAL_RANGE[0]..=UNIT_NORMAL_RANGE[1]).contains(&largest) {
+            let length = (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt();
+            return Some(crate::math::Vector3::new(
+                vector.x / length,
+                vector.y / length,
+                vector.z / length,
+            ));
+        }
         let ([x, y, z], exponent) = self.binade_chart()?;
         let length = crate::math::Vector3::new(x.0, y.0, z.0).norm();
         let component = |value: f64, chart: FiniteReal| {
@@ -1210,7 +1228,6 @@ impl crate::units::FiniteVector3 {
             }
             chart.0 / length
         };
-        let vector = self.get();
         Some(crate::math::Vector3::new(
             component(vector.x, x),
             component(vector.y, y),

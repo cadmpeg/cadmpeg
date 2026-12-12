@@ -60,6 +60,7 @@ mod analytic_partials;
 mod basis;
 mod bezier;
 mod depth;
+mod fast_nurbs;
 mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
@@ -2564,7 +2565,9 @@ struct NurbsSurfaceLocal<'a> {
     spans: [usize; 2],
     parameters: [f64; 2],
     bases: [decode::SupportValues<f64>; 2],
-    base: Homogeneous,
+    /// `None` for a point that [`fast_nurbs`] formed; the exact path forms
+    /// the base sum again where it needs it.
+    base: Option<Homogeneous>,
     point: [FiniteReal; 3],
 }
 
@@ -2659,6 +2662,17 @@ impl Iterator for LocalPoleTerms<'_> {
 }
 
 impl NurbsSurfaceLocal<'_> {
+    /// The exact path's base sum and point. A point that [`fast_nurbs`]
+    /// formed has paid for that sum, so it is formed again without a charge.
+    fn exact_base(&self) -> Option<(Homogeneous, [FiniteReal; 3])> {
+        if let Some(base) = self.base {
+            return Some((base, self.point));
+        }
+        let base = self.sum(&unpaid_scratch(), &self.bases[0], &self.bases[1])?;
+        let point = finite_lanes(base.project(base, &[])?).ok()?;
+        Some((base, point))
+    }
+
     /// The homogeneous sum of the local poles blended by `u_values` along
     /// `u` and `v_values` along `v`.
     fn sum(
@@ -2699,6 +2713,7 @@ impl NurbsSurfaceLocal<'_> {
                 )
                 .ok_or_else(|| scratch.failure(non_finite))
             };
+            let (base, point) = self.exact_base().ok_or(non_finite)?;
             let bases = [derivative(0)?, derivative(1)?];
             let u = self
                 .sum(scratch, &bases[0], &self.bases[1])
@@ -2707,11 +2722,8 @@ impl NurbsSurfaceLocal<'_> {
                 .sum(scratch, &self.bases[0], &bases[1])
                 .ok_or(non_finite)?;
             let lane = |sum: Homogeneous| {
-                finite_lanes(
-                    sum.project(self.base, &[(sum, self.point)])
-                        .ok_or(non_finite)?,
-                )
-                .map_err(|_| non_finite)
+                finite_lanes(sum.project(base, &[(sum, point)]).ok_or(non_finite)?)
+                    .map_err(|_| non_finite)
             };
             let lanes = [lane(u)?, lane(v)?];
             Ok(NurbsSurfaceFirstPartials {
@@ -2743,6 +2755,7 @@ impl NurbsSurfaceLocal<'_> {
                 )
                 .ok_or_else(|| scratch.failure(non_finite))
             };
+            let (base, point) = self.exact_base().ok_or(non_finite)?;
             let [u_second, v_second] = [second(0)?, second(1)?];
             let [u, v] = first.sums;
             let [du, dv] = first.lanes;
@@ -2756,13 +2769,13 @@ impl NurbsSurfaceLocal<'_> {
                 .sum(scratch, &self.bases[0], &v_second)
                 .ok_or(non_finite)?;
             let lane = |sum: Homogeneous, corrections: &[(Homogeneous, [FiniteReal; 3])]| {
-                finite_lanes(sum.project(self.base, corrections).ok_or(non_finite)?)
+                finite_lanes(sum.project(base, corrections).ok_or(non_finite)?)
                     .map_err(|_| non_finite)
             };
             Ok([
-                lane(uu, &[(uu, self.point), (u, du), (u, du)])?,
-                lane(uv, &[(uv, self.point), (u, dv), (v, du)])?,
-                lane(vv, &[(vv, self.point), (v, dv), (v, dv)])?,
+                lane(uu, &[(uu, point), (u, du), (u, du)])?,
+                lane(uv, &[(uv, point), (u, dv), (v, du)])?,
+                lane(vv, &[(vv, point), (v, dv), (v, dv)])?,
             ])
         })())
     }
@@ -2781,17 +2794,97 @@ fn nurbs_surface_local<'a>(
     u_at: f64,
     v_at: f64,
 ) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
-    scratch.settle(nurbs_surface_local_unsettled(scratch, surface, u_at, v_at))
+    let result =
+        nurbs_surface_parameters(surface, u_at, v_at).and_then(
+            |at| match fast_nurbs_surface_local(scratch, surface, at) {
+                Some(local) => Ok(local),
+                None => nurbs_surface_local_exact(scratch, surface, at),
+            },
+        );
+    scratch.settle(result)
 }
 
-fn nurbs_surface_local_unsettled<'a>(
+/// [`nurbs_surface_local`] as the exact path forms it, at parameters that
+/// [`nurbs_surface_parameters`] mapped.
+fn nurbs_surface_local_exact<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
+    at: [f64; 2],
+) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
+    scratch.settle(nurbs_surface_local_unsettled(scratch, surface, at))
+}
+
+/// [`nurbs_surface_local`] as [`fast_nurbs`] forms it, with the exact path's
+/// charges paid at once; `None` leaves the evaluation, uncharged, to the
+/// exact path.
+fn fast_nurbs_surface_local<'a>(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &'a NurbsSurface,
+    at: [f64; 2],
+) -> Option<NurbsSurfaceLocal<'a>> {
+    if !fast_nurbs::enabled() {
+        return None;
+    }
+    let lanes = fast_nurbs::surface_lanes::<false>(
+        surface,
+        at,
+        scratch.admission.counted_work().is_some(),
+    )?;
+    pay_at_once(scratch, lanes.point_work)?;
+    Some(fast_nurbs_local(surface, at, &lanes))
+}
+
+/// A scratch that charges nothing, for work that a fast evaluation has paid.
+fn unpaid_scratch() -> decode::Scratch<'static, 'static> {
+    decode::Scratch::new(admission::EvaluationAdmission::Standard)
+}
+
+/// Charge `work` in one step when the slice can pay each charge it stands
+/// for; `None` charges nothing.
+fn pay_at_once(scratch: &decode::Scratch<'_, '_>, work: usize) -> Option<()> {
+    if !scratch.can_pay(work) {
+        return None;
+    }
+    if work > 0 {
+        scratch.work(work)?;
+    }
+    Some(())
+}
+
+fn fast_nurbs_local<'a>(
+    surface: &'a NurbsSurface,
+    at: [f64; 2],
+    lanes: &fast_nurbs::SurfaceLanes,
+) -> NurbsSurfaceLocal<'a> {
+    let support = |basis: &fast_nurbs::AxisBasis| {
+        let values = basis.values();
+        let mut inline = [0.0; decode::INLINE_SUPPORT];
+        inline[..values.len()].copy_from_slice(values);
+        decode::SupportValues::Inline {
+            values: inline,
+            len: values.len(),
+        }
+    };
+    let [u_basis, v_basis] = &lanes.bases;
+    NurbsSurfaceLocal {
+        surface,
+        degrees: [u_basis.values().len() - 1, v_basis.values().len() - 1],
+        spans: [u_basis.span, v_basis.span],
+        parameters: at,
+        bases: [support(u_basis), support(v_basis)],
+        base: None,
+        point: lanes.point,
+    }
+}
+
+/// The parameters of a NURBS surface evaluation, mapped into a periodic
+/// direction's domain.
+fn nurbs_surface_parameters(
+    surface: &NurbsSurface,
     u_at: f64,
     v_at: f64,
-) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
+) -> Result<[f64; 2], EvaluationFailure<Point3>> {
     let no_value = EvaluationFailure::NoValue;
-    let unreached = EvaluationFailure::NonFinite(Point3::new(f64::NAN, f64::NAN, f64::NAN));
     let u_degree = usize::try_from(surface.u_degree()).map_err(|_| no_value)?;
     let v_degree = usize::try_from(surface.v_degree()).map_err(|_| no_value)?;
     let u_count = surface.u_count();
@@ -2814,6 +2907,20 @@ fn nurbs_surface_local_unsettled<'a>(
     )
     .ok_or(no_value)?
     .get();
+    Ok([u_at, v_at])
+}
+
+fn nurbs_surface_local_unsettled<'a>(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &'a NurbsSurface,
+    [u_at, v_at]: [f64; 2],
+) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
+    let no_value = EvaluationFailure::NoValue;
+    let unreached = EvaluationFailure::NonFinite(Point3::new(f64::NAN, f64::NAN, f64::NAN));
+    let u_degree = usize::try_from(surface.u_degree()).map_err(|_| no_value)?;
+    let v_degree = usize::try_from(surface.v_degree()).map_err(|_| no_value)?;
+    let u_count = surface.u_count();
+    let v_count = surface.v_count();
     let u_span = scratch
         .admit(basis::bspline_span(
             scratch.admission,
@@ -2857,7 +2964,7 @@ fn nurbs_surface_local_unsettled<'a>(
         spans,
         parameters: [u_at, v_at],
         bases: [u_basis, v_basis],
-        base,
+        base: Some(base),
         point,
     })
 }
@@ -2873,22 +2980,69 @@ fn nurbs_surface_first_order(
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
-    let result =
-        nurbs_surface_local(scratch, surface, u_at, v_at).map(|local| local.first_order(scratch));
+    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
+        if fast_nurbs::enabled() {
+            let charged = scratch.admission.counted_work().is_some();
+            if let Some(lanes) = fast_nurbs::surface_lanes::<true>(surface, at, charged) {
+                let point = finite_point(lanes.point);
+                if let Some((first, work)) = lanes.first {
+                    if pay_at_once(scratch, lanes.point_work + work).is_some() {
+                        return Ok(SurfaceFirstOrder {
+                            point,
+                            first: Ok(first.map(finite_vector)),
+                        });
+                    }
+                }
+                if pay_at_once(scratch, lanes.point_work).is_some() {
+                    return Ok(fast_nurbs_local(surface, at, &lanes).first_order_exact(scratch));
+                }
+            }
+        }
+        nurbs_surface_local_exact(scratch, surface, at).map(|local| local.first_order(scratch))
+    });
     scratch.settle(result)
 }
 
 impl NurbsSurfaceLocal<'_> {
     /// The point with its first partials.
     fn first_order(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
-        let [x, y, z] = self.point;
+        match self.fast_first(scratch) {
+            Some(first) => SurfaceFirstOrder {
+                point: finite_point(self.point),
+                first: Ok(first.map(finite_vector)),
+            },
+            None => self.first_order_exact(scratch),
+        }
+    }
+
+    /// The first partials as [`fast_nurbs`] forms them at a point it formed,
+    /// with the exact path's charges for them paid at once; `None` charges
+    /// nothing.
+    fn fast_first(&self, scratch: &decode::Scratch<'_, '_>) -> Option<[[FiniteReal; 3]; 2]> {
+        if self.base.is_some() || !fast_nurbs::enabled() {
+            return None;
+        }
+        let charged = scratch.admission.counted_work().is_some();
+        let (first, work) =
+            fast_nurbs::surface_lanes::<true>(self.surface, self.parameters, charged)?.first?;
+        pay_at_once(scratch, work)?;
+        Some(first)
+    }
+
+    /// [`Self::first_order`] with the partials the exact path forms.
+    fn first_order_exact(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
         SurfaceFirstOrder {
-            point: FinitePoint3::from_coordinates(x, y, z),
+            point: finite_point(self.point),
             first: self
                 .first(scratch)
                 .map(|first| first.lanes.map(finite_vector)),
         }
     }
+}
+
+/// The point of three finite lanes.
+fn finite_point([x, y, z]: [FiniteReal; 3]) -> FinitePoint3 {
+    FinitePoint3::from_coordinates(x, y, z)
 }
 
 /// A NURBS surface's point with its first and second partials at `(u, v)`,
@@ -2904,15 +3058,27 @@ fn nurbs_surface_jet(
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
     let result = (|| {
         let local = nurbs_surface_local(scratch, surface, u_at, v_at)?;
-        let [x, y, z] = local.point;
-        let first = local.first(scratch);
-        let second = first
-            .as_ref()
-            .map_err(|failure| *failure)
-            .and_then(|first| local.second(scratch, first));
+        let (first, second) = match local.fast_first(scratch) {
+            // The second partials correct the exact path's first partials,
+            // whose work the fast partials have paid.
+            Some(first) => (
+                Ok(first),
+                local
+                    .first(&unpaid_scratch())
+                    .and_then(|exact| local.second(scratch, &exact)),
+            ),
+            None => {
+                let first = local.first(scratch);
+                let second = first
+                    .as_ref()
+                    .map_err(|failure| *failure)
+                    .and_then(|first| local.second(scratch, first));
+                (first.map(|first| first.lanes), second)
+            }
+        };
         Ok(SurfaceJet {
-            point: FinitePoint3::from_coordinates(x, y, z),
-            first: first.map(|first| first.lanes.map(finite_vector)),
+            point: finite_point(local.point),
+            first: first.map(|lanes| lanes.map(finite_vector)),
             second: second.map(|lanes| lanes.map(finite_vector)),
         })
     })();

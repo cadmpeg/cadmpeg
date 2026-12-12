@@ -550,3 +550,85 @@ proptest::proptest! {
         );
     }
 }
+
+/// Values that reach every case of a cross product component: zeros of
+/// both signs, exact cancellation, subnormal and huge products, and
+/// non-finite components.
+const CROSS_COMPONENTS: [f64; 14] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    3.0,
+    0.1,
+    1.0 + f64::EPSILON,
+    1.0e-160,
+    -2.5e-170,
+    1.0e160,
+    -3.0e200,
+    f64::MIN_POSITIVE,
+    f64::INFINITY,
+    f64::NAN,
+];
+
+#[test]
+fn cross_has_the_bits_of_the_plain_dot_components() {
+    let component = |a: f64, b: f64, c: f64, d: f64| {
+        crate::math::sum::plain_dot([a, -b], [c, d]).map(|value| value.get().to_bits())
+    };
+    for &a in &CROSS_COMPONENTS {
+        for &b in &CROSS_COMPONENTS {
+            for &c in &CROSS_COMPONENTS {
+                for &d in &CROSS_COMPONENTS {
+                    assert_eq!(
+                        super::plain_cross_component(a, b, c, d).map(f64::to_bits),
+                        component(a, b, c, d),
+                        "{a} {b} {c} {d}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unit_in_the_normal_range_is_within_ulps_of_the_charted_unit() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let mantissa = f64::from(u32::try_from(state >> 40).unwrap()) / 16_777_216.0 - 0.5;
+        let exponent = i32::try_from((state >> 8) % 64).unwrap() - 32;
+        mantissa * 2.0_f64.powi(exponent)
+    };
+    for scale in [
+        1.0,
+        1.0e-140,
+        1.0e140,
+        2.0_f64.powi(-500),
+        2.0_f64.powi(500),
+    ] {
+        for _ in 0..20_000 {
+            let vector = Vector3::new(next() * scale, next() * scale, next() * scale);
+            let Some(finite) = FiniteVector3::new(vector) else {
+                continue;
+            };
+            let Some(unit) = finite.unit_nonzero() else {
+                assert_eq!(vector, Vector3::new(0.0, 0.0, 0.0));
+                continue;
+            };
+            let ([x, y, z], _) = finite.binade_chart().unwrap();
+            let chart = Vector3::new(x.get(), y.get(), z.get());
+            let length = chart.norm();
+            for (fast, charted) in [unit.x, unit.y, unit.z].into_iter().zip([
+                chart.x / length,
+                chart.y / length,
+                chart.z / length,
+            ]) {
+                assert!(fast.abs() <= 1.0);
+                assert!((fast - charted).abs() <= EPS_UNIT_RESULT, "{vector:?}");
+            }
+        }
+    }
+}
