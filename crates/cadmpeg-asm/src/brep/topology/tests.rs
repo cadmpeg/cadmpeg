@@ -926,35 +926,49 @@ fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
     ];
     pcurve_tokens.extend([0.5, 0.25, 1.5, 0.75].map(Token::Double));
     pcurve_tokens.push(Token::SubtypeClose);
-    let records = [
-        face(0, -1),
-        face(1, plane),
-        lp(2, 0),
-        lp(3, 1),
-        coedge(4, 2),
-        coedge(5, 3),
-        token_record(6, "pcurve", pcurve_tokens),
-        token_record(
-            7,
-            "plane",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([0.0, 0.0, 0.0]),
-                Token::Vector3([0.0, 0.0, 1.0]),
-                Token::Vector3([2.0, 0.0, 0.0]),
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False,
-            ],
-        ),
-    ];
-    let later = walked_pcurve(&records, &[1], pcurve);
-    assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
-    for _ in 0..16 {
-        assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+    for name in ["exp_par_cur", "exppc"] {
+        pcurve_tokens[6] = Token::Ident(name.into());
+        let mut records = vec![
+            face(0, -1),
+            face(1, plane),
+            lp(2, 0),
+            lp(3, 1),
+            coedge(4, 2),
+            coedge(5, 3),
+            token_record(6, "pcurve", pcurve_tokens.clone()),
+            token_record(
+                7,
+                "plane",
+                vec![
+                    Token::Ref(-1),
+                    Token::Long(-1),
+                    Token::Ref(-1),
+                    Token::Position([0.0, 0.0, 0.0]),
+                    Token::Vector3([0.0, 0.0, 1.0]),
+                    Token::Vector3([2.0, 0.0, 0.0]),
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                ],
+            ),
+        ];
+        let later = walked_pcurve(&records, &[1], pcurve);
+        assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
+        for _ in 0..16 {
+            assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+        }
+        records.push(token_record(8, "pcurve", pcurve_tokens.clone()));
+        for reference in [
+            vec![Token::Long(0)],
+            vec![Token::Ident("ref".into()), Token::Long(0)],
+        ] {
+            let mut wrapper = pcurve_tokens[..6].to_vec();
+            wrapper.extend(reference);
+            wrapper.push(Token::SubtypeClose);
+            records[6] = token_record(6, "pcurve", wrapper);
+            assert_eq!(walked_pcurve(&records, &[1], pcurve), later);
+        }
     }
 }
