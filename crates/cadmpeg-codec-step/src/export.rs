@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstructi
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface,
@@ -129,12 +130,11 @@ pub(crate) fn write_step_outcome(
     }
     b.drop_non_finite();
     b.note_written();
-    let outcome = b.finish_outcome();
-    let lines = b.emitter.into_lines();
+    let (outcome, emitter) = b.finish();
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    for line in &lines {
+    for line in emitter.into_lines() {
         writeln!(w, "{line}")?;
     }
     writeln!(w, "ENDSEC;")?;
@@ -185,12 +185,70 @@ fn without_dangling_occurrences(ir: &CadIr) -> (std::borrow::Cow<'_, CadIr>, Opt
     (std::borrow::Cow::Owned(written), Some(note))
 }
 
+fn is_linear_sweep(payload: &ExtrusionSurfaceConstruction) -> bool {
+    payload.parameter_interval().is_none()
+        && payload.native_position().is_none()
+        && payload.revision_form().is_none()
+}
+
 fn step_triangle_index(index: u32) -> u64 {
     u64::from(index) + 1
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    #[test]
+    fn fit_only_extrusions_without_a_direct_step_form_or_supported_cache() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let interval = Some([0.0, 1.0]);
+        let position = Some(Point3::new(1.0, 0.0, 0.0));
+        let plane = ir.geometry.surfaces[0].geometry.solved().cloned();
+        let cases = [
+            (None, None, None),
+            (interval, None, None),
+            (None, position, None),
+            (interval, position, plane),
+        ];
+        for (i, (range, origin, cache)) in cases.into_iter().enumerate() {
+            let id =
+                ProceduralSurfaceId::mint(format!("test:model:construction#sweep-{i}")).unwrap();
+            let sweep = ExtrusionSurfaceConstruction::try_new(
+                ir.geometry.curves[0].id.clone(),
+                range,
+                Vector3::new(0.0, 0.0, 1.0),
+                origin,
+                None,
+            )
+            .unwrap();
+            ir.geometry.surfaces[i].geometry = SurfaceGeometry::Procedural {
+                construction: id.clone(),
+                cache,
+            };
+            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                id,
+                ProceduralSurfaceDefinition::Extrusion(sweep),
+                None,
+            ));
+        }
+        let builder = Builder::new(
+            &ir,
+            StepSchema::Ap214,
+            HashSet::new(),
+            crate::test_support::write_context(),
+        )
+        .unwrap();
+        let faces = &ir.geometry.faces;
+        assert_eq!(
+            builder.sampled_face_surfaces(),
+            [faces[1].surface.as_str(), faces[2].surface.as_str()]
+        );
+    }
+
     #[test]
     fn triangle_index_widens_before_one_based_conversion() {
         assert_eq!(super::step_triangle_index(0), 1);
@@ -761,7 +819,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn build(&mut self) {
-        self.fit_sampled_surfaces_ahead();
+        self.approximations.fit_ahead(&self.sampled_face_surfaces());
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4899,45 +4957,32 @@ impl<'a> Builder<'a> {
             .is_some_and(|surface| surface.reversed_normal)
     }
 
-    /// Fits the face carriers that [`Self::emit_surface`] samples ahead, in parallel: the
-    /// procedural surfaces that no STEP construction states and whose solved carrier STEP
-    /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
-    /// fitted ahead is fitted when it is asked for.
-    fn fit_sampled_surfaces_ahead(&mut self) {
-        let surfaces: Vec<&str> = self
-            .ir
+    /// Face carriers that need sampling, in face order for the fit budget.
+    fn sampled_face_surfaces(&self) -> Vec<&'a str> {
+        self.ir
             .geometry
             .faces
             .iter()
-            .map(|face| face.surface.as_str())
-            .filter(|surface| {
-                let constructed = self
-                    .procedural_surfaces
-                    .get(surface)
-                    .is_none_or(|procedural| {
-                        matches!(
-                            procedural.definition(),
-                            ProceduralSurfaceDefinition::LinearSweep(_)
-                                | ProceduralSurfaceDefinition::Extrusion(_)
-                                | ProceduralSurfaceDefinition::AxisRevolution(_)
-                                | ProceduralSurfaceDefinition::ParallelOffset(_)
-                                | ProceduralSurfaceDefinition::Offset(_)
-                                | ProceduralSurfaceDefinition::Subset(_)
-                                | ProceduralSurfaceDefinition::Replica { .. }
-                                | ProceduralSurfaceDefinition::DegenerateTorus { .. }
-                                | ProceduralSurfaceDefinition::Helix { .. }
-                        )
-                    });
-                let supported = self.surfaces.get(surface).is_none_or(|carrier| {
-                    carrier
-                        .geometry
-                        .solved()
-                        .is_some_and(geometry::surface_is_supported)
-                });
-                !constructed && !supported
+            .filter_map(|face| {
+                let surface = face.surface.as_str();
+                let procedural = self.procedural_surfaces.get(surface)?;
+                let constructed = match procedural.definition() {
+                    ProceduralSurfaceDefinition::Extrusion(payload) => is_linear_sweep(payload),
+                    ProceduralSurfaceDefinition::LinearSweep(_)
+                    | ProceduralSurfaceDefinition::AxisRevolution(_)
+                    | ProceduralSurfaceDefinition::ParallelOffset(_)
+                    | ProceduralSurfaceDefinition::Offset(_)
+                    | ProceduralSurfaceDefinition::Subset(_)
+                    | ProceduralSurfaceDefinition::Replica { .. }
+                    | ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                    | ProceduralSurfaceDefinition::Helix { .. } => true,
+                    _ => false,
+                };
+                let solved = self.surfaces.get(surface)?.geometry.solved();
+                (!constructed && !solved.is_some_and(geometry::surface_is_supported))
+                    .then_some(surface)
             })
-            .collect();
-        self.approximations.fit_ahead(&surfaces);
+            .collect()
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -4965,11 +5010,7 @@ impl<'a> Builder<'a> {
                     &format!("'',{directrix},{vector}"),
                 ))
             }
-            ProceduralSurfaceDefinition::Extrusion(payload)
-                if payload.parameter_interval().is_none()
-                    && payload.native_position().is_none()
-                    && payload.revision_form().is_none() =>
-            {
+            ProceduralSurfaceDefinition::Extrusion(payload) if is_linear_sweep(payload) => {
                 let sweep = cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
                     payload.directrix().clone(), payload.direction().get(),
                 ).ok()?;
@@ -6462,15 +6503,16 @@ impl<'a> Builder<'a> {
             ));
     }
 
-    fn finish_outcome(&self) -> StepWriteOutcome {
-        StepWriteOutcome {
+    fn finish(self) -> (StepWriteOutcome, Emitter) {
+        let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
                 basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
             },
-            losses: self.losses.clone(),
+            losses: self.losses,
             notes: Vec::new(),
-        }
+        };
+        (outcome, self.emitter)
     }
 }
 
