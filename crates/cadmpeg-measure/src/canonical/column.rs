@@ -467,7 +467,7 @@ impl<'a> Isoline<'a> {
         if self.twice_across.is_none() && self.degree <= 3 {
             let mut values = [0.0; 4];
             let mut slopes = [0.0; 4];
-            if !basis_sized::<4>(self.knots, self.degree, span, s, &mut values, &mut slopes) {
+            if !basis(self.knots, self.degree, span, s, &mut values, &mut slopes) {
                 return Ok(None);
             }
             eval.charge((self.degree + 1) * (self.degree + 2))?;
@@ -1201,43 +1201,10 @@ fn basis(
     degree: usize,
     span: usize,
     t: f64,
-    values: &mut Basis,
-    slopes: &mut Basis,
+    values: &mut [f64],
+    slopes: &mut [f64],
 ) -> bool {
-    if degree <= 3 {
-        let mut v4 = [0.0; 4];
-        let mut s4 = [0.0; 4];
-        if !basis_sized::<4>(knots, degree, span, t, &mut v4, &mut s4) {
-            return false;
-        }
-        values[..=degree].copy_from_slice(&v4[..=degree]);
-        slopes[..=degree].copy_from_slice(&s4[..=degree]);
-        true
-    } else if degree <= 7 {
-        let mut v8 = [0.0; 8];
-        let mut s8 = [0.0; 8];
-        if !basis_sized::<8>(knots, degree, span, t, &mut v8, &mut s8) {
-            return false;
-        }
-        values[..=degree].copy_from_slice(&v8[..=degree]);
-        slopes[..=degree].copy_from_slice(&s8[..=degree]);
-        true
-    } else {
-        basis_sized::<{ MAX_COLUMN_DEGREE + 1 }>(knots, degree, span, t, values, slopes)
-    }
-}
-
-#[inline]
-fn basis_sized<const N: usize>(
-    knots: &[f64],
-    degree: usize,
-    span: usize,
-    t: f64,
-    values: &mut [f64; N],
-    slopes: &mut [f64; N],
-) -> bool {
-    let p = degree;
-    if p == 1 {
+    if degree == 1 {
         let left1 = t - knots[span];
         let right1 = knots[span + 1] - t;
         let denom = right1 + left1;
@@ -1251,38 +1218,52 @@ fn basis_sized<const N: usize>(
             && slopes[0].is_finite()
             && slopes[1].is_finite();
     }
+    // Give the quadratic and cubic recurrences fixed loop bounds.
+    match degree {
+        2 => basis_sized::<3>(knots, 2, span, t, values, slopes),
+        3 => basis_sized::<4>(knots, 3, span, t, values, slopes),
+        _ => basis_sized::<{ MAX_COLUMN_DEGREE + 1 }>(knots, degree, span, t, values, slopes),
+    }
+}
+
+fn basis_sized<const N: usize>(
+    knots: &[f64],
+    p: usize,
+    span: usize,
+    t: f64,
+    values: &mut [f64],
+    slopes: &mut [f64],
+) -> bool {
     let mut left = [0.0; N];
     let mut right = [0.0; N];
-    // The final construction row uses the same quotients as the slopes.
     let mut last_ratios = [0.0; N];
-    // `table[j][r]` for `r <= j` holds knot differences; above it, basis
-    // values of each degree.
-    let mut table = [[0.0; N]; N];
-    table[0][0] = 1.0;
+    // Each entry of the previous degree has one reader. Replace it in place.
+    let mut row = [0.0; N];
+    row[0] = 1.0;
     for j in 1..=p {
         left[j] = t - knots[span + 1 - j];
         right[j] = knots[span + j] - t;
         let mut saved = 0.0;
         for r in 0..j {
-            table[j][r] = right[r + 1] + left[j - r];
-            let ratio = if table[j][r] == 0.0 {
+            let denominator = right[r + 1] + left[j - r];
+            let ratio = if denominator == 0.0 {
                 0.0
             } else {
-                table[r][j - 1] / table[j][r]
+                row[r] / denominator
             };
             if j == p {
                 last_ratios[r] = ratio;
             }
-            table[r][j] = saved + right[r + 1] * ratio;
+            row[r] = saved + right[r + 1] * ratio;
             saved = left[j - r] * ratio;
         }
-        table[j][j] = saved;
+        row[j] = saved;
     }
     let Some(scale) = f64_from_index(p) else {
         return false;
     };
     for r in 0..=p {
-        values[r] = table[r][p];
+        values[r] = row[r];
         slopes[r] = if p == 0 {
             0.0
         } else {
@@ -1347,7 +1328,7 @@ mod tests {
     fn bezier_basis_values_and_slopes() {
         let mut values = [0.0; 4];
         let mut slopes = [0.0; 4];
-        assert!(super::basis_sized(
+        assert!(super::basis(
             &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             2,
             2,
@@ -1358,7 +1339,7 @@ mod tests {
         assert_eq!(&values[..3], &[0.5625, 0.375, 0.0625]);
         assert_eq!(&slopes[..3], &[-1.5, 1.0, 0.5]);
 
-        assert!(super::basis_sized(
+        assert!(super::basis(
             &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
             3,
             3,
@@ -1369,7 +1350,7 @@ mod tests {
         assert_eq!(values, [0.125, 0.375, 0.375, 0.125]);
         assert_eq!(slopes, [-0.75, -0.75, 0.75, 0.75]);
 
-        assert!(super::basis_sized(
+        assert!(super::basis(
             &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
             2,
             4,
@@ -1379,6 +1360,32 @@ mod tests {
         ));
         assert_eq!(&values[..3], &[1.0, 0.0, 0.0]);
         assert_eq!(&slopes[..3], &[-4.0, 4.0, 0.0]);
+    }
+
+    #[test]
+    fn clamped_midpoint_matches_bernstein_coefficients() {
+        for degree in 0..=super::MAX_COLUMN_DEGREE {
+            let mut knots = vec![0.0; degree + 1];
+            knots.resize(2 * (degree + 1), 1.0);
+            let mut values = [0.0; super::MAX_COLUMN_DEGREE + 1];
+            let mut slopes = values;
+            assert!(super::basis(
+                &knots,
+                degree,
+                degree,
+                0.5,
+                &mut values,
+                &mut slopes,
+            ));
+            let p = super::f64_from_index(degree).unwrap();
+            let mut value = 1.0 / super::f64_from_index(1 << degree).unwrap();
+            for r in 0..=degree {
+                let i = super::f64_from_index(r).unwrap();
+                assert_eq!(values[r], value);
+                assert_eq!(slopes[r], 2.0 * (2.0 * i - p) * value);
+                value = value * (p - i) / (i + 1.0);
+            }
+        }
     }
 
     /// A rational patch of degree two by three with an interior knot in each
