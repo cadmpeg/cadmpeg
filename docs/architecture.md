@@ -57,7 +57,7 @@ Callers invoke the sealed `Codec` trait (`inspect`, `decode`); format crates imp
 Codecs with a geometry-depth fast path skip design work below `Design`:
 
 - **FreeCAD / Inventor:** skip design projection below `Design`.
-- **Fusion (`.f3d`):** skips design-intent decoding while keeping product prerequisites and reading Canvas and Decal images alone (delivering `Design` for `.f3z` or bodyless designs).
+- **Fusion (`.f3d`, `.f3z`):** skips design-intent decoding while keeping product prerequisites and reading Canvas and Decal images alone. A bodyless design that is not an assembly delivers `Design`, and so does an `.f3z` archive whose root member is one, together with every member it merges.
 - **SolidWorks:** skips rollback marks, equations, design projection, and saved-state replay below `Design`, emitting active-configuration bodies only.
 
 `cadmpeg_test_support::depth` verifies that geometry-depth cuts leave non-design arenas, units, tolerances, source identity, and validation unchanged.
