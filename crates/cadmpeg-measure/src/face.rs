@@ -817,6 +817,17 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
+        // On a NURBS periodic only in v, finite::classify rejects a ring
+        // region before reading its shapes. Findings still need the resolved
+        // coedges and their order, but only a face report reads the winding.
+        if self.work == Work::Orientation
+            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [None, Some(_)]))
+        {
+            return Ok(Boundary {
+                resolved,
+                shapes: Vec::new(),
+            });
+        }
         let mut shapes = Vec::with_capacity(resolved.loops.len());
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
@@ -1265,6 +1276,10 @@ impl<'ir> FaceInput<'_, 'ir> {
                     Some(coedge.id.as_str()),
                     "the coedge's pcurve uses are listed from its end to its start",
                 ));
+            }
+            // The findings pass only reads the caveats collected above.
+            if self.work == Work::Orientation {
+                continue;
             }
             let shape = boundary.shapes.get(index).and_then(Option::as_ref);
             let role = match resolved.map(|resolved| resolved.kind) {
