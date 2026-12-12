@@ -3674,8 +3674,9 @@ fn native_variable_blend_value(
             native_f64(bytes, *radius / LEN_TO_MM);
             native_radius_function_pcurve_block(bytes, function)?;
             match terminal {
-                VariableBlendTerminal::Double(value) => native_f64(bytes, *value),
-                VariableBlendTerminal::Text(value) => native_string(bytes, value)?,
+                Some(VariableBlendTerminal::Double(value)) => native_f64(bytes, *value),
+                Some(VariableBlendTerminal::Text(value)) => native_string(bytes, value)?,
+                None => {}
             }
         }
         VariableBlendValuePayload::Constant {
