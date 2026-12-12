@@ -238,7 +238,24 @@ impl Reader<'_> {
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
-        let axis = self.placed("the axis reference of a circular pattern", axis);
+        let reference = self
+            .context
+            .read
+            .seeds(self.record)
+            .and_then(|(lane, list)| {
+                let at = list.axis_reference?;
+                list.axis?;
+                let picked = picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?;
+                picks::named(std::iter::once(Some(picked)))
+            });
+        let axis = if let Some(reference) = reference {
+            let reference = self.selection(reference);
+            let mut construction = picks::coincident(reference);
+            construction.resolved = axis;
+            construction
+        } else {
+            self.placed("the axis reference of a circular pattern", axis)
+        };
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
             let names = dimensions.iter().copied();
@@ -368,7 +385,18 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
             PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
         }
     };
-    let seeds = if record.input_class.as_deref() == Some("moMirrorSolid_c") {
+    let bodies = reader.context.read.seeds(record).and_then(|(lane, list)| {
+        let (at, count) = list.body_sources?;
+        picks::named(
+            (0..count).map(|slot| picks::text(&format!("{}@body-list:{at}:{slot}", lane.id), None)),
+        )
+    });
+    let seeds = if let Some(bodies) = bodies {
+        PatternSeeds::Bodies {
+            bodies: reader.selection(bodies),
+            join: None,
+        }
+    } else if record.input_class.as_deref() == Some("moMirrorSolid_c") {
         PatternSeeds::Bodies {
             bodies: reader.unread_picks("the bodies of a mirror"),
             join: None,

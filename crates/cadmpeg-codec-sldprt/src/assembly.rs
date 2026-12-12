@@ -805,7 +805,7 @@ fn walk_mate_list(
     else {
         return Ok(None);
     };
-    crate::carchive::walk_mates(ctx, &map, resolved, payload, Some(version))
+    crate::carchive::walk_mates(ctx, &map.classes, resolved, payload, Some(version))
 }
 
 /// `N` of a `Contents/Config-N-MatesList` section name, or `None` for another

@@ -2,16 +2,27 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
+use crate::layout::identity_reference_header as header;
 
 #[cfg(test)]
 mod tests;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
+const REFERENCE_HOP_LIMIT: u32 = 4096;
 
 const MARKER: [u8; 16] = [
     0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
 ];
+
+pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pu32(at + header::FORM).ok() == Some(header::FORM_VALUE)
+        && r.pu32(at + header::ZERO_WORD).ok() == Some(header::ZERO_WORD_VALUE)
+        && r.pu32(at + header::HOP_COUNT)
+            .is_ok_and(|count| count <= REFERENCE_HOP_LIMIT)
+        && r.eq(at + header::MARKER, &header::MARKER_VALUE)
+        && r.pu16(at + header::ZERO_TAIL).ok() == Some(header::ZERO_TAIL_VALUE)
+}
 
 /// Whether an identity-hop object (a `*IdRep_c` or `*IdRep2_c` class) starts at `at`.
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
@@ -94,7 +105,7 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("no marker"));
     }
     let cnt = r.pu32(h + 8)?;
-    if cnt > 4096 {
+    if cnt > REFERENCE_HOP_LIMIT {
         return Err(bad("count"));
     }
     if kind2 {

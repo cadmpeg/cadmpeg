@@ -217,6 +217,15 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
         };
         let mut tail = Vec::new();
         for i in 0..k {
+            let compact = i == 1
+                && matches!(&*c, "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c")
+                && r.eq(r.p, &[0, 0])
+                && super::feature::objat(r, r.p + std::mem::size_of::<u16>());
+            if compact {
+                // A circular pattern's second tail word is a u16 in front of what follows it.
+                tail.push(V::from(u32::from(r.u16()?)));
+                continue;
+            }
             let word = r.pu32(r.p).unwrap_or(0);
             if (!super::feature::objat(r, r.p) && super::feature::objat(r, r.p + 2))
                 || (i == COPY_TAIL_LAST && &*c == "moCopySurfIdRep_c" && word > WRAP_TAIL_WORD_MAX)

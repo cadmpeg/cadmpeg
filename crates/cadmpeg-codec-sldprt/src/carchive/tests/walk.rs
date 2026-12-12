@@ -1287,6 +1287,8 @@ fn pattern_seeds_name_map_indices_through_positions() {
         seeds: vec![Some(7), Some(8), Some(9), None],
         parameters: Vec::new(),
         axis: Some(([0.0; 7], 1)),
+        body_sources: None,
+        axis_reference: None,
         other_sources: true,
     }];
     let positions = HashMap::from([(7, 20), (8, 30)]);

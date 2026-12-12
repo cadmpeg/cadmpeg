@@ -4,9 +4,10 @@
 use super::{
     before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, F64_ONE, FFFEFF,
     LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
+    U16_LEN,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
-use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
+use crate::carchive::reader::{bad, Ptr, Reader, Res, Stop, V};
 use crate::carchive::rules::favhandle::view_block_end;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
@@ -281,14 +282,25 @@ fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
         if isver(r, r.p) {
             r.skip(4);
         }
-        r.skip(if ver_or(r, 99999) < 12000 {
-            2
-        } else if ver_or(r, 99999) < 13000 {
-            10
-        } else {
-            14
-        });
+        return dimhandle_tail(r);
     }
+    dimhandle_sentinel(r)
+}
+
+/// The rest of a dimension handle from [`DIM_HANDLE_FF_VERSION`] on: the zero
+/// bytes its version states, then the handle's end.
+fn dimhandle_tail(r: &mut Reader<'_>) -> Res<()> {
+    r.skip(if ver_or(r, 99999) < 12000 {
+        2
+    } else if ver_or(r, 99999) < 13000 {
+        10
+    } else {
+        14
+    });
+    dimhandle_sentinel(r)
+}
+
+fn dimhandle_sentinel(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
     r.expect_zeros(6, "dim handle 6 zero")?;
     Ok(())
@@ -441,12 +453,19 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
     for _ in 0..4 {
         r.cstring()?;
     }
-    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) && ver_or(r, 99999) < 11000 {
+    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) {
         // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
         // (EV-53).
         let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
             return Err(bad("feature dim placement: no short block"));
         };
+        let end = cstring_end(r, at)
+            .and_then(|first| cstring_end(r, first))
+            .and_then(|second| second.checked_add(12))
+            .and_then(|tail| cstring_end(r, tail));
+        if end.is_none_or(|end| end > r.len()) {
+            return Err(bad("feature dim placement: short block strings"));
+        }
         r.p = at;
         r.cstring()?;
         r.cstring()?;
@@ -468,13 +487,83 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
 
 /// `moFeatureDimHandle_c`.
 pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    if ver_or(r, 0) >= DIM_HANDLE_FF_VERSION && isclass(r, r.p, &["moUnitComponent_c"])? {
+        if let Some(value) = component_dimension_handle(r)? {
+            return Ok(value);
+        }
+    }
     dimhandle_prefix(r)?;
+    feature_dimension_value(r)
+}
+
+fn feature_dimension_value(r: &mut Reader<'_>) -> Res<V> {
     let d = r.ptr(None)?;
     if d.is_ref() && r.eq(r.p + 6, &FFFEFF) {
         r.skip(6);
         placement(r)?;
     }
     Ok(V::from(d))
+}
+
+/// A feature dimension handle that opens with a unit component: the component
+/// object, the rest of the handle, a back-reference and its placement block.
+/// `None` when the bytes do not take that form.
+pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
+    let saved = r.snapshot();
+    let result = (|| -> Res<V> {
+        r.ptr(Some(&["moUnitComponent_c"]))?;
+        dimhandle_tail(r)?;
+        let pointer = r.ptr(None)?;
+        if !pointer.is_ref() {
+            return Err(bad("component dimension back-reference"));
+        }
+        r.skip(6);
+        let mut end = r.p;
+        for _ in 0..4 {
+            end = cstring_end(r, end).ok_or_else(|| bad("component dimension strings"))?;
+        }
+        if !r.eq(end + 234, &FFFEFF) && !r.eq(end + 262, &FFFEFF) {
+            return Err(bad("component dimension placement frame"));
+        }
+        placement(r)?;
+        if !isclass(r, r.p, &["moFavoriteHandle_c"])? {
+            return Err(bad("component dimension favourite boundary"));
+        }
+        Ok(V::from(pointer))
+    })();
+    match result {
+        Ok(value) => {
+            r.layout_assumptions.push(
+                "feature dimension handle: assume the opening unit-component tag names an object"
+                    .to_owned(),
+            );
+            Ok(Some(value))
+        }
+        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(_) => {
+            r.restore(saved);
+            Ok(None)
+        }
+    }
+}
+
+/// The end of the `CString` that starts at `at`, in either length form, or
+/// `None` where none starts there.
+fn cstring_end(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    if !reader.eq(at, &FFFEFF) {
+        return None;
+    }
+    let length_at = at + FFFEFF.len();
+    let short = reader.byte(length_at).ok()?;
+    let (start, units) = if short == 0xff {
+        (
+            length_at + 1 + U16_LEN,
+            usize::from(reader.pu16(length_at + 1).ok()?),
+        )
+    } else {
+        (length_at + 1, usize::from(short))
+    };
+    start.checked_add(units.checked_mul(U16_LEN)?)
 }
 
 /// The zero bytes that open a sketch dimension handle written among a placement's values.

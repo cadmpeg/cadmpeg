@@ -40,6 +40,8 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
             parameter("moAngleParameter_c", "D3", angle),
         ],
         axis: Some(([0.001, 0.0, 0.0005, 0.0, 0.0, 1.0, 0.0], 1)),
+        body_sources: None,
+        axis_reference: None,
         other_sources: false,
     }
 }

@@ -470,6 +470,10 @@ pub(crate) struct PatternSeedList {
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
+    /// The serialized body list position and its member count.
+    pub(crate) body_sources: Option<(usize, usize)>,
+    /// The position of the serialized axis pointer.
+    pub(crate) axis_reference: Option<usize>,
 }
 
 /// A `moPMarkRecord_c` object the walk read and the named object that holds it.
@@ -758,8 +762,26 @@ impl<'b> Reader<'b> {
             seeds,
             parameters: Vec::new(),
             axis: None,
+            body_sources: None,
+            axis_reference: None,
             other_sources: false,
         });
+    }
+
+    pub(crate) fn note_pattern_body_sources(&mut self, at: usize, count: usize) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if list.at == owner && list.seeds.is_empty() {
+                list.body_sources = Some((at, count));
+            }
+        }
+    }
+
+    pub(crate) fn note_pattern_axis_reference(&mut self, at: usize) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if list.at == owner && list.axis.is_some() {
+                list.axis_reference = Some(at);
+            }
+        }
     }
 
     /// Give the seed list of the pattern being read its axis tail.
