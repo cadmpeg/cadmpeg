@@ -16,6 +16,34 @@ use crate::transform::Transform2;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 #[test]
+fn surface_fits_share_faces_in_document_order_including_duplicate_ids() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let faces = &mut ir.geometry.faces;
+    let surface = faces[0].surface.clone();
+    let unused = faces[2].surface.clone();
+    faces[2].surface = surface.clone();
+    faces.push(faces[0].clone());
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut fits = Approximator::new(&ir, &context);
+    assert!(fits.surface(surface.as_str()).is_none());
+    assert!(fits.faces.by_surface.get().is_none());
+
+    let faces = &ir.geometry.faces;
+    let group = fits.faces.get(&surface);
+    assert_eq!(group.len(), 3);
+    for (face, expected) in group
+        .iter()
+        .zip([&faces[0], &faces[2], faces.last().unwrap()])
+    {
+        assert!(std::ptr::eq(*face, expected));
+    }
+    assert!(fits.faces.get(&unused).is_empty());
+    assert!(std::ptr::eq(group, fits.faces.get(&surface)));
+}
+
+#[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     let ir = crate::examples::unit_cube().unwrap();
     let index = crate::index::ModelIndex::new_model_only(&ir);
