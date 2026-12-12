@@ -1314,7 +1314,9 @@ The surface normal of a face is `N = ∂S/∂u × ∂S/∂v`. The faceuse with `
 
 The edgeuses of a loop are head to tail. An edgeuse with `edgeuse:orientationType = same` goes from the start vertex of its edge to the end vertex; one with `opposite` goes from the end vertex to the start vertex. Seen from the side toward `N`, the outer loop of a face goes counterclockwise and each inner loop clockwise: the face is to the left of each loop. A seam edge, which a face uses on two sides, has two edgeuses in the loop. A loop with no edgeuses is a vertex loop, at the vertex `loop:vertexIndex`, such as a pole or an apex. An edge whose start and end vertex are the same vertex and whose curve stays at that vertex is degenerate. An edgeuse of a degenerate edge in a loop with other edgeuses is a pole of the loop: the boundary passes through the vertex there, and the trim curve of the edgeuse is the side of the face's parameter domain that collapses to the vertex. The `loop:vertexIndex` of a loop with edgeuses has no meaning.
 
-This codec writes an edge that has one vertex at both ends as a degenerate edge when the edge has no curve, or when its curve is one point that lies within the largest of the linear tolerance of the document, the vertex tolerance and the edge tolerance of that vertex. The written curve has order 2 and two control vertices at the vertex, on the range `[0, 1]`. The codec writes this curve only when all of these are true:
+This codec writes a loop of the model that is not the first loop of its face as a vertex loop at a vertex when all of these are true: the loop is one coedge and has no pole; the coedge has no pcurve; no other coedge uses the edge of that coedge; the edge has that vertex at both ends and a curve that is one point within the largest of the linear tolerance of the document, the vertex tolerance and the edge tolerance of that vertex; and the surface record of the face is an analytic cone whose apex, or an analytic sphere one of whose poles, lies within the larger of the linear tolerance of the document and the vertex tolerance of the vertex. It writes no edgeuse and no edge for that coedge.
+
+This codec writes any other edge that has one vertex at both ends as a degenerate edge when the edge has no curve, or when its curve is one point that lies within the largest of the linear tolerance of the document, the vertex tolerance and the edge tolerance of that vertex. The written curve has order 2 and two control vertices at the vertex, on the range `[0, 1]`. The codec writes this curve only when all of these are true:
 
 - The edge has an edgeuse, and each edgeuse has a pcurve with positive weights.
 - On a sphere or cone face, each pcurve keeps one `v` on all its control points. Its image is then on the circle of that latitude or height. The radius of that circle plus the distance from its center to the vertex is at most the larger of the B-rep tolerance and the edge tolerance.
@@ -1328,6 +1330,11 @@ Otherwise it writes no `BrepArray` prim for the body.
 `face:range` is in the parameter domain of the face surface. `face:trimType = rectangular` states that the outer loop is the four boundary isoparameter lines of the range.
 
 The range `[t0, t1]` of an edge has `t0 < t1` and is in the parameter domain of its curve. The curve goes from the start vertex at `t0` to the end vertex at `t1`. The trim curve of an edgeuse is in the parameter space of the surface of its face, and goes in the direction of the edgeuse.
+
+This codec gives an edgeuse whose pcurve is a placed pcurve its trim curve as follows:
+
+- On a face whose surface is a plane, the trim curve is the edge curve in the frame of the plane.
+- On another face, the codec first writes the body as if the placed pcurve had no trim curve. It reads the placed pcurve as the NURBS form of its basis pcurve, with the affine map of the placement applied to each control point, only when all of these are true: the body then has no B-rep with trim curves; the linear part of the map has a finite nonzero determinant; the codec writes a trim curve for the basis; each mapped control point is finite; and with these trim curves the body has a B-rep with trim curves whose loops join. The trim curves of a loop join when the end of each trim curve lies within `1e-9` times the larger side of the parameter domain of the face surface of the start of the next trim curve, in parameter space.
 
 ### 17.3 NURBS geometry
 

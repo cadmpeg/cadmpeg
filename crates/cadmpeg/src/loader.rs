@@ -56,6 +56,8 @@ pub(crate) fn load_artifact(
 pub(crate) enum DigestReaders {
     /// Every decode: a reader of the digest can follow the load.
     Any,
+    /// No reader of the document content digest follows the load.
+    None,
     /// Only a decode by the codec of this format, whose writer compares the
     /// document with the digest. No other reader follows the load.
     Writer(FormatId),
@@ -153,6 +155,7 @@ fn load(
             let format_id = codec.id();
             ctx.complete_input(&mut file, &mut prefix)?;
             let digest = match readers {
+                DigestReaders::None => ContentDigest::Omit,
                 DigestReaders::Writer(writer) if writer != format_id => ContentDigest::Omit,
                 DigestReaders::Any | DigestReaders::Writer(_) => ContentDigest::Record,
             };
@@ -268,6 +271,47 @@ mod tests {
     use cadmpeg_ir::CadIr;
     use cadmpeg_ir::{report::decode::DecodeReport, DecodeSidecar, SourceFidelity};
     use cadmpeg_registry::{ForcedInput, InputCatalog};
+
+    #[cfg(feature = "iges")]
+    #[test]
+    fn a_check_load_omits_the_content_digest_without_changing_findings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("part.igs");
+        std::fs::write(
+            &path,
+            include_bytes!("../tests/fixtures/measure/measure_implicit_outer_plane.igs"),
+        )
+        .unwrap();
+        let catalog = InputCatalog::with_builtins();
+        let options = DecodeOptions::default();
+        let recorded = load_artifact(&catalog, &path, &options, None).unwrap();
+        let omitted = super::load_artifact_spooled(
+            &catalog,
+            &path,
+            &options,
+            None,
+            None,
+            super::DigestReaders::None,
+        )
+        .unwrap();
+        assert_eq!(recorded.ir, omitted.ir);
+        assert_eq!(recorded.decode_report(), omitted.decode_report());
+        let mut recorded_fidelity = recorded.fidelity().unwrap().clone();
+        assert!(recorded_fidelity.content_digest.take().is_some());
+        assert_eq!(omitted.fidelity(), Some(&recorded_fidelity));
+
+        let findings = |document| {
+            crate::application::validators::validate_loaded(
+                &catalog,
+                document,
+                &options.policy,
+                cadmpeg_measure::WorkProfile::Desktop,
+                cadmpeg_registry::GeometryFindings::All,
+            )
+            .unwrap()
+        };
+        assert_eq!(findings(&recorded), findings(&omitted));
+    }
 
     #[test]
     fn every_sub_full_scope_is_noted() {

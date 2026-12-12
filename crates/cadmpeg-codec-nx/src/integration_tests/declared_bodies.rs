@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! End-to-end contracts for BODY nodes whose first use declares the 34-,
-//! 35-, or 36-field list.
+//! End-to-end contracts for BODY nodes whose first use declares the 33-,
+//! 34-, 35-, or 36-field list.
 
 use std::io::Cursor;
 
@@ -43,7 +43,7 @@ fn refused_bodies(result: &DecodeResult) -> Vec<&str> {
 
 #[test]
 fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
-    for form in [34, 35, 36] {
+    for form in [33, 34, 35, 36] {
         for (set, expected) in [
             (&[][..], &[][..]),
             (
@@ -55,7 +55,7 @@ fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
                 &["parasolid#0 BODY 2 stores lattice, lowest_node_id with no projected role; the values are not transferred."][..],
             ),
         ] {
-            if form == 34 && set.iter().any(|(name, _)| *name == "lattice") {
+            if form <= 34 && set.iter().any(|(name, _)| *name == "lattice") {
                 continue;
             }
             let stream = primary_terminated_declared_body_stream(form, set);

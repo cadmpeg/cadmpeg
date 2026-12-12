@@ -4314,13 +4314,22 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     })
 }
 
-fn positional_section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection3d> {
-    let (section, name_end) = payload[start..end]
-        .windows(4)
-        .enumerate()
-        .filter(|(_, window)| *window == b"\x07S2D")
-        .find_map(|(relative, _)| {
-            let section = start + relative;
+/// The header of a positional `gsec3d_ptr` record whose section has no
+/// `S2D<N>` name: the length byte, the placeholder name `NONAME`, and its
+/// terminator.
+const NAMELESS_PLACEMENT_HEADER: &[u8] = b"\x07NONAME\0";
+
+pub(crate) fn positional_section_3d(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<FeatureSection3d> {
+    let (section, name_end) = (start..end)
+        .filter(|&offset| {
+            let header = &payload[offset..end];
+            header.starts_with(b"\x07S2D") || header.starts_with(NAMELESS_PLACEMENT_HEADER)
+        })
+        .find_map(|section| {
             let name_end = payload[section + 1..end]
                 .iter()
                 .position(|&byte| byte == 0)?
@@ -6959,6 +6968,89 @@ fn compact_section_location_frame(
     ])
 }
 
+/// The frame a section-location `local_sys` body states: the compact identity
+/// frame, a full local-system slot run, or a compact signed rotation with an
+/// origin.
+fn section_location_values(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+    if scalar::decode_compact_plane_rotation(body, cache)
+        .and_then(Result::ok)
+        .is_some_and(|frame| {
+            frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+        })
+    {
+        return cadmpeg_ir::units::FiniteVector::new([
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]);
+    }
+    scalar::decode_feature_local_system_slots(body, cache)
+        .or_else(|| compact_section_location_frame(body, cache))
+}
+
+/// The section-location frame of a positional definition stored without the
+/// `local_sys` label.
+///
+/// That frame is the compact rotation body between an `f7` class reference
+/// and the `e1 e3 e1 e3` close that follows the placement fields, the same
+/// body the labelled `local_sys` field stores. The search starts at the
+/// `NONAME` placement header or, when the definition has no `07 S2D` header,
+/// at an `e3 S2D<digits> 00` definition boundary. The frame is read only when
+/// exactly one such class reference and body, whose bytes decode completely
+/// as a compact rotation with an origin, lies between that start and the end
+/// of the definition.
+pub(crate) fn unlabelled_section_location_frame(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<FeatureParameterFrame> {
+    const CLOSE: &[u8] = b"\xe1\xe3\xe1\xe3";
+    const BODY_WINDOW: usize = 48;
+    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).or_else(|| {
+        find_bytes(payload, b"\x07S2D", start, end)
+            .is_none()
+            .then_some(())?;
+        let body = payload.get(start..end)?;
+        let name = body.strip_prefix(b"\xe3S2D")?;
+        let length = name.iter().position(|byte| *byte == 0)?;
+        (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
+    })?;
+    let mut found = Vec::new();
+    for close in cadmpeg_core::bytes::find_iter(&payload[header..end], CLOSE) {
+        let close = header + close;
+        for class_offset in close.checked_sub(BODY_WINDOW).unwrap_or(header).max(header)..close {
+            if class_offset < header || payload[class_offset] != psb::token::ENTITY_REF {
+                continue;
+            }
+            let Ok((_, body_start)) = psb::reference_id(payload, class_offset + 1) else {
+                continue;
+            };
+            if body_start >= close {
+                continue;
+            }
+            let body = &payload[body_start..close];
+            if scalar::decode_compact_plane_rotation(body, cache)
+                .and_then(Result::ok)
+                .is_some()
+            {
+                found.push((class_offset, body));
+            }
+        }
+    }
+    let [(class_offset, body)] = found.as_slice() else {
+        return None;
+    };
+    Some(FeatureParameterFrame {
+        kind: FeatureParameterFrameKind::LocalSystem,
+        owner: FeatureParameterFrameOwner::SectionLocation,
+        decoded_values: section_location_values(body, cache),
+        body: body.to_vec(),
+        offset: *class_offset,
+    })
+}
+
 fn definitions_in_ranges(
     payload: &[u8],
     starts: &[DefinitionStart],
@@ -7020,22 +7112,10 @@ fn definitions_in_ranges(
                 let owner = parameter_frame_owner(payload, field_offset, body_end);
                 let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
                     && owner == FeatureParameterFrameOwner::SectionLocation
-                    && scalar::decode_compact_plane_rotation(&body, &cache)
-                        .and_then(Result::ok)
-                        .is_some_and(|frame| {
-                            frame.get()
-                                == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-                        }) {
-                    cadmpeg_ir::units::FiniteVector::new([
-                        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-                    ])
+                {
+                    section_location_values(&body, &cache)
                 } else {
-                    scalar::decode_feature_local_system_slots(&body, &cache).or_else(|| {
-                        (kind == FeatureParameterFrameKind::LocalSystem
-                            && owner == FeatureParameterFrameOwner::SectionLocation)
-                            .then(|| compact_section_location_frame(&body, &cache))
-                            .flatten()
-                    })
+                    scalar::decode_feature_local_system_slots(&body, &cache)
                 };
                 parameter_frames.push(FeatureParameterFrame {
                     kind,
@@ -7046,6 +7126,15 @@ fn definitions_in_ranges(
                 });
                 from = body_start;
             }
+        }
+        if positional
+            && !parameter_frames
+                .iter()
+                .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
+        {
+            parameter_frames.extend(unlabelled_section_location_frame(
+                payload, start, end, &cache,
+            ));
         }
         parameter_frames
             .as_mut_slice()

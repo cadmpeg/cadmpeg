@@ -278,21 +278,45 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
 }
 
 /// The face that the hole starts on: the first direct face operand of the
-/// scope, else the face selection of its carrier. A hole that sketch points
+/// scope, else the origin plane or work plane that the selection of a
+/// plane-point carrier names, else the face selection of its carrier. A hole that sketch points
 /// place can start on no face.
 fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
-    let record = source
+    let face = source
         .read
         .direct_faces(source.scope)
         .first()
-        .map(|operand| operand.record_index())
-        .or_else(|| Some(point?.face_selection.as_ref()?.record_index));
+        .map(|operand| operand.record_index());
+    let plane = face
+        .is_none()
+        .then(|| point?.plane_selection.as_ref())
+        .flatten()
+        .and_then(|selection| source.read.selected_plane(source.scope, selection));
+    if let Some(plane) = plane {
+        return Some(source.selection(vec![plane], "the start face"));
+    }
+    let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
-        Some(record) => Some(source.records([record], "the start face")),
+        Some(record) => {
+            if source
+                .read
+                .hole_start_face(source.scope, record)
+                .is_some_and(|(_, placed)| placed)
+            {
+                source.assume(
+                    F3dLossCode::HoleStartFaceAssumed,
+                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; the identity of its face selection binds no face",
+                );
+            }
+            Some(source.records([record], "the start face"))
+        }
         None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
     }
 }
+
+/// The roles of the parameters that the Thread of a hole lists for the hole.
+const THREAD_ROLES: [&str; 2] = ["ThreadOffset", "ThreadDepth"];
 
 /// The roles of the parameters that a hole states.
 const SIZE_ROLES: [&str; 9] = [
@@ -335,9 +359,11 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
             .is_none_or(|extent| extent.leading_word.is_none()),
     };
     let repeated = SIZE_ROLES.iter().any(|role| source.held(role).len() > 1);
-    let others = source
-        .own_parameters()
-        .any(|parameter| !SIZE_ROLES.iter().any(|role| has_role(parameter, role)));
+    let others = source.own_parameters().any(|parameter| {
+        let thread = !source.is_listed_here(parameter)
+            && THREAD_ROLES.iter().any(|role| has_role(parameter, role));
+        !thread && !SIZE_ROLES.iter().any(|role| has_role(parameter, role))
+    });
     if !associated || repeated || others {
         source.assume(
             F3dLossCode::HoleParametersIndependentAssumed,

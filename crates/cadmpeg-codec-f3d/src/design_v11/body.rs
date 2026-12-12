@@ -252,7 +252,26 @@ impl<'a> Source<'a> {
         self.parameter(kind, |parameter| self.is_owned_by(parameter, record))
     }
 
+    /// Whether an owner record of the feature's own parameter scope lists
+    /// `parameter`.
+    pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
+        let stream = crate::ids::native_stream(&self.scope.id);
+        parameter
+            .native_ref
+            .as_ref()
+            .and_then(|id| self.places.get(id.as_str()))
+            .is_some_and(|place| {
+                Some(place.list.0.as_str()) == stream && place.list.1 == self.scope.record_index
+            })
+    }
+
     pub(super) fn is_owned_by(&self, parameter: &DesignParameter, record: u32) -> bool {
+        self.is_listed_by(parameter, self.scope.record_index, record)
+    }
+
+    /// Whether the owner record `record` of the parameter scope `list` lists
+    /// `parameter`.
+    fn is_listed_by(&self, parameter: &DesignParameter, list: u32, record: u32) -> bool {
         let stream = crate::ids::native_stream(&self.scope.id);
         parameter
             .native_ref
@@ -260,7 +279,7 @@ impl<'a> Source<'a> {
             .and_then(|id| self.places.get(id.as_str()))
             .is_some_and(|place| {
                 Some(place.list.0.as_str()) == stream
-                    && place.list.1 == self.scope.record_index
+                    && place.list.1 == list
                     && place.owner_index == record
             })
     }
@@ -357,20 +376,49 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         record: u32,
     ) -> Dimension<T> {
-        const EPS_PARAMETER_MATCH: f64 = 1e-9;
-        let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) else {
-            return Dimension::Literal(literal);
-        };
-        let allowed = EPS_PARAMETER_MATCH * 1.0_f64.max(value.abs());
-        match &parameter.value {
-            Some(ParameterValue::Number(number)) if (number.get() - value).abs() <= allowed => {
-                Dimension::Parameter(parameter.id.clone())
-            }
-            Some(ParameterValue::Number(number)) if (number.get() + value).abs() <= allowed => {
-                Dimension::Negated(parameter.id.clone())
-            }
+        matched(
+            self.owner(record, &ValueKind::Quantity(quantity)),
+            literal,
+            value,
+        )
+    }
+
+    /// The parameter of `quantity` that the feature owns and that the owner
+    /// record `record` of the parameter scope `list` lists, where its value is
+    /// `value`, else the literal.
+    pub(super) fn listed_in<T>(
+        &self,
+        literal: T,
+        value: f64,
+        quantity: Quantity,
+        list: u32,
+        record: u32,
+    ) -> Dimension<T> {
+        let parameter = self.parameter(&ValueKind::Quantity(quantity), |parameter| {
+            self.is_listed_by(parameter, list, record)
+        });
+        match matched(parameter, (), value) {
+            Dimension::Parameter(id) => Dimension::Parameter(id),
             _ => Dimension::Literal(literal),
         }
+    }
+}
+
+/// `parameter` where its value is `value` in either sign, else the literal.
+fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Dimension<T> {
+    const EPS_PARAMETER_MATCH: f64 = 1e-9;
+    let Some(parameter) = parameter else {
+        return Dimension::Literal(literal);
+    };
+    let allowed = EPS_PARAMETER_MATCH * 1.0_f64.max(value.abs());
+    match &parameter.value {
+        Some(ParameterValue::Number(number)) if (number.get() - value).abs() <= allowed => {
+            Dimension::Parameter(parameter.id.clone())
+        }
+        Some(ParameterValue::Number(number)) if (number.get() + value).abs() <= allowed => {
+            Dimension::Negated(parameter.id.clone())
+        }
+        _ => Dimension::Literal(literal),
     }
 }
 
