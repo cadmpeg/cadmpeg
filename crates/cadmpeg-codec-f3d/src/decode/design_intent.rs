@@ -416,7 +416,12 @@ fn decode_asm_history(
         remaining_retained_bytes,
         binding_work,
     ) {
-        Ok(history) => Ok(history),
+        Ok(mut history) => {
+            if let Some(history) = &mut history {
+                history.retain_state_headers();
+            }
+            Ok(history)
+        }
         Err(failure) => {
             given_up.push(scan.give_up_entry_span(
                 ctx,
@@ -454,17 +459,25 @@ impl Histories {
         scan: &ContainerScan<'_>,
         breps: &[&container::BrepFacts],
         budget: &mut HistoryBudget,
+        snapshots: &std::collections::HashSet<&str>,
     ) -> Result<(), CodecError> {
         for brep in breps {
             let work = WorkBudget::new(budget.work);
-            self.decoded.extend(decode_asm_history(
+            if let Some(mut history) = decode_asm_history(
                 ctx,
                 scan,
                 brep,
                 &mut budget.retained,
                 &work,
                 &mut self.given_up,
-            )?);
+            )? {
+                if !crate::history::face_resolution::historical_brep_source(&history.id)
+                    .is_some_and(|source| snapshots.contains(source))
+                {
+                    history.compact_record_archive();
+                }
+                self.decoded.push(history);
+            }
             self.unbound += usize::from(work.exhausted());
             budget.work = work.remaining();
         }
@@ -503,7 +516,14 @@ fn decode_histories(
     scan: &ContainerScan<'_>,
     mut budget: HistoryBudget,
     workers: usize,
+    bindings: &[crate::records::bodies::DesignBodyBinding],
 ) -> Result<Histories, CodecError> {
+    // Only a single-pair history-only result can supply a Derived Base snapshot.
+    let snapshots = bindings
+        .iter()
+        .filter(|binding| binding.history_only && binding.pair_count() == 1)
+        .filter_map(|binding| binding.blob_name().strip_prefix("BREP."))
+        .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
     let mut pending = breps.as_slice();
@@ -517,7 +537,8 @@ fn decode_histories(
         let runs = ctx.fork_prefix(2, &groups, |local, group| {
             let mut remaining = share;
             let mut run = Histories::default();
-            run.read(local, scan, group, &mut remaining).ok()?;
+            run.read(local, scan, group, &mut remaining, &snapshots)
+                .ok()?;
             if run.unbound != 0
                 || run
                     .decoded
@@ -536,7 +557,7 @@ fn decode_histories(
             histories.given_up.extend(run.given_up);
         }
     }
-    histories.read(ctx, scan, pending, &mut budget)?;
+    histories.read(ctx, scan, pending, &mut budget, &snapshots)?;
     Ok(histories)
 }
 
@@ -582,7 +603,7 @@ mod tests {
         with_scan(&archive, |scan| {
             let read = |workers, budget| {
                 with_decode_context(|ctx| {
-                    let run = decode_histories(ctx, scan, budget, workers).unwrap();
+                    let run = decode_histories(ctx, scan, budget, workers, &[]).unwrap();
                     (
                         run.decoded,
                         run.unbound,
@@ -595,8 +616,15 @@ mod tests {
                 work: MAX_HISTORY_BINDING_WORK,
                 retained: u64::MAX,
             };
-            let serial = read(1, full);
+            let mut serial = read(1, full);
             assert_eq!(serial.0.len(), 3);
+            assert!(serial
+                .0
+                .iter()
+                .all(|history| history.holds_state_headers_only()
+                    && !history.changes.is_empty()
+                    && history.cached_record_archive().is_none()
+                    && history.tail_records().is_some()));
             assert_ne!(serial.0[0].id, serial.0[1].id);
             assert_eq!(read(2, full), serial);
             // Neither half can admit a stream, but the session can admit the first.
@@ -604,7 +632,13 @@ mod tests {
                 let mut left = full;
                 let first = container::history_breps(scan).next().unwrap();
                 Histories::default()
-                    .read(ctx, scan, &[first], &mut left)
+                    .read(
+                        ctx,
+                        scan,
+                        &[first],
+                        &mut left,
+                        &std::collections::HashSet::new(),
+                    )
                     .unwrap();
                 HistoryBudget {
                     work: full.work - left.work,
@@ -652,6 +686,10 @@ mod tests {
                 .iter()
                 .all(|history| history.binding_budget_exceeded));
             assert_eq!(read(2, no_bytes), skipped);
+            crate::history::discard_projection_caches(&mut serial.0);
+            assert!(serial.0.iter().all(|h| h.changes.is_empty()
+                && h.cached_record_archive().is_none()
+                && h.tail_records().is_none()));
         });
     }
 }
@@ -773,6 +811,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 retained: prereqs.history_retained_allowance,
             },
             (cadmpeg_core::parallelism() - 1) / crate::history::binding::MAX_BINDING_WORKERS,
+            &prereqs.design_body_bindings,
         );
         let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
@@ -1028,6 +1067,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &prereqs.design_body_bindings,
         &mut losses,
     )?;
+    for history in &mut design.asm_histories {
+        history.release_selection_inputs();
+        history.compact_record_archive();
+    }
     // These reads report source assumptions independently of the legacy feature projection.
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     crate::design::features::read(
@@ -1248,6 +1291,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         geometry.primary_brep,
     );
+    for history in &mut design.asm_histories {
+        history.release_record_archive();
+    }
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {

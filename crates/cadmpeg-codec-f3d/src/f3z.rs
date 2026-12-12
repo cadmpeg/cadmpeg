@@ -104,7 +104,10 @@ fn compose(
         .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
         .map(|image| image.untyped().clone())
         .unwrap_or_default();
-    fidelity.retain_unknown_records("f3d", [crate::decode::preserve_source_image(scan)])?;
+    fidelity.retain_unknown_records(
+        "f3d",
+        [crate::decode::preserve_source_image(scan.source_image)],
+    )?;
     // The archive image holds the root member's bytes, and with them what that
     // member's image left undecoded. At container depth no member is decoded,
     // so it is marked with every class a member's parts can hold.
@@ -352,7 +355,7 @@ fn finalize_result(
                     Ok(project(
                         local,
                         Some(&crate::design_v11::Walk {
-                            scan,
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
                             scope_histories: &root.scope_histories,
                             history_owners: &root.history_owners,
                             fidelity: &source_fidelity,
@@ -444,7 +447,7 @@ fn finalize_result(
                     .archive
                     .with_member_scan(&session.scan, &path, |scan| {
                         let walk = crate::design_v11::Walk {
-                            scan,
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
                             scope_histories: &scopes,
                             history_owners: &owners,
                             fidelity: &source_fidelity,

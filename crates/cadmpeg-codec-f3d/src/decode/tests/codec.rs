@@ -383,16 +383,27 @@ fn asm_history_preamble_need_not_name_the_head_state() {
 fn decode_retains_generated_asm_history_graph() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&f3d), &DecodeOptions::default())
         .unwrap();
 
-    assert_eq!(f3d_native(result.ir()).asm_histories.len(), 1);
-    let history = &f3d_native(result.ir()).asm_histories[0];
+    let native = f3d_native(result.ir());
+    assert_eq!(native.asm_histories.len(), 1);
+    let history = &native.asm_histories[0];
     assert_eq!(history.stream_size(), Some(2));
     assert_eq!(history.history_entry_count(), Some(99));
     assert_eq!(history.states().len(), 2);
     assert_eq!(history.states()[0].state_id, 2);
     assert_eq!(history.states()[0].next_ref, Some(1));
+    assert_eq!(history.states()[1].previous_ref, Some(0));
+    assert_eq!(history.states()[1].next_ref, None);
+    // The source image holds the bulletin boards and history records.
+    assert!(history.holds_state_headers_only());
+    assert!(crate::history::graph_is_coherent(history));
+    assert!(result.report().geometry_transferred());
+
+    let [history] = crate::test_support::history::with_state_children(&f3d, result.ir())
+        .try_into()
+        .unwrap();
     assert_eq!(history.states()[0].bulletin_boards.len(), 1);
     assert_eq!(history.states()[0].bulletin_boards[0].changes.len(), 2);
     assert_eq!(history.states()[0].records.len(), 1);
@@ -410,9 +421,7 @@ fn decode_retains_generated_asm_history_graph() {
         history.states()[0].bulletin_boards[0].changes[1].kind,
         crate::history_records::AsmEntityChangeKind::Insert { .. }
     ));
-    assert_eq!(history.states()[1].previous_ref, Some(0));
-    assert_eq!(history.states()[1].next_ref, None);
-    assert!(result.report().geometry_transferred());
+    assert!(crate::history::graph_is_coherent(&history));
 }
 
 #[test]
@@ -422,7 +431,9 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
         .decode(&mut Cursor::new(&source), &DecodeOptions::default())
         .expect("generated history decode");
     let (mut edited, _, fidelity) = decoded.into_parts();
+    let histories = crate::test_support::history::with_state_children(&source, &edited);
     update_f3d_native(&mut edited, |native| {
+        native.asm_histories = histories;
         let history = &mut native.asm_histories[0];
         assert!(history.byte_offset > 0);
         assert!(history.states()[0].byte_offset > 0);
@@ -451,10 +462,11 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("delta-state owner regeneration");
     let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&regenerated), &DecodeOptions::default())
         .expect("regenerated history decode");
-    let native = f3d_native(round_trip.ir());
-    let state = &native.asm_histories[0].states()[0];
+    let histories =
+        crate::test_support::history::with_state_children(&regenerated, round_trip.ir());
+    let state = &histories[0].states()[0];
     assert_eq!(
         f3d_native(round_trip.ir()).asm_histories[0].stream_size(),
         Some(8)
