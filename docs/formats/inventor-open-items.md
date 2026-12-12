@@ -426,17 +426,19 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Known.** Section 13.5 defines the corner control layout: `control`, `gap`, `size`, `relief_form`, `corner_form`, `secondary_form`, `jacobi_radius`, `value`, and `option`. `gap`, `size`, and `jacobi_radius` reference length parameters. `relief_form` and `secondary_form` reference enumeration type 304 or 501. `corner_form` references enumeration type 8. The record has no ratio or percentage operand. `corner_form` is `(8, 3)` or `(8, 5)`, `value` is 0, `option` is true, and `secondary_form` has value 303. `relief_form` has value 103 in type 304, and value 100, 101, 102, 103, or 106 in type 501. A corner whose source index occurs in generated names changes the body. The other corners leave the body unchanged.
 
-**Need.** Controlled parts that change one option at a time: each seam option, each overlap side, each relief shape, and two relief sizes. Each part needs its stored body, so that the gap or overlap distance and the relief shape can be measured on the faces.
+**Need.** Corner designs that admit laser weld, no replacement, intersection, full round, and round with radius relief. Compare the separate seam properties with the flange child corner control. Change the auxiliary length and the controls outside slots 0, 1, 3, 12, 13, and 18 independently.
+
+**Note.** The separate Corner Seam retains its operation as native sheet metal with `feature.corner-seam-native`. Unresolved controls carry `feature.corner-seam-controls-assumed`. The overlap reading uses maximum-gap measurement with `feature.corner-seam-gap-measure-assumed`. The 2016 builder cannot create laser weld relief or a separate gap seam type. No replacement, intersection, full round, and round with radius relief require a corner where those controls are reachable.
 
 ### DE-24. Feature class `55dbdf16d3118c9b6000f2b21d6eefb0`
 
-**Question.** What are the operand layout and the operation of feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0`, and does it make a sheet-metal Cut?
+**Question.** Which extrusion operand roles and sheet-metal controls apply to Cut class `55dbdf16d3118c9b6000f2b21d6eefb0`?
 
-**Known.** A feature of this class has a label with one sketch participant. Its feature record has 34 property slots, and the slot pattern is similar to the extrusion layout. Slot 0 is the part-operation enumeration `(5, 2)`. Slot 6 is an enumeration of type 12.
+**Known.** A feature of this class has a label with one sketch participant. Its feature record has 20 or 34 property slots, and the slot pattern is similar to the extrusion layout. Slot 0 is the part-operation enumeration `(5, 2)`. Slot 6 is the extent enumeration. The compact form uses slot 4 for distance, slot 5 for taper, slot 16 for cut across bends, and slot 18 for cut normal to flat.
 
-**Need.** Parts with this class from at least three distinct designs, with the stored states before and after the feature. Each operand slot requires its role and valid values. The selected profile, depth rule, direction, and any sheet-normal controls require agreement with the stored result. Controlled changes must separate fixed depth, through-thickness termination, reversed direction, and cuts across bends.
+**Need.** Parts with this class from at least three distinct designs, with the stored states before and after the feature. Each operand slot requires its role and valid values. The selected profile, depth rule, direction, and any sheet-normal controls require agreement with the stored result. Controlled changes must separate reversed direction and the 34-slot control layout.
 
-**Note.** The decoder reports `feature.native-class-unrecognized` for this class.
+**Note.** The decoder applies the extrusion operand reading with `feature.sheet-metal-cut-layout-assumed`. It retains the cut-across-bends and cut-normal-to-flat Booleans in native options and reports `feature.sheet-metal-cut-controls-native` when either is on. A failed operand read retains the native feature with `feature.extrusion-operands-native`.
 
 ### DE-26. Zero-distance extrusion Cuts in sheet-metal parts
 

@@ -92,8 +92,9 @@ pub(super) fn read(
     if sections.is_empty() {
         return Ok(None);
     }
-    let Some(path) = super::property(properties, "Spine")
-        .or_else(|| super::property(properties, "Path"))
+    let Some(path) = super::operand::PATH_CARRIERS
+        .iter()
+        .find_map(|name| super::property(properties, name))
         .filter(|property| super::singular_operand(properties, &property.name).is_some())
     else {
         return Ok(None);
@@ -168,8 +169,10 @@ pub(super) fn read(
                 1 => ReadOrientation::Fixed,
                 2 => ReadOrientation::Frenet,
                 3 => {
-                    let auxiliary =
-                        required!(super::singular_operand(properties, "AuxiliarySpine"));
+                    let auxiliary = required!(super::singular_operand(
+                        properties,
+                        super::operand::AUXILIARY_CARRIER
+                    ));
                     ReadOrientation::Auxiliary {
                         path: ReadPath::unresolved(links.selection(auxiliary)),
                         tangent: auxiliary_spine_tangent,
@@ -212,7 +215,7 @@ pub(super) fn read(
     let boolean = solid.then(|| ReadBoolean::of(kind, links.starts()));
     let unused_sections =
         (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)
-            .then(|| super::property(properties, "Sections"))
+            .then(|| super::property(properties, super::operand::SECTION_CARRIERS[1]))
             .flatten()
             .map(|property| property.id.clone());
     Ok(Some(ReadPipe {

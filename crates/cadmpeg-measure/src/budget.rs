@@ -347,6 +347,7 @@ impl ItemBudget<'_> {
 
     /// Charge `units` of work, or report the item's slice exhausted. A pass
     /// whose item is no longer needed refuses every charge.
+    #[inline]
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
         if !self.pass.unwanted() && self.work.charge_by(units) {
             Ok(())

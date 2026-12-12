@@ -64,6 +64,24 @@ fn square(points: Vec<Point3>) -> super::Mesh {
 }
 
 #[test]
+fn edge_flip_keeps_a_fixed_diagonal_and_flips_an_unfixed_one() {
+    let mut mesh = square(vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ]);
+    mesh.uv = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 1.0]];
+    let mut fixed = mesh.clone();
+    fixed.fixed.insert((0, 2));
+    fixed.flip();
+    assert_eq!(fixed.triangles, vec![Some([0, 1, 2]), Some([0, 2, 3])]);
+
+    mesh.flip();
+    assert_eq!(mesh.triangles, vec![Some([1, 2, 3]), Some([1, 3, 0])]);
+}
+
+#[test]
 fn a_triangle_against_the_surface_normal_folds_the_mesh() {
     let flat = square(vec![
         Point3::new(0.0, 0.0, 0.0),

@@ -644,6 +644,30 @@ impl NurbsChart<'_> {
     pub(crate) fn u_breaks(&self) -> Vec<f64> {
         self.surface.u_knots().as_slice().to_vec()
     }
+
+    /// The interior knots of `axis` across which the surface is only C0:
+    /// those repeated at least the degree of the axis.
+    pub(crate) fn creases(&self, axis: usize) -> Vec<f64> {
+        let (knots, degree) = if axis == 0 {
+            (self.surface.u_knots().as_slice(), self.surface.u_degree())
+        } else {
+            (self.surface.v_knots().as_slice(), self.surface.v_degree())
+        };
+        usize::try_from(degree).map_or_else(
+            |_| Vec::new(),
+            |degree| crease_knots(knots, degree, self.domain[axis]),
+        )
+    }
+}
+
+/// The distinct knots strictly inside `[low, high]` that `knots` repeats at
+/// least `degree` times: a B-spline of that degree is only C0 across them.
+fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64> {
+    knots
+        .chunk_by(|a, b| a == b)
+        .filter(|run| run.len() >= degree.max(1) && low < run[0] && run[0] < high)
+        .map(|run| run[0])
+        .collect()
 }
 
 /// The number of distinct values in a sorted knot vector.
@@ -1592,3 +1616,18 @@ mod tests {
 
 #[cfg(test)]
 mod closure_tests;
+
+#[cfg(test)]
+mod crease_tests {
+    use super::crease_knots;
+
+    #[test]
+    fn a_knot_repeated_to_the_degree_is_a_crease() {
+        let cubic = [0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0];
+        assert_eq!(crease_knots(&cubic, 3, [0.0, 1.0]), vec![0.5]);
+        let quadratic = [0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0];
+        assert_eq!(crease_knots(&quadratic, 2, [0.0, 1.0]), vec![0.5]);
+        let linear = [0.0, 0.0, 0.3, 0.5, 1.0, 1.0];
+        assert_eq!(crease_knots(&linear, 1, [0.0, 1.0]), vec![0.3, 0.5]);
+    }
+}
