@@ -4,8 +4,9 @@
 //!
 //! The builder writes design parameters, supported planar sketches, extrudes,
 //! and primitive features in timeline order. A model without history uses a
-//! STEP import. `SolidCraft` evaluates the history on open and rebuilds the
-//! cache. Feature dimensions preserve parameter bindings.
+//! STEP import. A stored base feature writes a STEP import of the bodies it
+//! held before later features changed them. `SolidCraft` evaluates the history
+//! on open and rebuilds the cache. Feature dimensions preserve parameter bindings.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
@@ -358,8 +359,15 @@ struct BuiltDocument {
     blob: Vec<super::import::Blob>,
     imported: bool,
     cut: usize,
+    stored_imports: usize,
     sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+struct SerializedFeatures {
+    records: Vec<Value>,
+    blobs: Vec<super::import::Blob>,
+    stored_imports: usize,
 }
 
 #[cfg(test)]
@@ -371,20 +379,29 @@ type GeneratedDocument = (
     Vec<cadmpeg_ir::report::loss::LossNote>,
 );
 
+struct FeatureWrite<'a> {
+    start: usize,
+    failed_at: &'a std::cell::Cell<usize>,
+    encoding: Encoding,
+    exporter: Option<crate::StepExporter>,
+}
+
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut super::lower::LoweredDesign,
-    start: usize,
-    failed_at: &std::cell::Cell<usize>,
+    write: &FeatureWrite<'_>,
     assembly: &super::assembly::AssemblyPlan,
     joints: &mut Vec<Value>,
     body_components: &mut std::collections::BTreeMap<String, u64>,
-) -> Result<Vec<Value>, CodecError> {
-    lowered
+) -> Result<SerializedFeatures, CodecError> {
+    let total_features = lowered.features.len();
+    let mut blobs = Vec::new();
+    let mut stored_imports = 0usize;
+    let records = lowered
         .features
         .iter()
         .enumerate()
-        .skip(start)
+        .skip(write.start)
         .filter_map(|(index, item)| {
             if is_omitted_presentation(&item.feature.definition.operation) {
                 lowered.lineage.features.remove(&item.feature.id);
@@ -405,12 +422,12 @@ fn serialize_features(
             if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
                 return match super::assembly::joint_record(joint, item.id, item.feature.name.as_deref().unwrap_or("Joint"), assembly) {
                     Ok(mut record) => { record["suppressed"] = json!(item.suppressed); joints.push(record); None },
-                    Err(error) => { failed_at.set(index); Some(Err(error)) },
+                    Err(error) => { write.failed_at.set(index); Some(Err(error)) },
                 };
             }
             let before = lowered.lineage.body_counter;
             let result = (|| -> Result<Value, CodecError> {
-            failed_at.set(index);
+            write.failed_at.set(index);
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Sketch");
                 let (record, entities) = super::sketch::record(
@@ -447,7 +464,21 @@ fn serialize_features(
                 let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
                     return Err(refuse("unsupported datum"));
                 };
-                let lowered_plane = super::planes::construction_plane_ref(ir, plane, &lowered.lineage)?;
+                let non_root_component = item
+                    .feature
+                    .component
+                    .as_ref()
+                    .and_then(|id| assembly.components.get(id))
+                    .is_some_and(|&id| id != 0);
+                let lowered_plane = super::planes::construction_plane_ref(
+                    ir,
+                    plane,
+                    &lowered.lineage,
+                    super::planes::PlaneOwnership {
+                        non_root_component,
+                        body_components,
+                    },
+                )?;
                 lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
                 lowered.lineage.datum_plane_frames.insert(
                     item.feature.id.clone(),
@@ -461,15 +492,78 @@ fn serialize_features(
                     "plane": lowered_plane.plane
                 }));
             }
+            if let FeatureOperation::Stored {
+                bodies,
+                tessellations,
+                native_options,
+                ..
+            } = &item.feature.definition.operation
+            {
+                if lowered.lineage.body_counter_unavailable {
+                    return Err(refuse(
+                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                    ));
+                }
+                let imported = super::stored::import(&super::stored::StoredRequest {
+                    ir,
+                    scope: lowered.scope.as_ref(),
+                    configuration: lowered.configuration.as_ref(),
+                    feature_id: &item.feature.id,
+                    name: item.feature.name.as_deref().unwrap_or("Import"),
+                    suppressed: item.suppressed,
+                    id: item.id,
+                    bodies: bodies.as_deref().unwrap_or(&[]),
+                    tessellations,
+                    native_options,
+                    has_later_features: index + 1 < total_features,
+                    body_counter: lowered.lineage.body_counter,
+                    encoding: write.encoding,
+                    step_exporter: write.exporter,
+                })?;
+                for (body, name) in imported.bodies.iter().zip(&imported.names) {
+                    lowered
+                        .lineage
+                        .body_ids
+                        .insert(body.clone(), name.clone());
+                }
+                if !item.suppressed {
+                    lowered
+                        .lineage
+                        .active_bodies
+                        .extend(imported.names.iter().cloned());
+                    if let [name] = imported.names.as_slice() {
+                        lowered
+                            .lineage
+                            .feature_bodies
+                            .insert(item.feature.id.clone(), name.clone());
+                    }
+                }
+                lowered.lineage.body_counter +=
+                    cadmpeg_core::decode::u64_from_index(imported.names.len());
+                if let Some(blob) = imported.blob {
+                    blobs.push(blob);
+                }
+                if !item.suppressed && !item.rolled_back {
+                    stored_imports += 1;
+                }
+                return Ok(imported.record);
+            }
             if let FeatureOperation::Split(split) = &item.feature.definition.operation {
+                let non_root_component = item
+                    .feature
+                    .component
+                    .as_ref()
+                    .and_then(|id| assembly.components.get(id))
+                    .is_some_and(|&id| id != 0);
                 let record = super::split::record(
                     ir,
                     &mut lowered.lineage,
                     split,
-                    item.id,
-                    &item.feature.id,
-                    item.feature.name.as_deref().unwrap_or("Split"),
-                    item.suppressed,
+                    item,
+                    super::planes::PlaneOwnership {
+                        non_root_component,
+                        body_components,
+                    },
                 )?;
                 if !item.suppressed {
                     record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
@@ -745,14 +839,21 @@ fn serialize_features(
             Some(result.map(|mut record| {
                 if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
                     record["component"] = json!(component);
-                    for id in before + 1..=lowered.lineage.body_counter {
-                        body_components.insert(format!("Body{id}"), component);
+                    if !item.suppressed {
+                        for id in before + 1..=lowered.lineage.body_counter {
+                            body_components.insert(format!("Body{id}"), component);
+                        }
                     }
                 }
                 record
             }))
         })
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SerializedFeatures {
+        records,
+        blobs,
+        stored_imports,
+    })
 }
 
 /// The document of `ir`.
@@ -829,7 +930,7 @@ fn build_document(
                 "the model has no feature history or exportable solid bodies",
             ));
         }
-        let (record, blob) = super::import::record(ir, encoding, &[], step_exporter)?;
+        let (record, blob) = super::import::record(ir, encoding, 1, "Import1", &[], step_exporter)?;
         let name = ir
             .source
             .as_ref()
@@ -845,21 +946,27 @@ fn build_document(
             blob: blob.into_iter().collect(),
             imported: true,
             cut: 0,
+            stored_imports: 0,
             sketches: std::collections::BTreeSet::new(),
             losses,
         });
     }
     let failed_at = std::cell::Cell::new(0);
-    let (records, blob, imported, cut) = match serialize_features(
+    let mut write = FeatureWrite {
+        start: 0,
+        failed_at: &failed_at,
+        encoding,
+        exporter: step_exporter,
+    };
+    let (records, blob, imported, cut, stored_imports) = match serialize_features(
         ir,
         &mut lowered,
-        0,
-        &failed_at,
+        &write,
         &assembly,
         &mut joints,
         &mut body_components,
     ) {
-        Ok(records) => (records, Vec::new(), false, 0),
+        Ok(done) => (done.records, done.blobs, false, 0, done.stored_imports),
         Err(native_err) => {
             if !assembly.component_records.is_empty() || !assembly.occurrence_records.is_empty() {
                 return Err(native_err);
@@ -942,9 +1049,14 @@ fn build_document(
                     let names: Vec<_> = (1..=topology.bodies.len())
                         .map(|i| format!("Body{i}"))
                         .collect();
-                    let Ok((import, blob)) =
-                        super::import::record(&boundary, encoding, &names, step_exporter)
-                    else {
+                    let Ok((import, blob)) = super::import::record(
+                        &boundary,
+                        encoding,
+                        1,
+                        "Import1",
+                        &names,
+                        step_exporter,
+                    ) else {
                         continue;
                     };
                     let Ok(mut trial) = super::lower::lower(ir) else {
@@ -971,11 +1083,11 @@ fn build_document(
                     }
                     joints.clear();
                     body_components.clear();
+                    write.start = cut + 1;
                     if let Ok(downstream) = serialize_features(
                         ir,
                         &mut trial,
-                        cut + 1,
-                        &failed_at,
+                        &write,
                         &assembly,
                         &mut joints,
                         &mut body_components,
@@ -995,9 +1107,11 @@ fn build_document(
                             ),
                         );
                         let mut records = vec![import];
-                        records.extend(downstream);
+                        records.extend(downstream.records);
+                        let mut blobs = blob.into_iter().collect::<Vec<_>>();
+                        blobs.extend(downstream.blobs);
                         lowered = trial;
-                        result = Some((records, blob.into_iter().collect(), true, cut + 1));
+                        result = Some((records, blobs, true, cut + 1, downstream.stored_imports));
                         break 'cuts;
                     }
                 }
@@ -1049,6 +1163,7 @@ fn build_document(
         blob,
         imported,
         cut,
+        stored_imports,
         sketches: lowered.lineage.sketches.keys().cloned().collect(),
         losses,
     })
@@ -1071,12 +1186,12 @@ fn options(method: CompressionMethod) -> SimpleFileOptions {
 /// open. More than one is a component tree this writer has no serializer for.
 fn coverage(
     ir: &CadIr,
-    imported: bool,
+    geometry_written: bool,
     sketches: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     assembly_written: bool,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Written};
-    let geometry = if imported {
+    let geometry = if geometry_written {
         ArenaDisposition::Written
     } else {
         ArenaDisposition::Omitted
@@ -1163,6 +1278,30 @@ fn coverage(
     }
 }
 
+fn stored_import_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 stored import".to_owned()
+    } else {
+        format!("{count} stored imports")
+    }
+}
+
+fn outcome_note(live: usize, imported: bool, cut: usize, stored_imports: usize) -> String {
+    if imported && stored_imports > 0 {
+        format!(
+            "feature outcomes: {live} live native, 1 frozen import ({cut} subsumed), {}",
+            stored_import_phrase(stored_imports)
+        )
+    } else if imported {
+        format!("feature outcomes: {live} live native, 1 frozen import ({cut} subsumed)")
+    } else {
+        format!(
+            "feature outcomes: {live} live native, {}",
+            stored_import_phrase(stored_imports)
+        )
+    }
+}
+
 /// Generate a design of `encoding` from the model alone.
 pub(super) fn write(
     input: EncodeInput<'_>,
@@ -1175,10 +1314,11 @@ pub(super) fn write(
         blob,
         imported,
         cut,
+        stored_imports,
         sketches,
         losses,
     } = build_document(input.ir, encoding, step_exporter)?;
-    let features = if imported {
+    let features = if imported || stored_imports > 0 {
         Some(super::lower::lower(input.ir)?.features)
     } else {
         None
@@ -1193,11 +1333,13 @@ pub(super) fn write(
                     !feature.rolled_back
                         && !feature.suppressed
                         && !is_omitted_presentation(&feature.feature.definition.operation)
+                        && !matches!(
+                            feature.feature.definition.operation,
+                            FeatureOperation::Stored { .. }
+                        )
                 })
                 .count();
-            Some(format!(
-                "feature outcomes: {live} live native, 1 frozen import ({cut} subsumed)"
-            ))
+            Some(outcome_note(live, imported, cut, stored_imports))
         } else {
             None
         };
@@ -1241,7 +1383,7 @@ pub(super) fn write(
         WritePath::Synthesized { consumption },
         ArenaCoverage::Declared(coverage(
             input.ir,
-            imported,
+            imported || stored_imports > 0,
             &sketches,
             document.get("components").is_some() || document.get("occurrences").is_some(),
         )),
@@ -2820,4 +2962,5 @@ mod tests {
     mod native_unlock;
     mod profile_correctness;
     mod split_face_pattern;
+    mod stored_base;
 }

@@ -170,6 +170,11 @@ const CARRIER_SNAP_MM: f64 = 1.0e-5;
 /// differ by at most this. A centre distance misses that gap by about a radius.
 const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 
+/// Sine of the angle between two line directions. Directions at or under this
+/// sine are parallel. A sine of this size is about 5.7e-5 degrees, above float
+/// noise and below a visible sketch angle.
+const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
+
 /// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
 /// that comes before the start is the long turn. A sweep of one full turn is
 /// zero, the same rule the region arrangement uses.
@@ -449,6 +454,175 @@ fn two_circles(distance: f64, left: f64, right: f64) -> (&'static str, f64) {
     } else {
         ("crossing", left + right - distance)
     }
+}
+
+fn line_entity(operand: &Operand<Planar>) -> Option<&SketchEntityId> {
+    match operand {
+        Operand::Entity(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn operands_are(
+    a: &Operand<Planar>,
+    b: &Operand<Planar>,
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+) -> bool {
+    match (line_entity(a), line_entity(b)) {
+        (Some(a), Some(b)) => (a == left && b == right) || (a == right && b == left),
+        _ => false,
+    }
+}
+
+fn lines_already_parallel(
+    ir: &CadIr,
+    sketch: &SketchId,
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+) -> bool {
+    let mut horizontal = BTreeSet::new();
+    let mut vertical = BTreeSet::new();
+    let mut perpendicular = Vec::new();
+    for entry in ir.design.sketch_constraints.iter().filter(|entry| {
+        &entry.sketch == sketch && !matches!(entry.active, Some(Dimension::Literal(false)))
+    }) {
+        match &entry.relation {
+            SketchRelation::Parallel { a, b } if operands_are(a, b, left, right) => return true,
+            SketchRelation::Horizontal { a, b: None } => {
+                if let Some(id) = line_entity(a) {
+                    horizontal.insert(id.clone());
+                }
+            }
+            SketchRelation::Vertical { a, b: None } => {
+                if let Some(id) = line_entity(a) {
+                    vertical.insert(id.clone());
+                }
+            }
+            SketchRelation::Perpendicular { a, b } => {
+                if let (Some(a), Some(b)) = (line_entity(a), line_entity(b)) {
+                    perpendicular.push((a.clone(), b.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if horizontal.contains(left) && horizontal.contains(right) {
+        return true;
+    }
+    if vertical.contains(left) && vertical.contains(right) {
+        return true;
+    }
+    perpendicular.iter().any(|(a, b)| {
+        let third = if a == left {
+            Some(b)
+        } else if b == left {
+            Some(a)
+        } else {
+            None
+        };
+        third.is_some_and(|third| {
+            third != left
+                && third != right
+                && perpendicular
+                    .iter()
+                    .any(|(c, d)| (c == right && d == third) || (d == right && c == third))
+        })
+    })
+}
+
+fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
+    let du = to[0] - from[0];
+    let dv = to[1] - from[1];
+    let len = du.hypot(dv);
+    if !len.is_finite() || len == 0.0 {
+        return None;
+    }
+    Some([du / len, dv / len])
+}
+
+/// `None` leaves every other distance to [`distance_record`]. Two parallel
+/// lines use the distance from the first line's start to the second line.
+/// A parallel constraint is added only when the sketch does not already
+/// keep the lines parallel.
+fn line_line_distance(
+    ir: &CadIr,
+    names: &super::expr::Names,
+    map: &SketchEntityMap,
+    origin: usize,
+    sketch: &SketchId,
+    relation: &SketchRelation<Planar>,
+) -> Result<Option<Vec<Value>>, CodecError> {
+    let SketchRelation::Distance {
+        a,
+        b,
+        along,
+        doubled,
+        value,
+    } = relation
+    else {
+        return Ok(None);
+    };
+    if !matches!(along, None | Some(DistanceAxis::Aligned)) || *doubled == Some(true) {
+        return Ok(None);
+    }
+    let (
+        Some(DistEnd::Line {
+            index: first,
+            a: from,
+            b: to,
+        }),
+        Some(DistEnd::Line {
+            index: second,
+            a: other_from,
+            b: other_to,
+        }),
+    ) = (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b))
+    else {
+        return Ok(None);
+    };
+    let (Some(left), Some(right)) = (line_entity(a), line_entity(b)) else {
+        return Ok(None);
+    };
+    if first == second || left == right {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let (Some(u1), Some(u2)) = (
+        unit_direction(from, to),
+        unit_direction(other_from, other_to),
+    ) else {
+        return Err(refuse("distance has unsupported operands"));
+    };
+    let sine = (u1[0] * u2[1] - u1[1] * u2[0]).abs();
+    if !sine.is_finite() || sine > PARALLEL_LINE_SIN_TOLERANCE {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+    let Some(gap) = line_to_center(other_from, other_to, from) else {
+        return Err(refuse("distance has unsupported operands"));
+    };
+    if gap <= DISTANCE_GAP_AGREEMENT_MM && number <= DISTANCE_GAP_AGREEMENT_MM {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    if !gap_matches(number, gap) {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let start = map
+        .0
+        .get(left)
+        .and_then(|entry| entry.start)
+        .ok_or_else(|| refuse("distance has unsupported operands"))?;
+    let mut distance =
+        json!({"type": "point_line_distance", "p": start, "l": second, "value": number});
+    if let Some(param) = binding {
+        distance["param"] = json!(param);
+    }
+    let mut records = Vec::new();
+    if !lines_already_parallel(ir, sketch, left, right) {
+        records.push(json!({"type": "parallel", "a": first, "b": second}));
+    }
+    records.push(distance);
+    Ok(Some(records))
 }
 
 fn distance_record(
@@ -1177,6 +1351,14 @@ pub(super) fn record(
             }
             continue;
         }
+        if let Some(records) =
+            line_line_distance(ir, names, &entities, origin_index, id, &entry.relation)?
+        {
+            for record in records {
+                push_named(&mut constraints, record);
+            }
+            continue;
+        }
         if let SketchRelation::Native {
             kind,
             operands,
@@ -1670,7 +1852,14 @@ mod tests {
                 value: length(),
             },
         );
-        assert!(refused(&parallel).contains("unsupported operands"));
+        let written = write_sketch(&parallel, "Sketch").unwrap();
+        let kinds: Vec<_> = written["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|constraint| constraint["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["parallel", "point_line_distance"]);
 
         parallel.design.sketch_constraints.clear();
         design::push_constraint(
@@ -1763,5 +1952,148 @@ mod tests {
             },
         );
         assert!(refused(&axis).contains("unsupported angle"));
+    }
+
+    fn constraint_kinds(ir: &CadIr) -> Vec<String> {
+        write_sketch(ir, "Sketch").unwrap()["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|constraint| constraint["type"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn distance(
+        a: &str,
+        b: &str,
+        value: f64,
+        along: Option<DistanceAxis<cadmpeg_ir::design::ops::sketch::Planar>>,
+    ) -> SketchRelation<cadmpeg_ir::design::ops::sketch::Planar> {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        SketchRelation::Distance {
+            a: Operand::Entity(design::entity_id(a)),
+            b: Operand::Entity(design::entity_id(b)),
+            along,
+            doubled: None,
+            value: Dimension::Literal(Length::new(value).unwrap()),
+        }
+    }
+
+    #[test]
+    fn parallel_lines_that_are_already_horizontal_omit_a_second_parallel() {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        for (key, line) in [("h0", "Sketch-0"), ("h1", "Sketch-1")] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                key,
+                SketchRelation::Horizontal {
+                    a: Operand::Entity(design::entity_id(line)),
+                    b: None,
+                },
+            );
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert_eq!(
+            constraint_kinds(&ir),
+            ["horizontal", "horizontal", "point_line_distance"]
+        );
+    }
+
+    #[test]
+    fn shared_perpendicular_lines_omit_a_second_parallel() {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+            design::line([0.0, 0.0], [0.0, 4.0]),
+        ]);
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        for (key, a, b) in [
+            ("p0", "Sketch-0", "Sketch-2"),
+            ("p1", "Sketch-1", "Sketch-2"),
+        ] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                key,
+                SketchRelation::Perpendicular {
+                    a: line(a),
+                    b: line(b),
+                },
+            );
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert_eq!(
+            constraint_kinds(&ir),
+            ["perpendicular", "perpendicular", "point_line_distance"]
+        );
+    }
+
+    #[test]
+    fn non_parallel_same_line_mismatch_and_collinear_zero_stay_refused() {
+        use cadmpeg_test_support::design;
+        let mut crossed = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 0.0], [10.0, 4.0]),
+        ]);
+        design::push_constraint(
+            &mut crossed,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert!(refused(&crossed).contains("unsupported operands"));
+
+        let mut same = line_sketch(vec![design::line([0.0, 0.0], [10.0, 0.0])]);
+        design::push_constraint(
+            &mut same,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-0", 4.0, None),
+        );
+        assert!(refused(&same).contains("unsupported operands"));
+
+        let mut mismatch = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        design::push_constraint(
+            &mut mismatch,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 9.0, None),
+        );
+        assert!(refused(&mismatch).contains("unsupported operands"));
+
+        let mut collinear = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([2.0, 0.0], [12.0, 0.0]),
+        ]);
+        design::push_constraint(
+            &mut collinear,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 0.0, None),
+        );
+        assert!(refused(&collinear).contains("unsupported operands"));
     }
 }
