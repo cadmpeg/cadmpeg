@@ -224,8 +224,9 @@ pub(super) fn local_markers(sketch: &cadmpeg_ir::design::ids::SketchId, nodes: &
 
 /// The transform the sketch placement gives the feature-input marker pair. On
 /// the frame of a support plane whose frame family `local_pair_frame` admits,
-/// the pair is the local sketch coordinate (`sldprt.md` §2); on any other frame
-/// it is the model-component reading.
+/// the pair is the local sketch coordinate (`sldprt.md` §2); on a frame that
+/// `turned_right_frame` admits, it is the local coordinate of the Right frame;
+/// on any other frame it is the model-component reading.
 pub(super) fn sketch_frame_marker_transform(
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
@@ -339,7 +340,9 @@ fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool
 /// normal is oblique to the model axes; on a frame with `N=+X`, `U=-Z` (the
 /// Right frame and its offsets) or `N=-X`, `U=+Z` whose origin lies on the `X`
 /// axis; and on a frame with `N=+Y` whose origin lies on the `Y` axis, with
-/// `U=-X`, or with `U=+X` other than the Top frame itself. On every other
+/// `U=-X`, or with `U=+X` other than the Top frame itself. On a frame with
+/// `N=+X`, `U=+Z` whose origin lies on the `X` axis, `turned_right_frame`
+/// reads the pair as the local coordinate of the Right frame. On every other
 /// axis-parallel frame, the Top frame and the frames whose origin is displaced
 /// within the plane among them, the decoder keeps the model-component reading
 /// (open item DI-80); a Top sketch that a principal-plane component record
