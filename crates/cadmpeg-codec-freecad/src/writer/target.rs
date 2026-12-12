@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -110,7 +110,8 @@ const PATCH_ONLY: &str =
      declares";
 
 /// Patch an available `FCStd` graph, or construct schema 4 from neutral topology
-/// when the input has no retained `FCStd` graph.
+/// when the input has no retained `FCStd` graph or is a geometry-depth decode
+/// with bodies.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -118,7 +119,8 @@ pub(crate) fn plan(
 ) -> Result<ExportBody, CodecError> {
     if input.ir.native.namespace("fcstd").is_none_or(|namespace| {
         !input.ir.geometry.bodies.is_empty()
-            && namespace.arenas().get("entries").is_none_or(Vec::is_empty)
+            && (input.ir.scope() == DecodeDepth::Geometry.scope()
+                || namespace.arenas().get("entries").is_none_or(Vec::is_empty))
     }) {
         return super::synthesis::plan(input, resolved);
     }

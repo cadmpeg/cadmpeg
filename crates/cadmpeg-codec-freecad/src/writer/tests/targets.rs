@@ -861,8 +861,8 @@ fn export_losses(
         .collect()
 }
 
-/// A `Geometry` document retains no archive entry, so the writer has no source
-/// bytes to patch and constructs the archive from the neutral topology.
+/// A `Geometry` document retains no `Document.xml`, so the writer constructs
+/// the archive from the neutral topology.
 #[test]
 fn a_geometry_document_is_written_from_its_topology() {
     let decoded = decode_at(DecodeDepth::Geometry);
@@ -872,6 +872,64 @@ fn a_geometry_document_is_written_from_its_topology() {
         plan.report().write_path(),
         cadmpeg_ir::report::export::WritePath::Synthesized { .. }
     ));
+}
+
+/// A `Geometry` document with bodies and an included-file asset retains that
+/// asset's entry record (so `fcstd.entries` is non-empty) without retaining
+/// `Document.xml`. It still constructs from topology and reports omitted
+/// drawings, assets and retained native records through synthesis.
+#[test]
+fn a_geometry_document_with_an_asset_entry_is_written_from_its_topology() {
+    const TECHDRAW: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/freecad_fcstd/fixtures/techdraw.FCStd"
+    ));
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(TECHDRAW),
+            &DecodeOptions {
+                demand: DecodeDepth::Geometry.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode techdraw fixture at geometry depth");
+    assert!(
+        !decoded.ir().geometry.bodies.is_empty(),
+        "fixture must hold at least one body"
+    );
+    let entries = decoded
+        .ir()
+        .native
+        .namespace("fcstd")
+        .and_then(|ns| ns.arenas().get("entries"))
+        .map_or(0, Vec::len);
+    assert!(
+        entries > 0,
+        "geometry decode must retain the asset's entry record"
+    );
+    let mut bytes = Vec::new();
+    let report = inherit(decoded.ir(), Some(decoded.source_fidelity()))
+        .expect("a geometry document with an asset entry is constructed")
+        .write_to(&mut bytes)
+        .expect("synthesized archive writes");
+    assert!(matches!(
+        report.write_path(),
+        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
+    ));
+    let codes: Vec<&str> = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.namespace() == "export")
+        .map(|loss| loss.code.local_code())
+        .collect();
+    assert!(
+        codes.contains(&"native.records-omitted"),
+        "retained asset entry must be reported omitted: {codes:?}"
+    );
+    assert!(
+        codes.contains(&"arena.omitted"),
+        "omitted drawings/assets must be reported through synthesis: {codes:?}"
+    );
 }
 
 /// A `Container` document retains no archive entry and its model holds no
