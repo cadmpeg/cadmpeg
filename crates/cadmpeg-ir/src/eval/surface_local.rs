@@ -301,7 +301,6 @@ fn unpaid_scratch() -> decode::Scratch<'static, 'static> {
     decode::Scratch::new(admission::EvaluationAdmission::Standard)
 }
 
-
 fn fast_nurbs_local<'a>(
     surface: &'a NurbsSurface,
     at: [f64; 2],
@@ -490,7 +489,6 @@ impl NurbsSurfaceLocal<'_> {
         }
     }
 }
-
 
 /// A NURBS surface's point with its first and second partials at `(u, v)`,
 /// each order with its own outcome, or why the point has none.
