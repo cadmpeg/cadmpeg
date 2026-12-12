@@ -1054,6 +1054,7 @@ pub(super) fn project(
     parameters: &[ParameterRecord],
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
+    sink: &mut notes::Sink<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
@@ -1180,9 +1181,12 @@ pub(super) fn project(
             super::push_entity_finding(&mut losses, entry, format_args!("{message}"));
         }
     }
+    notes::project(&records, &entries, &decoded, sink, global, ctx, &mut losses)?;
 
     Ok(ProjectionOutcome { decoded, losses })
 }
+
+pub(crate) mod notes;
 
 #[cfg(test)]
 mod tests;

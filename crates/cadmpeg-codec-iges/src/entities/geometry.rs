@@ -1332,6 +1332,10 @@ pub(crate) struct Projection {
     /// The view and sheet records of the drawing pass, views first, for
     /// [`super::drawing::admit`] once every other record is charged.
     pub(crate) drawings: Vec<super::drawing::PendingDrawing>,
+    /// The note presentations of the annotation pass, for
+    /// [`super::annotation::notes::admit`] once every other record is
+    /// charged.
+    pub(crate) notes: Vec<super::annotation::notes::PendingNote>,
 }
 
 fn positive_sequence(value: i64) -> Option<u32> {
@@ -3124,8 +3128,20 @@ pub(crate) fn project_geometry(
     )?
     .merge_into(&mut decoded, &mut losses);
 
-    super::annotation::project(ir, directory, parameters, global, ctx)?
-        .merge_into(&mut decoded, &mut losses);
+    let mut notes = Vec::new();
+    let outcome = super::annotation::project(
+        ir,
+        directory,
+        parameters,
+        global,
+        ctx,
+        &mut super::annotation::notes::Sink {
+            pending: &mut notes,
+            decoded: &decoded,
+            trailing_pointer_analysis,
+        },
+    )?;
+    outcome.merge_into(&mut decoded, &mut losses);
     super::settle_given_up(&mut losses, &decoded);
 
     Ok(Projection {
@@ -3137,6 +3153,7 @@ pub(crate) fn project_geometry(
         sequences,
         supports,
         drawings,
+        notes,
     })
 }
 

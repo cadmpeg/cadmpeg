@@ -52,7 +52,117 @@
       "occurrences": [],
       "physical_materials": [],
       "physics_scenes": [],
-      "pmi": [],
+      "pmi": [
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "baseline"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "at": [
+                  1.0,
+                  2.0
+                ],
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0
+                  ]
+                ],
+                "rotation": 0.0
+              }
+            },
+            "semantics": [],
+            "text": "ALPHA",
+            "text_style": {
+              "height": 4.0
+            }
+          },
+          "id": "iges:model:pmi#D1:1",
+          "native_options": {},
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "baseline"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "at": [
+                  4.0,
+                  5.0
+                ],
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0
+                  ]
+                ],
+                "rotation": 0.25
+              }
+            },
+            "semantics": [],
+            "text": "BET",
+            "text_style": {
+              "font_family": "Helvetica",
+              "height": 3.0
+            }
+          },
+          "id": "iges:model:pmi#D1:2",
+          "native_options": {},
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        }
+      ],
       "point_clouds": [],
       "presentation_layers": [],
       "product_definitions": [
@@ -426,6 +536,60 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "annotation.note-width-not-stated",
+            "kind": "metadata_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "string 1 states no box width: its font does not give the character widths",
+        "provenance": {
+          "format": "iges",
+          "offset": 243,
+          "stream": "iges",
+          "tag": "directory_entry:D1"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.note-mirror-not-stated",
+            "kind": "metadata_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "string 2 is mirrored (flag 1), which is not stated",
+        "provenance": {
+          "format": "iges",
+          "offset": 243,
+          "stream": "iges",
+          "tag": "directory_entry:D1"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.note-vertical-text-not-stated",
+            "kind": "metadata_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "string 2 is vertical text, which is not stated",
+        "provenance": {
+          "format": "iges",
+          "offset": 243,
+          "stream": "iges",
+          "tag": "directory_entry:D1"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "record.unreadable",
             "kind": "decode_diagnostic",
             "namespace": "decode",
@@ -458,7 +622,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#1"
           },
           "source": "D1"
