@@ -377,13 +377,19 @@ struct DecodeTransferProbe {
 
 #[derive(Deserialize)]
 struct CheckReportProbe {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_check_coverage")]
     coverage: Option<ValidationCoverageProbe>,
     #[serde(default)]
     entity_counts: BTreeMap<String, u64>,
     #[serde(default)]
     findings: Vec<FindingProbe>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_check_coverage,
+    ValidationCoverageProbe,
+    "coverage"
+);
 
 #[derive(Deserialize)]
 struct ValidationCoverageProbe {
