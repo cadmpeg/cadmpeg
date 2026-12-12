@@ -322,6 +322,7 @@ mod patches;
 mod physics;
 mod placed_trims;
 mod scene;
+mod sphere_caps;
 mod subsets;
 mod textures;
 mod torus_bands;
