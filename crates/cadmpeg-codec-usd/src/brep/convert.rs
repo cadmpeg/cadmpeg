@@ -427,8 +427,8 @@ struct LoopTrace {
     ends: [[f64; 2]; 2],
     /// The smallest and largest `u` of the control points of the pcurves.
     u_span: [f64; 2],
-    /// Whether the loop has a pole: a vertex loop, a pole of the loop, or a
-    /// pcurve that starts on the axis.
+    /// Whether the loop has a pole: a vertex loop, a pole of the loop, a
+    /// pcurve that starts on the axis, or a loop with no pcurve.
     pole: bool,
 }
 
@@ -593,21 +593,22 @@ fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
     let first = loops.iter().find(|loop_| seamless(loop_))?;
     let low = first.ends[0][0].min(first.ends[1][0]);
     let domain = [low, low + tau];
-    let mut shifts = Vec::new();
+    let fit = ONE_TURN_FIT * tau;
+    let fits = |span: [f64; 2], shift: f64| {
+        span[0] + shift >= domain[0] - fit && span[1] + shift <= domain[1] + fit
+    };
+    let mut shifts: Vec<(usize, f64)> = Vec::new();
     for loop_ in loops {
         let turns = ((loop_.u_span[0] - low) / tau).floor();
-        let turns = if loop_.u_span[0] - turns * tau > domain[1] - reach {
-            turns + 1.0
-        } else {
-            turns
-        };
-        let shift = -turns * tau;
-        let fit = ONE_TURN_FIT * tau;
-        if loop_.u_span[0] + shift < domain[0] - fit || loop_.u_span[1] + shift > domain[1] + fit {
-            return None;
-        }
+        let shift = [-turns * tau, -(turns + 1.0) * tau]
+            .into_iter()
+            .find(|shift| fits(loop_.u_span, *shift))?;
         if shift != 0.0 {
-            shifts.extend(loop_.uses.iter().map(|use_| (*use_, shift)));
+            for use_ in &loop_.uses {
+                if !shifts.iter().any(|(at, _)| at == use_) {
+                    shifts.push((*use_, shift));
+                }
+            }
         }
     }
     Some(OneTurn { domain, shifts })

@@ -238,7 +238,9 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
     ];
     let brep = face(false, vec![upper, circle(PI, false)]);
     let surface = torus(MAJOR, MINOR);
-    let (_, joining) = exact_points(&brep, 0, &surface, &brep, TOLERANCE).unwrap();
+    let joining = exact_points(&brep, 0, &surface, &brep, TOLERANCE)
+        .unwrap()
+        .turns;
     assert_turns(&joining, &[(1, [TAU, 0.0])]);
     let (band, turns) = tube_band(&brep, 0, &surface, &brep, TOLERANCE, joining).unwrap();
     assert_band(band, PI, 1.5 * PI);
