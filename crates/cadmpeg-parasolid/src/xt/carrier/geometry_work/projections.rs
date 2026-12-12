@@ -7,15 +7,13 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit, WorkBudget};
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
+use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 
 // resource-cap: MAX_SHARED_PROJECTION_BYTES = N
 const MAX_SHARED_PROJECTION_BYTES: u64 = 5 * 1024 * 1024;
-// resource-cap: MAX_SURFACE_KEY_WORDS = N
-const MAX_SURFACE_KEY_WORDS: usize = 32 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Query {
@@ -102,7 +100,6 @@ pub struct Projections {
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Projections>>> = const { RefCell::new(None) };
-    static KEY_BUFFER: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Scope(Option<Arc<Projections>>);
@@ -122,20 +119,6 @@ impl Projections {
     }
 }
 
-struct SurfaceKey(Vec<u64>);
-
-impl Drop for SurfaceKey {
-    fn drop(&mut self) {
-        self.0.clear();
-        KEY_BUFFER.with(|buffer| {
-            let mut buffer = buffer.borrow_mut();
-            if self.0.capacity() > buffer.capacity() {
-                *buffer = std::mem::take(&mut self.0);
-            }
-        });
-    }
-}
-
 pub(in crate::xt::carrier) fn solve(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -152,7 +135,7 @@ pub(in crate::xt::carrier) fn solve(
     if budget.exhausted() || budget.remaining() == 0 {
         return run(budget);
     }
-    let Some(key) = surface_key(surface) else {
+    let Some(key) = SurfaceKey::new(surface) else {
         return run(budget);
     };
     let query = Query {
@@ -169,7 +152,7 @@ pub(in crate::xt::carrier) fn solve(
         let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = store
             .surfaces
-            .get(key.0.as_slice())
+            .get(key.words())
             .and_then(|surface| {
                 surface.entries.get(&query).or_else(|| {
                     surface
@@ -183,7 +166,7 @@ pub(in crate::xt::carrier) fn solve(
             Lookup::Hit(entry)
         } else if let Some(flight) = store
             .surfaces
-            .get(key.0.as_slice())
+            .get(key.words())
             .and_then(|surface| surface.running.get(&query))
             .cloned()
         {
@@ -195,10 +178,10 @@ pub(in crate::xt::carrier) fn solve(
         } else if store.full {
             Lookup::Direct
         } else {
-            let available = if store.surfaces.contains_key(key.0.as_slice()) {
+            let available = if store.surfaces.contains_key(key.words()) {
                 true
             } else {
-                let bytes = u64_from_index(key.0.len())
+                let bytes = u64_from_index(key.words().len())
                     .checked_mul(8)
                     .and_then(|bytes| bytes.checked_add(256));
                 if let Some(bytes) = bytes
@@ -212,7 +195,7 @@ pub(in crate::xt::carrier) fn solve(
                 {
                     store
                         .surfaces
-                        .insert(Arc::from(key.0.as_slice()), Surface::default());
+                        .insert(Arc::from(key.words()), Surface::default());
                     store.bytes += bytes;
                     true
                 } else {
@@ -223,10 +206,10 @@ pub(in crate::xt::carrier) fn solve(
                 Lookup::Direct
             } else if let Some(surface_key) = store
                 .surfaces
-                .get_key_value(key.0.as_slice())
+                .get_key_value(key.words())
                 .map(|(key, _)| Arc::clone(key))
             {
-                if let Some(surface) = store.surfaces.get_mut(key.0.as_slice()) {
+                if let Some(surface) = store.surfaces.get_mut(key.words()) {
                     if surface.running.try_reserve(1).is_ok() {
                         let flight = Arc::new(Flight {
                             runner: std::thread::current().id(),
@@ -315,7 +298,7 @@ pub(in crate::xt::carrier) fn solve(
         drop(store);
         return Ok(value);
     }
-    let Some(surface) = store.surfaces.get_mut(key.0.as_slice()) else {
+    let Some(surface) = store.surfaces.get_mut(key.words()) else {
         drop(store);
         return Ok(value);
     };
@@ -339,60 +322,6 @@ fn replay(ctx: &DecodeContext<'_>, budget: &WorkBudget, entry: &Entry) -> bool {
         budget.exhaust();
     }
     true
-}
-
-fn surface_key(surface: &NurbsSurface) -> Option<SurfaceKey> {
-    let mut words = SurfaceKey(KEY_BUFFER.with(|buffer| std::mem::take(&mut *buffer.borrow_mut())));
-    let mut add = |values: &[u64]| {
-        if words.0.len().checked_add(values.len())? > MAX_SURFACE_KEY_WORDS {
-            return None;
-        }
-        words.0.extend_from_slice(values);
-        Some(())
-    };
-    add(&[
-        u64::from(surface.u_degree()),
-        u64::from(surface.v_degree()),
-        u64::from(surface.u_periodic()),
-        u64::from(surface.v_periodic()),
-        u64::from(surface.normal_reversed()),
-    ])?;
-    let fit = surface.cache_fit_tolerance().map(FitTolerance::get);
-    add(&[u64::from(fit.is_some()), fit.unwrap_or(0.0).to_bits()])?;
-    for knots in [surface.u_knots(), surface.v_knots()] {
-        add(&[u64_from_index(knots.len())])?;
-        for value in knots.as_slice() {
-            add(&[value.to_bits()])?;
-        }
-    }
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            add(&[0, u64_from_index(rows.len())])?;
-            for row in rows {
-                add(&[u64_from_index(row.len())])?;
-                for pole in row {
-                    let p = pole.get();
-                    add(&[p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])?;
-                }
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            add(&[1, u64_from_index(rows.len())])?;
-            for row in rows {
-                add(&[u64_from_index(row.len())])?;
-                for pole in row {
-                    let p = pole.point.get();
-                    add(&[
-                        p.x.to_bits(),
-                        p.y.to_bits(),
-                        p.z.to_bits(),
-                        pole.weight.get().to_bits(),
-                    ])?;
-                }
-            }
-        }
-    }
-    Some(words)
 }
 
 #[cfg(test)]

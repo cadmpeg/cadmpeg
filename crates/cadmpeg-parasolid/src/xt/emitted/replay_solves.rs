@@ -15,8 +15,9 @@ use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::nurbs_projection::{SupportFeet, SurfaceKey};
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
+    NurbsCurve, NurbsError, NurbsPoles3, NurbsSurface, WeightedPole3,
 };
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
@@ -59,6 +60,8 @@ pub struct ReplaySolves {
     /// states visit their faces directly and share the fits in progress.
     pub(super) blend_workers: Mutex<()>,
     projections: Arc<Projections>,
+    feet: Arc<SupportFeet>,
+    pub(super) spines: SolvedSpines,
     sections: Mutex<Memo<Option<SolvedBlend>>>,
     rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
     charts: Mutex<Memo<Option<RefinedChart>>>,
@@ -237,7 +240,7 @@ impl<T> Generations for Mutex<Memo<T>> {
 impl ReplaySolves {
     /// Share the carrier projections of the current state and its replay.
     pub fn with_projections<T>(&self, run: impl FnOnce() -> T) -> T {
-        self.projections.scope(run)
+        self.projections.scope(|| self.feet.scope(run))
     }
 
     /// Start the next state. The entries the earlier states used stay until
@@ -956,47 +959,7 @@ impl InputKey {
     }
 
     fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
-        self.add(
-            [
-                u64::from(surface.u_degree()),
-                u64::from(surface.v_degree()),
-                u64::from(surface.u_periodic()),
-                u64::from(surface.v_periodic()),
-                u64::from(surface.normal_reversed()),
-            ]
-            .into_iter(),
-        )?;
-        let tolerance = surface
-            .cache_fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
-        self.add([u64::from(tolerance.is_some())].into_iter())?;
-        if let Some(tolerance) = tolerance {
-            self.numbers(&[tolerance])?;
-        }
-        self.list(surface.u_knots().as_slice())?;
-        self.list(surface.v_knots().as_slice())?;
-        match surface.pole_grid() {
-            NurbsPoleGrid::Polynomial { rows } => {
-                self.add([0, u64_from_index(rows.len())].into_iter())?;
-                for row in rows {
-                    self.add([u64_from_index(row.len())].into_iter())?;
-                    for point in row {
-                        self.numbers(&<[f64; 3]>::from(point.get()))?;
-                    }
-                }
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                self.add([1, u64_from_index(rows.len())].into_iter())?;
-                for row in rows {
-                    self.add([u64_from_index(row.len())].into_iter())?;
-                    for pole in row {
-                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
-                        self.numbers(&[pole.weight.get()])?;
-                    }
-                }
-            }
-        }
-        Some(())
+        self.add(SurfaceKey::new(surface)?.words().iter().copied())
     }
 
     fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()> {

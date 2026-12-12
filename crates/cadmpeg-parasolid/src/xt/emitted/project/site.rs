@@ -252,15 +252,16 @@ pub fn refine_intersection_charts(
         }
         charts.push((index, stored, sides, tolerance));
     }
+    let local_spines = super::super::blend_fit::SolvedSpines::default();
+    let solved_spines = solves.map_or(&local_spines, |solves| &solves.spines);
     let refine =
         |ctx: &DecodeContext<'_>,
          &(index, stored, sides, tolerance): &Chart<'_, '_>|
          -> Result<Option<(usize, super::super::chart_refine::RefinedChart)>, CodecError> {
-            let solved_spines = super::super::blend_fit::SolvedSpines::default();
             let rolling = RollingSides {
                 ctx,
                 index: &rolling_index,
-                solved_spines: &solved_spines,
+                solved_spines,
             };
             let vertices = ends(stored).map_or_else(Vec::new, Vec::from);
             let memo: RollingMemo<'_, '_> = std::cell::RefCell::new(HashMap::new());
@@ -1374,12 +1375,13 @@ fn solve_blend_faces(
         .map(|(position, surface)| (&surface.id, position))
         .collect();
     let index = RollingIndex::new(brep).with_stored_spines(stored_spines);
-    let solved_spines = super::super::blend_fit::SolvedSpines::default();
+    let local_spines = super::super::blend_fit::SolvedSpines::default();
+    let solved_spines = solves.map_or(&local_spines, |solves| &solves.spines);
     let solve = |ctx: &DecodeContext<'_>, &position: &usize| {
         let rolling = RollingSides {
             ctx,
             index: &index,
-            solved_spines: &solved_spines,
+            solved_spines,
         };
         let face = &brep.faces[position];
         let Some(&surface) = surface_positions.get(&face.surface) else {
