@@ -70,6 +70,9 @@ pub(super) struct Sources<'a> {
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     /// The Definition Levels properties whose levels decoded.
     pub(super) decoded: &'a BTreeSet<u32>,
+    /// The entities that the passes before this one admitted, among them the
+    /// Level Function properties.
+    pub(super) admitted: &'a BTreeSet<u32>,
     pub(super) sequences: &'a SourceSequences,
 }
 
@@ -207,6 +210,7 @@ pub(super) fn state(
         )));
     }
 
+    let mut descriptions = level_functions(sources, &levels, losses);
     for (level, items) in levels {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.presentation_layers.push(PresentationLayer {
@@ -216,13 +220,88 @@ pub(super) fn state(
             )),
             name: level.to_string(),
             parent: None,
-            description: None,
+            description: descriptions.remove(&level),
             visible: None,
             items: items.into_iter().map(Into::into).collect(),
             native_ref: None,
         });
     }
     Ok(())
+}
+
+/// The description that the admitted Level Function properties (Type 406
+/// Form 3) state for each level of `levels`. Of the properties that state
+/// different descriptions of one level, in Directory order, none is stated.
+fn level_functions<T>(
+    sources: &Sources<'_>,
+    levels: &BTreeMap<i64, T>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<i64, String> {
+    let mut stated: BTreeMap<i64, (u32, String)> = BTreeMap::new();
+    let mut conflicts: BTreeMap<i64, Vec<u32>> = BTreeMap::new();
+    for (&sequence, entry) in sources.entries {
+        if entry.entity_type != 406 || entry.form != 3 || !sources.admitted.contains(&sequence) {
+            continue;
+        }
+        let unread = |losses: &mut Vec<LossNote>, reason: String| {
+            losses.push(
+                IgesLossCode::LevelFunctionNotProjected
+                    .note(format!(
+                        "the level function of D{sequence} is not stated: {reason}"
+                    ))
+                    .with_provenance(entry.loss_provenance()),
+            );
+        };
+        let Some(text) = sources
+            .records
+            .get(&sequence)
+            .and_then(|record| record.string(3))
+            .filter(|text| !text.is_empty())
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(text);
+        let property_levels = entry_levels(entry, sources);
+        if property_levels.is_empty() {
+            unread(
+                losses,
+                "its Directory level names no decoded Definition Levels property".to_owned(),
+            );
+        }
+        for level in property_levels {
+            if !levels.contains_key(&level) {
+                unread(
+                    losses,
+                    format!("no stated body, face, or carrier lies on level {level}, so the level has no layer"),
+                );
+                continue;
+            }
+            match stated.get(&level) {
+                None => {
+                    stated.insert(level, (sequence, text.to_string()));
+                }
+                Some((_, first)) if *first == text => {}
+                Some(_) => conflicts.entry(level).or_default().push(sequence),
+            }
+        }
+    }
+    for (level, later) in conflicts {
+        let Some((first, _)) = stated.remove(&level) else {
+            continue;
+        };
+        let later = later
+            .iter()
+            .map(|sequence| format!("D{sequence}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(IgesLossCode::LevelFunctionNotProjected.note(format!(
+            "the layer of level {level} states no description: the level functions of D{first} and {later} state different descriptions"
+        )));
+    }
+    stated
+        .into_iter()
+        .map(|(level, (_, text))| (level, text))
+        .collect()
 }
 
 /// Whether a carrier carries an IGES source association: one decoded from

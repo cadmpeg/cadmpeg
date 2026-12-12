@@ -17,8 +17,8 @@ use crate::test_support::test_owned::{
     owned_test_file_with_global_and_line_weights, OwnedTestEntity,
 };
 use crate::test_support::test_solids_and_structure::{
-    colored_explicit_vertex_loop_file, definition_levels_file, line_font_definitions_file,
-    weighted_line_file,
+    colored_explicit_vertex_loop_file, definition_levels_file, leveled_line_file,
+    line_font_definitions_file, weighted_line_file,
 };
 use crate::IgesCodec;
 
@@ -1191,4 +1191,134 @@ fn free_carriers_state_color_blank_status_label_and_level() {
             ),
         ]
     );
+}
+
+/// The description of each layer and the messages of the
+/// `presentation.level-function-not-projected` losses of `bytes`.
+fn level_functions(bytes: Vec<u8>) -> (Vec<(String, Option<String>)>, Vec<String>) {
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let layers = result
+        .ir()
+        .model
+        .presentation_layers
+        .iter()
+        .map(|layer| (layer.name.clone(), layer.description.clone()))
+        .collect();
+    let unread = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::LevelFunctionNotProjected.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (layers, unread)
+}
+
+fn layer(name: &str, description: Option<&str>) -> (String, Option<String>) {
+    (name.to_owned(), description.map(str::to_owned))
+}
+
+#[test]
+fn a_level_function_describes_the_layer_of_its_level() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 5)]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_layer_without_a_level_function_states_no_description() {
+    let (layers, unread) = level_functions(leveled_line_file(&[]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_null_level_function_description_states_none() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,0H;", 5)]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_level_function_of_a_level_without_geometry_is_charged() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 7)]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        [
+            "the level function of D3 is not stated: no stated body, face, or carrier lies on \
+          level 7, so the level has no layer"
+        ]
+    );
+}
+
+#[test]
+fn level_functions_that_differ_on_one_level_state_no_description() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,4HNUTS;", 5),
+        (3, "406,2,0,6HWASHER;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        [
+            "the layer of level 5 states no description: the level functions of D3 and D5, D7 \
+          state different descriptions"
+        ]
+    );
+}
+
+#[test]
+fn level_functions_that_agree_on_one_level_state_one_description() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,1,5HBOLTS;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_level_function_on_definition_levels_describes_each_listed_level() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,2,5,7;", 0),
+        (3, "406,2,0,5HBOLTS;", -3),
+    ]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert_eq!(
+        unread,
+        [
+            "the level function of D5 is not stated: no stated body, face, or carrier lies on \
+          level 7, so the level has no layer"
+        ]
+    );
+}
+
+#[test]
+fn a_level_function_whose_level_names_no_definition_levels_is_charged() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", -1)]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        [
+            "the level function of D3 is not stated: its Directory level names no decoded \
+          Definition Levels property"
+        ]
+    );
+}
+
+#[test]
+fn a_level_function_description_byte_outside_ascii_refuses_the_property() {
+    let mut bytes = leveled_line_file(&[(3, "406,2,0,1H~;", 5)]);
+    let placeholder = bytes
+        .iter()
+        .position(|byte| *byte == b'~')
+        .expect("the description byte");
+    bytes[placeholder] = 0xe9;
+    let (layers, unread) = level_functions(bytes);
+    assert_eq!(layers, [layer("5", None)]);
+    assert!(unread.is_empty(), "{unread:?}");
 }
