@@ -475,6 +475,7 @@ impl Graph {
             shift,
             frame.range.end,
             true,
+            true,
         )?;
         Some(NodeCandidate {
             kind: NodeKind::Edge,
@@ -515,12 +516,12 @@ fn unread_family_counts(primary: &PrimaryRecords<'_>) -> Result<BTreeMap<u16, u3
 }
 
 /// The fixed records of a terminated node sequence: one candidate per
-/// supported node with the base field layout, and per BODY with the 34-, 35-,
-/// or 36-field list that a selected SHELL names or that [`child_parts`] reads
-/// as a part of such a BODY, with an identity that two nodes share left out
-/// before the family checks. The kind and start of every supported non-EDGE
-/// node follow the selection, and the child parts of each BODY that a SHELL
-/// names follow them.
+/// supported node with the base field layout, and per BODY with the 33-, 34-,
+/// 35-, or 36-field list that a selected SHELL names or that [`child_parts`]
+/// reads as a part of such a BODY, with an identity that two nodes share left
+/// out before the family checks. The kind and start of every supported
+/// non-EDGE node follow the selection, and the child parts of each BODY that a
+/// SHELL names follow them.
 fn node_selection(
     stream: &[u8],
     primary: &PrimaryRecords<'_>,
@@ -623,6 +624,7 @@ fn node_selection(
                     (candidate.kind, candidate.xmt()),
                     candidate.shift,
                     candidate.end,
+                    true,
                     true,
                 )
                 .is_some()

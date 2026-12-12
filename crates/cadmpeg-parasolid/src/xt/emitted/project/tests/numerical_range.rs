@@ -245,3 +245,36 @@ fn numerical_0922b_large_sphere_equator() {
     assert_eq!(derived.len(), 1);
     assert!(error_at(&out, &derived[0].0, 0.3) / 1e200 < 32.0 * f64::EPSILON);
 }
+
+#[test]
+fn many_span_inverse_reuse_preserves_the_uncached_result() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut knots = vec![0.0, 0.0];
+    knots.extend((1..32).map(f64::from));
+    knots.extend([32.0, 32.0]);
+    let curve = NurbsCurve::from_lanes(
+        1,
+        knots,
+        (0..=32)
+            .map(|i| Point3::new(f64::from(i), 0.0, 0.0))
+            .collect(),
+        None,
+        false,
+    )
+    .unwrap();
+    let _scope = crate::xt::emitted::inverse_cache::Scope::new();
+    for target in [Point3::new(12.375, 0.0, 0.0), Point3::new(12.375, 1.0, 0.0)] {
+        let expected = nurbs_parameter_at_point_with(&ctx, &curve, target, true).unwrap();
+        assert_eq!(
+            nurbs_parameter_at_point(&ctx, &curve, target).unwrap(),
+            expected
+        );
+        assert_eq!(
+            nurbs_parameter_at_point(&ctx, &curve, target).unwrap(),
+            expected
+        );
+    }
+}

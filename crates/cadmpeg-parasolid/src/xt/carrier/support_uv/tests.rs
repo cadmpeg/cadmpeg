@@ -1157,5 +1157,6 @@ fn support_uv_lane_count_overflow_caps_at_the_lane_ceiling() {
     assert_eq!(lane.remaining(), MAX_SUPPORT_UV_LANE_GEOMETRY_WORK);
 }
 
+mod completed_departure;
 mod equivalence;
 mod lane_work;

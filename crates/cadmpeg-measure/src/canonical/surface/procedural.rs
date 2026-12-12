@@ -11,6 +11,7 @@ use super::{Chart, Partials};
 use crate::canonical::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
+use crate::geom::combine;
 use crate::reason::UnavailableReason;
 use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 
@@ -113,6 +114,7 @@ impl ProceduralChart<'_> {
             start,
             |uv| self.normalized(uv),
             self.resolution(),
+            None,
         )?;
         Ok(found
             .and_then(|(uv, partials)| (partials.point.distance(point) <= tolerance).then_some(uv)))
@@ -165,8 +167,11 @@ impl ProceduralChart<'_> {
 /// Gauss–Newton steps on `chart` from `start` toward the foot point of
 /// `point`, each step's parameters passed through `normalize`, until a step
 /// moves less than `resolution` on both axes or stops reducing the
-/// distance. The parameters reached and their partials; `None` when the
-/// chart has no value at `start`.
+/// distance. With `slack`, a step that does not reduce the distance stops
+/// the refinement only where it raises the distance by more than `slack` or
+/// moves the surface point no less than the step before it. The parameters
+/// reached and their partials; `None` when the chart has no value at
+/// `start`.
 pub(super) fn refine(
     chart: &Chart<'_>,
     eval: &Eval<'_, '_>,
@@ -174,6 +179,7 @@ pub(super) fn refine(
     start: [f64; 2],
     normalize: impl Fn([f64; 2]) -> [f64; 2],
     resolution: [f64; 2],
+    slack: Option<f64>,
 ) -> Measure<Option<([f64; 2], Partials)>> {
     let mut uv = normalize(start);
     let mut partials = match chart.partials(eval, uv[0], uv[1]) {
@@ -181,6 +187,7 @@ pub(super) fn refine(
         Err(failure) if skipped(&failure) => return Ok(None),
         Err(failure) => return Err(failure),
     };
+    let mut previous = f64::INFINITY;
     for _ in 0..MAX_PROCEDURAL_INVERSION_STEPS {
         let (Some(du), Some(dv)) = (
             FiniteVector3::new(partials.du),
@@ -193,11 +200,16 @@ pub(super) fn refine(
         else {
             break;
         };
+        let length = combine(&[(step_u.get(), partials.du), (step_v.get(), partials.dv)]).norm();
         let next = normalize([uv[0] + step_u.get(), uv[1] + step_v.get()]);
         let moved = [step_u.get().abs(), step_v.get().abs()];
         let distance = partials.point.distance(point);
         let reached = match chart.partials_unless(eval, next[0], next[1], |reached| {
-            reached.distance(point) > distance
+            let rise = reached.distance(point) - distance;
+            match slack {
+                None => rise > 0.0,
+                Some(slack) => rise > slack || (rise >= 0.0 && length >= previous),
+            }
         }) {
             Ok(Some(reached)) => reached,
             Ok(None) => break,
@@ -206,6 +218,7 @@ pub(super) fn refine(
         };
         uv = next;
         partials = reached;
+        previous = length;
         if moved[0] <= resolution[0] && moved[1] <= resolution[1] {
             break;
         }

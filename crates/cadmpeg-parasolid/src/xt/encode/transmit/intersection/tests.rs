@@ -39,6 +39,7 @@ fn read_intersections(stream: &[u8]) -> Vec<IntersectionCurve> {
         &graph,
         XtKind::Partition,
         ChartPointLayout::Xyz3,
+        crate::xt::carrier::intersection::AbsentLimit::Refused,
     )
     .expect("the intersection scan stays within limits")
     .curves

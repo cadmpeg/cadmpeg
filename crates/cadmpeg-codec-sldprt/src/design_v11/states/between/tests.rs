@@ -224,7 +224,7 @@ fn replayed_on(
             names: &names,
             definition: &definition,
             features,
-            solves: &crate::brep::replay_solves::ReplaySolves::default(),
+            solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
