@@ -2,7 +2,8 @@
 use super::{curve_lanes, surface_lanes, AxisBasis, CurveLanes, SurfaceLanes};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::EvaluationFailure;
-use crate::eval::{basis, decode, nurbs_surface_parameters, SurfaceSecondPartials};
+use crate::eval::surface_local::nurbs_surface_parameters;
+use crate::eval::{basis, decode, SurfaceSecondPartials};
 use crate::geometry::nurbs::{
     NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
