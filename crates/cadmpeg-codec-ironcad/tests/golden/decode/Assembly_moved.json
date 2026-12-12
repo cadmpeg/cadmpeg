@@ -3384,7 +3384,18 @@
       "process": false
     },
     "source": {
-      "attributes": {},
+      "attributes": {
+        "created_filetime": "134401929580000000",
+        "document_version": "30",
+        "file_name": "Assembly_moved.ics",
+        "file_path": "C:\\temp\\ironcad\\Assembly_moved.ics",
+        "last_author": "gusta",
+        "last_saved_filetime": "134401930000000000",
+        "last_saved_in": "IRONCAD 27.0 (Build 19811) Product Update 1 Service Pack 2",
+        "locale": "1053",
+        "shape_version": "621",
+        "tree_shape_version": "-31"
+      },
       "identity": {
         "dialects": {
           "extra": [
@@ -3645,31 +3656,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `\u0005SummaryInformation` of 124 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `Public Access Data` of 2206 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `\u0005DocumentSummaryInformation` of 872 bytes is not decoded",
         "severity": "warning"
       },
       {
@@ -3700,7 +3687,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "bcf0893027a69d751e42e747685ccc0b4c4d7600fc35b3fa9d0e5df7bc3a729b",
+    "content_digest": "13d558731a8aa051afd00e4fc3066301652ddc9f3645d0c62ddc758308331e4a",
     "decode_digest": "d05b429a8b45bf384abf6d2b0d3e6a2af780253578529c9dfa8b9e424f3bb4cc",
     "file_digests": {},
     "retained_records": {

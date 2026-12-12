@@ -299,6 +299,50 @@ fn a_scene_whose_entity_budget_has_no_room_for_the_preview_decodes_without_it() 
 }
 
 #[test]
+fn a_scene_whose_retained_byte_budget_has_no_room_for_its_properties_decodes_without_them() {
+    let decode_with = |max_retained_bytes| {
+        let mut options = DecodeOptions::default();
+        options.policy.limits.max_retained_bytes = max_retained_bytes;
+        IronCadCodec.decode(&mut Cursor::new(corpus(BOX)), &options)
+    };
+    let attributes = |result: &DecodeResult| {
+        result
+            .ir()
+            .source
+            .as_ref()
+            .map_or(0, |source| source.attributes.len())
+    };
+    let full = attributes(&decode(BOX));
+    let has_properties = |limit| decode_with(limit).is_ok_and(|result| attributes(&result) == full);
+    let (mut low, mut high) = (0, DecodeOptions::default().policy.limits.max_retained_bytes);
+    assert!(has_properties(high));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if has_properties(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let fits = decode_with(high).expect("the scene and its properties fit");
+    let short = decode_with(high - 1).expect("the scene decodes without its properties");
+    assert!(attributes(&short) < full);
+    assert_eq!(
+        short.ir().geometry.bodies.len(),
+        fits.ir().geometry.bodies.len()
+    );
+    assert_eq!(
+        short.ir().geometry.faces.len(),
+        fits.ir().geometry.faces.len()
+    );
+    let pending = IronCadLossCode::SceneStreamsPending.note("").code;
+    assert!(short.report().losses.iter().any(|loss| loss.code == pending
+        && loss
+            .message
+            .ends_with("the retained_bytes budget left by the scene cannot hold its properties")));
+}
+
+#[test]
 fn container_depth_reads_no_records() {
     let options = DecodeOptions {
         demand: cadmpeg_core::decode::DecodeDepth::Container.into(),

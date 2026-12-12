@@ -408,7 +408,11 @@
                 "cross": [],
                 "guides": [],
                 "native_options": {},
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "sections": [
                   {
                     "form": {
@@ -7178,7 +7182,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "773b0b1ce080903d75bc344daec078d2fb359b53d620cf52ffcafb1893faffd9",
+    "content_digest": "22459ea2390ce8402d4a05980bd092a7ae8f612fd1e021069333e20ce4728685",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {
