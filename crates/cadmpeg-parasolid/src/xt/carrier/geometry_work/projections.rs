@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Share exact surface projections between stored-state reads.
+//! Share exact surface projections across reads of a site.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -22,7 +22,9 @@ struct Query {
     point: [u64; 3],
     seed: Option<[u64; 2]>,
     tolerance: u64,
-    allowance: usize,
+    /// A search that exhausts its slice answers only for that allowance.
+    /// A completed search answers for any slice that can pay its work.
+    allowance: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -92,7 +94,7 @@ impl Drop for Landing {
     }
 }
 
-/// Exact projections shared by one site's stored-state reads.
+/// Exact projections shared by one site's current and stored states.
 #[derive(Default)]
 pub struct Projections {
     store: Mutex<Store>,
@@ -157,14 +159,25 @@ pub(in crate::xt::carrier) fn solve(
         point: [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
         seed: seed.map(|seed| [seed.u.to_bits(), seed.v.to_bits()]),
         tolerance: tolerance.to_bits(),
-        allowance: budget.remaining(),
+        allowance: Some(budget.remaining()),
+    };
+    let completed = Query {
+        allowance: None,
+        ..query
     };
     let lookup = {
         let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = store
             .surfaces
             .get(key.0.as_slice())
-            .and_then(|surface| surface.entries.get(&query))
+            .and_then(|surface| {
+                surface.entries.get(&query).or_else(|| {
+                    surface
+                        .entries
+                        .get(&completed)
+                        .filter(|entry| entry.work <= budget.remaining())
+                })
+            })
             .cloned()
         {
             Lookup::Hit(entry)
@@ -306,6 +319,7 @@ pub(in crate::xt::carrier) fn solve(
         drop(store);
         return Ok(value);
     };
+    let query = if exhausted { query } else { completed };
     if !surface.entries.contains_key(&query) && surface.entries.try_reserve(1).is_ok() {
         surface.entries.insert(query, entry);
         store.bytes += entry_bytes;
@@ -405,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn projections_share_surface_and_replay_work_for_each_exact_query() {
+    fn completed_projections_share_work_across_sufficient_allowances() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
             let surface = surface();
@@ -416,6 +430,7 @@ mod tests {
                     (Point3::new(0.2, 0.3, 0.0), 100),
                     (Point3::new(0.4, 0.3, 0.0), 100),
                     (Point3::new(0.2, 0.3, 0.0), 101),
+                    (Point3::new(0.2, 0.3, 0.0), 5),
                 ] {
                     let budget = WorkBudget::new(limit);
                     let result = solve(ctx, &surface, point, None, 0.01, &budget, |work| {
@@ -428,10 +443,40 @@ mod tests {
                     assert_eq!(budget.consumed(), 5);
                 }
             });
-            assert_eq!(calls.get(), 3);
+            assert_eq!(calls.get(), 2);
             let store = shared.store.lock().unwrap();
             assert_eq!(store.surfaces.len(), 1);
-            assert_eq!(store.surfaces.values().next().unwrap().entries.len(), 3);
+            assert_eq!(store.surfaces.values().next().unwrap().entries.len(), 2);
+        });
+    }
+
+    #[test]
+    fn an_exhausted_search_only_replays_at_its_own_allowance() {
+        crate::test_support::with_decode_context(|ctx| {
+            let shared = Arc::new(Projections::default());
+            let surface = surface();
+            let point = Point3::new(0.2, 0.3, 0.0);
+            let calls = Cell::new(0);
+            shared.scope(|| {
+                for limit in [4, 8, 3, 4, 5] {
+                    let parent = WorkBudget::new(10);
+                    let slice = parent.charging_slice(limit);
+                    let result = solve(ctx, &surface, point, None, 0.01, &slice, |work| {
+                        calls.set(calls.get() + 1);
+                        assert!(work.charge_by(2));
+                        Ok(if work.charge_by(3) {
+                            FinitePoint2::new(Point2::new(point.x, point.y))
+                        } else {
+                            None
+                        })
+                    })
+                    .unwrap();
+                    assert_eq!(result.is_some(), limit >= 5);
+                    assert_eq!(slice.exhausted(), limit < 5);
+                    assert_eq!(parent.consumed(), if limit >= 5 { 5 } else { 2 });
+                }
+            });
+            assert_eq!(calls.get(), 3);
         });
     }
 

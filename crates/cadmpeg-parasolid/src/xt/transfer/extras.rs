@@ -59,6 +59,12 @@ pub fn primary_extras(source: &[u8]) -> PrimaryExtras {
     let Ok(PrimaryRead::Framed(primary)) = PrimaryRecords::read_source(source) else {
         return PrimaryExtras::default();
     };
+    extras_from_records(&primary)
+}
+
+/// Read wire topology and groups from a framed primary stream.
+#[must_use]
+pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
     let mut body_types = BTreeMap::<u32, u8>::new();
     let mut edges = BTreeMap::<u32, (u32, Option<u32>)>::new();
     let mut vertex_next = BTreeMap::<u32, Option<u32>>::new();

@@ -149,10 +149,10 @@ impl<'a> Received<'a> {
 /// record with a null `psm_imesh` and a positive `rcv_index` receives its PSM
 /// mesh from that sequence.
 #[must_use]
-pub(crate) fn parse(stream: &[u8], mesh_file: Option<&[u8]>) -> Parsed {
-    let Some(records) = PrimaryRecords::read(stream).ok().flatten() else {
+pub(crate) fn parse(records: &PrimaryRecords<'_>, mesh_file: Option<&[u8]>) -> Parsed {
+    if !records.nodes().any(|node| node.kind() == MESH) {
         return Parsed::default();
-    };
+    }
     let nodes: BTreeMap<u32, Node<'_>> = records.nodes().map(|node| (node.index(), node)).collect();
     let mesh_records = mesh_file.and_then(|bytes| PrimaryRecords::read_mesh_file(bytes).ok()?);
     let received = mesh_records.as_ref().and_then(Received::read);

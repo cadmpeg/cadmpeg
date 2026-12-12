@@ -434,11 +434,20 @@ impl CarrierRefusal {
 /// knots, dimensions, control points, and weights are skipped and returned as
 /// [`Parsed::refusals`] or `Parsed::unresolved_controls`.
 pub fn parse_with_graph(layout: &dyn FixedLayout, stream: &[u8], graph: &Graph) -> Parsed {
+    let primary = PrimaryRecords::read(stream).ok().flatten();
+    parse_records(layout, stream, graph, primary.as_ref())
+}
+
+/// Prefer the stream's framed lanes when they carry the descriptor fields.
+pub(crate) fn parse_records(
+    layout: &dyn FixedLayout,
+    stream: &[u8],
+    graph: &Graph,
+    primary: Option<&PrimaryRecords<'_>>,
+) -> Parsed {
     let nurbs = layout.nurbs();
-    let primary = PrimaryRecords::read(stream)
-        .ok()
-        .flatten()
-        .filter(|primary| primary.is_terminated() && nodes::has_lane_fields(primary));
+    let primary =
+        primary.filter(|primary| primary.is_terminated() && nodes::has_lane_fields(primary));
     let source = if primary.is_some() {
         LaneSource::Records
     } else {
@@ -446,7 +455,7 @@ pub fn parse_with_graph(layout: &dyn FixedLayout, stream: &[u8], graph: &Graph) 
     };
     let lanes = primary.map_or_else(
         || scanned_lanes(&nurbs, stream, graph),
-        |primary| nodes::lanes(stream, &primary),
+        |primary| nodes::lanes(stream, primary),
     );
     let mut refusals = Vec::new();
     let mut parsed = Parsed {

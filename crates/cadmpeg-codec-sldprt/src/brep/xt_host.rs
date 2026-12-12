@@ -27,7 +27,7 @@ use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
-use cadmpeg_parasolid::xt::transfer::extras::primary_extras;
+use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
@@ -131,15 +131,17 @@ pub(crate) fn decode_records_with_solves(
     records: &cadmpeg_parasolid::records::PrimaryRecords<'_>,
     header: &StreamHeader,
     stream: &StreamName,
-    solves: Option<&ReplaySolves>,
+    solves: &ReplaySolves,
 ) -> Result<Brep, CodecError> {
-    decode_site(
-        ctx,
-        &[(records.source(), header, stream.clone())],
-        stream,
-        solves,
-        SiteRead::StoredState,
-    )
+    solves.with_projections(|| {
+        decode_site(
+            ctx,
+            &[(records.source(), header, stream.clone())],
+            stream,
+            Some(solves),
+            SiteRead::StoredState,
+        )
+    })
 }
 
 /// Decode one site's body streams through the shared XT driver, reusing the
@@ -154,7 +156,11 @@ pub(crate) fn decode_bodies_with_solves(
     stream: &StreamName,
     solves: Option<&ReplaySolves>,
 ) -> Result<Brep, CodecError> {
-    decode_site(ctx, bodies, stream, solves, SiteRead::Current)
+    let decode = || decode_site(ctx, bodies, stream, solves, SiteRead::Current);
+    match solves {
+        Some(solves) => solves.with_projections(decode),
+        None => decode(),
+    }
 }
 
 /// What one decode of a site's streams reads.
@@ -225,7 +231,10 @@ fn decode_site(
                 host.extras.stats.source_entity_records = bodies
                     .iter()
                     .map(|(payload, header, _)| {
-                        stream_entity_facts(payload, header.body_offset).entity_count
+                        let records =
+                            cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(payload);
+                        stream_entity_facts(payload, header.body_offset, records.as_ref())
+                            .entity_count
                     })
                     .sum();
             }
@@ -509,7 +518,8 @@ impl XtHostHooks for SldprtXtHost {
                 }
             }
             if let Some(input) = self.inputs.get(index).filter(|input| !input.deltas) {
-                let mut facts = stream_entity_facts(stream.source, input.body_offset);
+                let mut facts =
+                    stream_entity_facts(stream.source, input.body_offset, parsed.primary(index));
                 for color in &mut facts.face_colors {
                     color.stream_order = index;
                 }
@@ -518,7 +528,10 @@ impl XtHostHooks for SldprtXtHost {
             if self.read != SiteRead::Current {
                 continue;
             }
-            let extras = primary_extras(stream.source);
+            let extras = parsed
+                .primary(index)
+                .map(extras_from_records)
+                .unwrap_or_default();
             if !extras.groups.is_empty() {
                 self.groups.push(stream_groups(graph, index, &extras));
             }
@@ -741,16 +754,18 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
 }
 
 /// The `SolidWorks` attribute facts of one partition or plain stream.
-fn stream_entity_facts(payload: &[u8], body_offset: usize) -> entity::Facts {
+fn stream_entity_facts(
+    payload: &[u8],
+    body_offset: usize,
+    records: Option<&cadmpeg_parasolid::records::PrimaryRecords<'_>>,
+) -> entity::Facts {
     let body = payload.get(body_offset..).unwrap_or_default();
-    let records = cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(payload);
+    let records = records.filter(|records| records.is_terminated());
     let attributes = records
-        .as_ref()
         .and_then(attrib::Records::from_nodes)
         .unwrap_or_else(|| attrib::Records::scan(body));
-    let entities = records
-        .as_ref()
-        .and_then(|records| entity::NodeEntities::from_nodes(records, body_offset));
+    let entities =
+        records.and_then(|records| entity::NodeEntities::from_nodes(records, body_offset));
     entity::metadata(body, false, &attributes, entities)
 }
 
