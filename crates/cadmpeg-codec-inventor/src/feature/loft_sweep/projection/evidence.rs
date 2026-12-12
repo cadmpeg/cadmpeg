@@ -68,10 +68,6 @@ struct NamedFace<'a> {
     values: Vec<i64>,
 }
 
-fn owned_faces(ir: &CadIr, generator: u32) -> Option<Vec<NamedFace<'_>>> {
-    owned_faces_in(ir.into(), generator, false)
-}
-
 /// Faces of the carrier with the schema-44 naming attributes of `generator`,
 /// all in one solid body. Without `joined`, they are every face of that body.
 /// A joined result body also holds faces of the body it merged with, so
@@ -200,13 +196,14 @@ fn owned_faces_in(
 pub(in crate::feature::loft_sweep) fn sweep(
     ir: &CadIr,
     generator: u32,
+    joined_body: bool,
     radius: f64,
     profile: i64,
     path: &[(i64, Option<PathCurve>)],
     endpoints: [Point3; 2],
 ) -> Option<()> {
     let geometry = &ir.geometry;
-    let faces = owned_faces(ir, generator)?;
+    let faces = owned_faces_in(ir.into(), generator, joined_body)?;
     let joined = |span: i64| path.iter().find(|(name, _)| *name == span)?.1;
     let mut caps = HashMap::new();
     let mut spans = HashSet::new();

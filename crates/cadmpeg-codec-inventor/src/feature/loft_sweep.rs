@@ -58,31 +58,41 @@ pub(crate) fn retained_control_losses(
     losses
 }
 
-/// The loss for sweeps whose path stays a native reference: the selected
-/// wire needs a complete directed sketch curve or input body edge join.
+/// The losses for sweeps whose path joins no sketch curve: the selected wire
+/// needs a complete directed sketch curve or input body edge join. A wire of
+/// straight edges keeps its stored edges as witnessed picks; any other wire
+/// stays a native reference.
 pub(crate) fn native_path_losses<'a>(
     operations: impl IntoIterator<Item = &'a super::operation::Operation>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::{Operation, PathRead};
 
-    let native_paths = operations
-        .into_iter()
-        .filter(|operation| {
-            matches!(
-                operation,
-                Operation::Sweep {
-                    path: PathRead::Native(_),
-                    ..
-                }
-            )
-        })
-        .count();
-    if native_paths == 0 {
-        return Vec::new();
+    let (mut native_paths, mut wire_paths) = (0_usize, 0_usize);
+    for operation in operations {
+        match operation {
+            Operation::Sweep {
+                path: PathRead::Native(_),
+                ..
+            } => native_paths += 1,
+            Operation::Sweep {
+                path: PathRead::Wire { .. },
+                ..
+            } => wire_paths += 1,
+            _ => {}
+        }
     }
-    vec![crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
-        "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
-    ))]
+    let mut losses = Vec::new();
+    if native_paths != 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+            "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
+        )));
+    }
+    if wire_paths != 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+            "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the edges join no sketch curve or model edge (DE-06)."
+        )));
+    }
+    losses
 }
 
 pub(super) const SECTION_LIST_TYPE: [u8; 16] = [

@@ -105,6 +105,20 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
         .message
         .starts_with("Retained 2 native Inventor sweep path"));
     assert!(native_path_losses(&operations[2..]).is_empty());
+
+    let wire = [sweep(PathRead::Wire {
+        native: "test:pmdc:path#wire".to_owned(),
+        edges: Vec::new(),
+    })];
+    let losses = native_path_losses(&wire);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureSweepPathNative.kind()
+    );
+    assert!(losses[0]
+        .message
+        .starts_with("Retained 1 Inventor sweep path(s) as stored straight wire edges"));
 }
 
 fn header(version: u8) -> Vec<u8> {

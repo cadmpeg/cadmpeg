@@ -224,6 +224,21 @@ pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected
                 .map(|id| picked(PickTarget::SketchEntity(id.clone())))
                 .collect(),
         ),
+        crate::feature::operation::PathRead::Wire { native, edges } => grouped(
+            edges
+                .iter()
+                .map(|edge| {
+                    let mut pick = picked(PickTarget::Native { within: None });
+                    pick.native = Some(NativeName {
+                        codec: cadmpeg_ir::codec_id!("inventor"),
+                        value: NativeNameValue::Integers(vec![edge.name]),
+                    });
+                    pick.witness = Some(edge_witness(&edge.geometry));
+                    pick
+                })
+                .collect(),
+            native,
+        ),
     }
 }
 
