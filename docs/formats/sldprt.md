@@ -3355,6 +3355,17 @@ seam. The neutral topology joins the seam endpoints with one line edge,
 inserts two oppositely oriented radial coedges for that edge, and combines the
 two circular coedges and two seam coedges into one loop.
 
+Two such faces can share a circle, for example where one tube is split into
+coaxial faces. The vertex of that circle is then a vertex of the two faces,
+and the reference directions of the faces can be different. The faces take
+their seams in sequence. A face that shares a circle vertex with a face that
+has its seam is next. For that face, the shared vertex is a vertex that keeps
+its position, at the seam endpoint of the earlier face. A new sequence starts
+at the first face, in face order, that has a vertex that keeps its stored
+position, or else at the first face that remains. Thus a chain of such faces
+has its seams on one axial line, and each circle vertex is on the seam of each
+face that it bounds.
+
 ## 7. Geometry carriers
 
 SolidWorks streams store curves and surfaces as the XT carrier nodes of
