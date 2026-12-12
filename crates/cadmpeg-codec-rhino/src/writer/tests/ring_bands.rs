@@ -252,7 +252,7 @@ fn a_band_whose_rings_run_the_same_way_is_not_written() {
 /// A band whose ring pcurves start an eighth of a turn before their
 /// vertices run no decided way along their coedges: it is written on the
 /// band between the stated latitudes of its rings, with a warning that
-/// names the face and the first undecided ring that it lists.
+/// names the face and both rings.
 #[test]
 fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     let ir = undecided_band();
@@ -262,7 +262,10 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     assert!(
         losses.iter().any(|loss| loss.starts_with(&code)
             && loss.contains("face test:band:face#band of ")
-            && loss.contains("as the direction of its ring test:band:coedge#high")),
+            && loss.contains(
+                "as the directions of its rings test:band:coedge#high and \
+                     test:band:coedge#low along their coedges are not decided",
+            )),
         "{losses:#?}"
     );
 }
@@ -335,29 +338,24 @@ fn with_twin(ir: &CadIr, twin: &CadIr) -> CadIr {
 }
 
 /// A body of two torus faces whose bands are assumed, one of which the
-/// writer leaves out as its two rings share one pcurve record and span no
-/// parameter area, charges the assumed band of the written face alone.
+/// writer leaves out as its ring pcurves start at two values of `u` and span
+/// more than a turn, charges the assumed band of the written face alone.
 #[test]
 fn a_face_left_out_charges_no_assumed_band() {
-    let mut left_out = undecided_band();
-    let shared = PcurveId::mint("test:band:pcurve#low".to_owned()).expect("identity grammar");
-    for coedge in &mut left_out.geometry.coedges {
-        for use_ in &mut coedge.pcurves {
-            use_.pcurve = shared.clone();
-        }
-    }
-    left_out
-        .geometry
-        .pcurves
-        .retain(|pcurve| pcurve.id == shared);
-    left_out.finalize();
+    let left_out = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
+    let left_out = with_ring_lines(
+        left_out,
+        [Point2::new(-PI / 4.0, 0.0), Point2::new(-0.6, FRAC_PI_2)],
+        [None, None],
+    );
     let ir = with_twin(&left_out, &undecided_band());
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("test:band:face#band is not written")),
+            .any(|loss| loss.contains("test:band:face#band is not written")
+                && loss.contains("exceeds one revolution")),
         "{losses:#?}"
     );
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
@@ -370,6 +368,96 @@ fn a_face_left_out_charges_no_assumed_band() {
         assumed[0].contains("face test:band:face#band-twin of "),
         "{losses:#?}"
     );
+}
+
+/// The area of the band of the test torus from latitude `lo` to `hi`,
+/// `2πr (R (hi − lo) + r (sin hi − sin lo))`.
+fn band_area(lo: f64, hi: f64) -> f64 {
+    TAU * MINOR * (MAJOR * (hi - lo) + MINOR * (hi.sin() - lo.sin()))
+}
+
+/// The area of the patch that `ir`'s one face is written on.
+fn written_patch_area(label: &str, ir: &CadIr) -> f64 {
+    let (decoded, losses) = written(ir);
+    assert_eq!(decoded.geometry.faces.len(), 1, "{label}: {losses:#?}");
+    let face = &decoded.geometry.faces[0];
+    let surface = decoded
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .expect("the written face's surface");
+    patch_area(&surface.geometry)
+}
+
+/// Asserts that `area` is `expected` within `1e-4` of it.
+fn assert_area(label: &str, area: f64, expected: f64) {
+    assert!(
+        (area - expected).abs() <= 1e-4 * expected,
+        "{label}: area {area}, expected {expected}"
+    );
+}
+
+/// One ring whose use states an interval decides the band where the other
+/// ring's direction is not decided: the undecided upper ring, stated a turn
+/// down, moves to its band, and no band is assumed.
+#[test]
+fn one_decided_ring_decides_the_band() {
+    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
+    let ir = with_ring_lines(
+        ir,
+        [
+            Point2::new(-PI / 4.0, 0.0),
+            Point2::new(-PI / 4.0, FRAC_PI_2 - TAU),
+        ],
+        [Some([0.0, TAU]), None],
+    );
+    let (_, losses) = written(&ir);
+    let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
+    assert!(
+        !losses.iter().any(|loss| loss.starts_with(&code)),
+        "{losses:#?}"
+    );
+    assert_area(
+        "one decided ring",
+        written_patch_area("one decided ring", &ir),
+        band_area(0.0, FRAC_PI_2),
+    );
+}
+
+/// A reversed face whose rings run as on the forward face lies on the other
+/// side of each ring: it is written on the three quarters of the tube from
+/// the top circle over the inner equator to the outer equator.
+#[test]
+fn a_reversed_face_on_the_same_rings_is_written_on_the_other_band() {
+    let mut ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2], false);
+    ir.geometry.faces[0].sense = Sense::Reversed;
+    ir.finalize();
+    assert_band_kept("reversed face, same rings", &ir);
+    assert_area(
+        "reversed face, same rings",
+        written_patch_area("reversed face, same rings", &ir),
+        band_area(FRAC_PI_2, TAU),
+    );
+}
+
+/// Two rings on the outer equator whose directions are not decided bound
+/// the whole tube, and no band is assumed.
+#[test]
+fn two_undecided_rings_at_one_latitude_bound_the_whole_tube() {
+    let ir = band_between(torus(), ring(0.0), ring(0.0), false);
+    let ir = with_ring_lines(
+        ir,
+        [Point2::new(-PI / 4.0, 0.0), Point2::new(-PI / 4.0, 0.0)],
+        [None, None],
+    );
+    let (_, losses) = written(&ir);
+    let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
+    assert!(
+        !losses.iter().any(|loss| loss.starts_with(&code)),
+        "{losses:#?}"
+    );
+    assert_whole_tube("undecided rings at one latitude", &ir);
 }
 
 /// The area of the whole test torus, `4π²Rr`.
@@ -417,23 +505,9 @@ fn patch_area(surface: &SurfaceGeometry) -> f64 {
 const AREA_CELLS: u32 = 200;
 
 /// Asserts that `ir` is written on a patch whose area is that of the whole
-/// tube, within `1e-4` of it.
+/// tube.
 fn assert_whole_tube(label: &str, ir: &CadIr) {
-    let (decoded, losses) = written(ir);
-    assert_eq!(decoded.geometry.faces.len(), 1, "{label}: {losses:#?}");
-    let face = &decoded.geometry.faces[0];
-    let surface = decoded
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == face.surface)
-        .expect("the written face's surface");
-    let area = patch_area(&surface.geometry);
-    assert!(
-        (area - whole_tube_area()).abs() <= 1e-4 * whole_tube_area(),
-        "{label}: area {area}, whole tube {}",
-        whole_tube_area()
-    );
+    assert_area(label, written_patch_area(label, ir), whole_tube_area());
 }
 
 /// Two rings on the outer equator, stated at one latitude, bound the whole

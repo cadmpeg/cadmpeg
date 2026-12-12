@@ -15,17 +15,18 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::Sense;
 
 use super::{
-    face_uses, loop_join_tolerance, runs_against_closed_edge, solved_surface, spline_ends,
-    surface_image, CoedgePcurve, LoopTrims, PcurveForm,
+    exact::DOMAIN_END_SLACK, face_uses, loop_join_tolerance, runs_against_closed_edge,
+    solved_surface, spline_ends, surface_image, CoedgePcurve, LoopTrims, PcurveForm,
 };
 
 /// What the ring directions and the face sense give for a torus face.
 pub(super) enum RingBand {
     /// The face is not a torus face of two stated rings.
     NotRings,
-    /// The direction of the ring `ring` along its coedge is not decided:
-    /// the band between the stated `v` values of the rings is assumed.
-    Assumed { ring: String },
+    /// The directions of both rings along their coedges are not decided,
+    /// and the rings do not lie at one `v`: the band between their stated
+    /// `v` values is assumed.
+    Assumed { rings: [String; 2] },
     /// Both rings put the face on the same side of them, so no band of the
     /// torus is the face.
     SameSide,
@@ -39,9 +40,11 @@ pub(super) enum RingBand {
 /// that runs one period of `u`. A ring has the face toward increasing `v`
 /// where it runs toward increasing `u` along its coedge on a forward face,
 /// or toward decreasing `u` on a reversed face; that ring is the lower
-/// ring. The upper ring moves by the whole periods of `v` that put it above
-/// the lower ring by more than zero and at most one period, so that two
-/// rings at one `v` bound the whole tube.
+/// ring, and one ring whose direction is decided fixes which ring is which.
+/// The upper ring moves by the whole periods of `v` that put it above the
+/// lower ring by more than the slack of a written patch and at most one
+/// period and that slack, so that two rings at one `v` bound the whole tube,
+/// whatever their directions.
 pub(super) fn ring_band(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -102,30 +105,36 @@ pub(super) fn ring_band(
         let above = against.map(|against| ((travel > 0.0) != against) == (sense == Sense::Forward));
         rings.push((index, coedge.id.as_str(), start[1], above));
     }
-    if let Some((_, ring, _, _)) = rings.iter().find(|(_, _, _, above)| above.is_none()) {
-        return Ok(RingBand::Assumed {
-            ring: (*ring).to_owned(),
-        });
-    }
-    let [(index_a, _, v_a, Some(above_a)), (index_b, _, v_b, Some(above_b))] = rings.as_slice()
-    else {
+    let [ring_a, ring_b] = rings.as_slice() else {
         return Ok(RingBand::NotRings);
     };
-    if above_a == above_b {
-        return Ok(RingBand::SameSide);
-    }
-    let ((_, lower), (upper_index, upper)) = if *above_a {
-        ((*index_a, *v_a), (*index_b, *v_b))
-    } else {
-        ((*index_b, *v_b), (*index_a, *v_a))
+    let slack = TAU * DOMAIN_END_SLACK;
+    let lower_first = match (ring_a.3, ring_b.3) {
+        (Some(above_a), Some(above_b)) if above_a == above_b => return Ok(RingBand::SameSide),
+        (Some(true), _) | (_, Some(false)) => true,
+        (Some(false), _) | (_, Some(true)) => false,
+        (None, None) => {
+            let gap = (ring_b.2 - ring_a.2).rem_euclid(TAU);
+            if gap > slack && gap < TAU - slack {
+                return Ok(RingBand::Assumed {
+                    rings: [ring_a.1.to_owned(), ring_b.1.to_owned()],
+                });
+            }
+            true
+        }
     };
-    let rise = upper - lower;
+    let (lower, upper) = if lower_first {
+        (ring_a, ring_b)
+    } else {
+        (ring_b, ring_a)
+    };
+    let rise = upper.2 - lower.2;
     let mut turns = (1.0 - rise / TAU).floor();
-    if rise + turns * TAU <= tolerance {
+    if rise + turns * TAU <= slack {
         turns += 1.0;
     }
     Ok(RingBand::Upper {
-        index: upper_index,
+        index: upper.0,
         turns,
     })
 }

@@ -1718,9 +1718,9 @@ fn prepare_write(
                 if written_faces.contains(band.face.as_str()) {
                     losses.push(RhinoLossCode::WriterTorusBandAssumed.note(format!(
                         "face {} of {} is written on the band of its torus between the stated v \
-                         values of its rings, as the direction of its ring {} along its coedge \
-                         is not decided",
-                        band.face, scope.identity, band.ring
+                         values of its rings, as the directions of its rings {} and {} along \
+                         their coedges are not decided",
+                        band.face, scope.identity, band.rings[0], band.rings[1]
                     )));
                 }
             }

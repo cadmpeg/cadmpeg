@@ -53,10 +53,10 @@ pub(super) struct ScopeFindings {
 }
 
 /// A torus face of two rings written on the band between the stated `v`
-/// values of its rings, as the direction of its ring `ring` is not decided.
+/// values of its rings, as the directions of its `rings` are not decided.
 pub(super) struct AssumedBand {
     pub(super) face: String,
-    pub(super) ring: String,
+    pub(super) rings: [String; 2],
 }
 
 /// The solved form of `geometry`: its solved carrier, or the cache of its
@@ -2415,10 +2415,10 @@ pub(super) fn convert_scope(
                 };
                 match band {
                     Ok(RingBand::NotRings) => {}
-                    Ok(RingBand::Assumed { ring }) => {
+                    Ok(RingBand::Assumed { rings }) => {
                         assumed_bands.push(AssumedBand {
                             face: face.id.as_str().to_owned(),
-                            ring,
+                            rings,
                         });
                     }
                     Ok(RingBand::SameSide) => {
