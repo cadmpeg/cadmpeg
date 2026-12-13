@@ -34,6 +34,9 @@ const ON_EDGE_SAMPLES: usize = 16;
 const ON_EDGE_OFFSET: f64 = 0.43;
 /// Gauss-Newton steps of a point projection onto a NURBS surface.
 const PROJECTION_STEPS: usize = 24;
+/// Step of a surface difference quotient, as a share of the domain, used when
+/// exact analytical partials are singular at a pole or knot kink.
+const SURFACE_STEP: f64 = 1e-7;
 /// Relative parameter change at which a projection has converged.
 const PROJECTION_CONVERGED: f64 = 1e-14;
 
@@ -1748,7 +1751,7 @@ fn basis<'b, const PARTIALS: bool>(
     let end = knots
         .get(degree..count)?
         .partition_point(|k| *k <= t && *k < high);
-    let span = degree + end.checked_sub(1)?;
+    let span = if end > 0 { degree + end - 1 } else { degree };
     let order = knots.get(..=degree)?.len();
     let buffer = buffer.zeroed(4 * order);
     let (values, rest) = buffer.split_at_mut(order);
@@ -1861,15 +1864,78 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
         ]
     };
     let mut uv = clamp(start);
+    let mut converged = false;
+    let mut analytical_ok = true;
+    let mut last_residual_sq = f64::INFINITY;
     for _ in 0..PROJECTION_STEPS {
-        let [point_w, du_w, dv_w] = surface_sample::<true>(surface, uv)?;
+        let Some([point_w, du_w, dv_w]) = surface_sample::<true>(surface, uv) else {
+            analytical_ok = false;
+            break;
+        };
         let w = point_w[3];
         if w == 0.0 {
-            return None;
+            analytical_ok = false;
+            break;
         }
         let at = [0, 1, 2].map(|k| point_w[k] / w);
         let partial = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - at[k] * d[3]) / w);
         let (su, sv) = (partial(du_w), partial(dv_w));
+        let residual = sub(at, point);
+        last_residual_sq = dot(residual, residual);
+        let (a, b, c) = (dot(su, su), dot(su, sv), dot(sv, sv));
+        let determinant = a * c - b * b;
+        if determinant == 0.0 || !determinant.is_finite() {
+            analytical_ok = false;
+            break;
+        }
+        let (g0, g1) = (dot(su, residual), dot(sv, residual));
+        let du = -(c * g0 - b * g1) / determinant;
+        let dv = -(a * g1 - b * g0) / determinant;
+        let next = clamp([uv[0] + du, uv[1] + dv]);
+        let moved = ((next[0] - uv[0]) / width[0].max(f64::MIN_POSITIVE)).abs()
+            + ((next[1] - uv[1]) / width[1].max(f64::MIN_POSITIVE)).abs();
+        uv = next;
+        if moved <= PROJECTION_CONVERGED {
+            converged = true;
+            break;
+        }
+    }
+    let analytical = (analytical_ok && finite(uv)).then_some(uv);
+    if converged && last_residual_sq <= 1e-16 && analytical.is_some() {
+        return analytical;
+    }
+    // Singular poles or C0 knot kinks can make one-sided analytical partials
+    // vanish or oscillate; fall back to the centered secant Gauss-Newton loop.
+    project_secant(surface, point, start, domain, width)
+}
+
+/// Secant Gauss-Newton fallback for [`project`] at singular poles or knot kinks.
+fn project_secant(
+    surface: &NurbsSurfaceRecord,
+    point: V3,
+    start: [f64; 2],
+    domain: ParamBox,
+    width: [f64; 2],
+) -> Option<[f64; 2]> {
+    let clamp = |uv: [f64; 2]| {
+        [
+            uv[0].clamp(domain[0][0], domain[0][1]),
+            uv[1].clamp(domain[1][0], domain[1][1]),
+        ]
+    };
+    let mut uv = clamp(start);
+    for _ in 0..PROJECTION_STEPS {
+        let at = surface_point(surface, uv)?;
+        let partial = |axis: usize| -> Option<V3> {
+            let step = width[axis] * SURFACE_STEP;
+            let mut low = uv;
+            let mut high = uv;
+            low[axis] = (uv[axis] - step).max(domain[axis][0]);
+            high[axis] = (uv[axis] + step).min(domain[axis][1]);
+            let (a, b) = (surface_point(surface, low)?, surface_point(surface, high)?);
+            Some(scaled(sub(b, a), 1.0 / (high[axis] - low[axis])))
+        };
+        let (su, sv) = (partial(0)?, partial(1)?);
         let residual = sub(at, point);
         let (a, b, c) = (dot(su, su), dot(su, sv), dot(sv, sv));
         let (g0, g1) = (dot(su, residual), dot(sv, residual));
