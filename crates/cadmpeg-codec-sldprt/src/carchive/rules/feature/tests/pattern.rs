@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::carchive::reader::Trace;
+use crate::test_support::carchive::axis_tail;
 
 fn pattern_head(class: &str) -> Vec<u8> {
     let mut bytes = named_feature_object(false, false);
