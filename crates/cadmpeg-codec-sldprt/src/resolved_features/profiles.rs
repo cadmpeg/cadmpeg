@@ -124,6 +124,7 @@ impl NodePositions {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
+    planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -131,6 +132,20 @@ impl ExactProfiles {
     /// Keep the profile bodies of the lane `lane`.
     pub(crate) fn insert(&mut self, lane: &str, profiles: Vec<crate::carchive::SketchProfile>) {
         self.bodies.insert(lane.to_owned(), profiles);
+    }
+
+    /// Keep the `sgSketch` plane pointers the walk of the lane `lane` read.
+    pub(crate) fn insert_planes(
+        &mut self,
+        lane: &str,
+        planes: Vec<crate::carchive::reader::SketchPlanePointer>,
+    ) {
+        self.planes.insert(lane.to_owned(), planes);
+    }
+
+    /// The `sgSketch` plane pointers the walk of the lane `lane` read.
+    pub(crate) fn planes(&self, lane: &str) -> &[crate::carchive::reader::SketchPlanePointer] {
+        self.planes.get(lane).map_or(&[], Vec::as_slice)
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
@@ -539,6 +554,7 @@ pub(super) fn nested_profile_contains_declared_circular_carriers(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_compact_sketch_profiles(
     ctx: &DecodeContext<'_>,
     nodes: &mut [Node],
@@ -738,9 +754,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 &lane.native_payload,
                 plane_frames,
                 plane_index,
-                context_start,
-                start,
-                end,
+                input_lanes.context.sketch_planes(lane),
+                [context_start, start, end],
             )
             else {
                 continue;
@@ -1635,8 +1650,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         &owned_shared_frames
     };
     let feature_frames = super::holes::sketch_feature_frames_with_cache(
-        cache,
-        Some(resolved_plane_frames),
+        super::lane_cache::CachedLaneContext {
+            plane_frames: Some(resolved_plane_frames),
+            ..cached_context
+        },
         nodes,
         histories,
         lanes,
@@ -1649,8 +1666,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         super::lane_cache::CachedLanes {
             lanes,
             context: super::lane_cache::CachedLaneContext {
-                cache,
                 plane_frames: None,
+                ..cached_context
             },
         },
         &feature_frames,
@@ -1829,9 +1846,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    context_start,
-                    start,
-                    end,
+                    cached_context.sketch_planes(lane),
+                    [context_start, start, end],
                 )
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());

@@ -203,9 +203,10 @@ pub(crate) enum SldprtLossCode {
     SketchRelationPointPlaceUnsettled,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
-    /// reference names, the Top plane its feature-input reference names, the
-    /// only frame of its legacy configuration lane, or the Front lane fallback
-    /// frame (SF-01).
+    /// reference names where neither its own object nor the plane object that
+    /// its `sgSketch` plane pointer names gives one, the Top plane its
+    /// feature-input reference names, the only frame of its legacy
+    /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
     /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
