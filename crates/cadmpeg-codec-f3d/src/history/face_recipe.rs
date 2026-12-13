@@ -2,7 +2,7 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
-use crate::history_records::AsmHistoricalTopology;
+use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
@@ -71,6 +71,21 @@ pub(super) struct FaceRecipeIndex {
     vertex_edges: HashMap<i64, BTreeSet<i64>>,
 }
 
+fn members_by_owner<'a>(
+    relations: &'a [AsmHistoricalRelation],
+) -> impl Fn(i64) -> Option<&'a [i64]> {
+    let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
+    move |owner| {
+        if !ordered {
+            return super::face_resolution::relation_members(relations, owner);
+        }
+        let index = relations
+            .binary_search_by_key(&owner, |row| row.owner_ref)
+            .ok()?;
+        Some(&relations[index].member_refs)
+    }
+}
+
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
@@ -91,18 +106,17 @@ impl FaceRecipeIndex {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(row));
         }
+        let loops_of = members_by_owner(&topology.face_loops);
+        let coedges_of = members_by_owner(&topology.loop_coedges);
         for &face in &topology.faces {
-            let Some(loops) = super::face_resolution::relation_members(&topology.face_loops, face)
-            else {
+            let Some(loops) = loops_of(face) else {
                 continue;
             };
             let mut boundary = Vec::new();
             let mut loop_boundaries = Vec::new();
             let mut face_corners = Vec::new();
             let complete = loops.iter().all(|&loop_| {
-                let Some(coedges) =
-                    super::face_resolution::relation_members(&topology.loop_coedges, loop_)
-                else {
+                let Some(coedges) = coedges_of(loop_) else {
                     return false;
                 };
                 if coedges.is_empty() {

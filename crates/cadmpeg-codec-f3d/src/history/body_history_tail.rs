@@ -13,6 +13,8 @@ use super::history_states::PlacedState;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 
+pub(crate) mod records;
+
 /// Reserve work for state chains and cached body lookups.
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
 const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
@@ -451,7 +453,7 @@ fn same_body(
     work: &WorkBudget,
     revisions: &mut Revisions<'_>,
 ) -> bool {
-    let Some(archive) = history.cached_record_archive() else {
+    let Some(archive) = history.tail_records() else {
         return false;
     };
     let (Some(left), Some(right)) = (history.topology(before), history.topology(after)) else {
@@ -536,15 +538,14 @@ fn same_body(
     let newer = lookup(revisions.at(after, work), &right);
     older.into_iter().zip(newer).all(|(older, newer)| {
         older
-            .and_then(|revision| archive.archive.get(&revision))
-            .zip(newer.and_then(|revision| archive.archive.get(&revision)))
+            .and_then(|revision| archive.get(&revision))
+            .zip(newer.and_then(|revision| archive.get(&revision)))
             .is_some_and(|(before, after)| {
-                let Some(cost) = before.tokens.len().checked_add(after.tokens.len()) else {
+                let Some(cost) = before.tokens.checked_add(after.tokens) else {
                     work.exhaust();
                     return false;
                 };
-                work.charge_by(work_units(cost))
-                    && super::binding::transition_geometry::same_content(before, after)
+                work.charge_by(work_units(cost)) && before.same_content(after)
             })
     })
 }
@@ -563,7 +564,7 @@ fn attribute_only(
     if topology != crate::history_records::AsmHistoricalTopologyDelta::default() {
         return false;
     }
-    let Some(cached) = revisions.history.cached_record_archive() else {
+    let Some(cached) = revisions.history.tail_records() else {
         return false;
     };
     let records = &transition.records;
@@ -575,11 +576,7 @@ fn attribute_only(
     let lookup = |versions: &HashMap<i64, i64>, slots: &[i64]| {
         slots
             .iter()
-            .map(|slot| {
-                versions
-                    .get(slot)
-                    .and_then(|revision| cached.archive.get(revision))
-            })
+            .map(|slot| versions.get(slot).and_then(|revision| cached.get(revision)))
             .collect::<Vec<_>>()
     };
     let Some((old_updated, old_deleted)) = revisions
@@ -601,17 +598,17 @@ fn attribute_only(
             return false;
         };
         if transition.topology.bodies.updated.contains(slot) {
-            if !same_body_shape(left, right) {
+            if left.shape.is_none() || left.shape != right.shape {
                 return false;
             }
-        } else if !left.name.ends_with("-attrib") || !right.name.ends_with("-attrib") {
+        } else if !left.attribute || !right.attribute {
             return false;
         }
     }
     old_deleted
         .into_iter()
         .chain(new_inserted)
-        .all(|record| record.is_some_and(|record| record.name.ends_with("-attrib")))
+        .all(|record| record.is_some_and(|record| record.attribute))
 }
 
 /// The record revision of each slot after a state of one history, replayed
@@ -673,34 +670,6 @@ impl<'h> Revisions<'h> {
         }
         Some(&self.versions)
     }
-}
-
-fn same_body_shape(left: &cadmpeg_asm::sab::Record, right: &cadmpeg_asm::sab::Record) -> bool {
-    use cadmpeg_asm::sab::Token;
-    let fields = |record: &cadmpeg_asm::sab::Record| {
-        if record.name != "body" || record.chunk_len() != 6 {
-            return None;
-        }
-        match (
-            record.chunk(0),
-            record.chunk(1),
-            record.chunk(2),
-            record.chunk(3),
-            record.chunk(4),
-            record.chunk(5),
-        ) {
-            (
-                Some(Token::Ref(_)),
-                Some(Token::Long(key)),
-                Some(Token::Ref(pattern)),
-                Some(Token::Ref(lump)),
-                Some(Token::Ref(wire)),
-                Some(Token::Ref(transform)),
-            ) => Some((*key, *pattern, *lump, *wire, *transform)),
-            _ => None,
-        }
-    };
-    fields(left).is_some_and(|left| Some(left) == fields(right))
 }
 
 pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]) -> Vec<LossNote> {

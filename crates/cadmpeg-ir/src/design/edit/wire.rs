@@ -28,7 +28,14 @@ pub(super) enum StateRead {
 #[derive(Debug, Default)]
 pub(super) struct Reads {
     pub(super) mentions: BTreeSet<String>,
+    pub(super) state_mentions: BTreeSet<String>,
     pub(super) states: Vec<StateRead>,
+}
+
+impl Reads {
+    pub(super) fn all_mentions(&self) -> impl Iterator<Item = &String> {
+        self.mentions.union(&self.state_mentions)
+    }
 }
 
 fn kind(object: &Map<String, Json>) -> Option<&str> {
@@ -82,7 +89,11 @@ pub(super) fn reads(value: &Json, is_container: &dyn Fn(&str) -> bool) -> Reads 
             Json::Array(items) => stack.extend(items),
             Json::Object(object) => {
                 if let Some(at) = position(object, is_container) {
+                    found
+                        .state_mentions
+                        .extend(strings(node).into_iter().map(str::to_owned));
                     found.states.push(StateRead::At(at));
+                    continue;
                 }
                 if object.contains_key("picks") {
                     match object.get("at") {

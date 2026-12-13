@@ -549,17 +549,25 @@ fn timeline_less_sketches() -> CadIr {
     cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes")
 }
 
+/// The record count of the `arena.omitted` loss of `report` that charges
+/// design arena `label`, which omits the whole arena; `None` when no loss
+/// charges it.
+fn omitted_arena(report: &cadmpeg_ir::report::export::ExportReport, label: &str) -> Option<u64> {
+    let arena = format!("arena `{label}`");
+    report
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(&arena))
+        .map(|loss| loss.count.expect("an omitted arena states its count"))
+}
+
 #[test]
 fn sketches_are_written_beside_an_empty_native_namespace() {
     let (mut ir, _) = scoped_sketches();
     make_unordered(&mut ir);
     crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
     let (report, decoded) = write(&ir);
-    for sketch in &ir.design.sketches {
-        assert!(!report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
-        }));
-    }
+    assert_eq!(omitted_arena(&report, "design.sketches"), None);
     assert!(decoded.design.sketch_entities.iter().any(|entity| matches!(
         &entity.definition,
         EntityDefinition::Free(PlanarCurve::Circle { radius, .. })
@@ -573,12 +581,11 @@ fn sketches_without_a_body_are_reported_when_unwritten() {
     make_unordered(&mut ir);
     ir.geometry = CadIr::empty().geometry;
     crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
-    let sketch = ir.design.sketches[0].id.to_string();
+    let sketches = u64::try_from(ir.design.sketches.len()).unwrap();
     let (report, _) = write(&ir);
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(&sketch)
-        }),
+    assert_eq!(
+        omitted_arena(&report, "design.sketches"),
+        Some(sketches),
         "{:#?}",
         report.losses
     );
@@ -589,40 +596,54 @@ fn unwritten_timeline_less_sketches_are_reported() {
     let ir = timeline_less_sketches();
     assert!(!ir.design.sketches.is_empty());
     let (report, decoded) = write(&ir);
-    for sketch in &ir.design.sketches {
-        let written = decoded
-            .design
-            .sketches
-            .iter()
-            .any(|item| item.id == sketch.id);
-        let charged = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
-        });
-        assert_eq!(charged, !written, "{}: {:#?}", sketch.id, report.losses);
-    }
-    for entity in &ir.design.sketch_entities {
-        let written = decoded
-            .design
-            .sketch_entities
-            .iter()
-            .any(|item| item.id == entity.id);
-        let charged = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(entity.id.as_str())
-        });
-        assert_eq!(charged, !written, "{}: {:#?}", entity.id, report.losses);
-    }
-    for constraint in &ir.design.sketch_constraints {
-        let written = decoded
-            .design
-            .sketch_constraints
-            .iter()
-            .any(|item| item.id == constraint.id);
-        let charged = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted"
-                && loss.message.contains(constraint.id.as_str())
-        });
-        assert_eq!(charged, !written, "{}: {:#?}", constraint.id, report.losses);
-    }
+    let charged = |label: &str, count: usize, written: usize| {
+        let charged = omitted_arena(&report, label);
+        if written == 0 {
+            assert_eq!(
+                charged,
+                Some(u64::try_from(count).unwrap()),
+                "{label}: {:#?}",
+                report.losses
+            );
+        } else {
+            assert_eq!(written, count, "{label}");
+            assert_eq!(charged, None, "{label}: {:#?}", report.losses);
+        }
+    };
+    let written = |ids: &mut dyn Iterator<Item = bool>| ids.filter(|written| *written).count();
+    charged(
+        "design.sketches",
+        ir.design.sketches.len(),
+        written(&mut ir.design.sketches.iter().map(|sketch| {
+            decoded
+                .design
+                .sketches
+                .iter()
+                .any(|item| item.id == sketch.id)
+        })),
+    );
+    charged(
+        "design.sketch_entities",
+        ir.design.sketch_entities.len(),
+        written(&mut ir.design.sketch_entities.iter().map(|entity| {
+            decoded
+                .design
+                .sketch_entities
+                .iter()
+                .any(|item| item.id == entity.id)
+        })),
+    );
+    charged(
+        "design.sketch_constraints",
+        ir.design.sketch_constraints.len(),
+        written(&mut ir.design.sketch_constraints.iter().map(|constraint| {
+            decoded
+                .design
+                .sketch_constraints
+                .iter()
+                .any(|item| item.id == constraint.id)
+        })),
+    );
 }
 
 #[test]
@@ -634,17 +655,17 @@ fn edited_timeline_less_sketch_is_reported_as_omitted() {
     if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
         *radius = PositiveLength::new(25.0).expect("a radius");
     }
-    let entity = circle.id.clone();
     let sketch = circle.sketch.clone();
     let (report, decoded) = write(&ir);
     assert!(!decoded.design.sketches.iter().any(|item| item.id == sketch));
-    for id in [sketch.as_str(), entity.as_str()] {
-        assert!(
-            report
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(id)),
-            "{id}: {:#?}",
+    for (label, count) in [
+        ("design.sketches", ir.design.sketches.len()),
+        ("design.sketch_entities", ir.design.sketch_entities.len()),
+    ] {
+        assert_eq!(
+            omitted_arena(&report, label),
+            Some(u64::try_from(count).unwrap()),
+            "{label}: {:#?}",
             report.losses
         );
     }

@@ -343,15 +343,16 @@ fn resolve_program(
         if !bounds_meet(face.bounds, selection.bounds, tolerance) {
             continue;
         }
-        if face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
-            || face.excluded_island != ExcludedIsland::Absent
-        {
+        if face.excluded_island != ExcludedIsland::Absent {
             return Ok(None);
         }
         let Some(inside) = interior_side(face, selection, tolerance, work) else {
             return Ok(None);
         };
         if inside {
+            if face.holes.as_ref().is_none_or(|holes| !holes.is_empty()) {
+                return Ok(None);
+            }
             regions.push(geometric!(
                 crate::design::profiles::SketchProfileRegion::trimmed(
                     face.ring.boundary.clone(),
