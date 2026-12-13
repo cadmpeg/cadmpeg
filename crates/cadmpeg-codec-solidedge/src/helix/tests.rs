@@ -310,10 +310,10 @@ fn plane_limits_keep_the_direct_plane_references() {
         first_limit_stored: -0.025,
         ..HelixSpec::default()
     });
-    let FeatureOperation::Native { native_options, .. } =
+    let FeatureOperation::Unresolved { native_options, .. } =
         &result.ir().design.features[0].definition.operation
     else {
-        panic!("native helix")
+        panic!("unresolved helix")
     };
     for (name, expected) in [
         ("solidedge:first_limit", 900),
@@ -654,7 +654,7 @@ fn singular_or_larger_pitch_ratios_are_invalid() {
         assert!(codes(&result).contains(&"feature.helix-pitch-invalid".to_owned()));
         assert!(matches!(
             result.ir().design.features[0].definition.operation,
-            FeatureOperation::Native { .. }
+            FeatureOperation::Unresolved { .. }
         ));
     }
 }
