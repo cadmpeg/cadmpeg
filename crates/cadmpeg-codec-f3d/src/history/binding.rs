@@ -106,7 +106,7 @@ pub(crate) fn bind(
         width,
         work,
         None,
-        &AtomicUsize::new(cadmpeg_core::parallelism().saturating_sub(1)),
+        &AtomicUsize::new(cadmpeg_core::parallelism() - 1),
     )
     .map(|(stats, _)| stats)
 }
@@ -1348,7 +1348,7 @@ fn try_bind_parallel(
         permits: inner_permits,
         count,
     };
-    let workers = count.saturating_add(1).min(plans.len());
+    let workers = count.checked_add(1)?.min(plans.len());
     // Nested state decoders draw on the same pool as the history runs.
     // Keep the charges pending until all the transitions can be installed.
     let mut steps = ctx.fork_each(workers, &plans, |local, plan| {

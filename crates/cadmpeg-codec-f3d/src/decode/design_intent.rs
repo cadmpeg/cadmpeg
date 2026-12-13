@@ -486,7 +486,7 @@ impl Histories {
         snapshots: &std::collections::HashSet<&str>,
         workers: usize,
     ) -> Result<(), CodecError> {
-        let inner_permits = AtomicUsize::new(workers.saturating_sub(1));
+        let inner_permits = AtomicUsize::new(workers.max(1) - 1);
         for brep in breps {
             let work = WorkBudget::new(budget.work);
             self.read_one(
@@ -532,7 +532,7 @@ fn decode_histories(
     let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
     let retained_pool = AtomicU64::new(budget.retained);
     let remaining = AtomicUsize::new(end);
-    let inner_permits = AtomicUsize::new(workers.saturating_sub(end));
+    let inner_permits = AtomicUsize::new(workers - workers.min(end));
     let runs = ctx.fork_each_with(
         ForkOptions {
             workers,
@@ -836,7 +836,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 work: MAX_HISTORY_BINDING_WORK,
                 retained: prereqs.history_retained_allowance,
             },
-            workers.saturating_sub(1).max(1),
+            workers - usize::from(h_pre.is_some()),
             &prereqs.design_body_bindings,
         );
         let pre_sketch_res = h_pre.map_or_else(pre, |handle| {

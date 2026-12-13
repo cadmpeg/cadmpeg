@@ -785,6 +785,7 @@ fn run_stopping(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut reader = Reader {
+        workers: 1,
         projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,

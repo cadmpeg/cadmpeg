@@ -1433,35 +1433,6 @@ fn try_decode_text_model(
     Ok(merged)
 }
 
-/// Assemble the complete document result from one decoded model B-rep graph.
-///
-/// Both encodings converge here: the binary candidate loop and the text-stream
-/// decode hand over the merged graph, the facts of the primary carrier, the
-/// resolved body visibilities, and the count of candidates whose decode
-/// produced nothing.
-#[allow(clippy::too_many_arguments)]
-fn finish_model_decode<'a>(
-    ctx: &DecodeContext<'a>,
-    scan: &ContainerScan<'a>,
-    primary_model_brep: &BrepFacts,
-    brep: Brep,
-    body_visibilities: Vec<crate::records::bodies::BodyVisibility>,
-    undecoded_candidates: usize,
-    session_state: DecodeSessionState,
-    pending: Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
-) -> Result<AuthoredDecoded, CodecError> {
-    let (session, path) = F3dDecodeSession::from_geometry(
-        ctx,
-        scan,
-        primary_model_brep,
-        brep,
-        body_visibilities,
-        undecoded_candidates,
-        session_state,
-    )?;
-    session.into_result(path, pending)
-}
-
 /// Optional geometry index after a successful B-rep transfer.
 ///
 /// Absence means the document is assembled from Design / mesh / presentation
@@ -3100,7 +3071,7 @@ fn decode_scanned_document<'a>(
             }
         }
         if let Some(primary_model_brep) = primary_model_brep {
-            return finish_model_decode(
+            let (session, path) = F3dDecodeSession::from_geometry(
                 ctx,
                 scan,
                 primary_model_brep,
@@ -3113,15 +3084,15 @@ fn decode_scanned_document<'a>(
                     model_selection_losses: model_selection.losses,
                     given_up: brep_given_up,
                 },
-                pending,
-            );
+            )?;
+            return session.into_result(path, pending);
         }
     }
 
     // No binary stream decoded: the model may be carried only in the text
     // encoding.
     if let Some((text_facts, text_brep)) = try_decode_text_model(ctx, scan, &mut brep_given_up)? {
-        return finish_model_decode(
+        let (session, path) = F3dDecodeSession::from_geometry(
             ctx,
             scan,
             &text_facts,
@@ -3134,8 +3105,8 @@ fn decode_scanned_document<'a>(
                 model_selection_losses: model_selection.losses,
                 given_up: brep_given_up,
             },
-            None,
-        );
+        )?;
+        return session.into_result(path, None);
     }
 
     // Keep the selected physical carrier outcome through metadata projection.

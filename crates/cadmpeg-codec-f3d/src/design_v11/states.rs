@@ -176,6 +176,7 @@ pub(crate) fn project(
     let mut carried = Vec::new();
     let mut found = Vec::new();
     let mut reader = Reader {
+        workers: cadmpeg_core::parallelism(),
         projected_ends: 0,
         ctx: &local,
         ir,
@@ -1370,6 +1371,7 @@ struct Walk {
 
 /// What reads the stored states of one scope.
 struct Reader<'r, 'c> {
+    workers: usize,
     projected_ends: usize,
     ctx: &'r DecodeContext<'c>,
     ir: &'r CadIr,
@@ -1494,15 +1496,7 @@ impl<'r> Reader<'r, '_> {
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
-        let mut reads = self.reads(
-            &histories,
-            &held,
-            &heads,
-            &consumed,
-            &wants,
-            &current,
-            cadmpeg_core::parallelism(),
-        )?;
+        let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
         for (((history, consumed), read), owner) in
             histories.iter().zip(&consumed).zip(&reads).zip(&owners)
         {
@@ -1706,7 +1700,6 @@ impl<'r> Reader<'r, '_> {
 
     /// The head of each of `histories` and its steps into the states that
     /// `wants` names, or why they are not read.
-    #[allow(clippy::too_many_arguments)]
     fn reads(
         &self,
         histories: &[History<'_>],
@@ -1715,7 +1708,6 @@ impl<'r> Reader<'r, '_> {
         consumed: &[Consumed],
         wants: &[Vec<Option<Want>>],
         current: &ResolvedState,
-        workers: usize,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 48 * 1024 * 1024;
         struct Attempt {
@@ -1833,18 +1825,15 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .rposition(|history| u64_from_index(history.blob.bytes.len()) <= WINDOW)
             .map_or(0, |last| last + 1);
-        let workers = workers.min(parallel);
+        let workers = self.workers.min(parallel);
         if workers > 1 {
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
             };
-            'waves: for end in [
-                workers.saturating_mul(2),
-                workers.saturating_mul(4),
-                parallel,
-            ] {
+            // The worker count is bounded by the length of the History slice.
+            'waves: for end in [2 * workers, 4 * workers, parallel] {
                 let end = end.min(parallel);
                 let start = out.len();
                 if end <= start {
@@ -1863,7 +1852,7 @@ impl<'r> Reader<'r, '_> {
                         // Allow extra space for the head so several medium histories
                         // cannot fill the entire window with archive bytes alone.
                         let bytes = u64_from_index(histories[index].blob.bytes.len());
-                        bytes.saturating_add(bytes.min(8 * 1024 * 1024))
+                        bytes + bytes.min(8 * 1024 * 1024)
                     },
                     |ctx, &index| {
                         let reader = stored_states::StateReader::with_budget(

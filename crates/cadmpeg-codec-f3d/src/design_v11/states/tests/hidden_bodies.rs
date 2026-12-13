@@ -341,6 +341,7 @@ fn head_reads(
     let pairs = std::collections::HashMap::new();
     let mut losses = Vec::new();
     let reader = Reader {
+        workers: 4,
         projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,
@@ -361,7 +362,6 @@ fn head_reads(
             &[Consumed::default()],
             &[vec![head.clone()], vec![head]],
             &current,
-            4,
         )
         .expect("no ceiling")
 }
@@ -528,6 +528,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let before = ctx.retained_allowance();
             let reader = Reader {
+                workers,
                 projected_ends: 0,
                 ctx,
                 ir: &design.ir,
@@ -540,9 +541,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
                 losses: &mut Vec::new(),
             };
             let outcomes = reader
-                .reads(
-                    &histories, &held, &heads, &consumed, &wants, &current, workers,
-                )
+                .reads(&histories, &held, &heads, &consumed, &wants, &current)
                 .unwrap()
                 .into_iter()
                 .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
