@@ -1689,14 +1689,11 @@ fn solve_blend_faces(
         Ok((Some(cache), issue))
     };
     let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
-    let permit = solves.and_then(|solves| solves.blend_workers.try_lock().ok());
-    let forked = if solves.is_none() || permit.is_some() {
-        ctx.fork_prefix(workers, positions, |ctx, position| {
-            solve(ctx, position).ok()
-        })
-    } else {
-        Vec::new()
-    };
+    let permit = solves.map(|solves| solves.blend_workers(workers.min(positions.len())));
+    let workers = permit.as_ref().map_or(workers, |permit| permit.count);
+    let forked = ctx.fork_prefix(workers, positions, |ctx, position| {
+        solve(ctx, position).ok()
+    });
     drop(permit);
     let mut caches = Vec::new();
     let mut ready = forked.into_iter();

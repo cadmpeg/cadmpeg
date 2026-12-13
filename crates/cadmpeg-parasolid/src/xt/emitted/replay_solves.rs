@@ -9,7 +9,7 @@
 //! output, losses and resource charges do not change.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 
@@ -23,6 +23,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
@@ -56,9 +57,7 @@ const KEY_WORDS: usize = 32 * 1024;
 /// the state that used them least recently.
 #[derive(Default)]
 pub struct ReplaySolves {
-    /// Only one state at a time starts workers for the blend faces. Other
-    /// states visit their faces directly and share the fits in progress.
-    pub(super) blend_workers: Mutex<()>,
+    blend_workers: AtomicUsize,
     /// Only one state at a time starts workers for its blend rail orders.
     rail_workers: Mutex<()>,
     projections: Arc<Projections>,
@@ -111,10 +110,10 @@ struct Held {
 }
 
 struct Memo<T> {
-    entries: HashMap<InputKey, Entry<T>>,
+    entries: HashMap<InputKey, Entry<T>, FastBuildHasher>,
     /// The solves a thread runs now. Another thread that needs one of them
     /// waits for its result instead of running it again.
-    running: HashMap<InputKey, Arc<Flight<T>>>,
+    running: HashMap<InputKey, Arc<Flight<T>>, FastBuildHasher>,
 }
 
 /// A solve's result and the decode operations it recorded.
@@ -199,8 +198,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl<T> Default for Memo<T> {
     fn default() -> Self {
         Self {
-            entries: HashMap::new(),
-            running: HashMap::new(),
+            entries: HashMap::default(),
+            running: HashMap::default(),
         }
     }
 }
@@ -239,7 +238,40 @@ impl<T> Generations for Mutex<Memo<T>> {
     }
 }
 
+pub(super) struct BlendWorkers<'a> {
+    active: &'a AtomicUsize,
+    pub(super) count: usize,
+}
+
+impl Drop for BlendWorkers<'_> {
+    fn drop(&mut self) {
+        self.active.fetch_sub(self.count, Ordering::Relaxed);
+    }
+}
+
 impl ReplaySolves {
+    pub(super) fn blend_workers(&self, requested: usize) -> BlendWorkers<'_> {
+        let limit = cadmpeg_core::parallelism();
+        let available = |active: usize| {
+            let count = requested.min(limit.saturating_sub(active));
+            if count >= 2 {
+                count
+            } else {
+                0
+            }
+        };
+        let previous = self
+            .blend_workers
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
+                Some(active + available(active))
+            })
+            .unwrap_or_else(|active| active);
+        BlendWorkers {
+            active: &self.blend_workers,
+            count: available(previous),
+        }
+    }
+
     /// Share the carrier projections of the current state and its replay.
     pub fn with_projections<T>(&self, run: impl FnOnce() -> T) -> T {
         self.projections.scope(|| self.feet.scope(run))
@@ -277,6 +309,7 @@ impl ReplaySolves {
     /// Start the next state. The entries the earlier states used stay until
     /// a full budget evicts them, least recent state first.
     pub fn next_state(&self) {
+        self.projections.next_state();
         for budget in [&self.fits, &self.stretch_fits, &self.edges] {
             budget.state.fetch_add(1, Ordering::Relaxed);
         }
