@@ -606,6 +606,204 @@ Relative to the endpoint of the variable-width nonnull XMT/kind pairs.
 | 0 | 2 | `null_xmt` | `u16` | big | spec | at `+0` and the terminal bytes at `+2`, relative to the end of the entry pairs. · value `1` |
 | 2 | 4 | `terminal_bytes` | `bytes[4]` | big | spec | at `+0` and the terminal bytes at `+2`, relative to the end of the entry pairs. |
 
+## `face_bare`
+
+Spec §5.1 · layout: byte offsets · size: 37 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `face_bare` \| 37 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 2 | `attributes_head` | `u16` | big | spec | `attributes_head +6` (u16) |
+| 8 | 8 | `tolerance` | `f64` | big | spec | `tolerance +8` (f64) |
+| 16 | 10 | `refs` | `u16[5]` | big | spec | `refs +16` (u16[5]) |
+| 26 | 1 | `sense` | `u8` | big | spec | `sense +26` (u8) |
+| 27 | 10 | `surface_front_refs` | `u16[5]` | big | spec | `surface_front_refs +27` (u16[5]) |
+
+## `face_tripled`
+
+Spec §5.1 · layout: byte offsets · size: 48 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `face_tripled` \| 48 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 3 | `attributes_head` | `bytes[3]` | big | spec | `attributes_head +6` (bytes[3]) |
+| 9 | 8 | `tolerance` | `f64` | big | spec | `tolerance +9` (f64) |
+| 17 | 15 | `refs` | `bytes[15]` | big | spec | `refs +17` (bytes[15]) |
+| 32 | 1 | `sense` | `u8` | big | spec | `sense +32` (u8) |
+| 33 | 15 | `surface_front_refs` | `bytes[15]` | big | spec | `surface_front_refs +33` (bytes[15]) |
+
+## `loop_bare`
+
+Spec §5.1 · layout: byte offsets · size: 14 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `loop_bare` \| 14 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 8 | `refs` | `u16[4]` | big | spec | `refs +6` (u16[4]) |
+
+## `loop_tripled`
+
+Spec §5.1 · layout: byte offsets · size: 18 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `loop_tripled` \| 18 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 12 | `refs` | `bytes[12]` | big | spec | `refs +6` (bytes[12]) |
+
+## `edge_bare`
+
+Spec §5.1 · layout: byte offsets · size: 30 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `edge_bare` \| 30 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 2 | `attributes_head` | `u16` | big | spec | `attributes_head +6` (u16) |
+| 8 | 8 | `tolerance` | `f64` | big | spec | `tolerance +8` (f64) |
+| 16 | 14 | `refs` | `u16[7]` | big | spec | `refs +16` (u16[7]) |
+
+## `edge_tripled`
+
+Spec §5.1 · layout: byte offsets · size: 38 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `edge_tripled` \| 38 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 3 | `attributes_head` | `bytes[3]` | big | spec | `attributes_head +6` (bytes[3]) |
+| 9 | 8 | `tolerance` | `f64` | big | spec | `tolerance +9` (f64) |
+| 17 | 21 | `refs` | `bytes[21]` | big | spec | `refs +17` (bytes[21]) |
+
+## `fin_bare`
+
+Spec §5.1 · layout: byte offsets · size: 21 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `fin_bare` \| 21 \| `identity +0` (u16) |
+| 2 | 18 | `refs` | `u16[9]` | big | spec | `refs +2` (u16[9]) |
+| 20 | 1 | `sense` | `u8` | big | spec | `sense +20` (u8) |
+
+## `fin_tripled`
+
+Spec §5.1 · layout: byte offsets · size: 30 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `fin_tripled` \| 30 \| `identity +0` (u16) |
+| 2 | 27 | `refs` | `bytes[27]` | big | spec | `refs +2` (bytes[27]) |
+| 29 | 1 | `sense` | `u8` | big | spec | `sense +29` (u8) |
+
+## `vertex_bare`
+
+Spec §5.1 · layout: byte offsets · size: 26 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `vertex_bare` \| 26 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 10 | `refs` | `u16[5]` | big | spec | `refs +6` (u16[5]) |
+| 16 | 8 | `tolerance` | `f64` | big | spec | `tolerance +16` (f64) |
+| 24 | 2 | `owner` | `u16` | big | spec | `owner +24` (u16) |
+
+## `vertex_tripled`
+
+Spec §5.1 · layout: byte offsets · size: 32 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `vertex_tripled` \| 32 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 15 | `refs` | `bytes[15]` | big | spec | `refs +6` (bytes[15]) |
+| 21 | 8 | `tolerance` | `f64` | big | spec | `tolerance +21` (f64) |
+| 29 | 3 | `owner` | `bytes[3]` | big | spec | `owner +29` (bytes[3]) |
+
+## `point_bare`
+
+Spec §5.1 · layout: byte offsets · size: 38 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `point_bare` \| 38 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 8 | `refs` | `u16[4]` | big | spec | `refs +6` (u16[4]) |
+| 14 | 24 | `xyz` | `f64[3]` | big | spec | `xyz +14` (f64[3]) |
+
+## `point_tripled`
+
+Spec §5.1 · layout: byte offsets · size: 42 B
+
+Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes.
+
+Parsed by:
+- `crates/cadmpeg-parasolid/src/xt/emitted/topology.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `identity` | `u16` | big | spec | \| `point_tripled` \| 42 \| `identity +0` (u16) |
+| 2 | 4 | `node_id` | `u32` | big | spec | `node_id +2` (u32) |
+| 6 | 12 | `refs` | `bytes[12]` | big | spec | `refs +6` (bytes[12]) |
+| 18 | 24 | `xyz` | `f64[3]` | big | spec | `xyz +18` (f64[3]) |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

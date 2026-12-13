@@ -104,7 +104,7 @@ Focused parser coverage. A focused codec parser target calls its codec's
 - F3D: `f3d_asm_header`, `f3d_sab_frame`, `f3d_nurbs_surfaces`,
   `f3d_nurbs_curves`, `f3d_nurbs_pcurves`
 - SolidWorks: `sldprt_parasolid`, `sldprt_container_scan`, `sldprt_entity`,
-  `sldprt_topology`, `sldprt_spline_curves`, `sldprt_spline_surfaces`
+  `sldprt_xt_stream`
 - CATIA: `catia_geometry_vertices`, `catia_geometry_surfaces`,
   `catia_a8_surfaces`, `catia_a5_surfaces`, `catia_b5`, `catia_e5`,
   `catia_zero_entity`, `catia_container_dir`, `catia_e5_orientation`,

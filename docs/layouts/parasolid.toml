@@ -1880,3 +1880,503 @@ area = "Deltas physical record grammars (§4.2)"
 reason = "Effective schema plans determine ordinary-node field order and variable extents. Status-free PARTITION/PMARK prefixes and enclosing sections have distinct grammars; one fixed layout does not describe these productions."
 section = "4.2"
 anchor = "Subsequent instances use the shared plan;"
+
+# --- §5.1 Compact topology bodies (primary `bare` and Deltas `tripled`) -----
+
+[[record]]
+name = "face_bare"
+kind = "byte"
+section = "5.1"
+anchor = "| `face_bare` | 37 | "
+size = 37
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `face_bare` | 37 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "attributes_head"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "`attributes_head +6` (u16)"
+
+[[record.field]]
+name = "tolerance"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "`tolerance +8` (f64)"
+
+[[record.field]]
+name = "refs"
+offset = 16
+type = "u16[5]"
+source = "spec"
+anchor = "`refs +16` (u16[5])"
+
+[[record.field]]
+name = "sense"
+offset = 26
+type = "u8"
+source = "spec"
+anchor = "`sense +26` (u8)"
+
+[[record.field]]
+name = "surface_front_refs"
+offset = 27
+type = "u16[5]"
+source = "spec"
+anchor = "`surface_front_refs +27` (u16[5])"
+
+[[record]]
+name = "face_tripled"
+kind = "byte"
+section = "5.1"
+anchor = "| `face_tripled` | 48 | "
+size = 48
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `face_tripled` | 48 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "attributes_head"
+offset = 6
+type = "bytes[3]"
+source = "spec"
+anchor = "`attributes_head +6` (bytes[3])"
+
+[[record.field]]
+name = "tolerance"
+offset = 9
+type = "f64"
+source = "spec"
+anchor = "`tolerance +9` (f64)"
+
+[[record.field]]
+name = "refs"
+offset = 17
+type = "bytes[15]"
+source = "spec"
+anchor = "`refs +17` (bytes[15])"
+
+[[record.field]]
+name = "sense"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "`sense +32` (u8)"
+
+[[record.field]]
+name = "surface_front_refs"
+offset = 33
+type = "bytes[15]"
+source = "spec"
+anchor = "`surface_front_refs +33` (bytes[15])"
+
+[[record]]
+name = "loop_bare"
+kind = "byte"
+section = "5.1"
+anchor = "| `loop_bare` | 14 | "
+size = 14
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `loop_bare` | 14 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "refs"
+offset = 6
+type = "u16[4]"
+source = "spec"
+anchor = "`refs +6` (u16[4])"
+
+[[record]]
+name = "loop_tripled"
+kind = "byte"
+section = "5.1"
+anchor = "| `loop_tripled` | 18 | "
+size = 18
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `loop_tripled` | 18 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "refs"
+offset = 6
+type = "bytes[12]"
+source = "spec"
+anchor = "`refs +6` (bytes[12])"
+
+[[record]]
+name = "edge_bare"
+kind = "byte"
+section = "5.1"
+anchor = "| `edge_bare` | 30 | "
+size = 30
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `edge_bare` | 30 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "attributes_head"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "`attributes_head +6` (u16)"
+
+[[record.field]]
+name = "tolerance"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "`tolerance +8` (f64)"
+
+[[record.field]]
+name = "refs"
+offset = 16
+type = "u16[7]"
+source = "spec"
+anchor = "`refs +16` (u16[7])"
+
+[[record]]
+name = "edge_tripled"
+kind = "byte"
+section = "5.1"
+anchor = "| `edge_tripled` | 38 | "
+size = 38
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `edge_tripled` | 38 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "attributes_head"
+offset = 6
+type = "bytes[3]"
+source = "spec"
+anchor = "`attributes_head +6` (bytes[3])"
+
+[[record.field]]
+name = "tolerance"
+offset = 9
+type = "f64"
+source = "spec"
+anchor = "`tolerance +9` (f64)"
+
+[[record.field]]
+name = "refs"
+offset = 17
+type = "bytes[21]"
+source = "spec"
+anchor = "`refs +17` (bytes[21])"
+
+[[record]]
+name = "fin_bare"
+kind = "byte"
+section = "5.1"
+anchor = "| `fin_bare` | 21 | "
+size = 21
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `fin_bare` | 21 | `identity +0` (u16)"
+
+[[record.field]]
+name = "refs"
+offset = 2
+type = "u16[9]"
+source = "spec"
+anchor = "`refs +2` (u16[9])"
+
+[[record.field]]
+name = "sense"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "`sense +20` (u8)"
+
+[[record]]
+name = "fin_tripled"
+kind = "byte"
+section = "5.1"
+anchor = "| `fin_tripled` | 30 | "
+size = 30
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `fin_tripled` | 30 | `identity +0` (u16)"
+
+[[record.field]]
+name = "refs"
+offset = 2
+type = "bytes[27]"
+source = "spec"
+anchor = "`refs +2` (bytes[27])"
+
+[[record.field]]
+name = "sense"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "`sense +29` (u8)"
+
+[[record]]
+name = "vertex_bare"
+kind = "byte"
+section = "5.1"
+anchor = "| `vertex_bare` | 26 | "
+size = 26
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `vertex_bare` | 26 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "refs"
+offset = 6
+type = "u16[5]"
+source = "spec"
+anchor = "`refs +6` (u16[5])"
+
+[[record.field]]
+name = "tolerance"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "`tolerance +16` (f64)"
+
+[[record.field]]
+name = "owner"
+offset = 24
+type = "u16"
+source = "spec"
+anchor = "`owner +24` (u16)"
+
+[[record]]
+name = "vertex_tripled"
+kind = "byte"
+section = "5.1"
+anchor = "| `vertex_tripled` | 32 | "
+size = 32
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `vertex_tripled` | 32 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "refs"
+offset = 6
+type = "bytes[15]"
+source = "spec"
+anchor = "`refs +6` (bytes[15])"
+
+[[record.field]]
+name = "tolerance"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "`tolerance +21` (f64)"
+
+[[record.field]]
+name = "owner"
+offset = 29
+type = "bytes[3]"
+source = "spec"
+anchor = "`owner +29` (bytes[3])"
+
+[[record]]
+name = "point_bare"
+kind = "byte"
+section = "5.1"
+anchor = "| `point_bare` | 38 | "
+size = 38
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `point_bare` | 38 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "refs"
+offset = 6
+type = "u16[4]"
+source = "spec"
+anchor = "`refs +6` (u16[4])"
+
+[[record.field]]
+name = "xyz"
+offset = 14
+type = "f64[3]"
+source = "spec"
+anchor = "`xyz +14` (f64[3])"
+
+[[record]]
+name = "point_tripled"
+kind = "byte"
+section = "5.1"
+anchor = "| `point_tripled` | 42 | "
+size = 42
+endianness = "big"
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/topology.rs"
+note = "Body-relative offsets after the type tag and the optional first-use `ff`, with every index small. Each large index moves the fields after it by two bytes."
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| `point_tripled` | 42 | `identity +0` (u16)"
+
+[[record.field]]
+name = "node_id"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "`node_id +2` (u32)"
+
+[[record.field]]
+name = "refs"
+offset = 6
+type = "bytes[12]"
+source = "spec"
+anchor = "`refs +6` (bytes[12])"
+
+[[record.field]]
+name = "xyz"
+offset = 18
+type = "f64[3]"
+source = "spec"
+anchor = "`xyz +18` (f64[3])"

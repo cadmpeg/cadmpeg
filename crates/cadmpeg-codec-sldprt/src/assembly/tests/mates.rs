@@ -63,6 +63,41 @@ fn mate_records_are_native_records_that_name_root_occurrences() {
 }
 
 #[test]
+fn the_mates_of_a_list_that_is_not_walked_are_joint_features_that_name_their_components() {
+    let scan = synthetic_scan(
+        vec![
+            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
+            named_block("Contents/Config-0-MatesList", mate_list()),
+        ],
+        Vec::new(),
+    );
+    let projection = crate::assembly::read(&ctx(), &scan)
+        .expect("read")
+        .expect("an assembly document");
+    let [joint] = projection.joints() else {
+        panic!("one joint feature");
+    };
+    assert_eq!(joint.name.as_deref(), Some("Coincident1"));
+    assert_eq!(
+        joint
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(projection.mates()[0].id.as_str())
+    );
+    assert!(matches!(
+        joint.definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+    ));
+    assert!(codes(&projection).contains(
+        &SldprtLossCode::AssemblyMateConnectorUnresolved
+            .kind()
+            .local_code()
+            .to_string()
+    ));
+}
+
+#[test]
 fn a_read_dimension_flip_names_its_assumption() {
     let mut list = mate_list();
     // The same record as a distance mate, with its flip word and close.
@@ -86,6 +121,90 @@ fn a_read_dimension_flip_names_its_assumption() {
             .local_code()
             .to_string()
     ));
+}
+
+/// The losses of a one-mate list whose mate record has class `class`.
+fn mate_class_losses(class: &str) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut list = mate_list();
+    let length = u8::try_from(class.len()).expect("short class name");
+    list.splice(10..28, [length, 0].into_iter().chain(class.bytes()));
+    let scan = synthetic_scan(
+        vec![
+            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
+            named_block("Contents/Config-0-MatesList", list),
+        ],
+        Vec::new(),
+    );
+    let projection = crate::assembly::read(&ctx(), &scan)
+        .expect("read")
+        .expect("an assembly document");
+    assert_eq!(projection.joints().len(), 1, "{class}");
+    projection.losses().to_vec()
+}
+
+#[test]
+fn a_limit_mate_charges_its_unread_bounds() {
+    for (class, bounds) in [
+        ("moMateLimitDistanceDim_c", "distance limits"),
+        ("moMateLimitPlanarAngleDim_c", "angle limits"),
+    ] {
+        let losses = mate_class_losses(class);
+        let [loss] = losses
+            .iter()
+            .filter(|loss| loss.code == SldprtLossCode::AssemblyMateLimitsUnread.kind())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one limits loss for {class}");
+        };
+        assert!(
+            loss.message.contains(&format!("Coincident1 ({bounds})")),
+            "{}",
+            loss.message
+        );
+        assert!(!losses
+            .iter()
+            .any(|loss| loss.code == SldprtLossCode::AssemblyMateValueUnread.kind()));
+    }
+}
+
+#[test]
+fn a_width_mate_charges_its_assumed_reading() {
+    let losses = mate_class_losses("moMateWidth");
+    let [loss] = losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::AssemblyMateReadingAssumed.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one reading loss");
+    };
+    assert!(
+        loss.message.starts_with(
+            "1 joint feature(s) apply an assumed reading of their mate: `Coincident1 (the first \
+             two mated entities are the width faces"
+        ),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_gear_mate_charges_its_unread_ratio() {
+    let losses = mate_class_losses("moMateGearDim_c");
+    let [loss] = losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::AssemblyMateValueUnread.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one value loss");
+    };
+    assert!(
+        loss.message.contains("Coincident1 (gear ratio)"),
+        "{}",
+        loss.message
+    );
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::AssemblyMateLimitsUnread.kind()));
 }
 
 #[test]

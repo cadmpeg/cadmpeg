@@ -151,6 +151,7 @@ mod tests {
             "fcstd",
             "f3d",
             "sldprt",
+            "sldasm",
             "ipt",
             "iam",
             "catpart",

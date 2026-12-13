@@ -78,7 +78,7 @@ pub enum Refusal {
 /// # Errors
 ///
 /// Returns the [`Refusal`] that names the broken rule.
-pub fn cone_half_angle(sine: f64, cosine: f64) -> Result<Angle, Refusal> {
+pub(crate) fn cone_half_angle(sine: f64, cosine: f64) -> Result<Angle, Refusal> {
     let unit_magnitude = |value: f64| value != 0.0 && value.abs() < 1.0;
     (unit_magnitude(sine) && unit_magnitude(cosine))
         .then_some(())

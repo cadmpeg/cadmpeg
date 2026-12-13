@@ -30,12 +30,72 @@ pub(super) fn recover(face: &DecodedFace<'_>, edges: &BTreeMap<usize, &Use>) -> 
         return None;
     }
     let bounds = carrier.bounds()?;
-    recover_on_chart(face, edges, bounds).or_else(|| {
-        let extension = ruled_trim_bounds(face, bounds)?;
-        let mut patch = recover_on_chart(face, edges, [bounds[0], extension.recovered_v])?;
-        patch.recovery.ruled_extension = Some(extension);
-        Some(patch)
-    })
+    recover_on_chart(face, edges, bounds)
+        .or_else(|| recover_on_face_window(face, edges, bounds))
+        .or_else(|| {
+            let extension = ruled_trim_bounds(face, bounds)?;
+            let mut patch = recover_on_chart(face, edges, [bounds[0], extension.recovered_v])?;
+            patch.recovery.ruled_extension = Some(extension);
+            Some(patch)
+        })
+}
+
+fn recover_on_face_window(
+    face: &DecodedFace<'_>,
+    edges: &BTreeMap<usize, &Use>,
+    bounds: [[f64; 2]; 2],
+) -> Option<Patch> {
+    if !matches!(face.carrier, Carrier::Ruled(_)) {
+        return None;
+    }
+    let stated = face.outer.bounds?;
+    if !stated
+        .chart
+        .iter()
+        .all(|[lo, hi]| lo.is_finite() && hi.is_finite() && lo < hi)
+        || stated.chart[0][0] < bounds[0][0]
+        || stated.chart[0][1] > bounds[0][1]
+    {
+        return None;
+    }
+    let mut patch = recover_on_chart(face, edges, stated.chart)?;
+    for side in &patch.sides {
+        let interval = side.curve.full_knot_endpoints().endpoints();
+        for step in 0..=TRIM_STEPS {
+            let t = super::interval_parameter(interval, f64::from(step) / f64::from(TRIM_STEPS));
+            let p = super::super::curve_point(&side.curve, t)?;
+            if [p.x, p.y, p.z]
+                .into_iter()
+                .zip(stated.model)
+                .any(|(value, [lo, hi])| value < lo - GAP_MM || value > hi + GAP_MM)
+            {
+                return None;
+            }
+        }
+    }
+    let mut max_extension_mm = 0.0_f64;
+    for step in 0..=TRIM_STEPS {
+        let u = super::interval_parameter(stated.chart[0], f64::from(step) / f64::from(TRIM_STEPS));
+        for v in stated.chart[1] {
+            let boundary = v.clamp(bounds[1][0], bounds[1][1]);
+            let point = face.carrier.evaluate(face.carrier.point([u, v]))?;
+            let anchor = face.carrier.evaluate(face.carrier.point([u, boundary]))?;
+            let gap = point.distance(anchor);
+            if !gap.is_finite() {
+                return None;
+            }
+            max_extension_mm = max_extension_mm.max((v - boundary).abs()).max(gap);
+        }
+    }
+    if max_extension_mm > 0.0 {
+        patch.recovery.ruled_extension = Some(RuledWindowExtension {
+            original_v: bounds[1],
+            recovered_v: stated.chart[1],
+            max_extension_mm,
+            from_face_bounds: true,
+        });
+    }
+    Some(patch)
 }
 
 fn ruled_trim_bounds(
@@ -78,6 +138,7 @@ fn ruled_trim_bounds(
         original_v: bounds[1],
         recovered_v: v_range,
         max_extension_mm,
+        from_face_bounds: false,
     })
 }
 

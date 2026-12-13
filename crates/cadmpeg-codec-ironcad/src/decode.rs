@@ -23,12 +23,17 @@ use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
 use crate::binding::{self, Place, ResultSpan};
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS};
+use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::loss::IronCadLossCode;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
+use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::tree::{Kernel, KernelRecord};
-use crate::{acis, container, dialect, frame, kernel, parasolid, placement, tree, units};
+use crate::{
+    acis, container, dialect, document_properties, frame, kernel, parasolid, placement, preview,
+    tree, units,
+};
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
 use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
@@ -110,7 +115,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         for part in bodies.given_up {
             losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
         }
-        return Ok(Decoded {
+        let mut decoded = Decoded {
             ir,
             body: {
                 let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -118,9 +123,27 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 body
             },
             source_fidelity,
-        });
+        };
+        optional_last(ctx, &snapshot, &mut decoded)?;
+        return Ok(decoded);
     }
-    transfer(ctx, ir, bodies, scene, losses, digest)
+    let mut decoded = transfer(ctx, ir, bodies, scene, losses, digest)?;
+    optional_last(ctx, &snapshot, &mut decoded)?;
+    Ok(decoded)
+}
+
+/// States the scene preview, then the document properties, after every other
+/// part of the scene, so that they take only the budget the scene leaves.
+fn optional_last(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    if ctx.container_only() {
+        return Ok(());
+    }
+    preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
+    document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
 }
 
 /// The part and assembly records, the scene units, and the assemblies of the
@@ -1128,9 +1151,17 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
         let CompoundEntry::Stream(stream) = entry else {
             continue;
         };
-        let read = [BREP_DATA, PUBLIC_ACCESS, DOCUMENT_DATA, SHAPE_CONTENTS]
-            .iter()
-            .any(|name| stream.path().eq_ignore_ascii_case(name));
+        let read = [
+            BREP_DATA,
+            PUBLIC_ACCESS,
+            DOCUMENT_DATA,
+            SHAPE_CONTENTS,
+            PREVIEW,
+            SUMMARY_INFORMATION,
+            DOCUMENT_SUMMARY_INFORMATION,
+        ]
+        .iter()
+        .any(|name| stream.path().eq_ignore_ascii_case(name));
         if read || stream.logical_size() == 0 || stream.chain_error().is_some() {
             continue;
         }

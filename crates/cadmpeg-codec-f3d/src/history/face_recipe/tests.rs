@@ -594,6 +594,21 @@ fn bounded_face_nodes_require_every_distinct_boundary_edge_and_fan() {
 }
 
 #[test]
+fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
+    let mut topology = topology();
+    topology.face_loops.reverse();
+    topology.loop_coedges.reverse();
+    let operand = operand();
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
+
+    topology.loop_coedges.reverse();
+    topology
+        .loop_coedges
+        .insert(0, topology.loop_coedges[0].clone());
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
+}
+
+#[test]
 fn bounded_face_nodes_require_unique_topology_rows_and_candidate_faces() {
     let mut topology = topology();
     topology
@@ -886,4 +901,25 @@ fn prior_feature_references_require_bound_face_lanes() {
         FaceRecipeIndex::new(&topology).resolve_prior_feature(&operand),
         None
     );
+}
+
+#[test]
+fn only_a_counted_bounded_face_recipe_reads_the_index() {
+    let topology = topology();
+    let index = FaceRecipeIndex::new(&topology);
+    let operand = operand();
+    assert!(FaceRecipeIndex::reads(&operand));
+    assert_eq!(index.resolve(&operand), Some(100));
+    let mut uncounted = operand.clone();
+    uncounted.recipe_nodes.pop();
+    let mut unstructured = operand.clone();
+    unstructured.recipe_nodes[0].recipe_structure = None;
+    let mut other_kind = operand;
+    other_kind.recipe_kind = crate::records::recipes::ConstructionRecipeKind::Face;
+    for operand in [uncounted, unstructured, other_kind] {
+        assert!(!FaceRecipeIndex::reads(&operand));
+        assert_eq!(index.resolve(&operand), None);
+        assert_eq!(index.resolve_loop(&operand), None);
+        assert_eq!(index.resolve_prior_feature(&operand), None);
+    }
 }

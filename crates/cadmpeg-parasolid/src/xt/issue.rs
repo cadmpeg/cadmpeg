@@ -127,6 +127,15 @@ pub enum XtLoss {
         /// Byte offset of the type-38 record in the inflated stream.
         offset: usize,
     },
+    /// An open intersection chart end whose LIMIT is absent and that no
+    /// unique EDGE endpoint pair witnesses keeps the chart endpoint as the
+    /// exact end, by the host reading [`crate::xt::carrier::intersection::AbsentLimit::ChartEnd`].
+    IntersectionLimitAbsent {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the type-38 record in the inflated stream.
+        offset: usize,
+    },
     /// An intersection chart Hvec array holds rows after its `chart_count`
     /// rows; the chart reads the first `chart_count` rows.
     IntersectionChartCountAssumed {
@@ -342,6 +351,17 @@ pub enum XtProjectIssue {
         /// Identity minted for the omitted loop.
         loop_id: LoopId,
     },
+    /// A LOOP's FIN ring follows its closed backward links because a FIN
+    /// forward link names no FIN of the loop whose backward link returns;
+    /// the unpaired forward link is not read.
+    FinForwardLinkUnpaired {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Identity of the LOOP record.
+        loop_xmt: u32,
+        /// Identity of the FACE record that owns the LOOP.
+        face_xmt: u32,
+    },
     /// A face's linked loop boundary did not resolve, so the face is stated
     /// partial.
     FaceLoopUnresolved {
@@ -365,6 +385,16 @@ pub enum XtProjectIssue {
         face: FaceId,
         /// The kind of surface the face lies on.
         surface: &'static str,
+    },
+    /// A FACE's sense byte is neither `+` nor `-`, so the face keeps the
+    /// forward sense.
+    FaceSenseUnstated {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Identity of the FACE record.
+        face_xmt: u32,
+        /// Face that keeps the forward sense.
+        face: FaceId,
     },
     /// A BODY that no record carries is withheld: no SHELL of the body is
     /// emitted.
@@ -404,7 +434,9 @@ impl XtProjectIssue {
             Self::LoopRingUnresolved { face, .. }
             | Self::FaceLoopUnresolved { face, .. }
             | Self::FaceBoundaryUnstated { face, .. } => Some(face),
-            Self::BodyWithheld { .. }
+            Self::FinForwardLinkUnpaired { .. }
+            | Self::FaceSenseUnstated { .. }
+            | Self::BodyWithheld { .. }
             | Self::BodyFieldsUnprojected { .. }
             | Self::BodyChildPartsAssumed { .. } => None,
         }
@@ -978,6 +1010,12 @@ impl std::fmt::Display for XtLoss {
                 "intersection at stream byte {offset} reads the first chart_count rows of a \
                  longer chart Hvec array"
             ),
+            Self::IntersectionLimitAbsent { offset, .. } => write!(
+                f,
+                "intersection at stream byte {offset} names a LIMIT record that the stream \
+                 does not hold; the chart endpoint, which lies on both supports, stands for \
+                 the exact curve end within the chart's chordal_error"
+            ),
             Self::IntersectionTerminatorChordAssumed { offset, .. } => write!(
                 f,
                 "intersection at stream byte {offset} extends its chart from the terminator \
@@ -1110,6 +1148,14 @@ impl std::fmt::Display for XtProjectIssue {
                 face.as_str(),
                 loop_id.as_str()
             ),
+            Self::FinForwardLinkUnpaired {
+                loop_xmt, face_xmt, ..
+            } => write!(
+                f,
+                "LOOP {loop_xmt} of FACE {face_xmt} holds a FIN forward link that names no \
+                 reciprocal backward link of the loop; the ring follows its closed backward \
+                 links, and the unpaired forward link is not read"
+            ),
             Self::FaceLoopUnresolved {
                 face_xmt,
                 face,
@@ -1130,6 +1176,12 @@ impl std::fmt::Display for XtProjectIssue {
                 f,
                 "FACE {face_xmt} states no loop on a {surface}, which no face covers whole: \
                  face {} is stated partial",
+                face.as_str()
+            ),
+            Self::FaceSenseUnstated { face_xmt, face, .. } => write!(
+                f,
+                "FACE {face_xmt} stores a sense byte that is neither `+` nor `-`; face {} \
+                 keeps the forward sense",
                 face.as_str()
             ),
             Self::BodyWithheld { body_xmt, .. } => write!(

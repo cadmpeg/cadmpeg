@@ -1,7 +1,7 @@
 //! Face, edge, loop and vertex references.
 
 use super::super::reader::{bad, Reader, Res, V};
-use super::feature::before_named_string;
+use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
 
 #[cfg(test)]
 mod tests;
@@ -13,14 +13,83 @@ const MARKER: [u8; 16] = [
     0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
 ];
 
+/// Whether an identity-hop object (a `*IdRep_c` or `*IdRep2_c` class) starts at `at`.
+pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
+    let Ok(word) = r.pu16(at) else {
+        return false;
+    };
+    let class = if word == 0xffff {
+        let Ok(count) = r.pu16(at + 4) else {
+            return false;
+        };
+        r.slice(at + 6, usize::from(count))
+            .iter()
+            .map(|&byte| char::from(byte))
+            .collect::<String>()
+    } else if let Some(class) = r.tagged_class_at(at) {
+        class.to_string()
+    } else {
+        return false;
+    };
+    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
+}
+
+/// Whether a back-reference (a u16 index) to an earlier identity object stands at `at`.
+fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pu16(at)
+        .ok()
+        .filter(|&word| word != 0 && word < 0x7fff)
+        .and_then(|word| r.objs.get(&u32::from(word)))
+        .is_some_and(|class| class.ends_with("IdRep_c") || class.ends_with("IdRep2_c"))
+}
+
+/// The most zero bytes before a hop a reference writes after its counted hops.
+const EXTRA_HOP_ZEROS: usize = 16;
+/// The most identity hops a reference writes after its counted hops.
+const EXTRA_HOPS: usize = 256;
+
+/// The oldest version number a reference's trailer writes.
+const REFERENCE_VERSION_MIN: u32 = 3000;
+/// The newest version number a reference's trailer writes.
+const REFERENCE_VERSION_MAX: u32 = 40000;
+
+/// Whether `word` is a version number a reference's trailer writes: a
+/// multiple of 100 from `REFERENCE_VERSION_MIN` to `REFERENCE_VERSION_MAX`.
+fn reference_version(word: u32) -> bool {
+    (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
+}
+
+/// The zero bytes a reference can write between its trailer and its version.
+pub(crate) const VERSION_GAPS: [usize; 3] = [2, 4, 6];
+/// The zero bytes a reference can write between its trailer and its version besides those gaps.
+const REFERENCE_LONG_VERSION_GAP: usize = 8;
+/// The largest u32 a reference writes between two of its extra hops.
+const HOP_SEPARATOR_MAX: u32 = 1;
+/// The largest middle word of a three-word hop separator.
+const HOP_GROUP_WORD_MAX: u32 = 16;
+/// The header bytes of a reference that holds a `moVertexRef_c`.
+const VERTEX_HEADER: usize = 36;
+/// The hop separator u32 `1` that can follow a reference's last hop.
+const LAST_HOP_SEPARATOR: [u8; 4] = [1, 0, 0, 0];
+/// The u32 `2`, alone or before u32 `0`, that can follow one of a
+/// reference's hops.
+const HOP_WORD: [u8; 4] = [2, 0, 0, 0];
+/// The zero bytes after the trailer of a face reference whose counted hops
+/// hold that word.
+const WORDED_FACE_TAIL: usize = 6;
+/// The zero bytes after the trailer of an edge reference whose last hop
+/// is followed by that word or by u32 `1`.
+const WORDED_EDGE_TAIL: usize = 4;
+
 /// `moFaceRef_c`, `moEdgeRef_c`, `moLoopRef_c`, `moSilhEdgeRef_c`,
 /// `moSilhVertexRef_c` (`ref`).
 pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
     r.st.face = face;
     let h = r.p;
-    let kind2 = r.eq(h, &[2, 0, 0, 0]);
-    r.skip(if kind2 { 36 } else { 38 });
+    let kind2 = r.eq(h, &[2, 0, 0, 0])
+        || super::feature::isclass(r, h + VERTEX_HEADER, &["moVertexRef_c"])?;
+    r.skip(if kind2 { VERTEX_HEADER } else { 38 });
     if !r.eq(h + 20, &MARKER) {
         return Err(bad("no marker"));
     }
@@ -31,8 +100,99 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     if kind2 {
         r.ptr(Some(&["moVertexRef_c"]))?;
     }
+    let mut worded = false;
+    let mut last_null = false;
     for _ in 0..cnt {
+        last_null = r.ptr(None)?.is_null();
+        if r.eq(r.p, &HOP_WORD) && (hop_at(r, r.p + 4) || r.zeros(r.p + 4, 8)) {
+            r.skip(HOP_WORD.len());
+            worded = true;
+        } else if r.eq(r.p, &HOP_WORD) && r.zeros(r.p + 4, 4) && hop_at(r, r.p + 8) {
+            r.skip(HOP_WORD.len() + 4);
+            worded = true;
+        }
+    }
+    let mut extra = 0;
+    loop {
+        if extra >= EXTRA_HOPS {
+            break;
+        }
+        if r.zeros(r.p, 8) {
+            // Zero bytes before a further hop.
+            let Some(z) = (8..=EXTRA_HOP_ZEROS).find(|&z| r.zeros(r.p, z) && hop_at(r, r.p + z))
+            else {
+                break;
+            };
+            r.skip(z);
+        }
+        if !hop_at(r, r.p) && r.pu32(r.p)? <= HOP_SEPARATOR_MAX && hop_at(r, r.p + 4) {
+            r.skip(4);
+        } else if !hop_at(r, r.p)
+            && r.pu32(r.p)? <= HOP_SEPARATOR_MAX
+            && r.zeros(r.p + 4, 4)
+            && hop_at(r, r.p + 8)
+        {
+            r.skip(8);
+        } else if r.eq(r.p, &HOP_WORD) && hop_at(r, r.p + 4) {
+            r.skip(HOP_WORD.len());
+            worded = true;
+        } else if !hop_at(r, r.p)
+            && r.zeros(r.p, 4)
+            && (r.eq(r.p + 4, &HOP_WORD) || r.pu32(r.p + 4).is_ok_and(|w| w <= HOP_SEPARATOR_MAX))
+            && hop_at(r, r.p + 8)
+        {
+            // u32 `0` before the hop word or a separator.
+            worded |= r.eq(r.p + 4, &HOP_WORD);
+            r.skip(8);
+        } else if r.eq(r.p, &HOP_WORD) && r.zeros(r.p + 4, 4) && hop_at(r, r.p + 8) {
+            r.skip(HOP_WORD.len() + 4);
+            worded = true;
+        } else if !hop_at(r, r.p) && r.zeros(r.p, 2) && hop_at(r, r.p + 2) {
+            r.skip(2);
+        } else if !hop_at(r, r.p) && r.zeros(r.p, 6) && hop_at(r, r.p + 6) {
+            // u32 `0` and u16 `0`.
+            r.skip(6);
+        } else if !hop_at(r, r.p)
+            && r.pu32(r.p)? <= HOP_SEPARATOR_MAX
+            && r.pu32(r.p + 4)? <= HOP_GROUP_WORD_MAX
+            && r.pu32(r.p + 8)? <= HOP_SEPARATOR_MAX
+            && hop_at(r, r.p + 12)
+        {
+            // Three words: a flag, a small count and a flag.
+            r.skip(12);
+        }
+        if !hop_at(r, r.p) {
+            break;
+        }
         r.ptr(None)?;
+        extra += 1;
+    }
+    if r.eq(r.p, &HOP_WORD) && r.zeros(r.p + HOP_WORD.len(), 8) {
+        r.skip(HOP_WORD.len());
+        worded = true;
+    } else if r.zeros(r.p, 4) && r.eq(r.p + 4, &HOP_WORD) && r.zeros(r.p + 4 + HOP_WORD.len(), 8) {
+        // u32 `0` before the hop word.
+        r.skip(4 + HOP_WORD.len());
+        worded = true;
+    }
+    let mut separated = worded;
+    if r.eq(r.p, &LAST_HOP_SEPARATOR) && r.zeros(r.p + LAST_HOP_SEPARATOR.len(), 8) {
+        r.skip(LAST_HOP_SEPARATOR.len());
+        separated = true;
+    }
+    if !r.zeros(r.p, 8) && r.zeros(r.p, 2) && back_ref_hop_at(r, r.p + 2) && r.zeros(r.p + 4, 8) {
+        // u16 `0` and a further hop written as a back-reference before the trailer.
+        r.skip(2);
+        r.ptr(None)?;
+    }
+    if !r.zeros(r.p, 8)
+        && r.zeros(r.p, 4)
+        && r.eq(r.p + 4, &LAST_HOP_SEPARATOR)
+        && r.zeros(r.p + 4 + LAST_HOP_SEPARATOR.len(), 8)
+    {
+        // u32 `0` before the last hop's separator.
+        r.skip(4 + LAST_HOP_SEPARATOR.len());
+        separated = true;
     }
     if !r.zeros(r.p, 8) {
         // Below 10000 the entries end with four zero bytes; the structure after the reference
@@ -41,23 +201,65 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
             r.skip(REF_TRAILER_BEFORE_10000);
             return Ok(V::map([("cnt", V::from(cnt))]));
         }
+        if last_null && extra == 0 {
+            // A reference whose last counted hop is null ends after it, with no trailer.
+            return Ok(V::map([("cnt", V::from(cnt)), ("guid", V::None)]));
+        }
         return Err(bad("trailer zeros"));
     }
     r.skip(8);
+    if let Some(gap) = VERSION_GAPS
+        .into_iter()
+        .chain([REFERENCE_LONG_VERSION_GAP])
+        .find(|&gap| {
+            r.zeros(r.p, gap) && super::feature::isver(r, r.p + gap) && r.zeros(r.p + gap + 4, 4)
+        })
+    {
+        r.skip(gap);
+    }
     let nv = if r.p + 8 <= r.len() {
         Some(r.pu32(r.p)?)
     } else {
         None
     };
-    if nv.is_some_and(|nv| (9000..=40000).contains(&nv) && nv % 100 == 0) && r.zeros(r.p + 4, 4) {
+    let padded = !r.st.reference.unpadded_face;
+    if nv.is_some_and(reference_version) && r.zeros(r.p + 4, 4) {
         r.skip(8);
-        if r.st.face && r.zeros(r.p, 4) {
+        if r.st.face && padded && r.zeros(r.p, 4) {
             r.skip(4);
         }
-    } else if r.st.face && super::feature::ver_or(r, 99999) < 14000 && r.zeros(r.p, 4) {
+    } else if r.st.face && padded && worded && r.zeros(r.p, WORDED_FACE_TAIL) {
+        r.skip(WORDED_FACE_TAIL);
+    } else if !r.st.face && separated && r.zeros(r.p, WORDED_EDGE_TAIL) {
+        r.skip(WORDED_EDGE_TAIL);
+    } else if r.st.face && padded && super::feature::ver_or(r, 99999) < 14000 && r.zeros(r.p, 4) {
         r.skip(4);
+        if !super::feature::objat(r, r.p)
+            && r.zeros(r.p, 2)
+            && (super::feature::objat(r, r.p + 2) || r.eq(r.p + 2, &[0, 0, 0xff, 0xfe, 0xff]))
+        {
+            r.skip(2);
+        }
     }
-    Ok(V::map([("cnt", V::from(cnt))]))
+    let mut guid = V::None;
+    if r.st.part.config && r.st.face && r.zeros(r.p, 2) && r.eq(r.p + 2, &[0xff, 0xfe, 0xff]) {
+        // In a configuration's in-context reference: u16 `0` and the face's GUID.
+        r.skip(2);
+        guid = V::from(r.cstring()?);
+    }
+    Ok(V::map([("cnt", V::from(cnt)), ("guid", guid)]))
+}
+
+/// The words between a vertex reference's hop chains: u32 `1` and eight zero bytes.
+const VERTEX_HOP_SEPARATOR: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// The largest first u32 of a vertex reference trailer.
+const VERTEX_TRAILER_WORD_MAX: u32 = 3;
+
+/// Whether a vertex reference's 8-byte trailer starts at `at`: eight zero
+/// bytes, or u32 `1` to `3` and u32 `0`.
+fn vertex_trailer_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pu32(at).is_ok_and(|word| word <= VERTEX_TRAILER_WORD_MAX) && r.zeros(at + 4, 4)
 }
 
 /// `moVertexRef_c`.
@@ -71,13 +273,36 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..cnt {
         r.ptr(None)?;
     }
-    if r.eq(r.p, &[2, 0, 0, 0]) && r.zeros(r.p + 4, 4) {
-        r.skip(8);
-    } else {
-        r.expect_zeros(8, "vertex ref 8 zero")?;
+    loop {
+        let skip = if r.eq(r.p, &VERTEX_HOP_SEPARATOR)
+            && hop_at(r, r.p + VERTEX_HOP_SEPARATOR.len())
+        {
+            // u32 `1` and eight zero bytes before further hops.
+            VERTEX_HOP_SEPARATOR.len()
+        } else if !vertex_trailer_at(r, r.p) || hop_at(r, r.p + 8) {
+            // Zero bytes before further hops.
+            let Some(z) = (2..=EXTRA_HOP_ZEROS).find(|&z| r.zeros(r.p, z) && hop_at(r, r.p + z))
+            else {
+                break;
+            };
+            z
+        } else {
+            break;
+        };
+        r.skip(skip);
+        while hop_at(r, r.p) {
+            r.ptr(None)?;
+        }
     }
+    if r.eq(r.p, &LAST_HOP_SEPARATOR) && vertex_trailer_at(r, r.p + LAST_HOP_SEPARATOR.len()) {
+        r.skip(LAST_HOP_SEPARATOR.len());
+    }
+    if !vertex_trailer_at(r, r.p) {
+        return Err(bad(format!("vertex ref trailer at +{}", r.p)));
+    }
+    r.skip(8);
     let nv = r.pu32(r.p)?;
-    if (9000..=40000).contains(&nv) && nv % 100 == 0 && r.zeros(r.p + 4, 4) {
+    if reference_version(nv) && r.zeros(r.p + 4, 4) {
         r.skip(8);
     }
     let k = r.u32()?;
@@ -87,4 +312,192 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         r.f64()?;
     }
     Ok(V::from(cnt))
+}
+
+/// The bytes before the -12345 run in a reference block's long form.
+const REF_BLOCK_LONG_LEAD: usize = 44;
+
+/// `refblock`: a reference's handle block.
+pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
+    if r.eq(r.p, &[0, 0, 1, 0]) && isclass(r, r.p + 4, &["moContextChainComponent_c"])? {
+        r.skip(4);
+        r.ptr(None)?;
+        if r.zeros(r.p, 12) && !r.ffs(r.p + 12, 4) {
+            r.skip(12);
+        } else {
+            let mut x = vec![0; 12];
+            x.extend_from_slice(&[0xff; 4]);
+            r.expect_bytes(&x, "ref block context -1")?;
+        }
+        return Ok(());
+    }
+    let mut z = 0;
+    while r.byte(r.p + z)? == 0 {
+        z += 1;
+    }
+    let long = r.p + z;
+    if r.eq(long, &[1, 0, 0, 0])
+        && r.ffs(long + 8, 4)
+        && r.zeros(long + 12, 16)
+        && r.zeros(long + 32, 4)
+        && r.ffs(long + 36, 4)
+        && r.zeros(long + 40, 4)
+        && (r.eq(long + REF_BLOCK_LONG_LEAD, &M12345)
+            || two_handle_at(r, long + REF_BLOCK_LONG_LEAD))
+    {
+        // u32 `1`, a u32, i32 `-1`, sixteen zero bytes, a u32, u32 `0`, i32 `-1` and u32 `0`.
+        r.skip(z + REF_BLOCK_LONG_LEAD);
+    } else if r.eq(r.p + z, &[1, 0, 0, 0])
+        && (r.eq(r.p + z + 24, &M12345) || two_handle_at(r, r.p + z + 24))
+    {
+        r.skip(z + 8);
+        r.u32()?;
+        // Zero bytes, or u32 `0`, u32 `1` and u32 `0`.
+        if r.zeros(r.p, 4) && r.eq(r.p + 4, &[1, 0, 0, 0]) && r.zeros(r.p + 8, 4) {
+            r.skip(12);
+        } else {
+            r.expect_zeros(12, "ref block 12 zero")?;
+        }
+    } else if r.zeros(r.p, 10) && r.zeros(r.p + 14, 12) && r.eq(r.p + 26, &M12345) {
+        r.skip(10);
+        r.u32()?;
+        r.skip(12);
+    } else {
+        r.expect_zeros(10, "ref block 10 zero")?;
+        r.u32()?;
+        r.expect_bytes(
+            &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0],
+            "ref block 0 -1 0",
+        )?;
+    }
+    if two_handle_at(r, r.p) {
+        r.skip(TWO_HANDLE_RUN);
+        r.u32()?;
+        return r.expect_zeros(8, "ref block 8 zero after the version");
+    }
+    let mut m = M12345.to_vec();
+    m.extend_from_slice(&[0; 4]);
+    r.expect_bytes(&m, "ref block -12345")?;
+    r.u32()?;
+    if r.ffs(r.p + 12, 4) {
+        let mut x = vec![0; 12];
+        x.extend_from_slice(&[0xff; 4]);
+        r.expect_bytes(&x, "ref block -1")?;
+    } else {
+        // The twelve bytes are zero when no i32 -1 stands before them.
+        r.expect_zeros(12, "ref block 12 zero (no -1)")?;
+    }
+    Ok(())
+}
+
+/// The zero bytes before a mark record's back-reference count after its GUID entries.
+const PMARK_GUID_REFS_LEAD: usize = 8;
+/// The zero bytes after those back-references.
+const PMARK_GUID_REFS_TAIL: usize = 4;
+/// The most back-references after a mark record's GUID entries.
+const PMARK_GUID_REFS: u16 = 4096;
+
+/// The back-references at `at` after a mark record's GUID entries and where they end: eight
+/// zero bytes, a u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and
+/// a u32) and four zero bytes.
+pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>, usize)> {
+    let n = r.pu16(at + PMARK_GUID_REFS_LEAD).ok()?;
+    if !r.zeros(at, PMARK_GUID_REFS_LEAD) || !(1..=PMARK_GUID_REFS).contains(&n) {
+        return None;
+    }
+    let mut q = at + PMARK_GUID_REFS_LEAD + 2;
+    let mut refs = Vec::new();
+    for _ in 0..n {
+        let w = r.pu16(q).ok()?;
+        let index = if w == 0x7fff {
+            let long = r.pu32(q + 2).ok()?;
+            q += 6;
+            long
+        } else {
+            q += 2;
+            u32::from(w)
+        };
+        if index == 0
+            || index & 0x8000_0000 != 0
+            || (w != 0x7fff && w & 0x8000 != 0)
+            || index >= r.counter
+        {
+            return None;
+        }
+        refs.push(index);
+    }
+    r.zeros(q, PMARK_GUID_REFS_TAIL)
+        .then_some((refs, q + PMARK_GUID_REFS_TAIL))
+}
+
+/// `moDerivedFeatRef_w`: a feature of the source part of a derived part, its `moFR_c`, a u32 and
+/// the feature's data object.
+pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
+    let feature = r.ptr(None)?;
+    if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
+        // i32 `-1` after the feature's component.
+        r.skip(4);
+    }
+    let fr = r.ptr(Some(&["moFR_c"]))?;
+    let word = r.u32()?;
+    let data = r.ptr(None)?;
+    Ok(V::map([
+        ("feature", V::from(feature)),
+        ("fr", V::from(fr)),
+        ("word", V::from(word)),
+        ("data", V::from(data)),
+    ]))
+}
+
+/// The most identifiers a body selector in a framed block lists.
+const SELECTOR_WORD_IDS: u32 = 4096;
+/// How far words without `ff` bytes, or a handle block, run after such a selector before the
+/// next object.
+const SELECTOR_WORDS_REACH: usize = 200;
+
+/// The next object after a body selector at the reader's position and the words that follow it:
+/// a u32 count, that many u32 identifiers, three u32, then words without `ff` bytes.
+pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
+    let n = r.pu32(r.p).ok()?;
+    if !(1..=SELECTOR_WORD_IDS).contains(&n) {
+        return None;
+    }
+    let ids = usize::try_from(n).ok()?;
+    if !(0..ids).all(|i| {
+        r.pu32(r.p + 4 + 4 * i)
+            .is_ok_and(|id| id != 0 && u16::try_from(id).is_ok())
+    }) {
+        return None;
+    }
+    let words = r.p + 4 + 4 * ids + 12;
+    (words..words + SELECTOR_WORDS_REACH)
+        .find(|&q| objat(r, q))
+        .filter(|&q| {
+            let between = r.slice(words, q - words);
+            // Words without `ff` bytes, or a reference handle block (its i32 `-12345` run).
+            !between.contains(&0xff) || between.windows(8).any(|w| w == &M12345[..8])
+        })
+}
+
+/// The most zero bytes before a counted word list in a framed block.
+const COUNTED_WORDS_LEAD: usize = 128;
+/// The fewest words such a list holds.
+const COUNTED_WORDS_MIN: u16 = 8;
+/// The largest word such a list holds.
+const COUNTED_WORD_MAX: u32 = 0xffff;
+
+/// The end of zero bytes, a u16 count and that many small u32 at the reader's position (a
+/// framed block's index list): no objects among them.
+pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
+    let start = (0..=COUNTED_WORDS_LEAD)
+        .take_while(|&z| r.zeros(r.p, z))
+        .last()
+        .map(|z| r.p + z)?;
+    let n = r.pu16(start).ok().filter(|&n| n >= COUNTED_WORDS_MIN)?;
+    let words = start + 2;
+    let end = words + 4 * usize::from(n);
+    (end <= r.len()
+        && (0..usize::from(n)).all(|i| r.pu32(words + 4 * i).is_ok_and(|w| w <= COUNTED_WORD_MAX))
+        && !r.zeros(words, 4 * usize::from(n)))
+    .then_some(end)
 }

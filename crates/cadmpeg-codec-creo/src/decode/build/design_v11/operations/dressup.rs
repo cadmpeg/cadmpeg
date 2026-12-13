@@ -236,3 +236,35 @@ pub(super) fn thicken(
         })),
     }
 }
+
+/// Project the removed faces and model-unit wall thickness of a shell.
+pub(super) fn shell(
+    removed: &Faces,
+    thickness: Option<cadmpeg_ir::scalar::PositiveLength>,
+    side: Option<WallSide>,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+    native_options: NativeOptions,
+) -> Projected {
+    let selection = selections::faces(removed, holder, stated);
+    Projected {
+        partial: matches!(removed, Faces::Unread | Faces::Native(_))
+            || thickness.is_none()
+            || side.is_none(),
+        operation: FeatureOperation::Shell(Box::new(
+            cadmpeg_ir::design::ops::dressup::ShellFeature {
+                bodies: None,
+                removed: selection.unwrap_or_else(selections::unread),
+                thickness: (thickness.is_some() || side.is_some()).then(|| Thickness::OneSide {
+                    value: thickness.map(Dimension::Literal),
+                    side,
+                }),
+                faces: Vec::new(),
+                join: None,
+                face_meeting: None,
+                native_options,
+                source_settings: NativeOptions::new(),
+            },
+        )),
+    }
+}

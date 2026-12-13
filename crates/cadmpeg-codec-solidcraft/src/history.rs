@@ -6,18 +6,21 @@
 //! design scope. A sketch becomes a neutral sketch on its plane with its
 //! points and curves as entities. Extrude, revolve, and the box, cylinder,
 //! cone, sphere, and torus primitives carry their operation: profile,
-//! direction, extent, axis, dimensions, placement, and boolean. Lengths and
-//! angles are their expressions evaluated over the design's parameters.
+//! direction, extent, axis, dimensions, placement, and boolean. A length or
+//! count that is one parameter stays bound to it. Every other length and
+//! angle is its expression evaluated over the design's parameters.
 //! Every other feature, and one whose inputs do not resolve, is a native
 //! operation of its type that keeps its scalar fields; its record stays in
 //! the retained document. A feature that made a body of the final cached
 //! state names that body; a body no feature made is unproduced.
 
 mod assembly;
+mod bind;
 mod constraints;
 mod expr;
 mod fit;
 mod make;
+mod names;
 mod operations;
 mod sketch;
 
@@ -109,6 +112,16 @@ struct Walk<'w, 'c> {
     dimension_parameters: Vec<(u64, DimensionParameter)>,
     /// The features in timeline order, with their record ids and components.
     features: Vec<(u64, u64, Feature)>,
+    /// Extrude face-name flags, by source feature id.
+    faces: BTreeMap<u64, names::ExtrudeFace>,
+    /// Timeline index of each feature id, in document order.
+    order: BTreeMap<u64, usize>,
+    /// The feature that creates each source body name.
+    bodies: BTreeMap<String, u64>,
+    /// Count parameters stored as integers.
+    integers: BTreeSet<String>,
+    /// The replay class of each decoded feature.
+    replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
 /// Decodes the feature history of `document` into `ir`. `outputs` maps a
@@ -135,9 +148,12 @@ pub(crate) fn decode(
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
     let designs = ctx.depth() >= DecodeDepth::Design;
+    let scope = Scope::of(params);
+    let integers = bind::integer_names(&scope, features);
+    let bodies = bind::body_creators(features);
     let mut walk = Walk {
         ctx,
-        scope: Scope::of(params),
+        scope,
         ir,
         tally: Tally::default(),
         sketches: BTreeMap::new(),
@@ -145,6 +161,11 @@ pub(crate) fn decode(
         owners: BTreeMap::new(),
         dimension_parameters: Vec::new(),
         features: Vec::new(),
+        faces: BTreeMap::new(),
+        order: BTreeMap::new(),
+        bodies,
+        integers,
+        replays: BTreeMap::new(),
         annotations,
     };
     // Below design depth the document gives its product structure alone.
@@ -264,6 +285,7 @@ const TYPED: &[&str] = &[
 
 impl Walk<'_, '_> {
     fn feature(&mut self, feature_id: u64, record: &Value) -> Result<(), CodecError> {
+        self.order.insert(feature_id, self.order.len());
         let kind = record
             .get("type")
             .and_then(Value::as_str)
@@ -295,15 +317,22 @@ impl Walk<'_, '_> {
         }
         let operation = match kind {
             "sketch" => self.sketch(record, &key, feature_id)?,
-            "extrude" => extrude(record, &self.scope, &self.sketches),
-            "revolve" => revolve(record, &self.scope, &self.sketches),
+            "extrude" => extrude(record, &self.scope, &self.sketches, &self.bodies),
+            "revolve" => revolve(record, &self.scope, &self.sketches, &self.bodies),
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
-                primitive(kind, record, &self.scope)
+                primitive(kind, record, &self.scope, &self.bodies)
             }
             _ => operations::Inputs {
                 scope: &self.scope,
                 planes: &self.planes,
                 sketches: &self.sketches,
+                faces: names::FaceCatalog {
+                    faces: &self.faces,
+                    order: &self.order,
+                },
+                integers: &self.integers,
+                replays: &self.replays,
+                bodies: &self.bodies,
             }
             .operation(kind, record),
         };
@@ -317,6 +346,11 @@ impl Walk<'_, '_> {
                 native(kind, record)?
             }
         };
+        self.replays
+            .insert(feature_id, crate::seed_replay::seed_replay(&operation));
+        if let Some(face) = names::extrude_face(record, &operation) {
+            self.faces.insert(feature_id, face);
+        }
         self.features.push((
             feature_id,
             record.get("component").and_then(Value::as_u64).unwrap_or(0),
@@ -378,6 +412,19 @@ impl Walk<'_, '_> {
                     .map(make::coincident)
                     .into_iter()
                     .collect();
+            }
+        }
+        if placed.resolved.is_some() {
+            if let Some(selection) = record.get("plane").and_then(|plane| {
+                names::face_selection(
+                    plane,
+                    names::FaceCatalog {
+                        faces: &self.faces,
+                        order: &self.order,
+                    },
+                )
+            }) {
+                placed.inputs = vec![make::coincident(selection)];
             }
         }
         let points = sketch::points(body);
@@ -719,6 +766,15 @@ impl Walk<'_, '_> {
                 .collect();
             let value = self.scope.parameter_value(name);
             let declared = param.get("unit").and_then(Value::as_str);
+            let integer = self
+                .integers
+                .contains(name)
+                .then(|| {
+                    value
+                        .and_then(|(number, kind)| (kind == Kind::Unitless).then_some(number))
+                        .and_then(bind::whole_count)
+                })
+                .flatten();
             let id = make::parameter_id(name);
             if value.is_some() && !references.is_empty() {
                 self.annotations
@@ -739,17 +795,29 @@ impl Walk<'_, '_> {
                     .map(|feature| ParameterOwner::Feature(make::feature_id(&feature.to_string()))),
                 position: Some(position(owner)?),
                 name: make::text(name),
-                kind: value.map(|(_, kind)| value_kind(kind)),
-                unit: value.and_then(|(_, kind)| unit_of(kind, declared)),
+                kind: if integer.is_some() {
+                    Some(ValueKind::Integer)
+                } else {
+                    value.map(|(_, kind)| value_kind(kind))
+                },
+                unit: if integer.is_some() {
+                    None
+                } else {
+                    value.and_then(|(_, kind)| unit_of(kind, declared))
+                },
                 definition: ParameterDefinition::Expression(expression(
                     text,
                     &references,
                     value.map(|(_, kind)| kind),
                     &self.scope,
                 )?),
-                value: value
-                    .and_then(|(value, _)| FiniteReal::new(value))
-                    .map(ParameterValue::Number),
+                value: if let Some(integer) = integer {
+                    Some(ParameterValue::Integer(integer))
+                } else {
+                    value
+                        .and_then(|(value, _)| FiniteReal::new(value))
+                        .map(ParameterValue::Number)
+                },
                 display: None,
                 tolerance: None,
                 decimals: None,
@@ -961,14 +1029,9 @@ impl Walk<'_, '_> {
     }
 }
 
-fn limit(through_all: bool, to_object: bool, distance: Option<f64>) -> Option<Limit<Length>> {
-    Some(if through_all {
-        Limit::ThroughAll
-    } else if to_object {
-        Limit::Unread
-    } else {
-        Limit::Amount(make::length(distance?.abs())?)
-    })
+/// The length link of `expr` when it is the parameter whose value is `stored`.
+fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
+    bind::length_link(scope, expr, stored).or_else(|| make::length(stored))
 }
 
 fn between<Q>(start: Limit<Q>, end: Limit<Q>) -> Span<Q> {
@@ -982,6 +1045,7 @@ fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
+    bodies: &BTreeMap<String, u64>,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
@@ -1002,20 +1066,54 @@ fn extrude(
         }
         Some(distance)
     };
-    if distance.is_some_and(|distance| distance < 0.0) && !symmetric {
+    let signed_through_all = through_all
+        && !to_object
+        && extent
+            .get("through_all_by_direction")
+            .and_then(Value::as_bool)
+            != Some(true);
+    let signed_distance = if signed_through_all {
+        match extent.get("distance") {
+            Some(value) if !value.is_null() => Some(scope.eval_json(value, Kind::Length)?),
+            _ => None,
+        }
+    } else {
+        distance
+    };
+    if signed_distance.is_some_and(|distance| distance < 0.0) && !symmetric {
         reversed = !reversed;
     }
     let second = extent
         .get("distance2")
         .filter(|value| !value.is_null())
         .map(|value| scope.eval_json(value, Kind::Length));
-    let termination = || limit(through_all, to_object, distance);
+    let distance_expr = extent.get("distance");
+    let termination = || -> Option<Limit<Length>> {
+        if through_all {
+            Some(Limit::ThroughAll)
+        } else if to_object {
+            Some(Limit::Unread)
+        } else {
+            Some(Limit::Amount(linked_length(
+                scope,
+                distance_expr?,
+                distance?.abs(),
+            )?))
+        }
+    };
     let span = if symmetric {
         match distance {
             Some(distance) => {
-                let total_length = if total { distance } else { 2.0 * distance };
+                // A per-side distance is stored as the total, so only a
+                // positive total names the parameter that was stored.
+                let amount = if total && distance > 0.0 {
+                    linked_length(scope, distance_expr?, distance)?
+                } else {
+                    let total_length = if total { distance } else { 2.0 * distance };
+                    make::length(total_length.abs())?
+                };
                 Span::Symmetric {
-                    amount: Some(make::length(total_length.abs())?),
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 }
             }
@@ -1026,8 +1124,11 @@ fn extrude(
         if second == 0.0 {
             return None;
         }
+        let distance2 = extent.get("distance2")?;
         match distance {
             Some(first) => {
+                let end_abs = first.abs();
+                let start_abs = second.abs();
                 // Direction fixes the sides, and a sign only turns its own
                 // side over; the second side follows the first across the
                 // sketch plane only for a design that says so.
@@ -1055,11 +1156,14 @@ fn extrude(
                     return None;
                 }
                 between(
-                    limit(false, false, Some(other))?,
-                    limit(false, false, Some(first))?,
+                    Limit::Amount(linked_length(scope, distance2, start_abs)?),
+                    Limit::Amount(linked_length(scope, distance_expr?, end_abs)?),
                 )
             }
-            None => between(limit(false, false, Some(second))?, termination()?),
+            None => between(
+                Limit::Amount(linked_length(scope, distance2, second.abs())?),
+                termination()?,
+            ),
         }
     } else {
         between(Limit::AtOrigin, termination()?)
@@ -1070,13 +1174,13 @@ fn extrude(
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(reversed)),
         }),
-        origin: Some(start(record, scope)?),
+        origin: Some(start(record, scope, reversed)?),
         span: Some(span),
         draft: None,
         fit: None,
         outside: None,
         sheet_cut: None,
-        output: make::output(record),
+        output: make::output(record, bodies),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -1084,8 +1188,9 @@ fn extrude(
 
 /// The start of an extrude: its profile plane, or that plane at its start
 /// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start.
-fn start(record: &Value, scope: &Scope) -> Option<ExtrudeOrigin> {
+/// neutral start. A reversed extrude stores the evaluated offset: the writer
+/// negates a bound name, and that would apply the sign twice.
+fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
         return None;
@@ -1093,7 +1198,13 @@ fn start(record: &Value, scope: &Scope) -> Option<ExtrudeOrigin> {
     Some(match extent.get("start_offset") {
         None | Some(Value::Null) => ExtrudeOrigin::ProfilePlane,
         Some(offset) => {
-            ExtrudeOrigin::Offset(make::length(scope.eval_json(offset, Kind::Length)?)?)
+            let distance = if reversed {
+                make::length(scope.eval_json(offset, Kind::Length)?)?
+            } else {
+                bind::signed_length(scope, offset)
+                    .or_else(|| make::length(scope.eval_json(offset, Kind::Length)?))?
+            };
+            ExtrudeOrigin::Offset(distance)
         }
     })
 }
@@ -1152,6 +1263,7 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
+    bodies: &BTreeMap<String, u64>,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1228,7 +1340,7 @@ fn revolve(
         axis: Some(make::axis(origin, rotation)?),
         span: Some(span),
         fit: None,
-        output: make::output(record),
+        output: make::output(record, bodies),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -1259,7 +1371,12 @@ fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
     make::frame_of(origin, x, z)
 }
 
-fn primitive(kind: &str, record: &Value, scope: &Scope) -> Option<FeatureOperation> {
+fn primitive(
+    kind: &str,
+    record: &Value,
+    scope: &Scope,
+    bodies: &BTreeMap<String, u64>,
+) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope
             .eval_json(record.get(key)?, Kind::Length)
@@ -1349,7 +1466,7 @@ fn primitive(kind: &str, record: &Value, scope: &Scope) -> Option<FeatureOperati
         shape,
         // The identity placement is absent.
         placement: (!make::is_identity(&frame)).then(|| make::frame(frame)),
-        output: make::output(record),
+        output: make::output(record, bodies),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))

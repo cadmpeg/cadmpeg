@@ -43,7 +43,7 @@ pub mod precision;
 pub mod records;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-pub mod topology;
+pub(crate) mod topology;
 pub mod xmt;
 pub mod xt;
 
@@ -68,7 +68,7 @@ impl<'a> SchemaToken<'a> {
 
     /// Exclusive byte end of the token in the supplied prologue.
     #[must_use]
-    pub const fn end(self) -> usize {
+    pub(crate) const fn end(self) -> usize {
         self.offset + self.value.len()
     }
 }
@@ -100,7 +100,7 @@ pub fn find_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
 /// length bounds the token even when the first record begins with an ASCII
 /// token character.
 #[must_use]
-pub fn find_u8_length_prefixed_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
+pub(crate) fn find_u8_length_prefixed_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
     prologue
         .windows(4)
         .enumerate()

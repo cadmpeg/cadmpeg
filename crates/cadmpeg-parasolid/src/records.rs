@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 mod base;
 pub mod deltas;
 pub(crate) mod fields;
-pub use fields::NodeFields;
 pub mod group;
 pub mod primary;
 pub mod text;
@@ -25,7 +24,7 @@ pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
 /// A base schema that embedded edit programs refer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BaseVersion {
+pub(crate) enum BaseVersion {
     /// Base schema 11000, the base of the embedded carrier form.
     V11000,
     /// Base schema 11004.
@@ -422,7 +421,7 @@ fn read_definition(
 
 /// One first-use schema declaration and the base fields its program consumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EditProgram {
+pub(crate) struct EditProgram {
     plan: SchemaPlan,
     base_consumed: usize,
     base_len: usize,
@@ -431,14 +430,8 @@ pub struct EditProgram {
 impl EditProgram {
     /// The effective field list the declaration establishes.
     #[must_use]
-    pub const fn plan(&self) -> &SchemaPlan {
+    pub(crate) const fn plan(&self) -> &SchemaPlan {
         &self.plan
-    }
-
-    /// Whether the program copied or deleted every base field before `Z`.
-    #[must_use]
-    pub const fn consumes_base(&self) -> bool {
-        self.base_consumed == self.base_len
     }
 }
 
@@ -453,7 +446,7 @@ impl EditProgram {
 ///
 /// Returns [`CodecError::Malformed`] when a field name fails the shared
 /// printable-name check after it was read.
-pub fn read_edit_program(
+pub(crate) fn read_edit_program(
     view: &mut View<'_>,
     version: BaseVersion,
     kind: u16,

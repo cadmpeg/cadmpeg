@@ -341,7 +341,9 @@ pub(crate) fn write_semantic(
     let face_sense_edits = validate_face_sense_edits(natives, baseline.ir(), target)?;
     let coedge_sense_edits =
         validate_coedge_sense_edits(&baseline.ir().geometry.coedges, &target.geometry.coedges)?;
-    let history_state_edits = validate_history_state_edits(natives)?;
+    let history_state_edits = validate_history_state_edits(natives, |histories| {
+        crate::history::restore_state_children(ctx, &source.scan, histories)
+    })?;
     let creation_timestamp_edits = validate_creation_timestamp_edits(natives)?;
     let edge_continuity_edits = validate_edge_continuity_edits(natives)?;
     let edge_ownership_edits = validate_edge_ownership_edits(natives, target)?;

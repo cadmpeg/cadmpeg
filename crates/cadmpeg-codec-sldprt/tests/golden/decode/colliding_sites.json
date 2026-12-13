@@ -44,7 +44,7 @@
           },
           "sense": "forward",
           "shell": "sldprt:brep:shell#0@block@250",
-          "surface": "sldprt:brep:surf#10@block@250"
+          "surface": "sldprt:brep:surf#0@block@250"
         },
         {
           "id": "sldprt:brep:face#10@block@8",
@@ -54,7 +54,7 @@
           },
           "sense": "forward",
           "shell": "sldprt:brep:shell#0@block@8",
-          "surface": "sldprt:brep:surf#10@block@8"
+          "surface": "sldprt:brep:surf#0@block@8"
         }
       ],
       "loops": [],
@@ -114,7 +114,7 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10@block@250"
+          "id": "sldprt:brep:surf#0@block@250"
         },
         {
           "geometry": {
@@ -138,7 +138,7 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10@block@8"
+          "id": "sldprt:brep:surf#0@block@8"
         }
       ],
       "vertices": []
@@ -326,39 +326,15 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "body.resolution-unread",
-            "kind": "decode_diagnostic",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "body sldprt:brep:body#0 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "body.resolution-unread",
-            "kind": "decode_diagnostic",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "body sldprt:brep:body#0 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "record.undecoded",
             "kind": "decode_diagnostic",
             "namespace": "decode"
           }
         },
-        "message": "record sldprt:brep:edge#40@block@250 stream=\"Contents/Config-1-Partition\" offset=215 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30@block@250, sldprt:brep:coedge#31@block@250, sldprt:brep:loop#20@block@250]",
+        "message": "record sldprt:brep:loop#20@block@250 stream=\"Contents/Config-1-Partition\" offset=171 given up: sldprt/topology.not-transferred: LOOP 20 of FACE 10 is withheld: the face's loop chain does not resolve: FIN 30 in LOOP 20 refers to unresolved EDGE 40; dropped=[sldprt:brep:coedge#30@block@250, sldprt:brep:coedge#31@block@250, sldprt:brep:coedge#32@block@250]; marked=[sldprt:brep:face#10@block@250]",
         "provenance": {
           "format": "sldprt",
-          "offset": 215,
+          "offset": 171,
           "stream": "Contents/Config-1-Partition"
         },
         "severity": "warning"
@@ -367,63 +343,65 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#42@block@250 stream=\"Contents/Config-1-Partition\" offset=275 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#32@block@250]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 275,
-          "stream": "Contents/Config-1-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#40@block@8 stream=\"Contents/Config-0-Partition\" offset=215 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30@block@8, sldprt:brep:coedge#31@block@8, sldprt:brep:loop#20@block@8]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 215,
-          "stream": "Contents/Config-0-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#42@block@8 stream=\"Contents/Config-0-Partition\" offset=275 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#32@block@8]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 275,
-          "stream": "Contents/Config-0-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "topology.vertex-record-unresolved",
+            "code": "topology.not-transferred",
             "kind": "topology_not_transferred",
             "namespace": "sldprt"
           }
         },
-        "message": "6 referenced VERTEX record(s) lack a uniquely framed record with a verified owner class and IR-supported tolerance.",
+        "message": "FACE 10 has an unresolved boundary: FIN 30 in LOOP 20 refers to unresolved EDGE 40; face sldprt:brep:face#10 is stated partial",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "body.resolution-unread",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "body sldprt:brep:body#0 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "record.undecoded",
+            "kind": "decode_diagnostic",
+            "namespace": "decode"
+          }
+        },
+        "message": "record sldprt:brep:loop#20@block@8 stream=\"Contents/Config-0-Partition\" offset=171 given up: sldprt/topology.not-transferred: LOOP 20 of FACE 10 is withheld: the face's loop chain does not resolve: FIN 30 in LOOP 20 refers to unresolved EDGE 40; dropped=[sldprt:brep:coedge#30@block@8, sldprt:brep:coedge#31@block@8, sldprt:brep:coedge#32@block@8]; marked=[sldprt:brep:face#10@block@8]",
+        "provenance": {
+          "format": "sldprt",
+          "offset": 171,
+          "stream": "Contents/Config-0-Partition"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "topology.not-transferred",
+            "kind": "topology_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "FACE 10 has an unresolved boundary: FIN 30 in LOOP 20 refers to unresolved EDGE 40; face sldprt:brep:face#10 is stated partial",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "body.resolution-unread",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "body sldprt:brep:body#0 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
         "severity": "warning"
       },
       {
@@ -521,37 +499,37 @@
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:surf#10@block@250": {
+        "sldprt:brep:surf#0@block@250": {
           "fields": {
-            "geometry.value.u_axis": "derived"
+            "geometry": "derived"
           },
           "kind": "fields"
         },
-        "sldprt:brep:surf#10@block@8": {
+        "sldprt:brep:surf#0@block@8": {
           "fields": {
-            "geometry.value.u_axis": "derived"
+            "geometry": "derived"
           },
           "kind": "fields"
         }
       },
       "provenance": {
         "sldprt:brep:face#10@block@250": {
-          "offset": 91,
+          "offset": 132,
           "stream": "Contents/Config-1-Partition",
-          "tag": "00_0e"
+          "tag": "FACE"
         },
         "sldprt:brep:face#10@block@8": {
-          "offset": 91,
+          "offset": 132,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "FACE"
         },
-        "sldprt:brep:surf#10@block@250": {
-          "offset": 0,
+        "sldprt:brep:surf#0@block@250": {
+          "offset": 41,
           "stream": "Contents/Config-1-Partition",
           "tag": "compact_surface"
         },
-        "sldprt:brep:surf#10@block@8": {
-          "offset": 0,
+        "sldprt:brep:surf#0@block@8": {
+          "offset": 41,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_surface"
         },

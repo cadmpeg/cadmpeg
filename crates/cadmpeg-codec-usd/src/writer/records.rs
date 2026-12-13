@@ -18,11 +18,13 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, LoopRing, Sense,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use cadmpeg_tessellate::{CoedgeTrace, Tessellator};
+use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, Tessellator};
 
 use super::brep::FaceMeshes;
 
@@ -1026,6 +1028,66 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some(index)
     }
 
+    /// The vertex record of `ring` on a face on `surface` when all of these
+    /// hold: the ring is one coedge with no pcurve and no pole occurrence; no
+    /// other coedge uses its edge; the edge is a point edge; and `surface` is
+    /// an analytic cone whose apex, or an analytic sphere one of whose poles,
+    /// lies within the vertex reach of the edge of the vertex.
+    fn apex(&mut self, ring: &LoopRing, surface: Reference) -> Option<usize> {
+        let ([coedge_id], []) = (ring.coedges(), ring.vertex_uses()) else {
+            return None;
+        };
+        let coedge = self.index.coedges(coedge_id.as_str(), StandardIndex)?;
+        if !coedge.pcurves.is_empty() {
+            return None;
+        }
+        let edge = self.index.edges(coedge.edge.as_str(), StandardIndex)?;
+        let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
+        if !self.point_edge(edge, vertices) {
+            return None;
+        }
+        let (Catalog::Analytic, index) = surface else {
+            return None;
+        };
+        let vertex = *self.brep.vertices.get(vertices[0])?;
+        let reach = self.vertex_reach(edge);
+        let at_singular_point = singular_points(self.brep.analytic_surfaces.get(index)?)
+            .into_iter()
+            .any(|point| {
+                let gap = [0, 1, 2].map(|axis| point[axis] - vertex[axis]);
+                dot(gap, gap).sqrt() <= reach
+            });
+        let alone = || {
+            self.ir
+                .geometry
+                .coedges
+                .iter()
+                .filter(|other| other.edge == coedge.edge)
+                .take(2)
+                .count()
+                == 1
+        };
+        (at_singular_point && alone()).then_some(vertices[0])
+    }
+
+    /// The larger of the linear tolerance of the document and the start
+    /// vertex tolerance of `edge`.
+    fn vertex_reach(&self, edge: &Edge) -> f64 {
+        edge.start()
+            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
+            .and_then(|start| start.tolerance)
+            .map_or(self.brep.tolerance, |tolerance| {
+                tolerance.get().max(self.brep.tolerance)
+            })
+    }
+
+    /// The larger of the vertex reach and the edge tolerance of `edge`.
+    fn point_reach(&self, edge: &Edge) -> f64 {
+        edge.tolerance.map_or(self.vertex_reach(edge), |tolerance| {
+            tolerance.get().max(self.vertex_reach(edge))
+        })
+    }
+
     /// Whether `edge`, whose start and end vertex records are `vertices`,
     /// has one vertex at both ends and a degenerate curve whose point lies
     /// within the largest of the linear tolerance of the document, the vertex
@@ -1042,15 +1104,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let Some(vertex) = self.brep.vertices.get(vertices[0]) else {
             return false;
         };
-        let vertex_tolerance = edge
-            .start()
-            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
-            .and_then(|start| start.tolerance);
-        let reach = [edge.tolerance, vertex_tolerance]
-            .into_iter()
-            .flatten()
-            .map(cadmpeg_ir::scalar::PositiveLength::get)
-            .fold(self.brep.tolerance, f64::max);
+        let reach = self.point_reach(edge);
         let offset = [0, 1, 2].map(|axis| point(degenerate.point().get())[axis] - vertex[axis]);
         vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
@@ -1271,12 +1325,24 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             let Some(loop_) = self.index.loops(loop_id.as_str(), StandardIndex) else {
                 continue;
             };
+            // The first loop of a face is its outer loop (spec §17.2).
+            let apex = match &loop_.boundary {
+                LoopBoundary::Ring(ring) if !loops.is_empty() => self.apex(ring, surface),
+                LoopBoundary::Ring(_) | LoopBoundary::Vertex { .. } => None,
+            };
             match &loop_.boundary {
                 LoopBoundary::Vertex { vertex, .. } => {
                     let vertex = self.vertex(vertex);
                     self.brep.loops.push(LoopRecord {
                         oriented_edges: Vec::new(),
                         vertex,
+                        poles: Vec::new(),
+                    });
+                }
+                LoopBoundary::Ring(_) if apex.is_some() => {
+                    self.brep.loops.push(LoopRecord {
+                        oriented_edges: Vec::new(),
+                        vertex: apex,
                         poles: Vec::new(),
                     });
                 }
@@ -1451,9 +1517,25 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
-    /// A degree-one NURBS pcurve through a derived trace, parameterized by
-    /// its chord length in the record chart.
+    /// The NURBS pcurve of a derived trace in the record chart: the cubic
+    /// pcurve the tessellator derived, or a degree-one pcurve through the
+    /// traced parameters, parameterized by its chord length.
     fn derived_pcurve(&mut self, trace: &CoedgeTrace, chart: Chart) -> Option<Reference> {
+        if let Some(derived) = &trace.derived {
+            let points: Vec<[f64; 2]> = derived
+                .control_points
+                .iter()
+                .map(|uv| chart.apply(*uv))
+                .collect();
+            self.brep.nurbs_pcurves.push(NurbsCurveRecord {
+                order: DerivedPcurve::DEGREE + 1,
+                weights: vec![1.0; points.len()],
+                points,
+                knots: derived.knots.clone(),
+                form: Form::Open,
+            });
+            return Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1));
+        }
         let mut points: Vec<[f64; 2]> = Vec::new();
         for uv in &trace.uv {
             let mapped = chart.apply(*uv);
@@ -1815,6 +1897,18 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
                 .then_some(placed)
         }
         _ => None,
+    }
+}
+
+/// The points at which `surface` collapses: the apex of a cone and the two
+/// poles of a sphere.
+fn singular_points(surface: &AnalyticSurface) -> Vec<[f64; 3]> {
+    let Frame { position, axis, .. } = surface.frame;
+    let along = |distance: f64| [0, 1, 2].map(|k| distance.mul_add(axis[k], position[k]));
+    match (surface.kind, surface.params.as_slice()) {
+        (SurfaceKind::Cone, [radius, angle, ..]) => vec![along(-radius / angle.portable_tan())],
+        (SurfaceKind::Sphere, [radius, ..]) => vec![along(*radius), along(-radius)],
+        _ => Vec::new(),
     }
 }
 

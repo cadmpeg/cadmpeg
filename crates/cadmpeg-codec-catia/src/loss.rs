@@ -78,6 +78,16 @@ pub(crate) enum CatiaLossCode {
     GeometryRuledSheetExtended,
     /// A stated result V window differs from the retained rolling-ball chart.
     GeometryRollingResultWindowInferred,
+    /// A rolling chart uses a reference-closed eight-reference construction.
+    GeometryRollingConstructionReadingInferred,
+    /// Native rolling result rails select the offset sign at each support layer.
+    GeometryRollingOffsetReadingInferred,
+    /// A padded single-span pcurve carries an unassigned terminal control.
+    GeometryPcurveTerminalReadingInferred,
+    /// A corroborated shared vertex replaces an indirect reflected-circle station.
+    GeometrySphericalStationReadingInferred,
+    /// A primary spline station meets an indirectly selected mapped endpoint.
+    GeometrySplineEndpointReadingInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
     /// A planar shared-edge lift uses a native parameter-map fit tolerance.
@@ -281,6 +291,21 @@ impl CatiaLossCode {
             Self::GeometryRuledSheetExtended => "geometry.ruled-sheet-extended",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
             Self::GeometryRollingResultWindowInferred => "geometry.rolling-result-window-inferred",
+            Self::GeometryRollingConstructionReadingInferred => {
+                "geometry.rolling-construction-reading-inferred"
+            }
+            Self::GeometryRollingOffsetReadingInferred => {
+                "geometry.rolling-offset-reading-inferred"
+            }
+            Self::GeometryPcurveTerminalReadingInferred => {
+                "geometry.pcurve-terminal-reading-inferred"
+            }
+            Self::GeometrySphericalStationReadingInferred => {
+                "geometry.spherical-station-reading-inferred"
+            }
+            Self::GeometrySplineEndpointReadingInferred => {
+                "geometry.spline-endpoint-reading-inferred"
+            }
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
             Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
@@ -435,7 +460,12 @@ impl CatiaLossCode {
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
-            | Self::GeometryRollingResultWindowInferred => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryRollingResultWindowInferred
+            | Self::GeometryRollingConstructionReadingInferred
+            | Self::GeometryRollingOffsetReadingInferred
+            | Self::GeometrySplineEndpointReadingInferred
+            | Self::GeometrySphericalStationReadingInferred
+            | Self::GeometryPcurveTerminalReadingInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
             | Self::GeometryRuledSheetExtended
@@ -577,6 +607,11 @@ mod tests {
                 "geometry.rolling-sheet-extended",
                 "geometry.ruled-sheet-extended",
                 "geometry.rolling-result-window-inferred",
+                "geometry.rolling-construction-reading-inferred",
+                "geometry.rolling-offset-reading-inferred",
+                "geometry.pcurve-terminal-reading-inferred",
+                "geometry.spherical-station-reading-inferred",
+                "geometry.spline-endpoint-reading-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",
                 "geometry.surface-parameters-not-transferred",

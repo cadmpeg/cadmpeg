@@ -46,6 +46,12 @@ fn dialect(bytes: &[u8]) -> String {
 
 #[test]
 fn plain_json_and_container_designs_classify_by_encoding_and_format() {
+    let json87 = serde_json::to_vec(&box_document("solidcraft/87")).unwrap();
+    assert_eq!(dialect(&json87), "solidcraft:json-v87");
+    assert_eq!(
+        dialect(&container(&box_document("solidcraft/87"), &[])),
+        "solidcraft:container-1-v87"
+    );
     let json57 = serde_json::to_vec(&box_document("solidcraft/57")).unwrap();
     let json13 = serde_json::to_vec(&box_document("solvecraft/13")).unwrap();
     assert_eq!(dialect(&json57), "solidcraft:json-v57");
@@ -60,8 +66,18 @@ fn plain_json_and_container_designs_classify_by_encoding_and_format() {
     );
     assert_eq!(
         dialect(&container(&box_document("solidcraft/58"), &[])),
-        "solidcraft:unknown"
+        "solidcraft:container-1-v58-86"
     );
+}
+
+#[test]
+fn cli_saved_cache_transfers_a_body() {
+    let bytes = include_bytes!("../tests/fixtures/cli-saved.sc");
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(result.report().geometry_transferred());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
 }
 
 #[test]
@@ -607,7 +623,7 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     let kind = |index: usize| features[index]["definition"]["operation"]["kind"].clone();
     assert_eq!(kind(2), "split");
     assert_eq!(kind(3), "split");
-    assert_eq!(kind(4), "native");
+    assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
     assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
@@ -616,9 +632,15 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         .to_string()
         .contains("solidcraft:design:feature#2"));
     assert_eq!(
-        features[3]["definition"]["operation"]["value"]["mode"]["tools"]["kind"],
-        "plane"
+        features[3]["definition"]["operation"]["value"]["mode"]["targets"]["picks"]["kind"],
+        "unread"
     );
+    let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    assert_eq!(origin_split["tools"]["kind"], "plane");
+    assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
+    assert!(origin_split["tools"]["inputs"]
+        .to_string()
+        .contains("xy_plane"));
 }
 
 #[test]
@@ -960,6 +982,38 @@ fn a_current_two_sided_extrude_keeps_the_side_of_each_distance() {
 }
 
 #[test]
+fn through_all_extrude_direction_follows_the_saved_format() {
+    for (format, by_direction, expected) in [
+        ("solidcraft/51", false, false),
+        ("solidcraft/52", false, true),
+        ("solidcraft/87", true, false),
+    ] {
+        let document = json!({
+            "format": format, "name": "T", "units": "mm", "params": [],
+            "features": [
+                {"id": 1, "name": "S", "suppressed": false, "type": "sketch",
+                 "plane": {"type": "origin", "name": "XY"},
+                 "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                                       {"id": "c", "pos": [0.0, 0.0]}],
+                            "curves": [{"id": "c1", "type": "circle", "c": 1, "r": 2.0}],
+                            "constraints": []}},
+                {"id": 2, "name": "E", "suppressed": false, "type": "extrude", "sketch": 1,
+                 "profiles": {"type": "all"}, "operation": "new_body",
+                 "extent": {"distance": "-10 mm", "direction": "positive", "through_all": true,
+                            "through_all_by_direction": by_direction}}
+            ]
+        });
+        let decoded = features(&serde_json::to_vec(&document).unwrap());
+        let operation = &decoded[1]["definition"]["operation"]["value"];
+        assert_eq!(
+            operation["direction"]["reversed"],
+            literal(expected),
+            "{format}"
+        );
+    }
+}
+
+#[test]
 fn values_the_document_does_not_state_are_not_byte_exact() {
     let document = json!({
         "format": "solidcraft/57",
@@ -1111,6 +1165,8 @@ fn body_and_face_looks_colour_the_cached_body() {
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
 
+mod suppressed_body;
+
 mod replay {
     use std::io::Cursor;
 
@@ -1139,7 +1195,7 @@ mod replay {
                 .decode(&mut Cursor::new(bytes), &full())
                 .unwrap(),
         );
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(request),
@@ -1180,14 +1236,19 @@ mod replay {
     }
 
     fn plan_bytes(decoded: &EditableDecodeResult, request: TargetRequest<'_>) -> Vec<u8> {
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(request),
             )
             .unwrap();
+        let TargetRequest::Explicit(expected) = request else {
+            panic!("expected an explicit target");
+        };
+        assert_eq!(plan.report().target().unwrap().as_str(), expected);
         let mut out = Vec::new();
         plan.write_to(&mut out).unwrap();
+        assert_eq!(super::dialect(&out), expected);
         out
     }
 
@@ -1221,7 +1282,7 @@ mod replay {
         );
         let packed = plan_bytes(
             &decoded,
-            TargetRequest::Explicit("solidcraft:container-1-v57"),
+            TargetRequest::Explicit("solidcraft:container-1-v87"),
         );
         assert!(packed.starts_with(b"PK"));
         assert_eq!(features(&packed), features(&json));
@@ -1231,7 +1292,7 @@ mod replay {
                 .decode(&mut Cursor::new(&packed), &full())
                 .unwrap(),
         );
-        let plain = plan_bytes(&again, TargetRequest::Explicit("solidcraft:json-v57"));
+        let plain = plan_bytes(&again, TargetRequest::Explicit("solidcraft:json-v87"));
         assert_eq!(features(&plain), features(&json));
     }
 
@@ -1244,7 +1305,7 @@ mod replay {
                 .unwrap(),
         );
         decoded.ir_mut().source = None;
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Inherit))
             .unwrap();
         let mut out = Vec::new();
@@ -1262,14 +1323,14 @@ mod replay {
                 .decode(&mut Cursor::new(&json), &full())
                 .unwrap(),
         );
-        let error = SolidcraftCodec
+        let error = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Explicit("solidcraft:json-v56")),
             )
             .unwrap_err();
         assert!(
-            error.to_string().contains("solidcraft:container-1-v57"),
+            error.to_string().contains("solidcraft:container-1-v87"),
             "{error}"
         );
     }
@@ -1291,7 +1352,7 @@ mod replay {
                 .unwrap(),
         );
         decoded.ir_mut().source = None;
-        let error = SolidcraftCodec
+        let error = crate::test_support::encoder()
             .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Inherit))
             .unwrap_err();
         assert!(error.to_string().contains("Round"), "{error}");
@@ -1309,7 +1370,7 @@ mod replay {
             cadmpeg_core::nonblank_const!("document_name"),
             "Edited".to_owned(),
         );
-        let error = SolidcraftCodec
+        let error = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Inherit),
@@ -1343,7 +1404,7 @@ mod replay {
                 });
             }
         }
-        let plan = SolidcraftCodec
+        let plan = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Inherit),
@@ -1426,6 +1487,7 @@ mod replay {
     #[test]
     #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
     fn write_files_for_the_native_check() {
+        type Scenario = (&'static str, fn() -> cadmpeg_ir::document::CadIr);
         let Some(dir) = std::env::var_os("SOLIDCRAFT_WRITE_DIR") else {
             return;
         };
@@ -1448,6 +1510,72 @@ mod replay {
             with_expression(&json, "w", "35 mm"),
         )
         .unwrap();
+        let scenarios: [Scenario; 14] = super::sketch_writer::native_scenarios();
+        for (name, scenario) in scenarios {
+            let scenario = scenario();
+            let plan = crate::test_support::encoder()
+                .plan(
+                    EncodeInput::new(&scenario, None)
+                        .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
+                )
+                .unwrap();
+            let mut bytes = Vec::new();
+            plan.write_to(&mut bytes).unwrap();
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        std::fs::write(
+            dir.join("suppressed-body.sc"),
+            super::suppressed_body::suppressed_body_remove(),
+        )
+        .unwrap();
+        let mut formula = box_document("solidcraft/87");
+        formula["params"] = cadmpeg_core::json!([
+            {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},
+            {"name": "len", "expr": "2 * w + 5 mm", "unit": "mm", "model": false}
+        ]);
+        formula["features"][0]["length"] = cadmpeg_core::json!("len");
+        let bytes = serde_json::to_vec(&formula).unwrap();
+        let mut formula_ir = EditableDecodeResult::from(
+            SolidcraftCodec
+                .decode(&mut Cursor::new(bytes), &full())
+                .unwrap(),
+        );
+        let length = formula_ir
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "len")
+            })
+            .unwrap()
+            .id
+            .clone();
+        let mut ir = formula_ir.ir_mut();
+        ir.source = None;
+        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("expected primitive")
+        };
+        let cadmpeg_ir::design::ops::swept::PrimitiveShape::Box { size } = &mut primitive.shape
+        else {
+            panic!("expected box")
+        };
+        size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(length));
+        drop(ir);
+        let plan = crate::test_support::encoder()
+            .plan(
+                EncodeInput::new(formula_ir.ir(), None)
+                    .with_target(TargetRequest::Explicit("solidcraft:container-1-v87")),
+            )
+            .unwrap();
+        let mut output = Vec::new();
+        plan.write_to(&mut output).unwrap();
+        std::fs::write(dir.join("formula.sc"), output).unwrap();
         // Generated from the model alone, without its source.
         let mut decoded = EditableDecodeResult::from(
             SolidcraftCodec
@@ -1458,14 +1586,14 @@ mod replay {
         for (name, request) in [
             (
                 "generated.sc",
-                TargetRequest::Explicit("solidcraft:container-1-v57"),
+                TargetRequest::Explicit("solidcraft:container-1-v87"),
             ),
             (
                 "generated.json.sc",
-                TargetRequest::Explicit("solidcraft:json-v57"),
+                TargetRequest::Explicit("solidcraft:json-v87"),
             ),
         ] {
-            let plan = SolidcraftCodec
+            let plan = crate::test_support::encoder()
                 .plan(EncodeInput::new(decoded.ir(), None).with_target(request))
                 .unwrap();
             let mut out = Vec::new();
@@ -1804,10 +1932,10 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
     );
     let mut source_less = decoded.ir().clone();
     source_less.source = None;
-    let plan = SolidcraftCodec
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&source_less, None)
-                .with_target(TargetRequest::Explicit("solidcraft:json-v57")),
+                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
         .unwrap();
     let mut generated = Vec::new();
@@ -1820,3 +1948,52 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
     let d2 = params.iter().find(|p| p["name"] == "d2").unwrap();
     assert_eq!(d2["expr"], "n");
 }
+
+#[test]
+fn generated_primitive_keeps_its_parameter_binding() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+
+    let document = box_document("solidcraft/87");
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let mut decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(&bytes),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let parameter = decoded.ir().design.parameters[0].id.clone();
+    {
+        let mut ir = decoded.ir_mut();
+        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("expected primitive")
+        };
+        let cadmpeg_ir::design::ops::swept::PrimitiveShape::Box { size } = &mut primitive.shape
+        else {
+            panic!("expected box")
+        };
+        size[0] = Some(cadmpeg_ir::design::dimension::Dimension::Parameter(
+            parameter,
+        ));
+    }
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(decoded.ir(), None)
+                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut generated = Vec::new();
+    plan.write_to(&mut generated).unwrap();
+    let result: serde_json::Value =
+        cadmpeg_core::serde_erase::json::from_slice(&generated).unwrap();
+    assert_eq!(result["features"][0]["length"], "w");
+}
+
+mod live_chain;
+pub(crate) mod sketch_writer;

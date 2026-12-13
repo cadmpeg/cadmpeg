@@ -1173,6 +1173,7 @@ fn surface_refusal_causes(stream: &[u8]) -> Vec<cadmpeg_ir::unknown::part::Cause
         index: 0,
         ordinal: 0,
         name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
+        part_name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
         holder: cadmpeg_ir::ids::Identity::new("nx:container:parasolid#0")
             .expect("identity grammar"),
     };
@@ -1271,4 +1272,62 @@ fn pruning_keeps_the_curves_a_kept_procedural_surface_references() {
             curve.as_str()
         );
     }
+}
+
+#[test]
+fn a_periodic_b_curve_ring_range_spans_one_period_from_its_ring_vertex() {
+    with_decode_context(|geometry_ctx| {
+        let curve = CurveId::mint("test:model:entity#synthetic:curve").expect("identity grammar");
+        let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            2,
+            vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(4.0, 0.0, 0.0),
+                Point3::new(4.0, 4.0, 0.0),
+                Point3::new(0.0, 4.0, 0.0),
+            ],
+            None,
+            true,
+        )
+        .expect("valid periodic test curve");
+        let solved = SolvedCurveGeometry::Nurbs(nurbs);
+        let [low, high] = solved
+            .closed_traversal_range()
+            .expect("a periodic curve is closed")
+            .endpoints();
+        let geometry = CurveGeometry::Solved(solved);
+        let range = super::ring_bcurve_domain(&geometry).expect("a ring range");
+        assert_eq!(range, [-2.0, -2.0 + (high - low)]);
+        let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
+        let mut cache = CurvePointCache::default();
+        let mut point = |parameter: f64| {
+            cache
+                .point_with_budget(&curve, &geometry, parameter, &budget)
+                .expect("evaluation stays within session limits")
+                .expect("NURBS evaluation")
+                .get()
+        };
+        let [start, end] = range.map(&mut point);
+        assert!(start.distance(end) < 1.0e-9);
+    });
+}
+
+#[test]
+fn an_unclamped_open_b_curve_has_no_ring_range() {
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            1,
+            vec![-1.0, 0.0, 1.0, 2.0, 3.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 0.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .expect("valid test curve"),
+    ));
+    assert_eq!(super::ring_bcurve_domain(&geometry), None);
 }

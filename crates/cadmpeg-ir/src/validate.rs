@@ -11,7 +11,7 @@
 use crate::document::CadIr;
 use crate::index::identities::IdentitySet;
 use crate::report::{
-    check::{Check, Finding, Ruled, ValidationReport},
+    check::{Check, Finding, Ruled, ValidationCoverage, ValidationReport},
     Severity,
 };
 use crate::source_fidelity::SourceFidelity;
@@ -610,6 +610,7 @@ fn validate_model_with_index<'ir>(
     run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
 
     Ok(ValidationReport {
+        coverage: ValidationCoverage::for_document(ir),
         entity_counts: crate::document::census::count(ids.native_view()),
         findings,
     })

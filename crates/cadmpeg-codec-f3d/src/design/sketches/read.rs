@@ -138,6 +138,19 @@ pub(crate) fn read(
         &mut out.spatial,
     ));
     constraints(ctx, sources, &mut out)?;
+    let fixed = crate::design::constraints::spatial_fixed_point_constraints(
+        sources.points,
+        sources.relations,
+        &out.spatial_entities,
+        &out.spatial_constraints,
+    );
+    out.spatial_constraints.extend(fixed);
+    out.spatial_constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    losses.extend(crate::design::constraints::fixed_point_losses(
+        sources.points,
+        &out.entities,
+        &out.spatial_constraints,
+    ));
     let stated = out
         .constraints
         .iter()

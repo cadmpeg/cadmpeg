@@ -225,6 +225,9 @@ pub(crate) enum StepLossCode {
     UnknownSurfaceFaceOmitted,
     /// Geometry carriers were not written.
     GeometryCarrierNotWritten,
+    /// Construction-only carriers were not written; the geometry written for
+    /// the shape does not depend on them.
+    GeometryConstructionCarrierNotWritten,
     /// Coedge pcurve carriers use unwritable geometry or surface references.
     PcurveCarrierUnwritable,
     /// Pcurves on helix surfaces written as fitted B-spline surfaces, whose
@@ -598,6 +601,9 @@ impl StepLossCode {
             Self::CurvelessEdgeOmitted => "geometry.curveless-edge-omitted",
             Self::UnknownSurfaceFaceOmitted => "geometry.unknown-surface-face-omitted",
             Self::GeometryCarrierNotWritten => "geometry.carrier-not-written",
+            Self::GeometryConstructionCarrierNotWritten => {
+                "geometry.construction-carrier-not-written"
+            }
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
@@ -781,6 +787,7 @@ impl StepLossCode {
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::OccurrencePlacementInferred => Severity::Info,
             _ => Severity::Warning,
         }
@@ -858,6 +865,7 @@ impl StepLossCode {
             | Self::PmiLengthUnitUnresolved
             | Self::PmiAngleUnitUnresolved
             | Self::GeometryCarrierNotWritten
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::HelixFitFailed
             | Self::InstancePrototypeBodiesOmitted
             | Self::ProceduralDefinitionNotWritten => LossTaxonomy::GeometryNotTransferred,
@@ -1142,6 +1150,7 @@ mod tests {
                 "geometry.curveless-edge-omitted",
                 "geometry.unknown-surface-face-omitted",
                 "geometry.carrier-not-written",
+                "geometry.construction-carrier-not-written",
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "assembly.occurrence-omitted-no-parent-product",

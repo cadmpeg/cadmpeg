@@ -360,7 +360,11 @@
                   "resolved_in": {}
                 },
                 "native_options": {},
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -2575,7 +2579,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "dfd804088dd2e1f95389ffb3e841cf818de0243cc833d2281b97d38756ac963c",
+    "content_digest": "3599e23480ca5297405c617ef674fc6b275b7f4b346c43507ff99e28ec9a8782",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

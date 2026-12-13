@@ -180,7 +180,7 @@ pub(crate) fn project(
         body_states: &records.body_states,
         losses: &mut found,
     };
-    let read = reader.read(walk.scan, &mut evaluations, &mut carried);
+    let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
     let outcome = match read {
@@ -1384,7 +1384,7 @@ impl<'r> Reader<'r, '_> {
     /// not hold. The inner error says why no state of the scope is stated.
     fn read(
         &mut self,
-        scan: &ContainerScan<'_>,
+        source: HistorySource<'_>,
         out: &mut Vec<Evaluation>,
         carried: &mut Vec<UnknownRecord>,
     ) -> Result<Result<(), String>, CodecError> {
@@ -1407,7 +1407,7 @@ impl<'r> Reader<'r, '_> {
                 }
             }
         };
-        let mut histories = match histories(scan)? {
+        let mut histories = match histories(source)? {
             Ok(histories) => histories,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -2458,49 +2458,109 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-/// The model blobs of the document that hold a history partition. The inner
-/// error says why one of them is not read.
-fn histories<'s>(
-    scan: &'s ContainerScan<'_>,
-) -> Result<Result<Vec<History<'s>>, String>, CodecError> {
+/// A member is walked while its archive is open. A standalone document
+/// can release the design streams before the first walk.
+#[derive(Clone, Copy)]
+pub(crate) enum HistorySource<'a> {
+    Member(&'a ContainerScan<'a>),
+    Standalone(&'a Result<HistoryBreps<'a>, CodecError>),
+}
+
+#[derive(Default)]
+pub(crate) struct HistoryBreps<'a> {
+    qualified: bool,
+    entries: Vec<HistoryBrep<'a>>,
+}
+
+struct HistoryBrep<'a> {
+    stream: String,
+    width: cadmpeg_asm::kernel_header::RefWidth,
+    bytes: &'a [u8],
+}
+
+impl<'a> HistoryBreps<'a> {
+    pub(crate) fn from_scan(
+        scan: &ContainerScan<'_>,
+        breps: &std::collections::BTreeMap<String, &'a [u8]>,
+    ) -> Result<Self, CodecError> {
+        let (qualified, blobs) = selected_blobs(scan)?;
+        let mut entries = Vec::with_capacity(blobs.len());
+        for blob in blobs {
+            let bytes = breps.get(blob.stream).ok_or_else(|| {
+                CodecError::malformed(format_args!("entry {} not found", blob.stream))
+            })?;
+            entries.push(HistoryBrep {
+                stream: blob.stream.to_owned(),
+                width: blob.width,
+                bytes,
+            });
+        }
+        Ok(Self { qualified, entries })
+    }
+}
+
+fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>>), CodecError> {
     let selection = crate::design::decode::body::design_model_selection(scan)?;
     let qualified = selection.blob_names.len() > 1;
     let mut out = Vec::new();
     for facts in crate::container::history_breps(scan) {
         let basename = facts.name.rsplit('/').next().unwrap_or(&facts.name);
-        if !selection.blob_names.iter().any(|name| name == basename) {
-            continue;
+        if selection.blob_names.iter().any(|name| name == basename) {
+            out.push(Blob {
+                bytes: scan.entry_bytes(&facts.name)?,
+                stream: &facts.name,
+                width: facts
+                    .kernel
+                    .as_ref()
+                    .and_then(crate::container::KernelFraming::asm_header)
+                    .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
+                        header.width
+                    }),
+                namespace: None,
+            });
         }
-        let namespace = if qualified {
-            let Some(namespace) = crate::decode::brep_identity_namespace(&facts.name) else {
+    }
+    Ok((qualified, out))
+}
+
+/// The model blobs of the document that hold a history partition. The inner
+/// error says why one of them is not read.
+fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, String>, CodecError> {
+    let (qualified, blobs) = match source {
+        HistorySource::Member(scan) => selected_blobs(scan)?,
+        HistorySource::Standalone(Err(error)) => return Ok(Err(error.to_string())),
+        HistorySource::Standalone(Ok(held)) => (
+            held.qualified,
+            held.entries
+                .iter()
+                .map(|entry| Blob {
+                    stream: &entry.stream,
+                    width: entry.width,
+                    bytes: entry.bytes,
+                    namespace: None,
+                })
+                .collect(),
+        ),
+    };
+    let mut out = Vec::new();
+    for mut blob in blobs {
+        let basename = blob.stream.rsplit('/').next().unwrap_or(blob.stream);
+        if qualified {
+            let Some(namespace) = crate::decode::brep_identity_namespace(blob.stream) else {
                 return Ok(Err(format!(
                     "the model blob {} has no namespace",
-                    facts.name
+                    blob.stream
                 )));
             };
-            Some(namespace)
-        } else {
-            None
-        };
-        let blob = Blob {
-            bytes: scan.entry_bytes(&facts.name)?,
-            stream: &facts.name,
-            width: facts
-                .kernel
-                .as_ref()
-                .and_then(crate::container::KernelFraming::asm_header)
-                .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
-                    header.width
-                }),
-            namespace,
-        };
+            blob.namespace = Some(namespace);
+        }
         let Some(states) = stored_states::state_ids(&blob) else {
             return Ok(Err(format!(
                 "the history of the model blob {} does not decode",
-                facts.name
+                blob.stream
             )));
         };
-        let space = match namespace {
+        let space = match blob.namespace {
             Some(namespace) => format!("f3d:brep/{namespace}/"),
             None => "f3d:brep:".to_owned(),
         };

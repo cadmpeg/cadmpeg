@@ -23,17 +23,17 @@ pub(crate) use self::registry_ids::*;
 /// other dialect is not listed here: an inherited target replays it.
 pub(crate) const TARGETS: &[cadmpeg_core::target::TargetDescriptor] = &[
     cadmpeg_core::target::TargetDescriptor {
-        id: SOLIDCRAFT_CONTAINER_1_V57,
+        id: SOLIDCRAFT_CONTAINER_1_V87,
         aliases: &[],
     },
     cadmpeg_core::target::TargetDescriptor {
-        id: SOLIDCRAFT_JSON_V57,
+        id: SOLIDCRAFT_JSON_V87,
         aliases: &[],
     },
 ];
 
 /// The newest released design format.
-pub(crate) const CURRENT_FORMAT: u32 = 57;
+pub(crate) const CURRENT_FORMAT: u32 = 87;
 
 /// Key of the container marker format in [`DialectMatch::declared`].
 const DECLARED_CONTAINER_FORMAT: &str = "container_format";
@@ -62,13 +62,15 @@ enum State {
 /// The document format band of a design document.
 enum Band {
     Current,
+    V57,
+    V58To86,
     Earlier,
-    /// The next format, which lists its pending changes; each is named here.
+    /// Format 58 with the pending changes admitted by the earlier reader.
     Pending,
 }
 
 /// The changes `SolidCraft` lists as pending after format 57. A design of the
-/// next format admits only when every change it lists is one of these, so an
+/// format 58 admits only when every change it lists is one of these, so an
 /// unknown change keeps the file on the residual path.
 const KNOWN_PENDING: &[&str] = &[
     "bounding-solid-side-margins",
@@ -86,12 +88,11 @@ const KNOWN_PENDING: &[&str] = &[
 
 fn band(header: &Header) -> Result<Band, String> {
     if !header.pending.is_empty() {
-        let next = CURRENT_FORMAT + 1;
         let known = header
             .pending
             .iter()
             .all(|name| KNOWN_PENDING.contains(&name.as_str()));
-        if known && header.tag.version() == Some(next) {
+        if known && header.tag.version() == Some(58) {
             return Ok(Band::Pending);
         }
         return Err(format!(
@@ -101,7 +102,9 @@ fn band(header: &Header) -> Result<Band, String> {
     }
     match header.tag.version() {
         Some(CURRENT_FORMAT) => Ok(Band::Current),
-        Some(version) if version < CURRENT_FORMAT => Ok(Band::Earlier),
+        Some(57) => Ok(Band::V57),
+        Some(58..=86) => Ok(Band::V58To86),
+        Some(version) if version < 57 => Ok(Band::Earlier),
         Some(version) => Err(format!(
             "the document declares format {version}, past the newest released format \
              {CURRENT_FORMAT}"
@@ -116,7 +119,9 @@ pub(crate) fn classify(encoding: Encoding<'_>, header: Option<&Header>) -> Diale
         (Encoding::Container(Marker::Drawing), _) => Ok(SOLIDCRAFT_DRAWING_CONTAINER_1),
         (Encoding::Container(Marker::Design | Marker::DraftDesign), Some(header)) => band(header)
             .map(|band| match band {
-                Band::Current => SOLIDCRAFT_CONTAINER_1_V57,
+                Band::Current => SOLIDCRAFT_CONTAINER_1_V87,
+                Band::V57 => SOLIDCRAFT_CONTAINER_1_V57,
+                Band::V58To86 => SOLIDCRAFT_CONTAINER_1_V58_86,
                 Band::Earlier => SOLIDCRAFT_CONTAINER_1_V1_56,
                 Band::Pending => SOLIDCRAFT_CONTAINER_1_V58_PENDING,
             }),
@@ -130,7 +135,9 @@ pub(crate) fn classify(encoding: Encoding<'_>, header: Option<&Header>) -> Diale
             Err("the container has no readable design document".to_owned())
         }
         (Encoding::Json, Some(header)) => band(header).map(|band| match band {
-            Band::Current => SOLIDCRAFT_JSON_V57,
+            Band::Current => SOLIDCRAFT_JSON_V87,
+            Band::V57 => SOLIDCRAFT_JSON_V57,
+            Band::V58To86 => SOLIDCRAFT_JSON_V58_86,
             Band::Earlier => SOLIDCRAFT_JSON_V1_56,
             Band::Pending => SOLIDCRAFT_JSON_V58_PENDING,
         }),
@@ -261,7 +268,7 @@ mod tests {
 
     #[test]
     fn newer_pending_and_foreign_files_are_residual() {
-        let newer = header(&json!({"format": "solidcraft/58", "features": []}));
+        let newer = header(&json!({"format": "solidcraft/88", "features": []}));
         let pending = header(&json!({
             "format": "solidcraft/57",
             "format_pending": ["a-change"],

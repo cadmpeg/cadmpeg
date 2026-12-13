@@ -48,6 +48,7 @@ mod migrate;
 mod notes;
 mod package;
 mod points;
+mod seed_replay;
 mod source;
 mod writer;
 
@@ -66,6 +67,29 @@ use cadmpeg_ir::ContainerSummary;
 /// Codec for `SolidCraft` designs.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SolidcraftCodec;
+
+/// Exports a neutral model as a STEP document.
+pub type StepExporter = fn(&cadmpeg_ir::document::CadIr) -> Result<Vec<u8>, CodecError>;
+
+/// Encoder with an optional STEP exporter for imported geometry.
+#[derive(Default)]
+pub struct SolidcraftEncoder {
+    step_exporter: Option<StepExporter>,
+}
+
+impl SolidcraftEncoder {
+    /// Creates an encoder without STEP export.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates an encoder that can embed STEP exports.
+    pub fn with_step_exporter(exporter: StepExporter) -> Self {
+        Self {
+            step_exporter: Some(exporter),
+        }
+    }
+}
 
 impl CodecBackend for SolidcraftCodec {
     const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
@@ -106,7 +130,25 @@ impl EncoderBackend for SolidcraftCodec {
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::plan(ctx, input, &target)
+        SolidcraftEncoder::new().plan_resolved(ctx, input, target)
+    }
+}
+
+impl EncoderBackend for SolidcraftEncoder {
+    const FORMAT: FormatId = <SolidcraftCodec as CodecBackend>::FORMAT;
+    const NAME: &'static str = "SolidCraft";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const REUSES_SOURCE: bool = true;
+    type Target = Catalog;
+    const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
+
+    fn plan_resolved(
+        &self,
+        ctx: &DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        target: ResolvedWrite<'_>,
+    ) -> Result<ExportBody, CodecError> {
+        writer::plan(ctx, input, &target, self.step_exporter)
     }
 }
 

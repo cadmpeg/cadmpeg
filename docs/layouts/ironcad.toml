@@ -10,6 +10,283 @@ blocks (§2). The `Brep Data` payload is a tree of u64-length nodes and u32-leng
 kernel records; only the record header has fixed offsets (§3).
 """
 
+# --- §1.3 Preview bitmap ---------------------------------------------------
+
+[[record]]
+name = "preview_bitmap_header"
+kind = "byte"
+section = "1.3"
+anchor = "The `Preview` stream holds one Windows bitmap file: a 54-byte header, a colour"
+size = 54
+parsed_by = "crates/cadmpeg-codec-ironcad/src/preview.rs"
+
+[[record.field]]
+name = "signature"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "| 0 | 2 | `signature` | `BM`. |"
+value = [0x42, 0x4d]
+
+[[record.field]]
+name = "file_size"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "| 2 | 4 | `file_size` | The stream length. |"
+
+[[record.field]]
+name = "reserved"
+offset = 6
+type = "bytes[4]"
+source = "spec"
+anchor = "| 6 | 4 | `reserved` | Two `u16` words `0`. |"
+value = [0, 0, 0, 0]
+
+[[record.field]]
+name = "pixel_offset"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "| 10 | 4 | `pixel_offset` |"
+
+[[record.field]]
+name = "header_size"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "| 14 | 4 | `header_size` | `40`. |"
+value = 40
+
+[[record.field]]
+name = "width"
+offset = 18
+type = "i32"
+source = "spec"
+anchor = "| 18 | 4 | `width` |"
+
+[[record.field]]
+name = "height"
+offset = 22
+type = "i32"
+source = "spec"
+anchor = "| 22 | 4 | `height` |"
+
+[[record.field]]
+name = "planes"
+offset = 26
+type = "u16"
+source = "spec"
+anchor = "| 26 | 2 | `planes` | `1`. |"
+value = 1
+
+[[record.field]]
+name = "bit_count"
+offset = 28
+type = "u16"
+source = "spec"
+anchor = "| 28 | 2 | `bit_count` | `8` or `24`. |"
+
+[[record.field]]
+name = "compression"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "| 30 | 4 | `compression` | `0`: the pixels are not compressed. |"
+value = 0
+
+[[record.field]]
+name = "image_size"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "| 34 | 4 | `image_size` |"
+
+[[record.field]]
+name = "x_pixels_per_metre"
+offset = 38
+type = "i32"
+source = "spec"
+anchor = "| 38 | 4 | `x_pixels_per_metre` |"
+
+[[record.field]]
+name = "y_pixels_per_metre"
+offset = 42
+type = "i32"
+source = "spec"
+anchor = "| 42 | 4 | `y_pixels_per_metre` |"
+
+[[record.field]]
+name = "colours_used"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "| 46 | 4 | `colours_used` | `0`. |"
+value = 0
+
+[[record.field]]
+name = "colours_important"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "| 50 | 4 | `colours_important` |"
+
+# --- §1.4 Document properties ---------------------------------------------
+
+[[record]]
+name = "property_set_stream_header"
+kind = "byte"
+section = "1.4"
+anchor = "starts with a 28-byte header:"
+size = 28
+parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
+
+[[record.field]]
+name = "byte_order"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| 0 | 2 | `byte_order` | `FFFE`. |"
+value = 0xfffe
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "| 2 | 2 | `version` |"
+
+[[record.field]]
+name = "system_identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | 4 | `system_identifier` |"
+
+[[record.field]]
+name = "clsid"
+offset = 8
+type = "bytes[16]"
+source = "spec"
+anchor = "| 8 | 16 | `clsid` |"
+
+[[record.field]]
+name = "section_count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "| 24 | 4 | `section_count` |"
+
+[[record]]
+name = "property_set_section_entry"
+kind = "byte"
+section = "1.4"
+anchor = "Each section entry is 20 bytes"
+size = 20
+parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
+
+[[record.field]]
+name = "fmtid"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "the 16-byte format identifier (FMTID) of the"
+
+[[record.field]]
+name = "section_offset"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "then the `u32` offset of the section from the start of the stream"
+
+[[record]]
+name = "property_set_section_header"
+kind = "byte"
+section = "1.4"
+anchor = "A section starts with an 8-byte header"
+size = 8
+parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
+
+[[record.field]]
+name = "size"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "its `u32` byte size"
+
+[[record.field]]
+name = "property_count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "its `u32` property count"
+
+[[record]]
+name = "property_set_property_entry"
+kind = "byte"
+section = "1.4"
+anchor = "One 8-byte property entry follows for each property"
+size = 8
+parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
+
+[[record.field]]
+name = "property_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `u32` property identifier, then the `u32` offset of the value"
+
+[[record.field]]
+name = "value_offset"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the `u32` offset of the value from the start of the section"
+
+[[record]]
+name = "property_set_value_header"
+kind = "byte"
+section = "1.4"
+anchor = "A value starts with a 4-byte header"
+size = 4
+parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "its `u16` type"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "bytes[2]"
+source = "spec"
+anchor = "two padding bytes"
+
+[[record]]
+name = "property_set_dictionary_entry"
+kind = "byte"
+section = "1.4"
+anchor = "A dictionary entry starts with an 8-byte prefix"
+size = 8
+parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
+
+[[record.field]]
+name = "property_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `u32` property identifier and the `u32` name length"
+
+[[record.field]]
+name = "name_length"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the `u32` name length in code units"
+
 # --- §2 Compressed stream frame --------------------------------------------
 
 [[record]]

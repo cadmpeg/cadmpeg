@@ -254,13 +254,13 @@
           "extra": [],
           "primary": {
             "admission": {
-              "kind": "residual"
+              "kind": "admitted"
             },
             "declared": {
               "container_format": "solidcraft-container/1",
               "document_format": "solidcraft/58"
             },
-            "dialect": "solidcraft:unknown"
+            "dialect": "solidcraft:container-1-v58-86"
           }
         },
         "kind": "classified"
@@ -284,30 +284,18 @@
         "extra": [],
         "primary": {
           "admission": {
-            "kind": "residual"
+            "kind": "admitted"
           },
           "declared": {
             "container_format": "solidcraft-container/1",
             "document_format": "solidcraft/58"
           },
-          "dialect": "solidcraft:unknown"
+          "dialect": "solidcraft:container-1-v58-86"
         }
       },
       "kind": "classified"
     },
     "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "solidcraft"
-          }
-        },
-        "message": "the document declares format 58, past the newest released format 57; the file was read without a declared document grammar",
-        "severity": "warning"
-      },
       {
         "code": {
           "kind": "namespaced",
@@ -336,9 +324,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "119acddd49a3626bf78bf76a7436d86a5e555b1ce515d45fb4a32f63f89deb9f"
+      "solidcraft_document_local_sha256": "73baeed3f6f34ecdf4be22ccf4553b4f3c1914994dd3d69263d4955b78000404"
     },
-    "content_digest": "cf810c8f5eee4d41af17ad9fefe362fdf0de003ab3956c14638c59fe80e577a0",
+    "content_digest": "2703d7cdc298bb21a6f651b67d31e50d00072d21c23147799d817cc966599a9c",
     "decode_digest": "476a1e8ae38db28e1012cd8498a313946618a0999f93adf8205a3df5c361b527",
     "file_digests": {},
     "retained_records": {

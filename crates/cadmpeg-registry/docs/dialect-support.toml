@@ -1345,9 +1345,33 @@ reason = "`onshape:unknown` selects an unsupported bundle schema."
 # --------------------------------------------------------------------------
 
 [[support]]
+dialect = "solidcraft:container-1-v87"
+read = "detected"
+write = "emitted"
+reason = "The design timeline and supported model cache records decode into the neutral model."
+
+[[support]]
+dialect = "solidcraft:json-v87"
+read = "detected"
+write = "emitted"
+reason = "The design timeline decodes into the neutral model."
+
+[[support]]
+dialect = "solidcraft:container-1-v58-86"
+read = "detected"
+write = "preserved"
+reason = "The design timeline and supported model cache records decode into the neutral model."
+
+[[support]]
+dialect = "solidcraft:json-v58-86"
+read = "detected"
+write = "preserved"
+reason = "The design timeline decodes into the neutral model."
+
+[[support]]
 dialect = "solidcraft:container-1-v57"
 read = "L5"
-write = "verified"
+write = "preserved"
 reason = """
 the final state of the model cache decodes into connected neutral B-rep:
 SCBREP05 bodies with typed analytic and NURBS carriers, pcurves, oriented
@@ -1356,10 +1380,7 @@ tessellations, coloured by the document's body and face looks. The
 timeline decodes with sketches, extrudes, revolves, and primitives carrying
 their operation semantics. design-container-v57-cached.sc pins it. A
 container with no cache carries no geometry and is charged
-solidcraft/cache.model-absent. The builder generates this dialect from the neutral model and
-`scripts/verify-solidcraft-cli.py` opens the generated file in `solidcraft-cli`,
-which rebuilds the model from the history: the independent-application
-acceptance gate"""
+solidcraft/cache.model-absent. The writer preserves this dialect."""
 
 [[support]]
 dialect = "solidcraft:container-1-v1-56"
@@ -1375,16 +1396,13 @@ row"""
 [[support]]
 dialect = "solidcraft:json-v57"
 read = "L5"
-write = "verified"
+write = "preserved"
 reason = """
 L2, L3, and the geometry criteria of L5 are inapplicable: a plain JSON
 design holds no model cache and no geometry record, only the feature
 history whose evaluation is the geometry. Decode charges
 solidcraft/cache.model-absent. The timeline decodes as on the container
-row. design-json-v57.sc pins the row. The builder generates this dialect from the neutral model and
-`scripts/verify-solidcraft-cli.py` opens the generated file in `solidcraft-cli`,
-which rebuilds the model from the history: the independent-application
-acceptance gate"""
+row. design-json-v57.sc pins the row. The writer preserves this dialect."""
 
 [[support]]
 dialect = "solidcraft:json-v1-56"
@@ -1404,7 +1422,7 @@ dialect = "solidcraft:container-1-v58-pending"
 read = "L4"
 write = "preserved"
 reason = """
-the next design format, which lists only changes this decoder knows by name.
+format 58 with pending changes this decoder knows by name.
 Features decode with their operation semantics and their history, and the
 bodies of the cache decode with their carriers. The pending changes that
 change no decoded field are charged by name. Three are not decoded: the 3D
@@ -1417,7 +1435,7 @@ dialect = "solidcraft:json-v58-pending"
 read = "L4"
 write = "preserved"
 reason = """
-the next design format as a plain JSON document, read as the container row is.
+format 58 with pending changes as a plain JSON document, read as the container row is.
 The geometry is the evaluation of the history, which this codec does not
 compute, so L2 and L3 are inapplicable, as for json-v57. design-json-v58-pending.sc
 pins the row"""
@@ -1435,7 +1453,7 @@ dialect = "solidcraft:unknown"
 read = "unclassified-recovered"
 write = "preserved"
 reason = """
-a container with any other marker, a design format past 57, or a nonempty
+a container with any other marker, a design format past 87, or an unrecognized
 format_pending list is read on the residual path, and decode charges
 solidcraft/source.dialect-unverified"""
 

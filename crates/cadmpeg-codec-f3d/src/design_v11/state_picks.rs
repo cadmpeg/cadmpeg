@@ -27,7 +27,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
-use cadmpeg_ir::design::options::{Boolean, ProfileRef, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, ProfileRef, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, SelectionRule,
@@ -79,7 +79,7 @@ pub(crate) fn resolve(
     let Some(states) = ScopeStates::build(ir, scope_definition) else {
         return Ok(());
     };
-    let slots = OperandSlots::new(records);
+    let slots = OperandSlots::new(records, scope_histories);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
     let scopes_by_id: HashMap<&str, (&str, u32)> = records
@@ -292,7 +292,7 @@ struct OperandSlots<'a> {
 }
 
 impl<'a> OperandSlots<'a> {
-    fn new(records: &'a Records) -> Self {
+    fn new(records: &'a Records, scope_histories: &HashMap<String, String>) -> Self {
         let bodies = unique(
             records
                 .design_body_recipe_operands
@@ -321,6 +321,38 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+
+        for scope in &records.design_parameter_scopes {
+            let (Some(stream), Some(selection)) = (
+                native_stream(&scope.id),
+                scope
+                    .hole_construction()
+                    .and_then(|construction| construction.face_selection.as_ref()),
+            ) else {
+                continue;
+            };
+            if let Some((slot, assumed)) =
+                crate::history::input_states::hole_start_face(scope, scope_histories)
+            {
+                faces
+                    .entry((stream, scope.record_index, selection.record_index))
+                    .or_insert(Some((vec![slot], assumed)));
+            }
+        }
+
+        for scope in &records.design_parameter_scopes {
+            if let (Some(stream), Some((record, slot))) = (
+                native_stream(&scope.id),
+                crate::history::input_states::direct_hole_start_face(
+                    scope,
+                    &records.design_face_operands,
+                ),
+            ) {
+                faces
+                    .entry((stream, scope.record_index, record))
+                    .or_insert(Some((vec![slot], true)));
+            }
+        }
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
@@ -1486,6 +1518,21 @@ impl FeatureWalker<'_> {
 
     fn operation(&mut self, operation: &mut FeatureOperation) {
         match operation {
+            FeatureOperation::Native {
+                kind,
+                native_options,
+                ..
+            } if *kind == cadmpeg_ir::codec_name!("f3d:reverse_shape") => {
+                if let Some(NativeOption::Selection(bodies)) =
+                    native_options.get_mut(&cadmpeg_ir::codec_name!("f3d:bodies"))
+                {
+                    self.selection(
+                        "native_options.f3d:bodies.value",
+                        bodies,
+                        ExpectedKind::Body,
+                    );
+                }
+            }
             FeatureOperation::Extrude(extrude) => {
                 self.profile("profile", &mut extrude.profile, ExpectedKind::Face);
                 if let Some(origin) = &mut extrude.origin {
