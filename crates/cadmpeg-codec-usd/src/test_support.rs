@@ -74,6 +74,7 @@ pub(crate) fn decode_with(
             &ctx,
             root,
             &cadmpeg_ir::report::strictness::Strictness::default(),
+            cadmpeg_ir::codec::ContentDigest::Record,
         )
         .unwrap_or_else(|failure| panic!("decode failed: {failure:?}\n{text}"));
     ctx.finish_session().expect("session");

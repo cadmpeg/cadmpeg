@@ -2757,7 +2757,6 @@
           "applications": 8,
           "attachments": 1,
           "byte_coverage": 1,
-          "carrier_census": 1,
           "document": 1,
           "drawings": 6,
           "element_maps": 0,
@@ -2772,7 +2771,6 @@
           "physical_ledger": 36,
           "product_nodes": 0,
           "properties": 162,
-          "shape_payloads": 1,
           "string_tables": 1
         }
       },
@@ -2781,11 +2779,10 @@
           "annotations": "9f53598b85362bb2efbd3dd5eaa50b3bac34cc91fb367bd0b21b97466320d159",
           "applications": "4d6b5e4bf84b6ba4ef2ae1fc7aa1e43ada5e4b57e3adb3814a380955b344be8d",
           "byte_coverage": "e1f648ae76bcd28bdcc9fb39ed79b076f7894bd680271b4140bf703bca603e6e",
-          "carrier_census": "efa84ccb5acbee7f3408b19c2d98278e5324cb914eae7422f6137782c9f45aec",
           "document": "49c32df2c71ab8d28178fc633c063765d5d41f35656d27686d0fabd47fb26485",
           "drawings": "ff1cc29b303e56020fa1ca4aba911864ec6b42ec20f32ff67fe436d4fefe8688",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "f3c4bcd7edef6acd2928784cbd8d2841eb3ef159bd30549183e169c0c0d4d58d",
+          "entries": "99ce8abfc16a57d138c7941ac5e205bf1a5ec7630d44dc0846e1e5ca4e896563",
           "extensions": "591c321408a3afc92e72ad67590a489a98ea5d23662a7b93757493b8310b095f",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -2796,7 +2793,6 @@
           "physical_ledger": "c782c18801d740a0d1a0bbed0512c2e001e279b88e776f5722602531e1bbc174",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "c8b7762ff98dd7174f31f1b30cedd286bc914d723b6757f54e632788f17c49c9",
-          "shape_payloads": "f0f267eb5382396b2bc292e9f88e5ca3b8b4d8dcea81903bc96040fb0fe44593",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
       },

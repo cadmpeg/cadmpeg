@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
@@ -225,6 +226,41 @@ fn hole_function_stores_its_profile_68_bytes_after_the_name() {
 }
 
 #[test]
+fn unresolved_feature_keeps_its_family_and_names_its_profile() {
+    let result = decode(sketch_document(
+        "JMHoleFunction",
+        68,
+        SET + 1,
+        vec![profile_group(
+            SET,
+            &XY,
+            1,
+            200,
+            &[Member2d::Circle([0.0, 0.0, 0.002])],
+        )],
+    ));
+    let design = &result.ir().design;
+    let sketch = &design.sketches[0];
+    let feature = design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch.owner)
+        .unwrap();
+    let FeatureOperation::Unresolved {
+        family,
+        native_options,
+        ..
+    } = &feature.definition.operation
+    else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    assert_eq!(*family, OperationFamily::Hole);
+    assert!(native_options
+        .keys()
+        .any(|key| key.as_str() == "solidedge:profile"));
+}
+
+#[test]
 fn profile_identifier_naming_a_plane_is_unread() {
     // Object 1 is a base reference plane.
     let result = decode(sketch_document(EXTRUDE, 72, 1, Vec::new()));
@@ -259,7 +295,7 @@ fn frame_that_is_not_orthonormal_is_unread() {
 }
 
 #[test]
-fn constraint_member_is_counted_and_a_keypoint_is_not() {
+fn constraints_and_keypoints_are_counted_as_unread_relations() {
     let result = with_members(
         &XY,
         &[
@@ -272,7 +308,8 @@ fn constraint_member_is_counted_and_a_keypoint_is_not() {
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     let found = messages(&result, "sketch.relations-unread");
     assert_eq!(found.len(), 1);
-    assert!(found[0].starts_with("2 "), "{found:?}");
+    assert!(found[0].starts_with("3 "), "{found:?}");
+    assert!(found[0].contains("keypoints"), "{found:?}");
 }
 
 #[test]

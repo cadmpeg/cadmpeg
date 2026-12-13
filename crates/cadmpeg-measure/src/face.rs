@@ -9,6 +9,7 @@ use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::source_fidelity::SourceFidelity;
 use cadmpeg_ir::topology::Face;
 
+mod mesh;
 mod nurbs_box;
 mod pole;
 mod readings;
@@ -19,7 +20,10 @@ use crate::canonical::surface::Chart;
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
 use crate::edges::EdgeGeometry;
-use crate::extent::{angular_sweep, axial_range, parameter_ranges, sphere_extent, torus_sweep};
+use crate::extent::{
+    angular_sweep, axial_range, boundary_parameter_ranges, parameter_ranges, sphere_extent,
+    torus_sweep,
+};
 use crate::failure::{settle, Measure, Missing, Outcome};
 use crate::flux::{
     plane_orientation_flux, Flux, FluxFrame, MEASURE_COMPONENTS, ORIENTATION_COMPONENTS,
@@ -45,14 +49,16 @@ use readings::{face_area, AreaInput, Readings};
 
 /// Everything measured about one face.
 pub(crate) struct FaceResult<'ir> {
-    pub(crate) row: FaceMeasures,
+    // Move the row and both readings by pointer through the worker results,
+    // their ordered collection and the face index.
+    pub(crate) row: Box<FaceMeasures>,
     /// The face's box under its reported reading, when measured.
     pub(crate) aabb: Option<Aabb>,
     /// The face's box under the declared and the complement reading.
     aabbs: [Option<Aabb>; 2],
     /// The values that depend on the reading of a declared-orientation
     /// face, under both readings.
-    readings: FaceReadings,
+    readings: Box<FaceReadings>,
     /// The face's chart, when it resolves.
     pub(crate) chart: Option<Chart<'ir>>,
     /// The allowance of the face's boundary.
@@ -308,8 +314,31 @@ impl<'ir> FaceInput<'_, 'ir> {
             _ => unreported_carrier(face),
         };
 
+        if let Ok(carrier) = &carrier {
+            if let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(mesh)) = carrier.leaf
+            {
+                return self.measure_mesh(
+                    eval,
+                    mesh::MeshFace {
+                        face,
+                        carrier,
+                        mesh,
+                        carrier_row,
+                        coedges: &coedges,
+                        alpha,
+                        tau,
+                    },
+                );
+            }
+        }
         let chart: Outcome<Chart<'ir>> = match &carrier {
-            Ok(carrier) => settle(carrier.chart().map(|chart| chart.collapsing_within(tau)))?,
+            Ok(carrier) => settle(
+                carrier
+                    .chart()
+                    .cloned()
+                    .and_then(|chart| chart.settled(eval))
+                    .map(|chart| chart.collapsing_within(tau)),
+            )?,
             Err(missing) => Err(missing.clone()),
         };
         let boundary: Outcome<Boundary<'ir>> = match (&chart, &self.placement) {
@@ -317,6 +346,23 @@ impl<'ir> FaceInput<'_, 'ir> {
                 settle(self.boundary(eval, face, chart, *placement, alpha))?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
+        };
+        let chart = match (chart, &boundary) {
+            (Ok(chart @ Chart::Canal(_)), Ok(boundary)) => {
+                let resettled = settle(
+                    boundary_parameter_ranges(eval, &chart, &boundary.resolved).and_then(
+                        |[u, _]| {
+                            if u.min <= u.max {
+                                chart.clone().settled_at(eval, 0.5 * (u.min + u.max))
+                            } else {
+                                Ok(chart.clone())
+                            }
+                        },
+                    ),
+                )?;
+                Ok(resettled.unwrap_or(chart))
+            }
+            (chart, _) => chart,
         };
         let declared = declared_normal(face, chart.as_ref().ok());
         let region: Outcome<Region> = match (&chart, &boundary) {
@@ -707,11 +753,11 @@ impl<'ir> FaceInput<'_, 'ir> {
             if region.rule == RegionRule::WholeSurface && nurbs.closed_domain(tau));
         let natural = region.as_ref().is_ok_and(|region| region.exterior != 0.0) && !closed_domain;
         let mut result = FaceResult {
-            row,
+            row: Box::new(row),
             aabb: aabbs[0],
             aabbs,
-            readings,
-            chart: chart.as_ref().ok().copied(),
+            readings: Box::new(readings),
+            chart: chart.as_ref().ok().cloned(),
             alpha,
             tau,
             radius,
@@ -771,6 +817,17 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
+        // On a NURBS periodic only in v, finite::classify rejects a ring
+        // region before reading its shapes. Findings still need the resolved
+        // coedges and their order, but only a face report reads the winding.
+        if self.work == Work::Orientation
+            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [None, Some(_)]))
+        {
+            return Ok(Boundary {
+                resolved,
+                shapes: Vec::new(),
+            });
+        }
         let mut shapes = Vec::with_capacity(resolved.loops.len());
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
@@ -856,17 +913,26 @@ impl<'ir> FaceInput<'_, 'ir> {
             );
         }
         match (chart, region) {
-            (Ok(Chart::Plane(_) | Chart::Cylinder(_) | Chart::Extrusion(_)), Ok(_)) => self
-                .boundary_box(
-                    face,
-                    coedges,
-                    boundary,
-                    BoxBasis {
-                        tau_b,
-                        member: None,
-                        method: Method::BoundaryExtremum,
-                    },
-                ),
+            (Ok(Chart::Plane(_) | Chart::Cylinder(_)), Ok(_)) => self.boundary_box(
+                face,
+                coedges,
+                boundary,
+                BoxBasis {
+                    tau_b,
+                    member: None,
+                    method: Method::BoundaryExtremum,
+                },
+            ),
+            (Ok(Chart::Procedural(procedural)), Ok(_)) if procedural.linear_v => self.boundary_box(
+                face,
+                coedges,
+                boundary,
+                BoxBasis {
+                    tau_b,
+                    member: None,
+                    method: Method::BoundaryExtremum,
+                },
+            ),
             (Ok(Chart::Cone(_)), Ok(region)) => self.boundary_box(
                 face,
                 coedges,
@@ -919,6 +985,52 @@ impl<'ir> FaceInput<'_, 'ir> {
                     None,
                 ),
             },
+            (Ok(Chart::Canal(canal)), Ok(_)) => {
+                let (boundary_box, _) = self.boundary_box(
+                    face,
+                    coedges,
+                    boundary,
+                    BoxBasis {
+                        tau_b,
+                        member: None,
+                        method: Method::BoundaryExtremum,
+                    },
+                );
+                match boundary_box.measured().map(|measured| {
+                    let value = measured.value();
+                    let mut aabb = Aabb::of_point(value.min.get());
+                    aabb.include(value.max.get());
+                    (aabb, measured.numeric_error().get())
+                }) {
+                    Some((boundary_aabb, numeric_error)) => {
+                        let reach = 2.0 * canal.radius;
+                        let mut grown = boundary_aabb;
+                        for axis in 0..3 {
+                            grown.min[axis] -= reach;
+                            grown.max[axis] += reach;
+                        }
+                        (
+                            measured(
+                                box_value(grown, BoxKind::Conservative, Some(boundary_aabb)),
+                                Unit::Millimeter,
+                                Method::BoundaryExtremum,
+                                Errors::new(numeric_error, tau_b),
+                                id,
+                            ),
+                            Some(grown),
+                        )
+                    }
+                    None => (boundary_box, None),
+                }
+            }
+            (Ok(Chart::Procedural(_)), Ok(_)) => (
+                unavailable(
+                    UnavailableReason::BboxInteriorUnbounded,
+                    id,
+                    "the procedural carrier states no interior bound",
+                ),
+                None,
+            ),
             (Ok(_), Ok(_)) => (
                 unavailable(
                     UnavailableReason::RegionDomainUnsupported,
@@ -1165,6 +1277,10 @@ impl<'ir> FaceInput<'_, 'ir> {
                     "the coedge's pcurve uses are listed from its end to its start",
                 ));
             }
+            // The findings pass only reads the caveats collected above.
+            if self.work == Work::Orientation {
+                continue;
+            }
             let shape = boundary.shapes.get(index).and_then(Option::as_ref);
             let role = match resolved.map(|resolved| resolved.kind) {
                 Some(LoopKind::Vertex(_)) => Some(LoopRole::Vertex),
@@ -1321,7 +1437,7 @@ fn extent_quantities(
     let mut extents = Extents::default();
     match chart {
         Chart::Plane(_) => {}
-        Chart::Nurbs(_) | Chart::Extrusion(_) => match upstream {
+        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_) => match upstream {
             Ok((boundary, region)) => {
                 match settle(
                     parameter_ranges(eval, chart, &boundary.resolved, region)
@@ -1329,13 +1445,21 @@ fn extent_quantities(
                 )? {
                     Ok(ranges) => {
                         let [u, v] = ranges.map(|range| {
-                            measured(
-                                Range::new(range.min, range.max),
-                                Unit::One,
-                                Method::BoundaryExtremum,
-                                Errors::new(range.numeric_error, 0.0),
-                                id,
-                            )
+                            if range.numeric_error.is_finite() {
+                                measured(
+                                    Range::new(range.min, range.max),
+                                    Unit::One,
+                                    Method::BoundaryExtremum,
+                                    Errors::new(range.numeric_error, 0.0),
+                                    id,
+                                )
+                            } else {
+                                Quantity::Unavailable(Unavailable::new(
+                                    UnavailableReason::EvaluationNoValue,
+                                    Some(id),
+                                    "a boundary point's parameter is not determined where its section degenerates",
+                                ))
+                            }
                         });
                         extents.u_range = Some(u);
                         extents.v_range = Some(v);

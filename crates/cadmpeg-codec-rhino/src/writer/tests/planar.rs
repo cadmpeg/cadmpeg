@@ -505,6 +505,7 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
         let mut model = WritableModel::try_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
+            &std::collections::BTreeSet::new(),
         )
         .unwrap();
         // The sign owner consumes the oriented vertex rings; other writer fields

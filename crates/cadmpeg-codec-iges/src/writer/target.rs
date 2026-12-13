@@ -48,7 +48,7 @@ fn replay_or_synthesize(
     input: EncodeInput<'_>,
     version: crate::IgesVersion,
 ) -> Result<ExportBody, CodecError> {
-    let replay_failure = match replay_bytes(ctx, input.ir, input.fidelity)? {
+    let replay_failure = match replay_bytes(ctx, input)? {
         Replay::Replayed { bytes } => return Ok(replayed_body(input, bytes)),
         Replay::Declined(reason) => reason,
     };
@@ -187,21 +187,19 @@ impl Replay {
     }
 }
 
-fn replay_bytes(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    fidelity: Option<&SourceFidelity>,
-) -> Result<Replay, CodecError> {
+fn replay_bytes(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Replay, CodecError> {
     let (Some(_), Some(fidelity)) = (
-        ir.source
+        input
+            .ir
+            .source
             .as_ref()
             .filter(|source| source.format() == crate::dialect::registry_ids::FORMAT),
-        fidelity,
+        input.fidelity,
     ) else {
         return Ok(Replay::Declined(DeclineReason::SourceImageUnavailable));
     };
     let record = fidelity.retained_record(crate::SOURCE_IMAGE_ID);
-    if fidelity.edited(ctx, ir)? {
+    if input.edited(ctx)? {
         return Ok(Replay::declined_for_record(
             record,
             "decoded model no longer matches the preserved IGES source digest; byte replay skipped",

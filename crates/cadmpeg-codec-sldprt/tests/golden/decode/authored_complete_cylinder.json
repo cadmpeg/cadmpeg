@@ -5,10 +5,10 @@
       "configurations": [
         {
           "active_arrangements": [],
-          "id": "sldprt:model:configuration#353:0",
+          "id": "sldprt:model:configuration#647:0",
           "materials": [],
           "name": "Default",
-          "native_ref": "sldprt:history:configuration#353:0",
+          "native_ref": "sldprt:history:configuration#647:0",
           "overrides": {
             "definitions": {},
             "features": {},
@@ -29,13 +29,13 @@
       "scopes": [
         {
           "active_arrangements": [],
-          "active_configuration": "sldprt:model:configuration#353:0",
+          "active_configuration": "sldprt:model:configuration#647:0",
           "current": [],
           "definition": "sldprt:model:product-definition#root",
           "occurrences": {},
           "roots": [],
           "unproduced": [
-            "sldprt:brep:body#900"
+            "sldprt:brep:body#2"
           ]
         }
       ],
@@ -52,57 +52,57 @@
     "geometry": {
       "bodies": [
         {
-          "id": "sldprt:brep:body#900",
+          "id": "sldprt:brep:body#2",
           "kind": "solid"
         }
       ],
       "coedges": [
         {
-          "edge": "sldprt:brep:edge#40",
-          "id": "sldprt:brep:coedge#30",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#11",
+          "id": "sldprt:brep:coedge#50",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#cylinder:30"
+              "pcurve": "sldprt:brep:pcurve#cylinder:50"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#30",
+          "radial_next": "sldprt:brep:coedge#50",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#41",
-          "id": "sldprt:brep:coedge#31",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#12",
+          "id": "sldprt:brep:coedge#51",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#cylinder:31"
+              "pcurve": "sldprt:brep:pcurve#cylinder:51"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#31",
+          "radial_next": "sldprt:brep:coedge#51",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#seam:10",
-          "id": "sldprt:brep:coedge#seam:10:0",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#13",
+          "id": "sldprt:brep:coedge#52",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#cylinder:seam:10:0"
+              "pcurve": "sldprt:brep:pcurve#cylinder:52"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#seam:10:1",
+          "radial_next": "sldprt:brep:coedge#53",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#seam:10",
-          "id": "sldprt:brep:coedge#seam:10:1",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#13",
+          "id": "sldprt:brep:coedge#53",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#cylinder:seam:10:1"
+              "pcurve": "sldprt:brep:pcurve#cylinder:53"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#seam:10:0",
+          "radial_next": "sldprt:brep:coedge#52",
           "sense": "reversed"
         }
       ],
@@ -130,7 +130,7 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#70"
+          "id": "sldprt:brep:crv#0"
         },
         {
           "geometry": {
@@ -155,7 +155,7 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#71"
+          "id": "sldprt:brep:crv#1"
         },
         {
           "geometry": {
@@ -174,81 +174,77 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#seam:10"
+          "id": "sldprt:brep:crv#2"
         }
       ],
       "edges": [
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#70",
+            "curve": "sldprt:brep:crv#0",
             "param_range": [
               3.141592653589793,
               9.42477796076938
             ]
           },
           "ends": {
-            "end": "sldprt:brep:vertex#50",
-            "start": "sldprt:brep:vertex#50"
+            "end": "sldprt:brep:vertex#14",
+            "start": "sldprt:brep:vertex#14"
           },
-          "id": "sldprt:brep:edge#40"
+          "id": "sldprt:brep:edge#11"
         },
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#71",
+            "curve": "sldprt:brep:crv#1",
             "param_range": [
               3.141592653589793,
               9.42477796076938
             ]
           },
           "ends": {
-            "end": "sldprt:brep:vertex#51",
-            "start": "sldprt:brep:vertex#51"
+            "end": "sldprt:brep:vertex#15",
+            "start": "sldprt:brep:vertex#15"
           },
-          "id": "sldprt:brep:edge#41"
+          "id": "sldprt:brep:edge#12"
         },
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#seam:10",
-            "param_range": [
-              0.0,
-              1000.0
-            ]
+            "curve": "sldprt:brep:crv#2"
           },
           "ends": {
-            "end": "sldprt:brep:vertex#51",
-            "start": "sldprt:brep:vertex#50"
+            "end": "sldprt:brep:vertex#15",
+            "start": "sldprt:brep:vertex#14"
           },
-          "id": "sldprt:brep:edge#seam:10"
+          "id": "sldprt:brep:edge#13"
         }
       ],
       "faces": [
         {
-          "id": "sldprt:brep:face#10",
+          "id": "sldprt:brep:face#5",
           "loops": {
             "kind": "unspecified",
             "loops": [
-              "sldprt:brep:loop#20"
+              "sldprt:brep:loop#6"
             ]
           },
           "sense": "forward",
-          "shell": "sldprt:brep:shell#901",
-          "surface": "sldprt:brep:surf#10"
+          "shell": "sldprt:brep:shell#4",
+          "surface": "sldprt:brep:surf#0"
         }
       ],
       "loops": [
         {
           "boundary": {
             "coedges": [
-              "sldprt:brep:coedge#30",
-              "sldprt:brep:coedge#seam:10:0",
-              "sldprt:brep:coedge#31",
-              "sldprt:brep:coedge#seam:10:1"
+              "sldprt:brep:coedge#50",
+              "sldprt:brep:coedge#52",
+              "sldprt:brep:coedge#51",
+              "sldprt:brep:coedge#53"
             ],
             "kind": "ring",
             "vertex_uses": []
           },
-          "face": "sldprt:brep:face#10",
-          "id": "sldprt:brep:loop#20"
+          "face": "sldprt:brep:face#5",
+          "id": "sldprt:brep:loop#6"
         }
       ],
       "pcurves": [
@@ -264,7 +260,7 @@
               "v": 0.0
             }
           },
-          "id": "sldprt:brep:pcurve#cylinder:30",
+          "id": "sldprt:brep:pcurve#cylinder:50",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -282,7 +278,7 @@
               "v": 1000.0
             }
           },
-          "id": "sldprt:brep:pcurve#cylinder:31",
+          "id": "sldprt:brep:pcurve#cylinder:51",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -300,7 +296,7 @@
               "v": 0.0
             }
           },
-          "id": "sldprt:brep:pcurve#cylinder:seam:10:0",
+          "id": "sldprt:brep:pcurve#cylinder:52",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -318,7 +314,7 @@
               "v": 0.0
             }
           },
-          "id": "sldprt:brep:pcurve#cylinder:seam:10:1",
+          "id": "sldprt:brep:pcurve#cylinder:53",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -327,7 +323,7 @@
       ],
       "points": [
         {
-          "id": "sldprt:brep:point#60",
+          "id": "sldprt:brep:pt#0",
           "position": {
             "x": -1000.0,
             "y": 0.0,
@@ -335,7 +331,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#61",
+          "id": "sldprt:brep:pt#1",
           "position": {
             "x": -1000.0,
             "y": 0.0,
@@ -347,18 +343,18 @@
       "procedural_surfaces": [],
       "regions": [
         {
-          "body": "sldprt:brep:body#900",
-          "id": "sldprt:brep:region#902",
+          "body": "sldprt:brep:body#2",
+          "id": "sldprt:brep:region#3",
           "shells": [
-            "sldprt:brep:shell#901"
+            "sldprt:brep:shell#4"
           ]
         }
       ],
       "shells": [
         {
-          "id": "sldprt:brep:shell#901",
+          "id": "sldprt:brep:shell#4",
           "members": [],
-          "region": "sldprt:brep:region#902"
+          "region": "sldprt:brep:region#3"
         }
       ],
       "subds": [],
@@ -386,17 +382,17 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10"
+          "id": "sldprt:brep:surf#0"
         }
       ],
       "vertices": [
         {
-          "id": "sldprt:brep:vertex#50",
-          "point": "sldprt:brep:point#60"
+          "id": "sldprt:brep:vertex#14",
+          "point": "sldprt:brep:pt#0"
         },
         {
-          "id": "sldprt:brep:vertex#51",
-          "point": "sldprt:brep:point#61"
+          "id": "sldprt:brep:vertex#15",
+          "point": "sldprt:brep:pt#1"
         }
       ]
     },
@@ -420,7 +416,7 @@
       "product_definitions": [
         {
           "bodies": [
-            "sldprt:brep:body#900"
+            "sldprt:brep:body#2"
           ],
           "bom_properties": {},
           "id": "sldprt:model:product-definition#root",
@@ -441,10 +437,10 @@
       "sldprt": {
         "configurations": [
           {
-            "id": "sldprt:history:configuration#353:0",
+            "id": "sldprt:history:configuration#647:0",
             "name": "Default",
             "ordinal": 0,
-            "parent": "sldprt:history:feature-history#353",
+            "parent": "sldprt:history:feature-history#647",
             "properties": {},
             "source_index": 0
           }
@@ -455,11 +451,11 @@
             "content": [
               {
                 "kind": "configuration",
-                "value": "sldprt:history:configuration#353:0"
+                "value": "sldprt:history:configuration#647:0"
               }
             ],
             "features": [],
-            "id": "sldprt:history:feature-history#353"
+            "id": "sldprt:history:feature-history#647"
           }
         ],
         "feature_input_body_selections": [],
@@ -482,11 +478,11 @@
             "links": []
           },
           {
-            "id": "sldprt:file:block#353",
+            "id": "sldprt:file:block#647",
             "links": []
           },
           {
-            "id": "sldprt:file:block#478",
+            "id": "sldprt:file:block#772",
             "links": []
           }
         ]
@@ -514,8 +510,8 @@
       "attributes": {
         "active_parasolid_block": "Contents/Config-0-Partition",
         "outer_version": "0x00000004",
-        "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
+        "parasolid_description": ": TRANSMIT FILE (partition)",
+        "parasolid_schema": "SCH_999_13006",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
@@ -528,9 +524,9 @@
               },
               "declared": {
                 "carrier": "block@12:Contents/Config-0-Partition+0",
-                "schema": "SCH_SW_33103_11000"
+                "schema": "SCH_999_13006"
               },
-              "dialect": "parasolid:sch-sw-33103"
+              "dialect": "parasolid:format-13006"
             }
           ],
           "primary": {
@@ -566,9 +562,9 @@
             },
             "declared": {
               "carrier": "block@12:Contents/Config-0-Partition+0",
-              "schema": "SCH_SW_33103_11000"
+              "schema": "SCH_999_13006"
             },
-            "dialect": "parasolid:sch-sw-33103"
+            "dialect": "parasolid:format-13006"
           }
         ],
         "primary": {
@@ -586,6 +582,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.pcurve-not-transferred",
+            "kind": "geometry_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "4 FIN pcurve(s) whose ends miss the vertices of their curved edge are not attached to their coedges",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.dialect-unverified",
             "kind": "source_dialect_unverified",
             "namespace": "sldprt"
@@ -597,7 +605,7 @@
     ],
     "notes": [
       "outer version word: 0x00000004; 3 CRC-validated block(s), 3 tail-directory entry/entries, 0 cache-cell(s), 0 compound stream(s)",
-      "active Parasolid B-rep candidate: Contents/Config-0-Partition (800 bytes, schema SCH_SW_33103_11000)",
+      "active Parasolid B-rep candidate: Contents/Config-0-Partition (1615 bytes, schema SCH_999_13006)",
       "Parasolid body streams supply the typed topology and analytic carriers used by decode"
     ],
     "transfer": {
@@ -611,143 +619,179 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "sldprt:brep:coedge#seam:10:0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+        "sldprt:brep:crv#0": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
         },
-        "sldprt:brep:coedge#seam:10:1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+        "sldprt:brep:crv#1": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
         },
-        "sldprt:brep:curve#seam:10": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+        "sldprt:brep:crv#2": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
         },
-        "sldprt:brep:edge#40": {
+        "sldprt:brep:edge#11": {
           "fields": {
             "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
-        "sldprt:brep:edge#41": {
+        "sldprt:brep:edge#12": {
           "fields": {
             "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
-        "sldprt:brep:edge#seam:10": {
+        "sldprt:brep:pcurve#cylinder:50": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#cylinder:30": {
+        "sldprt:brep:pcurve#cylinder:51": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#cylinder:31": {
+        "sldprt:brep:pcurve#cylinder:52": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#cylinder:seam:10:0": {
+        "sldprt:brep:pcurve#cylinder:53": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#cylinder:seam:10:1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "sldprt:brep:surf#10": {
+        "sldprt:brep:pt#0": {
           "fields": {
-            "geometry.value.ref_direction": "derived"
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:pt#1": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:region#3": {
+          "fields": {
+            "body": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:surf#0": {
+          "fields": {
+            "geometry": "derived"
           },
           "kind": "fields"
         }
       },
       "provenance": {
-        "sldprt:brep:body#900": {
-          "offset": 614,
+        "sldprt:brep:body#2": {
+          "offset": 522,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_body"
+          "tag": "BODY"
         },
-        "sldprt:brep:coedge#30": {
-          "offset": 368,
+        "sldprt:brep:coedge#50": {
+          "offset": 190,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:coedge#31": {
-          "offset": 391,
+        "sldprt:brep:coedge#51": {
+          "offset": 213,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:curve#70": {
-          "offset": 99,
+        "sldprt:brep:coedge#52": {
+          "offset": 236,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "FIN"
+        },
+        "sldprt:brep:coedge#53": {
+          "offset": 259,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "FIN"
+        },
+        "sldprt:brep:crv#0": {
+          "offset": 682,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
         },
-        "sldprt:brep:curve#71": {
-          "offset": 198,
+        "sldprt:brep:crv#1": {
+          "offset": 781,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
         },
-        "sldprt:brep:edge#40": {
-          "offset": 414,
+        "sldprt:brep:crv#2": {
+          "offset": 880,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "compact_curve"
         },
-        "sldprt:brep:edge#41": {
-          "offset": 446,
+        "sldprt:brep:edge#11": {
+          "offset": 328,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
-        "sldprt:brep:face#10": {
-          "offset": 297,
+        "sldprt:brep:edge#12": {
+          "offset": 360,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "EDGE"
         },
-        "sldprt:brep:loop#20": {
-          "offset": 336,
+        "sldprt:brep:edge#13": {
+          "offset": 392,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0f"
+          "tag": "EDGE"
         },
-        "sldprt:brep:point#60": {
-          "offset": 534,
+        "sldprt:brep:face#5": {
+          "offset": 440,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "FACE"
         },
-        "sldprt:brep:point#61": {
-          "offset": 574,
+        "sldprt:brep:loop#6": {
+          "offset": 424,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "LOOP"
         },
-        "sldprt:brep:region#902": {
-          "offset": 709,
+        "sldprt:brep:pt#0": {
+          "offset": 54,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_region"
+          "tag": "POINT"
         },
-        "sldprt:brep:shell#901": {
-          "offset": 684,
+        "sldprt:brep:pt#1": {
+          "offset": 94,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_shell"
+          "tag": "POINT"
         },
-        "sldprt:brep:surf#10": {
-          "offset": 0,
+        "sldprt:brep:region#3": {
+          "offset": 503,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "REGION"
+        },
+        "sldprt:brep:shell#4": {
+          "offset": 479,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "SHELL"
+        },
+        "sldprt:brep:surf#0": {
+          "offset": 583,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_surface"
         },
-        "sldprt:brep:vertex#50": {
-          "offset": 478,
+        "sldprt:brep:vertex#14": {
+          "offset": 134,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:brep:vertex#51": {
-          "offset": 506,
+        "sldprt:brep:vertex#15": {
+          "offset": 162,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
@@ -756,13 +800,13 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
-        "sldprt:file:block#353": {
-          "offset": 353,
+        "sldprt:file:block#647": {
+          "offset": 647,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
-        "sldprt:file:block#478": {
-          "offset": 478,
+        "sldprt:file:block#772": {
+          "offset": 772,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -771,12 +815,12 @@
           "stream": "source",
           "tag": "source_image"
         },
-        "sldprt:history:configuration#353:0": {
+        "sldprt:history:configuration#647:0": {
           "offset": 10,
           "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
-        "sldprt:history:feature-history#353": {
+        "sldprt:history:feature-history#647": {
           "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
@@ -788,19 +832,19 @@
       "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "bab8e1e7a6e24c6130e81a9c5798f68575f2e97ede8c383ce3971876e91312ed",
+    "decode_digest": "d569f3cb790576d3c16075fb587cb1ac712dd65c44b4c5bda4829bd5928d39eb",
     "file_digests": {},
     "retained_records": {
       "sldprt:file:block#12": {
         "bytes": {
-          "data": "UFMAAAAOcGFydGl0aW9uIGJvZHkAABJTQ0hfU1dfMzMxMDNfMTEwMDAAMwBkAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwBGAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAHwBHAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAADgAKAAAAAAAAwrySj5luAAAAAAAAABQAAABkKwAAAAAAAAAAAAAADwAUAAAAAAAAAB4ACgAVAA8AFQAAAAAAAAAfAAoAAAARAB4AAAAUAB4AHgAyAAAAKAAAAAArABEAHwAAABUAHwAfADMAAAApAAAAACsAEAAoAAAAAAAAwrySj5luAAAAHgAAAAAARgAAAAADhAAQACkAAAAAAADCvJKPmW4AAAAfAAAAAABHAAAAAAOEABIAMgAAAAAAAAAAAAAAAAA8wrySj5luAAADhAASADMAAAAAAAAAAAAAAAAAPcK8ko+ZbgAAA4QAHQA8AAAAAAAAAAAAAAAAv/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB0APQAAAAAAAAAAAAAAAL/wAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAM/wOEAAGKJAAFAAYAAQABAAEAAUCPQAAAAAAAPkV5juIwjDoAAQABAAEBAAIBAQOFAAEAAQABAAEAAQABA4YAAQABAAEADf8DhQADEMUAAQOEAAEAAQABAAEDhgABABP/A4YABJdmAAEDhAABAAEDhVMADv8ACgAGGooAAcK8ko+ZbgAAAAEAAQAAA4UAZCs=",
+          "data": "UFMAAAAbOiBUUkFOU01JVCBGSUxFIChwYXJ0aXRpb24pAAAADVNDSF85OTlfMTMwMDYAAAAAAB0AEAAAABAAAQAOAAEAAb/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdABEAAAARAAEADwABAAG/8AAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAEgAOAAAADgABADIAAQABABAAAAAAAAAAAAABABIADwAAAA8AAQAzAAEAAQARAAAAAAAAAAAAAQARADIAAQAGADQANQAOADYACwAcAAErABEAMwABAAYANQA0AA8ANwAMACMAASsAEQA0AAEABgAzADIADwA1AA0AKgABKwARADUAAQAGADIAMwAOADQADQAxAAEtABEANgABAAEANgA2AA4AMgALAAEAAS0AEQA3AAEAAQA3ADcADwAzAAwAAQABLQAQAAsAAAALAAEAAAAAAAAAAAAyAAEAAQATAAEAAQABABAADAAAAAwAAQAAAAAAAAAAADMAAQABABQAAQABAAEAEAANAAAADQABAAAAAAAAAAAANAABAAEAFQABAAEAAQAPAAYAAAAGAAEAMgAFAAEADgAFAAAABQABAAAAAAAAAAAAAQABAAYABAASKwABAAEAAQABAAEADQAEAAAABAABAAIAAQAFAAEAAQADAAEAEwADAAAAAwABAAIAAQABAARTAAwAAgAAADcAAQABAAEAAQABAAFAj0AAAAAAAD5FeY7iMIw6AAEAAQABAAABAQAABAABAAEAAQADAAEAAQAzABIAAAASAAEABQABAAEAASsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfABMAAAATAAEACwABAAEAASsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAfABQAAAAUAAEADAABAAEAASsAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAeABUAAAAVAAEADQABAAEAASu/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAhgAWAAAAFgABAAEAAQABAAErABcAGACHABgAAAEAiAAXAAEAAAACAAIAAAACAQAAAAAAGQAaABsALQAAAAQAGQAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAH8AAAACABoAAgACAIAAAAACABsAAAAAAAAAAD/wAAAAAAAAAIYAHQAAAB0AAQABAAEAAQABKwAeAB8AhwAfAAABAIgAHgABAAAAAgACAAAAAgEAAAAAACAAIQAiAC0AAAAEACAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAAB/AAAAAgAhAAIAAgCAAAAAAgAiAAAAAAAAAAA/8AAAAAAAAACGACQAAAAkAAEAAQABAAEAASsAJQAmAIcAJgAAAQCIACUAAQAAAAIAAgAAAAIBAAAAAAAnACgAKQAtAAAABAAnQAkh+1RELRgAAAAAAAAAAEAJIftURC0YP1BiTdLxqfwAfwAAAAIAKAACAAIAgAAAAAIAKQAAAAAAAAAAP/AAAAAAAAAAhgArAAAAKwABAAEAAQABAAErACwALQCHAC0AAAEAiAAsAAEAAAACAAIAAAACAQAAAAAALgAvADAALQAAAAQALkAJIftURC0YAAAAAAAAAABACSH7VEQtGD9QYk3S8an8AH8AAAACAC8AAgACAIAAAAACADAAAAAAAAAAAD/wAAAAAAAAAIkAHAAAABwAAQABAAEAAQABKwASABYAAQAAAAAAAAAAAIkAIwAAACMAAQABAAEAAQABKwASAB0AAQAAAAAAAAAAAIkAKgAAACoAAQABAAEAAQABKwASACQAAQAAAAAAAAAAAIkAMQAAADEAAQABAAEAAQABKwASACsAAQAAAAAAAAAAAAEAAQ==",
           "kind": "inline"
         },
         "offset": 0,
         "stream": "Contents/Config-0-Partition",
         "untyped": []
       },
-      "sldprt:file:block#353": {
+      "sldprt:file:block#647": {
         "bytes": {
           "data": "PEtleXdvcmRzPjxDb25maWd1cmF0aW9uIE5hbWU9IkRlZmF1bHQiIFNvdXJjZUluZGV4PSIwIi8+PC9LZXl3b3Jkcz4=",
           "kind": "inline"
@@ -809,7 +853,7 @@
         "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
-      "sldprt:file:block#478": {
+      "sldprt:file:block#772": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -823,7 +867,7 @@
       },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAK2gmZ0cAQAAIAMAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TAAiwpPyUSgYGoWBnj/jg8HhjY0MD43hDQwMDAwZjhhQGFKDNQCSw/4CdxgDyDG5UsgKXPNAKdwJWEDKCoBV8DFwQxqE9k/pn5kFFRYA4BdkyfrAQCMgBNYgC+aJwN4IMEASKg7TJAaERkKUBca0gUJoBqFQeCI2BLE2IsABEHslSOTAXHKDMLUB5TTR5eTDXHSovBLYDAWxg6sByxihytkhysgw2yFL7cQQOUJ0tPnX2MD7Pf6ChjF0qDKwMbAyMEOjQ7wCWs3Ot7Htk0GMFEWVkYGJkZG6FKQJB5jYoi/c/UIJZ4ChQqAVFUvg/kGKZngaTYG4NZuD7DwxvNqkuBkZ42IA0MACNSNEGAGZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAAraCZnRwBAAAgAwAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABYAAAAAAAAAAQAAAAAAVQEAADd3hdbGNPbmR1bmRzfytFaXdfYnRjeT/61HAAAUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAAAAAAAABAAAAAADSAQAANPbmR1bmRzfyZFYWR1cnVjcsNQcxAAAAAAMAAwDMAAAAmgIAAAAA",
+          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAD/0gudCAgAATwYAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9ualVM1OE1EU/m5LTUw7nbYiArW1pQX6Q6GlfykLqVGMJGKI7Z7ojo0aw8aVrqwmRp/Dp/AdfASfQNey4LtnZuAOMxNIOJN72vudv++ec2cOJwDyO6Xpy0cvJgf709LT/ed7pdq7V+9Pjk+O376p02xNHj87Go1GR51uuz2AlgIy1BkopLnUr78IlwKy1Fn62GF+u94+xzyQXNvaT7I7omiz+avju2LLGras+N9CD31GD5DEfagm4a7AfRpsDJFCxYF7AncZZdNooeHAfYG3aUjTxUIHqkV4IPUGfNI0JvVOw0OBh3xsRqQcOEM7xMcT5yR3ROsTpYilDLtzmvlzu6Vbbdh7gt917TYJgkt3KCF9T3CfMPyVHGIOuaYboh+LALgUYlwJweJCK0487uIKcxNyixEaGsFq/GMsqR/uffj+p/1tx8WhlJPTy6ZHk5MxejXY1muKdwcu/wbkAUlD+pm8YYkoO0vMU+uRpCJKXJXiyhJFThQyVcstEfnyRKX4jAXqhYsxNXEPi5hxcfeFG30pYjLOmHM/lrCMPFrQY1uKTOzJRwlflhSf5H8+hEQB+v02SBTZvxmXkCgGSZRQxopLonQ5YaCBDomyQWIlhESVumqSWMUaSaw5JFaDJNZRQ90lsT6+Xf4/fdJa9BJ7+93D1we///08dUnUDBL1EBL6ljRNEhssMNNFNImNIIlNbKHtkti8Joktg0Q7QOIrP3zQH78LEjm5Ijh3qFBX/A4Fn0ODuuF3qPocOtQdv0PT/wE6A2ZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAAP/SC50ICAABPBgAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABYAAAAAAAAAAQAAAAAAewIAADd3hdbGNPbmR1bmRzfytFaXdfYnRjeT/61HAAAUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAAAAAAAABAAAAAAD4AgAANPbmR1bmRzfyZFYWR1cnVjcsNQcxAAAAAAMAAwDMAAAAwAMAAAAA",
           "kind": "inline"
         },
         "offset": 0,

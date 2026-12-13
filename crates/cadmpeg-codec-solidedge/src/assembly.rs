@@ -10,15 +10,14 @@
 //! assembly's own folder, which the decode does not know. A moniker that does
 //! not read leaves the definition without a path. An occurrence that does not
 //! read adds `assembly.occurrence-unread`, a site whose link does not read adds
-//! `assembly.reference-unread`. The visibility table (§9.4) states each
-//! occurrence's display state; the occurrence structure list (§9.4) states
+//! `assembly.reference-unread`. The occurrence structure list (§9.4) states
 //! each occurrence's display state and suppression: an occurrence it does not
 //! list is suppressed, and a listed occurrence is hidden where its flags say
-//! so. The table decides the display state where it reads, and the list where
-//! it does not. A document where neither reads states no display state and no
-//! suppression and adds `assembly.visibility-unread` once. The state word
-//! states whether the occurrence is grounded, so it states no suppression. A
-//! document with no references collection adds nothing.
+//! so. Without the list, `IOT/Default` (§9.5) can state visibility. A document
+//! without either readable stream states neither and adds
+//! `assembly.visibility-unread` once. The state word states whether the
+//! occurrence is grounded, so it states no suppression. A document with no
+//! references collection adds nothing.
 //!
 //! Stored lengths are metres and CADIR states millimetres. The stored rotation
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
@@ -38,8 +37,8 @@ use cadmpeg_ir::transform::Transform;
 use crate::container::DocStreams;
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_reference, file_moniker, occurrence_structure_entry, occurrence_structure_header,
-    references_collection,
+    assembly_reference, file_moniker, file_moniker_extension, occurrence_structure_entry,
+    occurrence_structure_header, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
@@ -58,18 +57,24 @@ const ABSOLUTE_UP_LEVEL: u16 = 0;
 const RELATIVE_UP_LEVEL: u16 = 1;
 /// The word that follows a moniker path (§9.3).
 const PATH_END: u16 = 0xFFFF;
+/// The stream that lists the hidden occurrences (§9.5).
+const VISIBILITY_STREAM: &str = "IOT/Default";
+/// Offset of the record count of the visibility table, after its header (§9.5).
+const VISIBILITY_COUNT_AT: usize = 104;
+/// Length of one hidden-occurrence record (§9.5).
+const VISIBILITY_RECORD_LEN: usize = 12;
+/// Offset of the occurrence identifier within a record (§9.5).
+const VISIBILITY_ID_AT: usize = 8;
+
+/// The word that follows `PATH_END` and precedes the Unicode extension (§9.3).
+const MONIKER_VERSION: u16 = 0xDEAD;
+/// Bytes of the Unicode extension counted by its size word besides the path:
+/// the byte count and the key value (§9.3).
+const EXTENSION_FIXED: usize = 6;
 /// The stream that lists the occurrences of an assembly (§9.4).
 const STRUCTURE_STREAM: &str = "Preview/Structure/IOT";
 /// The flag of a structure entry that marks a hidden occurrence (§9.4).
 const HIDDEN_FLAG: u32 = 0x2;
-/// The stream that lists the hidden occurrences (§9.4).
-const VISIBILITY_STREAM: &str = "IOT/Default";
-/// Offset of the record count of the visibility table, after its header (§9.4).
-const VISIBILITY_COUNT_AT: usize = 104;
-/// Length of one hidden-occurrence record (§9.4).
-const VISIBILITY_RECORD_LEN: usize = 12;
-/// Offset of the occurrence identifier within a record (§9.4).
-const VISIBILITY_ID_AT: usize = 8;
 
 /// Largest deviation of a rotation entry from an orthonormal matrix.
 const EPS_ORTHO: f64 = 1e-6;
@@ -242,8 +247,50 @@ fn moniker(bytes: &[u8], at: usize, up_level: u16) -> Option<(NonBlankString, us
     if View::u16_le_at(bytes, end)? != PATH_END {
         return None;
     }
-    let path = NonBlankString::new(String::from_utf8(text.to_vec()).ok()?)?;
-    Some((path, end.checked_add(2)?))
+    let after = end.checked_add(2)?;
+    let ansi = String::from_utf8(text.to_vec()).ok()?;
+    if let Some((long, next)) = unicode_path(bytes, after) {
+        return Some((long, next));
+    }
+    Some((NonBlankString::new(ansi)?, after))
+}
+
+/// The Unicode path of the extension that follows the word at `at`, and the
+/// offset after the extension (§9.3). `None` where the word is not `0xDEAD`,
+/// the moniker stores no Unicode path, or the extension does not read.
+fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
+    if View::u16_le_at(bytes, at)? != MONIKER_VERSION {
+        return None;
+    }
+    let base = at.checked_add(2)?;
+    let size = usize::try_from(View::u32_le_at(
+        bytes,
+        base.checked_add(file_moniker_extension::SIZE)?,
+    )?)
+    .ok()?;
+    let count = usize::try_from(View::u32_le_at(
+        bytes,
+        base.checked_add(file_moniker_extension::PATH_BYTES)?,
+    )?)
+    .ok()?;
+    if size != count.checked_add(EXTENSION_FIXED)? || count % 2 != 0 {
+        return None;
+    }
+    let start = base.checked_add(file_moniker_extension::LEN)?;
+    let end = start.checked_add(count)?;
+    let raw = bytes.get(start..end)?;
+    let mut units = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.chunks_exact(2) {
+        units.push(View::u16_le_at(pair, 0)?);
+    }
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+    if units.contains(&0) {
+        return None;
+    }
+    let path = NonBlankString::new(String::from_utf16(&units).ok()?)?;
+    Some((path, end))
 }
 
 /// The document path of a site's link stream: the first moniker's path, or
@@ -313,6 +360,30 @@ fn hidden_occurrences<'a>(
     Some(hidden)
 }
 
+/// The flags of each entry of an occurrence structure list (§9.4) by occurrence
+/// object, or `None` where the stream is not 20 + 20·`n` bytes long for its
+/// stated count `n`.
+fn structure_flags(bytes: &[u8]) -> Option<BTreeMap<u32, u32>> {
+    let count =
+        usize::try_from(View::u32_le_at(bytes, occurrence_structure_header::COUNT)?).ok()?;
+    let body = count.checked_mul(occurrence_structure_entry::LEN)?;
+    if occurrence_structure_header::LEN.checked_add(body)? != bytes.len() {
+        return None;
+    }
+    let mut flags = BTreeMap::new();
+    for index in 0..count {
+        let at = index
+            .checked_mul(occurrence_structure_entry::LEN)?
+            .checked_add(occurrence_structure_header::LEN)?;
+        let object = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::OBJECT)?)?;
+        let entry = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::FLAGS)?)?;
+        if flags.insert(object, entry).is_some() {
+            return None;
+        }
+    }
+    Some(flags)
+}
+
 fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
 }
@@ -354,7 +425,6 @@ pub(crate) fn project<'a>(
             listing.ids.len()
         )));
     }
-    let hidden = hidden_occurrences(ctx, snapshot);
     let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
@@ -413,8 +483,7 @@ pub(crate) fn project<'a>(
                 None
             }
         };
-        let occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
-        occurrences.push((id, occurrence));
+        occurrences.push((id, Occurrence::new(occurrence_id(id), prototype, transform)));
     }
     if occurrences.is_empty() {
         return Ok(());
@@ -423,23 +492,28 @@ pub(crate) fn project<'a>(
         .stream(STRUCTURE_STREAM)
         .and_then(|entry| snapshot.open(ctx, entry).ok())
         .and_then(|view| structure_flags(view.window()));
-    if let Some(flags) = &structure {
-        for (id, occurrence) in &mut occurrences {
-            let entry = flags.get(id);
-            occurrence.suppressed = Some(entry.is_none() || snapshot.excludes(*id));
-            occurrence.visible = entry.map(|bits| bits & HIDDEN_FLAG == 0);
+    let hidden = snapshot
+        .stream(STRUCTURE_STREAM)
+        .is_none()
+        .then(|| hidden_occurrences(ctx, snapshot))
+        .flatten();
+    match (&structure, hidden) {
+        (Some(flags), _) => {
+            for (id, occurrence) in &mut occurrences {
+                let entry = flags.get(id);
+                occurrence.suppressed = Some(entry.is_none());
+                occurrence.visible = entry.map(|bits| bits & HIDDEN_FLAG == 0);
+            }
         }
-    }
-    if let Some(hidden) = &hidden {
-        for (id, occurrence) in &mut occurrences {
-            occurrence.visible = Some(!hidden.contains(id));
+        (None, Some(hidden)) => {
+            for (id, occurrence) in &mut occurrences {
+                occurrence.visible = Some(!hidden.contains(id));
+            }
         }
-    }
-    if hidden.is_none() && structure.is_none() {
-        losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
-            "neither the visibility table nor the occurrence structure list of the assembly \
-             reads; the occurrences state no visibility or suppression",
-        ));
+        (None, None) => losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
+            "the occurrence structure list does not read; the occurrences state no suppression \
+             or visibility",
+        )),
     }
     for (id, occurrence) in &mut occurrences {
         if snapshot.excludes(*id) {

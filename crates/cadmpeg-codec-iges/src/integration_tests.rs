@@ -54,7 +54,9 @@ use crate::test_support::test_surface_fixtures::{
 mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;
+mod placed_surfaces;
 mod shell_groups;
+mod subset_carriers;
 mod truncated_fixed_ascii;
 mod unbounded_lines;
 
@@ -968,6 +970,7 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
             .losses
             .iter()
             .map(|loss| loss.code.clone())
+            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
             .collect::<Vec<_>>();
         if name == "spline-surface" {
             assert_eq!(
@@ -976,9 +979,28 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 "{name}: {:#?}",
                 result.report().losses
             );
+        } else if name == "drawing" {
+            assert_eq!(
+                loss_codes,
+                vec![IgesLossCode::DrawingAnnotationsNotProjected.kind()],
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if name == "text" {
+            assert_eq!(
+                loss_codes,
+                vec![
+                    IgesLossCode::NoteMirrorNotStated.kind(),
+                    IgesLossCode::NoteVerticalTextNotStated.kind(),
+                ],
+                "{name}: {:#?}",
+                result.report().losses
+            );
         } else {
             assert!(
-                loss_codes.is_empty(),
+                loss_codes
+                    .iter()
+                    .all(|code| *code == IgesLossCode::ViewScaleUnitAssumed.kind()),
                 "{name}: {:#?}",
                 result.report().losses
             );
@@ -1051,4 +1073,45 @@ fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
             .any(|loss| loss.code.to_string() == "export/output.empty"),
         "{losses:#?}"
     );
+}
+
+#[test]
+fn defective_flash_display_keeps_reference_points_and_native_values() {
+    for (form, parameters) in [
+        (0, "125,1,2,0,0,0,2;"),
+        (0, "125,1,2,0,0,0,99;"),
+        (0, "125,1,2,0,0,0,-1;"),
+        (1, "125,1,2,4,1,0,0;"),
+        (2, "125,1,2,4,-2,0,0;"),
+        (3, "125,1,2,2,4,0,0;"),
+        (4, "125,1,2,2,4,0,0;"),
+    ] {
+        let input = crate::test_support::test_owned::owned_test_file(&[OwnedTestEntity {
+            entity_type: 125,
+            form,
+            label: "FLASH".into(),
+            status: "00000000",
+            parameters: parameters.into(),
+        }]);
+        let result = EditableDecodeResult::from(
+            IgesCodec
+                .decode(&mut Cursor::new(input), &DecodeOptions::default())
+                .unwrap(),
+        );
+        assert_eq!(result.ir().geometry.points.len(), 1);
+        assert_eq!(
+            result.ir().geometry.points[0].position().get(),
+            cadmpeg_ir::math::Point3::new(1.0, 2.0, 0.0)
+        );
+        assert_eq!(
+            result.ir().native.namespace("iges").unwrap().arenas()["flashes"].len(),
+            1
+        );
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
+        assert_valid(&result);
+    }
 }

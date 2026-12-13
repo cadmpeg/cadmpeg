@@ -106,10 +106,8 @@ pub(crate) mod type_declaration {
     pub(crate) const MARKER_ONE: usize = 20;
     /// Stated value of `marker_one` (`u16`). Spec §3.2.
     pub(crate) const MARKER_ONE_VALUE: u16 = 0x0001;
-    /// Offset of `marker_absent` (`u16`, little-endian). Spec §3.2.
-    pub(crate) const MARKER_ABSENT: usize = 22;
-    /// Stated value of `marker_absent` (`u16`). Spec §3.2.
-    pub(crate) const MARKER_ABSENT_VALUE: u16 = 0xffff;
+    /// Offset of `relation_word` (`u16`, little-endian). Spec §3.2.
+    pub(crate) const RELATION_WORD: usize = 22;
     /// Offset of `name_len` (`u16`, little-endian). Spec §3.2.
     pub(crate) const NAME_LEN: usize = 28;
 }
@@ -122,6 +120,40 @@ pub(crate) mod type_compact_record {
     pub(crate) const LEN: usize = 26;
     /// Offset of `link` (`u16`, little-endian). Spec §3.2.
     pub(crate) const LINK: usize = 18;
+}
+
+/// Byte offsets for the `function_object` record.
+///
+/// Spec §4.2. Record length 136 B.
+pub(crate) mod function_object {
+    /// Offset of `state` (`u32`, little-endian). Spec §4.2.
+    pub(crate) const STATE: usize = 8;
+    /// Offset of `block_count` (`u32`, little-endian). Spec §4.2.
+    pub(crate) const BLOCK_COUNT: usize = 132;
+}
+
+/// Byte offsets for the `navigator_prefix` record.
+///
+/// Spec §4.1. Record length 28 B.
+pub(crate) mod navigator_prefix {
+    /// Offset of `guid` (`bytes[16]`). Spec §4.1.
+    pub(crate) const GUID: usize = 12;
+}
+
+/// Byte offsets for the `group_feature_object` record.
+///
+/// Spec §4.3. Record length 16 B.
+pub(crate) mod group_feature_object {
+    /// Offset of `suppressed` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const SUPPRESSED: usize = 12;
+}
+
+/// Byte offsets for the `folder_object` record.
+///
+/// Spec §4.3. Record length 12 B.
+pub(crate) mod folder_object {
+    /// Offset of `member_count` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const MEMBER_COUNT: usize = 8;
 }
 
 /// Byte offsets for the `profile` record.
@@ -371,6 +403,18 @@ pub(crate) mod file_moniker {
     pub(crate) const PATH_LEN: usize = 18;
 }
 
+/// Byte offsets for the `file_moniker_extension` record.
+///
+/// Spec §9.3. Record length 30 B.
+pub(crate) mod file_moniker_extension {
+    /// Record length in bytes. Spec §9.3.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `size` (`u32`, little-endian). Spec §9.3.
+    pub(crate) const SIZE: usize = 20;
+    /// Offset of `path_bytes` (`u32`, little-endian). Spec §9.3.
+    pub(crate) const PATH_BYTES: usize = 24;
+}
+
 /// Byte offsets for the `variable_table_header` record.
 ///
 /// Spec §10.1. Record length 8 B.
@@ -437,4 +481,14 @@ pub(crate) mod parts_lite_body_entry {
     pub(crate) const BODY_ID: usize = 20;
     /// Offset of `name_count` (`u32`, little-endian). Spec §13.2.
     pub(crate) const NAME_COUNT: usize = 28;
+}
+
+/// Byte offsets for the `parts_lite_body_name` record.
+///
+/// Spec §13.2. Record length 80 B.
+pub(crate) mod parts_lite_body_name {
+    /// Record length in bytes. Spec §13.2.
+    pub(crate) const LEN: usize = 80;
+    /// Offset of `count` (`u32`, little-endian). Spec §13.2.
+    pub(crate) const COUNT: usize = 76;
 }

@@ -42,7 +42,7 @@ pub(super) fn check_design_and_process(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let matchers = Matchers::shared(Rc::new(super::design::states::States::new(ir)));
+    let matchers = Matchers::shared(std::sync::Arc::new(super::design::states::States::new(ir)));
     check_design_and_process_with(
         ctx,
         Rc::new(DesignRecords::new(ir)),

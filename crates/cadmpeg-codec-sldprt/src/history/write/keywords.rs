@@ -210,7 +210,7 @@ fn write_history(text: &mut KeywordsXml, history: &FeatureHistory) -> Result<(),
         .iter()
         .filter(|feature| feature.tree_parent.is_none())
         .collect::<Vec<_>>();
-    roots.sort_by_key(|feature| feature.ordinal);
+    roots.sort_by_key(|feature| feature.source_ordinal());
     let mut emitted_configurations = HashSet::new();
     let mut emitted_features = HashSet::new();
     for item in &history.content {
@@ -300,7 +300,7 @@ fn write_feature(text: &mut KeywordsXml, feature: &Feature, features: &[Feature]
                     && feature.source_id.is_some())
         })
         .collect::<Vec<_>>();
-    children.sort_by_key(|child| child.ordinal);
+    children.sort_by_key(|child| child.source_ordinal());
     let mut emitted_dimensions = HashSet::new();
     let mut emitted_children = HashSet::new();
     if feature.content.is_empty() {
@@ -426,6 +426,42 @@ impl KeywordsXml {
 mod tests {
     use super::{checked_member, Source, DEFAULT_PREFIX};
     use crate::loss::SldprtLossCode;
+
+    #[test]
+    fn fallback_roots_and_children_keep_source_ordinals() {
+        use crate::history::tests::feature;
+        let root = "sldprt:history:feature#0:0";
+        let mut first = feature(root, Some("7"), 3);
+        first.name = "first".into();
+        let mut second = feature("sldprt:history:feature#0:3", Some("9"), 0);
+        second.name = "second".into();
+        let mut child_a = feature("sldprt:history:feature#0:1", Some("8"), 2);
+        child_a.name = "child-a".into();
+        child_a.tree_parent = Some(crate::records::TreeParent::Record {
+            record_id: root.into(),
+            source_id: first.source_id,
+        });
+        let mut child_b = feature("sldprt:history:feature#0:2", Some("10"), 1);
+        child_b.name = "child-b".into();
+        child_b.tree_parent = child_a.tree_parent.clone();
+        let history = crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: std::collections::BTreeMap::default(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![second, child_b, child_a, first],
+        };
+        let mut text = super::KeywordsXml::default();
+        super::write_history(&mut text, &history).unwrap();
+        let doc = roxmltree::Document::parse(&text.out).unwrap();
+        let names = doc
+            .descendants()
+            .filter(|node| node.has_tag_name("Feature"))
+            .map(|node| node.attribute("Name").unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["first", "child-a", "child-b", "second"]);
+    }
 
     fn session(
         limits: cadmpeg_core::decode::ResourceLimits,

@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use crate::CodecError;
 
 use super::context::DecodeContext;
+use super::fork::ForkAccount;
 use super::view::{u64_from_index, View};
 
 /// A file that a [`Companions`] source opened.
@@ -66,6 +67,12 @@ impl<'a> DecodeContext<'a> {
         path: &str,
     ) -> Result<CompanionLoad<'a>, CodecError> {
         let Some(companions) = self.companions else {
+            if let Some(refusal) = self
+                .budget
+                .abandon_fork_if(ForkAccount::companions, "open companion file")
+            {
+                return Err(refusal.into());
+            }
             return Ok(CompanionLoad::Unavailable(
                 "the decode has no companion file source".to_owned(),
             ));
@@ -97,7 +104,11 @@ impl<'a> DecodeContext<'a> {
     pub fn locate_companion(&self, anchor: Option<&str>, path: &str) -> Result<String, String> {
         match self.companions {
             Some(companions) => companions.locate(anchor, path),
-            None => Err("the decode has no companion file source".to_owned()),
+            None => {
+                self.budget
+                    .abandon_fork_if(ForkAccount::companions, "locate companion file");
+                Err("the decode has no companion file source".to_owned())
+            }
         }
     }
 }

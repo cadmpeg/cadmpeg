@@ -123,9 +123,7 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
         if let Some(reason) = native_reason(entity, &sources) {
             let code = match entity.kind {
                 PmDcSketchEntityKind::Spline { .. } => InventorLossCode::SketchSplineCurveNative,
-                PmDcSketchEntityKind::MemberCurve { .. } => {
-                    InventorLossCode::SketchMemberCurveNative
-                }
+                PmDcSketchEntityKind::MemberCurve { ref data } => data.native_loss_code(),
                 PmDcSketchEntityKind::Ellipse { .. } => InventorLossCode::SketchEllipseCurveNative,
                 PmDcSketchEntityKind::Point { .. }
                 | PmDcSketchEntityKind::Line { .. }

@@ -307,7 +307,7 @@ fn wrong_magic_schema_and_manifest_identity_are_refused() {
 }
 
 #[test]
-fn consistency_flag_refuses_mixed_snapshots_and_preserves_legacy_v1() {
+fn consistency_flag_keeps_mixed_snapshots_and_legacy_v1() {
     // The checked-in v1 fixtures predate the optional consistency/provenance fields.
     let legacy = fixture("revolve");
     let (original, _) = read(&legacy).unwrap();
@@ -325,10 +325,8 @@ fn consistency_flag_refuses_mixed_snapshots_and_preserves_legacy_v1() {
             value["consistent"] = json!(false);
         }
     });
-    assert!(read(&inconsistent)
-        .unwrap_err()
-        .to_string()
-        .contains(crate::reader::INCONSISTENT));
+    let (inconsistent, _) = read(&inconsistent).unwrap();
+    assert_eq!(inconsistent.ir, original.ir);
     for flag in [Value::Null, json!("false"), json!(0)] {
         let malformed = changed(&legacy, |path, value| {
             if path == "manifest.json" {

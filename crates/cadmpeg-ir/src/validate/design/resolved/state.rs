@@ -13,38 +13,48 @@ use std::hash::{Hash, Hasher};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::{records, Arena, Located};
+use super::{records, Arena, Located, Records};
 use crate::design::evaluation::StateDelta;
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::ModelIndex;
+use crate::index::{FastBuildHasher, ModelIndex};
 use crate::report::check::Finding;
 use crate::transform::Transform;
 
 mod compared;
 
-/// What a reference check reads besides the state: the ids of every
-/// `Topology` of the document and the document's identities.
+/// What a walk reads besides the state.
 pub(super) struct Closure<'s, 'a, 'd, 'm> {
     pub(super) ctx: &'s DecodeContext<'d>,
+    /// What the checks of resolved states read. Without it, a state keeps
+    /// only its records and their referrers: no record's outside reference
+    /// ([`State::open`]) and no seeds of the region of a delta
+    /// ([`Applied`]).
+    pub(super) checks: Option<Checks<'s, 'a, 'm>>,
+}
+
+/// What a reference check reads besides the state: the ids of every
+/// `Topology` of the document and the document's identities.
+pub(super) struct Checks<'s, 'a, 'm> {
     pub(super) topology: &'s BTreeSet<&'a str>,
     pub(super) ids: &'s ModelIndex<'m>,
 }
 
-impl Closure<'_, '_, '_, '_> {
+impl Checks<'_, '_, '_> {
     /// The first id that `located` references and that `records` does not
     /// hold, where the id is a topology record of the document or no record
     /// of it.
     fn outside(
         &self,
+        ctx: &DecodeContext<'_>,
         located: Located<'_>,
-        records: &BTreeMap<&str, Located<'_>>,
+        records: &Records<'_>,
     ) -> Result<Option<String>, CodecError> {
         let mut outside = None;
-        located.visit_references(self.ctx, &mut |target| {
+        located.visit_references(ctx, &mut |target| {
             if outside.is_none()
                 && super::leaves_state(
                     records.contains_key(target),
@@ -89,9 +99,10 @@ enum Entry<'a> {
 pub(super) struct Applied<'a> {
     /// The ids whose record the delta replaces or removes, with the base's
     /// record of each.
-    pub(super) base: BTreeMap<&'a str, Option<Located<'a>>>,
+    pub(super) base: HashMap<&'a str, Option<Located<'a>>, FastBuildHasher>,
     /// The ids that the base's records of `base` reference and the records of
-    /// the base that reference them.
+    /// the base that reference them; empty in a walk without
+    /// [`Closure::checks`].
     seeds: Vec<String>,
 }
 
@@ -105,7 +116,7 @@ enum Node<'a> {
 
 #[derive(Default)]
 pub(super) struct State<'a> {
-    pub(super) records: BTreeMap<&'a str, Located<'a>>,
+    pub(super) records: Records<'a>,
     /// The records that reference each id, by the id's key, once per
     /// reference.
     referrers: HashMap<u64, Vec<&'a str>>,
@@ -116,7 +127,7 @@ pub(super) struct State<'a> {
     pub(super) instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
     pub(super) poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
     /// Each record that references an id the state does not hold, with the
-    /// first such id.
+    /// first such id; empty in a walk without [`Closure::checks`].
     pub(super) open: BTreeMap<&'a str, String>,
     /// The name entries that name no record of the state in their arena.
     pub(super) unheld: BTreeSet<&'a EntityRef>,
@@ -127,7 +138,7 @@ impl<'a> State<'a> {
     /// The state of `records`, their name entries `names`, and `poses`.
     pub(super) fn bottom(
         closure: &Closure<'_, 'a, '_, '_>,
-        records: BTreeMap<&'a str, Located<'a>>,
+        records: Records<'a>,
         names: BTreeMap<&'a EntityRef, &'a NameEntry>,
         poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
     ) -> Result<Self, CodecError> {
@@ -138,9 +149,11 @@ impl<'a> State<'a> {
         for (&id, &located) in &records {
             state.refer(closure.ctx, id, located, true)?;
         }
-        for (&id, &located) in &records {
-            if let Some(target) = closure.outside(located, &records)? {
-                state.open.insert(id, target);
+        if let Some(checks) = &closure.checks {
+            for (&id, &located) in &records {
+                if let Some(target) = checks.outside(closure.ctx, located, &records)? {
+                    state.open.insert(id, target);
+                }
             }
         }
         state.records = records;
@@ -189,10 +202,10 @@ impl<'a> State<'a> {
         let inserted = records(&delta.records);
         changed.extend(inserted.iter().map(|&(_, id, _)| id));
         let mut seeds = Vec::new();
-        let mut base = BTreeMap::new();
+        let mut base = HashMap::with_hasher(FastBuildHasher::default());
         for &id in &changed {
             let located = self.records.get(id).copied();
-            if base.insert(id, located).is_some() {
+            if base.insert(id, located).is_some() || closure.checks.is_none() {
                 continue;
             }
             seeds.push(id.to_owned());
@@ -251,7 +264,9 @@ impl<'a> State<'a> {
         for (path, pose) in &delta.poses {
             self.change(Entry::Pose(path, pose.as_ref()));
         }
-        self.reopen(closure, base.keys().copied())?;
+        if let Some(checks) = &closure.checks {
+            self.reopen(closure.ctx, checks, base.keys().copied())?;
+        }
         let mut names: BTreeSet<&'a EntityRef> = delta.names.keys().collect();
         for id in base.keys() {
             names.extend(self.names_by_id.get(id).into_iter().flatten().copied());
@@ -269,17 +284,18 @@ impl<'a> State<'a> {
     /// and of each record that references one of them.
     fn reopen(
         &mut self,
-        closure: &Closure<'_, 'a, '_, '_>,
+        ctx: &DecodeContext<'_>,
+        checks: &Checks<'_, 'a, '_>,
         changed: impl Iterator<Item = &'a str>,
     ) -> Result<(), CodecError> {
-        let mut affected = BTreeSet::new();
+        let mut affected: HashSet<&'a str, FastBuildHasher> = HashSet::default();
         for id in changed {
             affected.insert(id);
             affected.extend(self.referrers.get(&key(id)).into_iter().flatten().copied());
         }
         for id in affected {
             let outside = match self.records.get(id) {
-                Some(&located) => closure.outside(located, &self.records)?,
+                Some(&located) => checks.outside(ctx, located, &self.records)?,
                 None => None,
             };
             if self.open.get(id) != outside.as_ref() {
@@ -489,13 +505,23 @@ impl<'a> State<'a> {
                 None => base.remove(id),
             };
         }
-        (topology(base.into_values()), self.topology())
+        (topology(in_id_order(&base)), self.topology())
     }
 
     /// The state as a `Topology` with its records in id order.
     pub(super) fn topology(&self) -> Topology {
-        topology(self.records.values().copied())
+        topology(in_id_order(&self.records))
     }
+}
+
+/// The records of `records` in id order.
+fn in_id_order<'a>(records: &Records<'a>) -> impl Iterator<Item = Located<'a>> {
+    let mut ordered: Vec<(&'a str, Located<'a>)> = records
+        .iter()
+        .map(|(&id, &located)| (id, located))
+        .collect();
+    ordered.sort_unstable_by_key(|&(id, _)| id);
+    ordered.into_iter().map(|(_, located)| located)
 }
 
 /// `records`, in their order, as a `Topology` of their own.

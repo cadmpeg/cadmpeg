@@ -24,7 +24,6 @@ use crate::om::scalar_run::FramedScalarRun;
 use serde::Deserialize;
 
 use crate::om::discriminators::ConstructionBinary64Frame;
-use crate::om::nonempty::NonEmpty;
 use crate::om::pattern::PatternAtom;
 use crate::om::pattern::PatternRow;
 use crate::om::pattern::PatternRows;
@@ -33,6 +32,7 @@ use crate::om::pattern::PatternTerminal;
 use crate::om::pattern::PatternValue;
 use crate::om::pattern::PatternWide;
 use crate::om::pattern::PatternWideValues;
+use cadmpeg_core::nonempty::NonEmpty;
 use cadmpeg_core::printable::PrintableString;
 use serde::Serialize;
 use std::num::NonZeroU8;

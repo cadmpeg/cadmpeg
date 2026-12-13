@@ -21,8 +21,8 @@ pub(crate) struct ReadMirror {
     pub(super) resolved: Vec<BodyId>,
     pub(super) origin: FinitePoint3,
     pub(super) normal: UnitVector3,
-    /// The `MirrorPlane` property, where it links an object.
-    pub(super) plane: Option<String>,
+    /// The `MirrorPlane` selection, where it links an object.
+    pub(super) plane: Option<ReadSelection>,
 }
 
 pub(super) fn read_mirror(
@@ -44,7 +44,7 @@ pub(super) fn read_mirror(
                 .iter()
                 .any(|link| super::nonempty_link(link.as_ref()))
         })
-        .map(|property| property.id.clone());
+        .map(|property| links.selection(property));
     Ok(Some(ReadMirror {
         source: links.selection(source),
         resolved: Vec::new(),

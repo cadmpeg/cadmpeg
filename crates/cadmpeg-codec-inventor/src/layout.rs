@@ -185,6 +185,30 @@ pub(crate) mod kernel_carrier_header {
     pub(crate) const SCHEMA: usize = 10;
 }
 
+/// Byte offsets for the `kernel_carrier_header_schema_29` record.
+///
+/// Spec §5. Record length 22 B.
+pub(crate) mod kernel_carrier_header_schema_29 {
+    /// Record length in bytes. Spec §5.
+    pub(crate) const LEN: usize = 22;
+}
+
+/// Byte offsets for the `kernel_carrier_footer_schema_29` record.
+///
+/// Spec §5. Record length 16 B.
+pub(crate) mod kernel_carrier_footer_schema_29 {
+    /// Record length in bytes. Spec §5.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `kernel_end` (`u32`, little-endian). Spec §5.
+    pub(crate) const KERNEL_END: usize = 0;
+    /// Offset of `selected_key` (`u32`, little-endian). Spec §5.
+    pub(crate) const SELECTED_KEY: usize = 4;
+    /// Offset of `delta_state` (`i32`, little-endian). Spec §5.
+    pub(crate) const DELTA_STATE: usize = 8;
+    /// Offset of `history_reference` (`u32`, little-endian). Spec §5.
+    pub(crate) const HISTORY_REFERENCE: usize = 12;
+}
+
 /// Byte offsets for the `protein_header` record.
 ///
 /// Spec §7. Record length 4 B.
@@ -902,4 +926,40 @@ pub(crate) mod pm_dc_blend_name_tail {
     pub(crate) const SECOND: usize = 5;
     /// Offset of `third` (`u32`, little-endian). Spec §13.11.
     pub(crate) const THIRD: usize = 9;
+}
+
+/// Byte offsets for the `long_meta_reference_prefix` record.
+///
+/// Spec §3. Record length 48 B.
+pub(crate) mod long_meta_reference_prefix {
+    /// Record length in bytes. Spec §3.
+    pub(crate) const LEN: usize = 48;
+}
+
+/// Byte offsets for the `profile_carrier_header_class_offsets` record.
+///
+/// Spec §5. Record length 22 B.
+pub(crate) mod profile_carrier_header_class_offsets {
+    /// Record length in bytes. Spec §5.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `header_state` (`u32`, little-endian). Spec §5.
+    pub(crate) const HEADER_STATE: usize = 0;
+    /// Offset of `header_kind` (`u16`, little-endian). Spec §5.
+    pub(crate) const HEADER_KIND: usize = 4;
+    /// Offset of `first_class_offset` (`u32`, little-endian). Spec §5.
+    pub(crate) const FIRST_CLASS_OFFSET: usize = 6;
+    /// Offset of `header_value` (`u32`, little-endian). Spec §5.
+    pub(crate) const HEADER_VALUE: usize = 10;
+    /// Offset of `second_class_offset` (`u32`, little-endian). Spec §5.
+    pub(crate) const SECOND_CLASS_OFFSET: usize = 14;
+    /// Offset of `schema` (`u32`, little-endian). Spec §5.
+    pub(crate) const SCHEMA: usize = 18;
+}
+
+/// Byte offsets for the `meta_reverse_header` record.
+///
+/// Spec §3. Record length 8 B.
+pub(crate) mod meta_reverse_header {
+    /// Record length in bytes. Spec §3.
+    pub(crate) const LEN: usize = 8;
 }

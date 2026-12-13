@@ -154,3 +154,221 @@ fn a_part_target_counts_each_owned_body_once() {
     declare(&mut cube, DeclaredTarget::Definition { definition }, 1000.0);
     assert!(run(&cube).is_empty());
 }
+
+/// The findings and the pass work of `ir`'s declared measures, from the
+/// declared pass and from a full pass over the same bodies.
+fn declared_and_full(ir: &CadIr) -> ([Vec<Finding>; 2], [usize; 2]) {
+    let resolved = crate::declared::resolve_declared(ir);
+    let selection = crate::select::Selection {
+        bodies: ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect(),
+        ..crate::select::Selection::default()
+    };
+    let measurer = crate::session::Measurer::new(
+        crate::session::MeasureInput {
+            ir,
+            fidelity: None,
+            geometry_transferred: true,
+        },
+        MeasureOptions::default(),
+    );
+    let ctx = service_context();
+    let full = measurer.measure(&ctx, &selection).expect("full pass");
+    let rows = full
+        .bodies
+        .iter()
+        .map(|row| (row.body().as_str(), row))
+        .collect();
+    let full_findings = crate::declared::findings_from_rows(ir, resolved, &rows);
+    let resolved = crate::declared::resolve_declared(ir);
+    let reads = crate::declared::body_reads(ir, &resolved);
+    let declared = measurer
+        .measure_reading(&ctx, &selection, Some(&reads))
+        .expect("declared pass");
+    let rows = declared
+        .bodies
+        .iter()
+        .map(|row| (row.body().as_str(), row))
+        .collect();
+    let declared_findings = crate::declared::findings_from_rows(ir, resolved, &rows);
+    assert_eq!(declared_findings, run(ir));
+    (
+        [declared_findings, full_findings],
+        [declared.document.work.used(), full.document.work.used()],
+    )
+}
+
+/// The unit cube with the face of rank `rank` in ID order on a surface the
+/// document does not hold, and a declared solid area.
+fn cube_with_unresolved_face(rank: usize) -> CadIr {
+    let mut cube = cadmpeg_ir::examples::unit_cube().expect("cube");
+    let mut ids: Vec<String> = cube
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    ids.sort();
+    let face = cube
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id.as_str() == ids[rank])
+        .expect("face");
+    face.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    cube.finalize();
+    let body = cube.geometry.bodies[0].id.clone();
+    cube.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(600.0).expect("finite"),
+        },
+    ));
+    cube
+}
+
+#[test]
+fn a_declared_area_stops_at_the_first_unavailable_face_with_the_full_pass_finding() {
+    let cube = cube_with_unresolved_face(1);
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&cube);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert!(declared[0].message.contains("aggregate.member-unavailable"));
+    assert!(declared_work < full_work, "{declared_work} < {full_work}");
+}
+
+#[test]
+fn a_declared_volume_of_closed_shells_reads_every_face() {
+    let mut cube = cube_with_unresolved_face(1);
+    let body = cube.geometry.bodies[0].id.clone();
+    declare(
+        &mut cube,
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        1000.0,
+    );
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&cube);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 2);
+    assert_eq!(declared_work, full_work);
+}
+
+#[test]
+fn a_declared_volume_stops_at_a_face_that_opens_its_shell() {
+    let mut builder = crate::test_support::builders::Builder::new();
+    for x in [0.0, 2.0] {
+        let surface = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &[
+                vec![([x, 0.0, 0.0], 1.0), ([x, 2.0, 0.0], 1.0)],
+                vec![([x + 2.0, 0.0, 0.0], 1.0), ([x + 2.0, 2.0, 0.0], 1.0)],
+            ],
+        );
+        builder.face(&surface, cadmpeg_ir::topology::Sense::Forward, &[], false);
+    }
+    let mut sheet = builder.finish(cadmpeg_ir::topology::BodyKind::Sheet);
+    let body = sheet.geometry.bodies[0].id.clone();
+    declare(
+        &mut sheet,
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        8.0,
+    );
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&sheet);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert!(declared[0].message.contains("volume.shell-open"));
+    assert!(declared_work < full_work, "{declared_work} < {full_work}");
+}
+
+#[test]
+fn a_declared_area_reads_the_witnesses_of_the_faces_before_its_decision() {
+    use super::nurbs::{square_patch, square_ring, INNER};
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+    // In ID order: a face whose region rests on its declared orientation and
+    // awaits a witness, a face on a surface the document does not hold, and
+    // two whole patches the area's decision does not read.
+    let mut builder = crate::test_support::builders::Builder::new();
+    let surface = square_patch(&mut builder);
+    let ring = square_ring(&mut builder, INNER);
+    builder.face(&surface, Sense::Forward, &[ring], false);
+    for _ in 0..3 {
+        let surface = square_patch(&mut builder);
+        builder.face(&surface, Sense::Forward, &[], false);
+    }
+    let mut sheet = builder.finish(BodyKind::Solid);
+    let mut ids: Vec<String> = sheet
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    ids.sort();
+    let unresolved = sheet
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id.as_str() == ids[1])
+        .expect("face");
+    unresolved.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    sheet.finalize();
+    let body = sheet.geometry.bodies[0].id.clone();
+    sheet.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(12.0).expect("finite"),
+        },
+    ));
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&sheet);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert!(
+        declared[0].message.contains(&ids[1]),
+        "{}",
+        declared[0].message
+    );
+    assert!(declared_work < full_work, "{declared_work} < {full_work}");
+}
+
+#[test]
+fn a_declared_area_after_a_dome_awaiting_its_witness_on_a_closed_shell_reads_every_face() {
+    // The capsule's flipped top dome awaits a tangent-edge witness and its
+    // shell is closed, so a shell sign could settle it; the bottom dome, on
+    // a surface the document does not hold, comes after it in ID order.
+    let mut capsule = super::witnesses::capsule(cadmpeg_ir::topology::Sense::Reversed);
+    let mut ids: Vec<String> = capsule
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    ids.sort();
+    let bottom = capsule
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id.as_str() == ids[2])
+        .expect("face");
+    bottom.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    capsule.finalize();
+    let body = capsule.geometry.bodies[0].id.clone();
+    capsule.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(600.0).expect("finite"),
+        },
+    ));
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&capsule);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert_eq!(declared_work, full_work);
+}

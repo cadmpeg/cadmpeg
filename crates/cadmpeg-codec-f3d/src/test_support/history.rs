@@ -128,7 +128,7 @@ pub(crate) fn edit(
         .map(|state| {
             (
                 state.clone(),
-                target.topology(state).cloned(),
+                target.topology(state).as_deref().cloned(),
                 target.entity_versions(state),
             )
         })
@@ -257,4 +257,17 @@ pub(crate) fn bounded_face_operand(
         .unwrap();
     operand.recipe_references = references;
     operand
+}
+
+/// The ASM histories of `ir` with the bulletin boards and history records
+/// that their BREP streams in the F3D archive `f3d` hold.
+pub(crate) fn with_state_children(f3d: &[u8], ir: &cadmpeg_ir::document::CadIr) -> Vec<AsmHistory> {
+    let mut histories = crate::test_support::native_fixture::f3d_native(ir).asm_histories;
+    crate::test_support::zip_fixture::with_scan(f3d, |scan| {
+        crate::test_support::with_decode_context(|ctx| {
+            crate::history::restore_state_children(ctx, scan, &mut histories)
+                .expect("the archive holds the history streams");
+        });
+    });
+    histories
 }

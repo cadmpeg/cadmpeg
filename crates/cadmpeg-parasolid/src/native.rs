@@ -17,7 +17,7 @@ use crate::records::{
 };
 
 /// First byte of a native binary transmit.
-pub const LEAD: u8 = 0x41;
+pub(crate) const LEAD: u8 = 0x41;
 
 /// Node type of the terminator.
 const TERMINATOR: u16 = 1;

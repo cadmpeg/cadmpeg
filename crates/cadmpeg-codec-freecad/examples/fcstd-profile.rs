@@ -268,6 +268,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         observed
             .document_variants
             .insert(if has_gui { "gui" } else { "headless" }.to_owned());
+        for census in FcstdCodec.carrier_census(&ctx, first.ir())? {
+            let fields = census
+                .as_object()
+                .ok_or("carrier census record is not an object")?;
+            insert_string(fields, "form", &mut observed.shape_forms);
+            insert_map_keys(fields, "curves_2d", &mut observed.curves_2d);
+            insert_map_keys(fields, "curves_3d", &mut observed.curves_3d);
+            insert_map_keys(fields, "surfaces", &mut observed.surfaces);
+            insert_map_keys(fields, "topology", &mut observed.topology);
+        }
         collect_native_observations(first.ir(), &mut observed)?;
         let appearance_ownership_and_precedence = appearance_checks(first.ir(), &mut observed)?;
         let design_property_edit_round_trip = design_property_edit_round_trip(first.ir())?;
@@ -449,19 +459,6 @@ fn collect_native_observations(
     let Some(namespace) = ir.native.namespace("fcstd") else {
         return Ok(());
     };
-    for record in namespace
-        .arenas()
-        .get("carrier_census")
-        .into_iter()
-        .flatten()
-    {
-        let fields = &record.fields()?;
-        insert_string(fields, "form", &mut observed.shape_forms);
-        insert_map_keys(fields, "curves_2d", &mut observed.curves_2d);
-        insert_map_keys(fields, "curves_3d", &mut observed.curves_3d);
-        insert_map_keys(fields, "surfaces", &mut observed.surfaces);
-        insert_map_keys(fields, "topology", &mut observed.topology);
-    }
     for record in namespace.arenas().get("applications").into_iter().flatten() {
         let fields = &record.fields()?;
         insert_string(fields, "type_name", &mut observed.application_types);
@@ -854,13 +851,6 @@ fn appearance_checks(
         .flatten()
         .map(|record| record.fields().map(|fields| (record.id(), fields)))
         .collect::<Result<Vec<_>, _>>()?;
-    let payloads = namespace
-        .arenas()
-        .get("shape_payloads")
-        .into_iter()
-        .flatten()
-        .map(|record| record.fields().map(|fields| (record.id(), fields)))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut assignments = BTreeSet::new();
     for binding in &ir.model.appearance_bindings {
         if !ir
@@ -882,20 +872,20 @@ fn appearance_checks(
         let Some(owner) = binding.source_entity_id.as_deref() else {
             return Ok(false);
         };
-        let owned = payloads.iter().any(|(payload_id, payload)| {
-            properties.iter().any(|(property_id, property)| {
-                property.get("owner").and_then(Value::as_str) == Some(owner)
-                    && property.get("name").and_then(Value::as_str) == Some("Shape")
-                    && Some(*property_id) == payload.get("property").and_then(Value::as_str)
-            }) && {
-                let key = payload_id
-                    .split_once('#')
-                    .map_or(*payload_id, |(_, key)| key);
-                let target_key = target.split_once('#').map_or(target, |(_, key)| key);
-                target_key
-                    .strip_prefix(key)
-                    .is_some_and(|suffix| suffix.starts_with(':'))
-            }
+        // A shape payload's key extends its property's key, and the key of
+        // each record of the payload extends the payload's key.
+        let owned = properties.iter().any(|(property_id, property)| {
+            property.get("owner").and_then(Value::as_str) == Some(owner)
+                && property.get("name").and_then(Value::as_str) == Some("Shape")
+                && {
+                    let key = property_id
+                        .split_once('#')
+                        .map_or(*property_id, |(_, key)| key);
+                    let target_key = target.split_once('#').map_or(target, |(_, key)| key);
+                    target_key
+                        .strip_prefix(key)
+                        .is_some_and(|suffix| suffix.starts_with(':'))
+                }
         });
         if !owned || !assignments.insert((owner, kind, target)) {
             return Ok(false);
@@ -977,12 +967,30 @@ fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::erro
 }
 
 fn semantic_fingerprint(mut ir: CadIr) -> Result<String, Box<dyn std::error::Error>> {
+    let mut entries = BTreeMap::new();
     if let Some(namespace) = ir.native.0.get_mut("fcstd") {
         namespace.arenas_mut().remove("physical_ledger");
         namespace.arenas_mut().remove("byte_coverage");
         namespace.arenas_mut().remove("logical_ledger");
+        // An entry's stored form follows the compression of its archive
+        // member; its length and digest state the logical bytes.
+        for record in namespace
+            .arenas_mut()
+            .remove("entries")
+            .into_iter()
+            .flatten()
+        {
+            let mut fields = record.fields()?;
+            fields.remove("data");
+            fields.remove("encoding");
+            entries.insert(record.id().to_owned(), fields);
+        }
     }
-    Ok(ir.to_canonical_json()?)
+    Ok(format!(
+        "{}{}",
+        ir.to_canonical_json()?,
+        serde_json::to_string(&entries)?
+    ))
 }
 
 fn logical_side_entries(

@@ -126,7 +126,7 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let ctx = ctx.with_spool(&spool);
     result
-        .record_content_digest(&ctx, FormatId::new("test"))
+        .record_content_digest(&ctx, FormatId::new("test"), super::ContentDigest::Record)
         .unwrap();
 
     assert!(spool.restarts.get() > 1, "the decode gives up no record");

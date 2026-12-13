@@ -2,7 +2,7 @@
 //! UUID frames and the nonempty record set they intersect.
 
 use crate::container::Container;
-use crate::om::nonempty::NonEmpty;
+use cadmpeg_core::nonempty::NonEmpty;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

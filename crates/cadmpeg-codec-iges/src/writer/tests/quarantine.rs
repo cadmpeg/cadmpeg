@@ -66,12 +66,13 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
     let mut written = Vec::new();
     let report = plan.write_to(&mut written).unwrap();
 
+    // The cards of the quarantined record are no native records: its part
+    // keeps their bytes.
     assert!(
-        report.losses.iter().any(
-            |loss| loss.code.to_string() == "export/native.records-omitted"
-                && loss.message.contains("of `iges` arena `cards`")
-                && loss.message.contains("cards of no typed entity")
-        ),
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("cards of no typed entity")),
         "{:?}",
         report.losses
     );

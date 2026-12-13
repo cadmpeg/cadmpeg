@@ -723,6 +723,7 @@ fn container_summary_exposes_extent_words_in_logical_order() {
         census: Census::default(),
         variant: Variant::Unknown,
         document_kind: crate::V5DocumentKind::UnknownV5,
+        edge_blocks: crate::families::consolidated::records::EdgeBlockCache::default(),
     };
     let summary = summarize_service(&scan);
     assert_eq!(

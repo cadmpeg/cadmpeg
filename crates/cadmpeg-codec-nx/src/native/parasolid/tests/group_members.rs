@@ -2,8 +2,8 @@
 
 use crate::native::parasolid::{group_member, ParasolidGroupMember};
 use crate::test_support::test_prt::many_face_partition_stream;
-use crate::topology::Graph;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_parasolid::xt::topology::Graph;
 use std::collections::BTreeMap;
 
 use super::{membership_record, stream};
@@ -20,12 +20,12 @@ fn group_primary_scopes_include_plain_and_partition_sources() {
     plain[2..6].copy_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
     let streams = [
         stream(
-            crate::parasolid::ParasolidSubtype::Plain,
+            cadmpeg_parasolid::xt::XtKind::Plain,
             "SCH_TEST_13006",
             plain,
         ),
         stream(
-            crate::parasolid::ParasolidSubtype::Partition,
+            cadmpeg_parasolid::xt::XtKind::Partition,
             "SCH_TEST_13006",
             partition,
         ),
@@ -147,7 +147,7 @@ fn paired_deltas_do_not_change_primary_group_membership() {
     ));
     let streams = [
         stream(
-            crate::parasolid::ParasolidSubtype::Partition,
+            cadmpeg_parasolid::xt::XtKind::Partition,
             "SCH_TEST_13006",
             primary,
         ),
@@ -248,7 +248,10 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
 #[test]
 fn group_member_xmt_is_checked_before_node_identity_fallback() {
     let graph = crate::test_support::with_decode_context(|_ctx| {
-        Graph::parse(&many_face_partition_stream(1_000))
+        Graph::parse(
+            &many_face_partition_stream(1_000),
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+        )
     });
     let resolve = |member: &ParasolidGroupMember| {
         member.target.resolve(&graph, member.member_xmt).current_xmt
@@ -293,12 +296,12 @@ fn group_member_xmt_is_checked_before_node_identity_fallback() {
 fn group_records_keep_equal_node_ids_in_distinct_partition_scopes() {
     let streams = [
         stream(
-            crate::parasolid::ParasolidSubtype::Partition,
+            cadmpeg_parasolid::xt::XtKind::Partition,
             "SCH_TEST_13006",
             primary_group_stream(10, 7, 8),
         ),
         stream(
-            crate::parasolid::ParasolidSubtype::Partition,
+            cadmpeg_parasolid::xt::XtKind::Partition,
             "SCH_TEST_13006",
             primary_group_stream(11, 7, 9),
         ),
@@ -337,17 +340,17 @@ fn group_records_assign_only_paired_deltas_to_a_partition_scope() {
     };
     let streams = [
         stream(
-            crate::parasolid::ParasolidSubtype::Partition,
+            cadmpeg_parasolid::xt::XtKind::Partition,
             "SCH_TEST_13006",
             primary_group_stream(10, 7, 8),
         ),
         stream(
-            crate::parasolid::ParasolidSubtype::Deltas,
+            cadmpeg_parasolid::xt::XtKind::Deltas,
             "SCH_TEST",
             owned_group(11, 8, 9),
         ),
         stream(
-            crate::parasolid::ParasolidSubtype::Deltas,
+            cadmpeg_parasolid::xt::XtKind::Deltas,
             "SCH_OTHER",
             owned_group(12, 9, 10),
         ),

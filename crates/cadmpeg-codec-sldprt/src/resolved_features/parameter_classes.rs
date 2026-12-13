@@ -568,6 +568,23 @@ pub(super) fn declaration_end(class: &FeatureInputClass) -> Option<u64> {
         .checked_add(u64::try_from(class.name.len()).ok()?)
 }
 
+/// Whether an order-preserving assignment admits every token.
+pub(super) fn has_assignment(
+    tokens: usize,
+    declarations: usize,
+    fits: impl Fn(usize, usize) -> bool,
+) -> bool {
+    let mut next = 0;
+    for token in 0..tokens {
+        let Some(declaration) = (next..declarations).find(|&declaration| fits(token, declaration))
+        else {
+            return false;
+        };
+        next = declaration + 1;
+    }
+    true
+}
+
 /// For each of `tokens` class tokens, ascending by index, the one of
 /// `declarations` declarations, in stream order, that every order-preserving
 /// assignment gives it, where `fits` admits each token and its declaration;

@@ -1,0 +1,411 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "solidcraft:design:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "solidcraft:design:feature#1"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "component": "solidcraft:design:product#0",
+          "definition": {
+            "operation": {
+              "kind": "primitive",
+              "value": {
+                "native_options": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "literal",
+                        "value": 20.0
+                      },
+                      {
+                        "kind": "literal",
+                        "value": 10.0
+                      },
+                      {
+                        "kind": "literal",
+                        "value": 5.0
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidcraft:design:feature#1",
+          "name": "Box1",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        }
+      ],
+      "names": [],
+      "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "source",
+              "value": {
+                "dialect": {
+                  "kind": "native",
+                  "value": "solidcraft"
+                },
+                "tokens": [
+                  {
+                    "kind": "text",
+                    "value": "20 mm"
+                  }
+                ],
+                "unplaced": []
+              }
+            }
+          },
+          "id": "solidcraft:design:parameter#w",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "w",
+          "native_options": {},
+          "position": 0,
+          "scope": "solidcraft:design:product#0",
+          "source_settings": {},
+          "unit": [
+            {
+              "power": 1,
+              "symbol": "mm"
+            }
+          ],
+          "value": {
+            "kind": "number",
+            "value": 20.0
+          }
+        }
+      ],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "solidcraft:design:feature#1"
+                }
+              },
+              "bodies": [],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "solidcraft:design:product#0",
+          "occurrences": {},
+          "roots": [
+            "solidcraft:design:container#timeline"
+          ],
+          "unproduced": []
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "solidcraft:design:product#0",
+          "instance_bodies": [],
+          "kind": "part",
+          "label": "Block",
+          "occurrences": [],
+          "source_name": "Block",
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        },
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "solidcraft:design:product#3",
+          "instance_bodies": [],
+          "kind": "part",
+          "label": "Arm",
+          "occurrences": [],
+          "source_name": "Arm",
+          "storage": {
+            "kind": "embedded"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "solidcraft": {
+        "unknowns": [
+          {
+            "id": "solidcraft:native:entry#container.json",
+            "links": []
+          },
+          {
+            "id": "solidcraft:native:entry#document.json",
+            "links": []
+          },
+          {
+            "id": "solidcraft:native:section#appearances",
+            "links": []
+          },
+          {
+            "id": "solidcraft:native:section#links",
+            "links": []
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "document_name": "Block",
+        "feature_records": "1",
+        "parameter_records": "1",
+        "units": "mm"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "container_format": "solidcraft-container/1",
+              "document_format": "solidcraft/57"
+            },
+            "dialect": "solidcraft:container-1-v57"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "container_format": "solidcraft-container/1",
+            "document_format": "solidcraft/57"
+          },
+          "dialect": "solidcraft:container-1-v57"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "document.section-undecoded",
+            "kind": "record_not_typed",
+            "namespace": "solidcraft"
+          }
+        },
+        "message": "document sections retained without decoding: links",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "cache.model-absent",
+            "kind": "missing_geometry_stream",
+            "namespace": "solidcraft"
+          }
+        },
+        "message": "the container carries no model cache: its geometry exists only as the evaluation of its feature history",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {
+      "solidcraft_document_local_sha256": "f6dabecd79a9c018734d16fb2ed2a50e95f16093c694808ab0f346aa080bf40c"
+    },
+    "content_digest": "1037e6e56819a40510b5a77304a4dfe2fcaac0d33ad60718273db37b07ea25e5",
+    "decode_digest": "f0bc696f2a240a2204d715e016c00879232a1e91e94e2f9609a2a68be94fae7c",
+    "file_digests": {},
+    "retained_records": {
+      "solidcraft:native:entry#container.json": {
+        "bytes": {
+          "data": "eyJmb3JtYXQiOiJzb2xpZGNyYWZ0LWNvbnRhaW5lci8xIn0=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": []
+      },
+      "solidcraft:native:entry#document.json": {
+        "bytes": {
+          "data": "eyJhcHBlYXJhbmNlcyI6eyJib2RpZXMiOnt9fSwiY29tcG9uZW50cyI6W3siaWQiOjMsIm5hbWUiOiJBcm0iLCJwYXJlbnQiOjB9XSwiZmVhdHVyZXMiOlt7ImNvcm5lciI6WzAuMCwwLjAsMC4wXSwiaGVpZ2h0IjoiNSBtbSIsImlkIjoxLCJsZW5ndGgiOiJ3IiwibmFtZSI6IkJveDEiLCJvcGVyYXRpb24iOiJuZXdfYm9keSIsInN1cHByZXNzZWQiOmZhbHNlLCJ0eXBlIjoiYm94Iiwid2lkdGgiOiIxMCBtbSJ9XSwiZm9ybWF0Ijoic29saWRjcmFmdC81NyIsImxpbmtzIjp7IjMiOnsiZmVhdHVyZSI6MiwicGF0aCI6InBhcnRzL2FybS5zYyJ9fSwibmFtZSI6IkJsb2NrIiwicGFyYW1zIjpbeyJleHByIjoiMjAgbW0iLCJtb2RlbCI6ZmFsc2UsIm5hbWUiOiJ3IiwidW5pdCI6Im1tIn1dLCJ1bml0cyI6Im1tIn0=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": []
+      },
+      "solidcraft:native:section#appearances": {
+        "bytes": {
+          "data": "eyJib2RpZXMiOnt9fQ==",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": []
+      },
+      "solidcraft:native:section#links": {
+        "bytes": {
+          "data": "eyIzIjp7ImZlYXR1cmUiOjIsInBhdGgiOiJwYXJ0cy9hcm0uc2MifX0=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "",
+        "untyped": []
+      },
+      "solidcraft:native:source-image#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAAAAAAIQA8ave9lAEAAJQBAAANAAAAZG9jdW1lbnQuanNvbnsiYXBwZWFyYW5jZXMiOnsiYm9kaWVzIjp7fX0sImNvbXBvbmVudHMiOlt7ImlkIjozLCJuYW1lIjoiQXJtIiwicGFyZW50IjowfV0sImZlYXR1cmVzIjpbeyJjb3JuZXIiOlswLjAsMC4wLDAuMF0sImhlaWdodCI6IjUgbW0iLCJpZCI6MSwibGVuZ3RoIjoidyIsIm5hbWUiOiJCb3gxIiwib3BlcmF0aW9uIjoibmV3X2JvZHkiLCJzdXBwcmVzc2VkIjpmYWxzZSwidHlwZSI6ImJveCIsIndpZHRoIjoiMTAgbW0ifV0sImZvcm1hdCI6InNvbGlkY3JhZnQvNTciLCJsaW5rcyI6eyIzIjp7ImZlYXR1cmUiOjIsInBhdGgiOiJwYXJ0cy9hcm0uc2MifX0sIm5hbWUiOiJCbG9jayIsInBhcmFtcyI6W3siZXhwciI6IjIwIG1tIiwibW9kZWwiOmZhbHNlLCJuYW1lIjoidyIsInVuaXQiOiJtbSJ9XSwidW5pdHMiOiJtbSJ9UEsDBBQAAAAAAAAAIQDsxPUKIwAAACMAAAAOAAAAY29udGFpbmVyLmpzb257ImZvcm1hdCI6InNvbGlkY3JhZnQtY29udGFpbmVyLzEifVBLAQIUAxQAAAAAAAAAIQA8ave9lAEAAJQBAAANAAAAAAAAAAAAAACkAQAAAABkb2N1bWVudC5qc29uUEsBAhQDFAAAAAAAAAAhAOzE9QojAAAAIwAAAA4AAAAAAAAAAAAAAKQBvwEAAGNvbnRhaW5lci5qc29uUEsFBgAAAAACAAIAdwAAAA4CAAAAAA==",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "solidcraft",
+        "untyped": []
+      }
+    },
+    "unrepresented": []
+  }
+}

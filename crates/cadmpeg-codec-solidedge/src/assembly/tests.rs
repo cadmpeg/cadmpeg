@@ -7,11 +7,13 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
+use super::link_path;
+use crate::layout::file_moniker;
 use crate::test_support::{
     assembly_document, assembly_document_with_structure, assembly_document_with_table,
-    assembly_document_with_visibility, family_document, family_info, member_table, member_table_of,
-    mirror_document, structure_stream, visibility_stream, MemberSpec, MirrorSpec, OccurrenceSpec,
-    RecordSpec, SiteSpec,
+    assembly_document_with_visibility, family_document, family_info, link_stream, member_table,
+    member_table_of, mirror_document, structure_stream, visibility_stream, MemberSpec, MirrorSpec,
+    OccurrenceSpec, RecordSpec, SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -80,6 +82,7 @@ fn site() -> SiteSpec<'static> {
     SiteSpec {
         id: SITE,
         links: Some([ABSOLUTE, RELATIVE]),
+        long: [None, None],
     }
 }
 
@@ -153,6 +156,7 @@ fn occurrences_of_one_site_share_a_definition() {
     let other = SiteSpec {
         id: 11,
         links: Some(["C:\\x\\b.par", "b.par"]),
+        long: [None, None],
     };
     let result = decode(assembly_document(
         &[20, 21, 22],
@@ -171,6 +175,14 @@ fn occurrences_of_one_site_share_a_definition() {
     assert_eq!(result.ir().model.product_definitions.len(), 3);
     assert_eq!(path(&result, &found[2]), Some("C:\\x\\b.par"));
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
+fn suppressed_bit_is_the_state_word_bit_four() {
+    for (state, _) in [(2, false), (6, true), (4, true), (0, false)] {
+        let result = single(|spec| spec.state = state);
+        assert_eq!(occurrences(&result)[0].suppressed, None);
+    }
 }
 
 #[test]
@@ -211,6 +223,7 @@ fn missing_moniker_keeps_the_occurrence_without_a_path() {
     let bare = SiteSpec {
         id: SITE,
         links: None,
+        long: [None, None],
     };
     let result = decode(assembly_document(
         &[20],
@@ -539,4 +552,67 @@ fn visibility_table_without_a_count_states_no_visibility() {
     ));
     assert_eq!(occurrences(&result)[0].visible, None);
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
+fn unicode_extension_states_the_long_path() {
+    let long = SiteSpec {
+        id: SITE,
+        links: Some(["C:\\x\\LONGNA~1.PAR", "LONGNA~1.PAR"]),
+        long: [Some("C:\\x\\long name.par"), Some("long name.par")],
+    };
+    let result = decode(assembly_document(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[long],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some("C:\\x\\long name.par"));
+}
+
+#[test]
+fn moniker_without_extension_keeps_the_ansi_path() {
+    let short = SiteSpec {
+        id: SITE,
+        links: Some(["C:\\x\\SHORT~1.PAR", "SHORT~1.PAR"]),
+        long: [None, None],
+    };
+    let result = decode(assembly_document(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[short],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some("C:\\x\\SHORT~1.PAR"));
+}
+
+#[test]
+fn relative_moniker_states_its_long_path() {
+    let mut bytes = link_stream(
+        ["C:\\x\\LONGNA~1.PAR", "LONGNA~1.PAR"],
+        [Some("C:\\x\\long name.par"), Some("long name.par")],
+    );
+    // An absolute moniker that does not read leaves the relative one.
+    bytes[12 + file_moniker::UP_LEVEL] = 7;
+    assert_eq!(
+        link_path(&bytes).as_ref().map(NonBlankString::as_str),
+        Some("long name.par")
+    );
+}
+
+#[test]
+fn a_path_count_past_the_stream_reads_no_path() {
+    // A moniker extension that claims a 2 GiB path in a 32-byte stream.
+    use crate::layout::file_moniker_extension;
+    let count: u32 = 0x8000_0000;
+    let mut bytes = 0xDEAD_u16.to_le_bytes().to_vec();
+    bytes.resize(2 + file_moniker_extension::LEN, 0);
+    let base = 2;
+    bytes[base + file_moniker_extension::SIZE..][..4].copy_from_slice(&(count + 6).to_le_bytes());
+    bytes[base + file_moniker_extension::PATH_BYTES..][..4].copy_from_slice(&count.to_le_bytes());
+    assert!(super::unicode_path(&bytes, 0).is_none());
 }

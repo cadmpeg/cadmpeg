@@ -433,7 +433,7 @@ fn joint_values_follow_what_the_joint_type_uses() {
         .decode(
             &mut Cursor::new(archive(JOINT_VALUES)),
             &DecodeOptions {
-                depth: DecodeDepth::Design,
+                demand: DecodeDepth::Design.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -707,7 +707,7 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
         .decode(
             &mut Cursor::new(archive(JOINT_EXPRESSIONS)),
             &DecodeOptions {
-                depth: DecodeDepth::Design,
+                demand: DecodeDepth::Design.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -975,7 +975,7 @@ fn a_joint_flag_of_another_type_is_charged() {
                 .decode(
                     &mut Cursor::new(&bytes),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -1048,7 +1048,7 @@ fn geometry_depth_charges_omitted_joints() {
         .decode(
             &mut Cursor::new(archive(ASSEMBLY)),
             &DecodeOptions {
-                depth: DecodeDepth::Geometry,
+                demand: DecodeDepth::Geometry.into(),
                 ..DecodeOptions::default()
             },
         )

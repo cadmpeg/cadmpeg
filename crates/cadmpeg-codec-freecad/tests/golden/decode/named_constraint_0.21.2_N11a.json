@@ -54,6 +54,7 @@
           "native_ref": "fcstd:native:object#Dimensions"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -117,6 +118,7 @@
           "native_ref": "fcstd:native:object#Pad"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -2836,7 +2838,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -2847,10 +2877,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:PartShape.brp:34%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2868,7 +2916,6 @@
           "applications": 11,
           "attachments": 9,
           "byte_coverage": 1,
-          "carrier_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -2883,7 +2930,6 @@
           "physical_ledger": 36,
           "product_nodes": 0,
           "properties": 120,
-          "shape_payloads": 4,
           "string_tables": 0
         }
       },
@@ -2892,11 +2938,10 @@
           "annotations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "applications": "a801b53ad05c81c08fa02df1e1437464a99a55772a3fa608bc91579c18d4eb36",
           "byte_coverage": "a4c8c1cc4ee88ca4ad12f7e66db70a5c3ceaede58d68d05e59254f489dbf8a89",
-          "carrier_census": "b9962b828875ebcfe17f4593e680fd2bfe4a59ec11b59934f936be2d7aa84161",
           "document": "8e4aa92a74dd06be87a94c23ca4cad8edc5d89f11046bf1f577b4bfe47afcda9",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "aff0052ae2014d763a16227d4feb5b04c771cd5cf51dcfd25cd58a2db4c71851",
+          "entries": "a922bf70959546e4263a2456f291f5d8cf0e71fe974441a16a05511dd68d4ae3",
           "extensions": "f79ab5cd49fbee78eda1eaf86884dc94a9b7ca5a7915fba7243cf69c48e19214",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -2907,7 +2952,6 @@
           "physical_ledger": "54f352bb08b364878186cf686c0b7ed9e0b1e2762948ecbcb093c42b30271368",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "fa90dcebaca6583ff6c65f3514bfe8b095946bce50fd94afaa4c1d20327c63f2",
-          "shape_payloads": "aa622c9991520909b23ef5444adfce32e9b67f28464cd6f35dcd60b9ab1dea64",
           "string_tables": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
         }
       },

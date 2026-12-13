@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect [`DecodeReport::losses`][decode-report] before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` to extract hierarchy, metadata, and native records without inflating bulk geometry streams.
+Inspect [`DecodeReport::losses`][decode-report] before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` to extract hierarchy, metadata, and native records without inflating bulk geometry streams.
 
 `InventorCodec::inspect` returns the compound directory tree and bounded container metadata without geometry decoding. [`Codec::validate_native`][validate-native] validates the `inventor` native namespace.
 
@@ -60,6 +60,8 @@ The primary envelope covers CFB v3 (512-byte sectors), RSe database schema 31 (`
 | References | `UFRxDoc` external document IDs, persisted paths (never opened on disk), model states, occurrence IDs, external prototypes (`Storage::External`). |
 | Presentation | Document default appearance and resolved body/face style joins. |
 | Design | Scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), solid/face splits, and resolved extrude, hole, constant-radius fillet, and chamfer features. |
+
+Solid Loft can retain a partial typed definition with ordered section selections and parameter bindings. Unresolved selection members, construction controls, and result-body joins remain native. Loss `feature.loft-definition-partial` identifies this definition. Known new-body and join operations retain their meaning; unresolved join targets stay unread.
 
 ### Part geometry
 

@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::BodyId;
 
-use crate::decode::build::topology_body_node_ids;
-use crate::framing::node_kind::NodeKind;
 use crate::test_support::test_bytes::{put_f64, put_ref, put_vec3, record};
-use crate::topology::{Graph, Node};
+use cadmpeg_parasolid::xt::identity::XtIdScope;
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::topology::{body_node_ids, Graph, Node};
 
 /// The per-body scan the indexed membership join replaced.
 fn pairwise_topology_body_node_ids(graph: &Graph) -> BTreeMap<BodyId, BTreeSet<u32>> {
-    let scope = crate::decode::ids::IdScope::stream_from_index(0).unwrap();
+    let scope = XtIdScope::stream("nx", 0).unwrap();
     let body_xmts = graph
         .body_shape_shells()
         .filter_map(|shell| shell.shell_fields()?.body.map(u32::from))
@@ -221,11 +221,15 @@ fn many_body_topology_stream() -> Vec<u8> {
 
 #[test]
 fn topology_body_node_ids_match_the_per_body_scan_over_many_bodies() {
-    let graph = Graph::parse(&many_body_topology_stream());
+    let graph = Graph::parse(
+        &many_body_topology_stream(),
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
 
     let expected = pairwise_topology_body_node_ids(&graph);
 
     assert_eq!(expected.len(), 8);
     assert!(expected.values().all(|ids| ids.len() >= 6));
-    assert_eq!(topology_body_node_ids(0, &graph).unwrap(), expected);
+    let scope = XtIdScope::stream("nx", 0).expect("test stream scope");
+    assert_eq!(body_node_ids(&graph, &scope, "body").unwrap(), expected);
 }

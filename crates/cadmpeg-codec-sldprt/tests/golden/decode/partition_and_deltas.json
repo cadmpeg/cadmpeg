@@ -33,12 +33,6 @@
       "edges": [],
       "faces": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.75,
-            "g": 0.5,
-            "r": 0.25
-          },
           "id": "sldprt:brep:face#10",
           "loops": {
             "kind": "partial_unspecified",
@@ -46,7 +40,7 @@
           },
           "sense": "forward",
           "shell": "sldprt:brep:shell#0",
-          "surface": "sldprt:brep:surf#10"
+          "surface": "sldprt:brep:surf#0"
         }
       ],
       "loops": [],
@@ -94,7 +88,7 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10"
+          "id": "sldprt:brep:surf#0"
         }
       ],
       "vertices": []
@@ -131,7 +125,31 @@
       ],
       "articulations": [],
       "assets": [],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "sldprt:xt:attribute#-700-0",
+          "name": "XT_ATTRIBUTE.field0",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.25
+            },
+            {
+              "kind": "float",
+              "value": 0.5
+            },
+            {
+              "kind": "float",
+              "value": 0.75
+            }
+          ]
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -307,6 +325,35 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "record.undecoded",
+            "kind": "decode_diagnostic",
+            "namespace": "decode"
+          }
+        },
+        "message": "record sldprt:brep:loop#20 stream=\"Contents/Config-0-Partition\" offset=229 given up: sldprt/topology.not-transferred: LOOP 20 of FACE 10 is withheld: the face's loop chain does not resolve: FIN 30 in LOOP 20 refers to unresolved EDGE 40; dropped=[sldprt:brep:coedge#30, sldprt:brep:coedge#31, sldprt:brep:coedge#32]; marked=[sldprt:brep:face#10]",
+        "provenance": {
+          "format": "sldprt",
+          "offset": 229,
+          "stream": "Contents/Config-0-Partition"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "topology.not-transferred",
+            "kind": "topology_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "FACE 10 has an unresolved boundary: FIN 30 in LOOP 20 refers to unresolved EDGE 40; face sldprt:brep:face#10 is stated partial",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "body.resolution-unread",
             "kind": "decode_diagnostic",
             "namespace": "sldprt"
@@ -319,46 +366,24 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#40 stream=\"Contents/Config-0-Partition\" offset=273 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30, sldprt:brep:coedge#31, sldprt:brep:loop#20]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 273,
-          "stream": "Contents/Config-0-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#42 stream=\"Contents/Config-0-Partition\" offset=333 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#32]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 333,
-          "stream": "Contents/Config-0-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "topology.vertex-record-unresolved",
-            "kind": "topology_not_transferred",
+            "code": "metadata.attribute-unresolved",
+            "kind": "attributes_not_transferred",
             "namespace": "sldprt"
           }
         },
-        "message": "3 referenced VERTEX record(s) lack a uniquely framed record with a verified owner class and IR-supported tolerance.",
+        "message": "type-81 attribute record at stream byte 41 names definition XMT 21, which no unique type-80 declaration states; the attribute row is not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "metadata.attribute-unresolved",
+            "kind": "attributes_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "topology attribute list 700 at stream byte 198 reaches a type-81 record that did not decode or has no resolved class; the list's attributes are not all transferred",
         "severity": "warning"
       },
       {
@@ -429,9 +454,9 @@
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:surf#10": {
+        "sldprt:brep:surf#0": {
           "fields": {
-            "geometry.value.u_axis": "derived"
+            "geometry": "derived"
           },
           "kind": "fields"
         }
@@ -443,12 +468,12 @@
           "tag": "00_53_color"
         },
         "sldprt:brep:face#10": {
-          "offset": 149,
+          "offset": 190,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "FACE"
         },
-        "sldprt:brep:surf#10": {
-          "offset": 58,
+        "sldprt:brep:surf#0": {
+          "offset": 99,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_surface"
         },
@@ -466,6 +491,11 @@
           "offset": 0,
           "stream": "source",
           "tag": "source_image"
+        },
+        "sldprt:xt:attribute#-700-0": {
+          "offset": 41,
+          "stream": "sldprt:parasolid#0:plain",
+          "tag": "ENTITY_51_ATTRIBUTE"
         }
       }
     },
