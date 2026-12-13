@@ -529,13 +529,8 @@ fn serialize_features(
                 if let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
                     &sketch_data.plane
                 {
-                    if let Some(frame) = &plane.resolved {
-                        let o = frame.origin.get();
-                        let n = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-                        lowered
-                            .lineage
-                            .sketch_frames
-                            .insert(sketch.clone(), ([o.x, o.y, o.z], [n.x, n.y, n.z]));
+                    if let Some(frame) = super::sketch::sketch_plane_frame(plane) {
+                        lowered.lineage.sketch_frames.insert(sketch.clone(), frame);
                     }
                 }
                 lowered.lineage.sketches.insert(sketch.clone(), entities);

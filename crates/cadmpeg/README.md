@@ -100,9 +100,9 @@ The target encoder's edit support decides which edits it can persist:
 
 | Support | Formats | `--set` | `--config` |
 | --- | --- | --- | --- |
-| Verified history | CADIR | admitted | admitted |
+| Verified history | CADIR, `solidcraft` | admitted | admitted |
 | Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | refused (`edit_requires_history`) | admitted when the switched configuration leaves no exported state stale |
-| Unverified history | `f3d`, `sldprt`, `fcstd`, `solidcraft` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
+| Unverified history | `f3d`, `sldprt`, `fcstd` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
 
 A refused edit writes no CAD file. The write also refuses `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. `--dry-run` runs the edit, the check, and the export plan, and writes no CAD file or decode sidecar. The report's `edit` object lists `applied_edits`, `recomputed_parameters`, `affected_features`, and `invalidated_states`.
 
