@@ -84,6 +84,7 @@ pub(crate) fn check_fragment(
     let findings = check(&bundle);
     let report = cadmpeg_ir::report::check::ValidationReport {
         entity_counts: bundle.document.census(),
+        coverage: cadmpeg_ir::report::check::ValidationCoverage::for_document(&bundle.document),
         findings,
     };
     let body = cadmpeg_core::json!({"check_report": report});

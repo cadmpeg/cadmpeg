@@ -172,6 +172,9 @@ pub(super) struct Charged {
     /// Dropped. The colour and blank status of a record decoded from one of
     /// them is that record's loss.
     pub(super) displays: BTreeSet<u32>,
+    /// The faces whose name the write charges. The name of each is that
+    /// face's loss.
+    pub(super) face_names: BTreeSet<String>,
 }
 
 /// A geometry record with each record it names written in place of the name,
@@ -331,11 +334,11 @@ impl<'a> Inliner<'a> {
     fn stated(&mut self, value: &'a Value) -> Value {
         match value {
             Value::Object(fields) => {
-                let display_charged = fields
-                    .get("id")
-                    .and_then(Value::as_str)
+                let id = fields.get("id").and_then(Value::as_str);
+                let display_charged = id
                     .and_then(decoded_from)
                     .is_some_and(|sequence| self.charged.displays.contains(&sequence));
+                let name_charged = id.is_some_and(|id| self.charged.face_names.contains(id));
                 Value::Object(
                     fields
                         .iter()
@@ -344,7 +347,9 @@ impl<'a> Inliner<'a> {
                         })
                         .filter(|(key, _)| *key != "parameter_range" || !spans_its_knots(value))
                         .map(|(key, field)| {
-                            let value = if display_charged && DISPLAY_FIELDS.contains(&key.as_str())
+                            let value = if (display_charged
+                                && DISPLAY_FIELDS.contains(&key.as_str()))
+                                || (name_charged && key.as_str() == "name")
                             {
                                 Value::String(CHARGED.to_owned())
                             } else {

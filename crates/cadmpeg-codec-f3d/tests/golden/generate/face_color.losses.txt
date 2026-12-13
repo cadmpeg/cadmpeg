@@ -1,1 +1,1 @@
-export/arena.omitted Warning the f3d write does not represent model arena `attributes`: 1 record(s) omitted: f3d:brep:attribute#19
+export/arena.omitted Warning the f3d write does not represent model arena `attributes`: 1 record(s) omitted

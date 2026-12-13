@@ -38,8 +38,10 @@ struct Blend {
 enum Found {
     /// Two supports of the blend share the edge.
     Shared,
+    /// The sole shared edge whose span intersects the cylinder blend extent.
+    Overlapping,
     /// Supports of the blend share several edges along its axis; `shared`
-    /// lists them in slot order, and the edge is the one that covers the
+    /// lists those within the blend extent in slot order, and the edge is the one that covers the
     /// blend's axial extent.
     Covering { shared: Vec<SharedEdge> },
     /// The supports share no edge along the axis; `candidates` are the
@@ -160,14 +162,7 @@ impl<'a> BlendRows<'a> {
         extent
     }
 
-    /// The edges `shared` along the axis of a cylinder blend of `radius` that
-    /// two of its supports share, in slot order. The reading takes the one
-    /// edge whose span between its end points covers the axial extent of the
-    /// blend's boundary. `None` when `BlendRows::extent` gives no extent, no
-    /// edge or more than one covers the extent, an edge has no single pair of
-    /// finite end points, or the covering edge has no single finite interior
-    /// sample or its interior sample point lies at most `1e-6` mm beyond the
-    /// radius from the axis line.
+    /// Retain shared-edge extent evidence for the selected edge's loss note.
     fn covering_edge(
         &self,
         blend_face: i64,
@@ -179,6 +174,11 @@ impl<'a> BlendRows<'a> {
         for edge in shared {
             let [start, end] = self.input_ends.get(edge).copied().flatten()?;
             let (start, end) = (axis.position(start), axis.position(end));
+            if start.min(end) > high + FILLET_BLEND_COVER_TOLERANCE
+                || start.max(end) < low - FILLET_BLEND_COVER_TOLERANCE
+            {
+                continue;
+            }
             edges.push(SharedEdge {
                 edge: *edge,
                 covers: start.min(end) <= low + FILLET_BLEND_COVER_TOLERANCE
@@ -187,8 +187,10 @@ impl<'a> BlendRows<'a> {
             });
         }
         let mut covering = edges.iter().filter(|edge| edge.covers);
-        let (Some(edge), None) = (covering.next(), covering.next()) else {
-            return None;
+        let edge = match (covering.next(), covering.next()) {
+            (Some(edge), None) => edge,
+            (None, None) if edges.len() == 1 => &edges[0],
+            _ => return None,
         };
         let point = self.input_points.get(&edge.edge).copied().flatten()?;
         axis.clears(radius, point).then_some(edges)
@@ -486,8 +488,16 @@ fn transition_blends(
             _ => {
                 let shared = rows.covering_edge(blend, (axis()?, radius), &candidates)?;
                 (
-                    shared.iter().find(|edge| edge.covers)?.edge,
-                    Found::Covering { shared },
+                    shared
+                        .iter()
+                        .find(|edge| edge.covers)
+                        .or_else(|| (shared.len() == 1).then(|| &shared[0]))?
+                        .edge,
+                    if shared.iter().any(|edge| edge.covers) {
+                        Found::Covering { shared }
+                    } else {
+                        Found::Overlapping
+                    },
                 )
             }
         };
@@ -512,7 +522,7 @@ fn consumption_conflicts(blends: &[Blend], replaced: &HashSet<i64>) -> bool {
             .iter()
             .filter(|edge| !edge.covers && edge.deleted)
             .any(|edge| replaced.contains(&edge.edge) || !consumed.insert(edge.edge)),
-        Found::Shared | Found::Inferred { .. } => false,
+        Found::Shared | Found::Overlapping | Found::Inferred { .. } => false,
     })
 }
 
@@ -636,6 +646,19 @@ pub(super) fn bind_fillet_groups(
         .iter()
         .map(|blend| (blend.edge, &blend.found))
         .collect::<HashMap<_, _>>();
+    let overlapping = blends
+        .iter()
+        .any(|blend| matches!(blend.found, Found::Overlapping));
+    if sets.iter().zip(&edges).any(|(set, slots)| {
+        slots
+            .iter()
+            .any(|slot| matches!(found.get(slot), Some(Found::Overlapping)))
+            && set
+                .group
+                .is_none_or(|group| group.members().len() != slots.len())
+    }) {
+        return GroupBinding::Unbound;
+    }
     'groups: for (index, (set, slots)) in sets.iter_mut().zip(edges).enumerate() {
         if replaceable(set).is_none() {
             continue;
@@ -657,6 +680,12 @@ pub(super) fn bind_fillet_groups(
                     };
                     inferred.extend(notes);
                 }
+                Some(Found::Overlapping) if !stated.contains(slot) => {
+                    inferred.push(F3dLossCode::HistoricalFilletEdgeOverlapAssumed.note(format!(
+                        "{at} is the sole deleted shared edge along the cylinder axis whose endpoint span intersects the blend's axial extent within 1e-6 mm. The reading assumes that this edge is rounded although its span does not cover the extent. The group has one constant radius and one blend edge per member."
+                    )));
+                }
+                Some(Found::Overlapping) => {}
                 Some(Found::Covering { shared }) => inferred.push(covering_edge_note(&at, shared)),
                 Some(Found::Shared | Found::Inferred { .. }) | None => {}
             }
@@ -671,6 +700,9 @@ pub(super) fn bind_fillet_groups(
             notes.append(&mut inferred);
             rebound = true;
         }
+    }
+    if rebound && overlapping {
+        return GroupBinding::BoundOverlapping;
     }
     match (rebound, covering) {
         (false, _) => GroupBinding::Unbound,
@@ -690,6 +722,8 @@ pub(super) enum GroupBinding {
     /// A group binds, and a blend of the transition takes the covering
     /// reading.
     BoundCovering,
+    /// A group binds through one intersecting edge without a covering edge.
+    BoundOverlapping,
 }
 
 /// The notes of an edge that a blend reading infers from `candidates`, in
@@ -768,7 +802,7 @@ fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
         .collect::<Vec<_>>()
         .join(", ");
     F3dLossCode::HistoricalFilletEdgeCovering.note(format!(
-        "{at} is inferred from the blend geometry, because the blend's supports share {} edges along its axis. The reading assumes the following about the rounded edge. It is the one shared edge whose span between its end points covers the blend's axial extent within 1e-6 mm at each end. Its interior sample point lies more than 1e-6 mm beyond the radius from the axis line. The transition deletes it. The reading also assumes that the blend consumes the other shared edges that the transition deletes. Shared edges in slot order: {status}.",
+        "{at} is inferred from the blend geometry, because the blend's supports share {} edges along its axis. The reading assumes the following about the rounded edge. It is the one shared edge whose span between its end points covers the blend's axial extent within 1e-6 mm at each end. Its interior sample point lies more than 1e-6 mm beyond the radius from the axis line. The transition deletes it. The reading also assumes that the blend consumes the other shared edges within its axial extent that the transition deletes. Shared edges within the axial extent in slot order: {status}.",
         shared.len()
     ))
 }
@@ -776,6 +810,7 @@ fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
 /// Loss notes and inferred history bindings of `bind_treatment_edges`.
 pub(crate) struct TreatmentBlendBindings {
     pub(crate) notes: Vec<LossNote>,
+    pub(crate) equal_radius_blend_groups: HashSet<String>,
     /// Each unbound scope that took the one history in which its edges
     /// resolve, with that history's id.
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
@@ -789,6 +824,17 @@ pub(crate) fn bind_treatment_edges(
     histories: &mut [AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> TreatmentBlendBindings {
+    let partial_groups = treatments
+        .iter()
+        .filter(|treatment| treatment.fillet)
+        .flat_map(|treatment| &treatment.sets)
+        .filter_map(|set| match set.size {
+            TreatmentSize::Radius(radius) if radius.is_finite() && radius > 0.0 => {
+                replaceable(set).map(|group| group.id.clone())
+            }
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
     let states = treatments
         .iter()
         .map(|treatment| {
@@ -878,6 +924,9 @@ pub(crate) fn bind_treatment_edges(
                 (transition, &input, &output),
                 &mut candidate_notes,
             );
+            if binding == GroupBinding::BoundOverlapping {
+                continue;
+            }
             let every_set_historical = bound
                 .sets
                 .iter()
@@ -924,8 +973,18 @@ pub(crate) fn bind_treatment_edges(
             }
         }
     }
+    let equal_radius_blend_groups = treatments
+        .iter()
+        .filter(|treatment| treatment.fillet)
+        .flat_map(|treatment| &treatment.sets)
+        .filter(|set| set.edges.complete().is_some())
+        .filter_map(|set| set.group)
+        .filter(|group| partial_groups.contains(&group.id))
+        .map(|group| group.id.clone())
+        .collect();
     TreatmentBlendBindings {
         notes,
+        equal_radius_blend_groups,
         inferred_scope_histories,
     }
 }

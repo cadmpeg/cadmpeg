@@ -3,14 +3,17 @@
 //!
 //! A backend states what its payload does with each native arena of the
 //! document, with record overrides inside mixed arenas. The sealed wrapper
-//! charges `export:native.records-omitted` with the ids of every record the
-//! declaration drops, so a namespace the backend never reads is reported too.
+//! charges `export:native.records-omitted` for every record the declaration
+//! drops, so a namespace the backend never reads is reported too.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use cadmpeg_core::decode::u64_from_index;
+
 use crate::document::CadIr;
 use crate::report::loss::LossNote;
+use crate::NativeRecord;
 
 use super::loss::ExportLossCode;
 
@@ -146,6 +149,25 @@ impl NativeDispositions {
         self
     }
 
+    /// The declaration that holds for the records of `arena` in `namespace`
+    /// that have no override.
+    fn arena_declaration(&self, namespace: &str, arena: &str) -> &Declared {
+        self.namespaces
+            .get(namespace)
+            .and_then(|declaration| {
+                declaration
+                    .arenas
+                    .get(arena)
+                    .or(declaration.disposition.as_ref())
+            })
+            .unwrap_or(&self.every)
+    }
+
+    fn resolve<'a>(&'a self, declared: &'a Declared) -> (NativeDisposition, Option<&'a str>) {
+        let reason = declared.reason.as_deref().or(self.every.reason.as_deref());
+        (declared.disposition, reason)
+    }
+
     /// The declaration that holds for record `id` of `arena` in `namespace`.
     fn declared(
         &self,
@@ -156,16 +178,22 @@ impl NativeDispositions {
         let declared = self
             .namespaces
             .get(namespace)
-            .and_then(|declaration| {
-                declaration
-                    .records
-                    .get(id)
-                    .or_else(|| declaration.arenas.get(arena))
-                    .or(declaration.disposition.as_ref())
+            .and_then(|declaration| declaration.records.get(id))
+            .unwrap_or_else(|| self.arena_declaration(namespace, arena));
+        self.resolve(declared)
+    }
+
+    /// Whether the declaration drops every record of `arena` in `namespace`
+    /// at arena, namespace or default level, and no record of `records` has
+    /// an override.
+    fn drops_whole_arena(&self, namespace: &str, arena: &str, records: &[NativeRecord]) -> bool {
+        self.arena_declaration(namespace, arena).disposition == NativeDisposition::Dropped
+            && self.namespaces.get(namespace).is_none_or(|declaration| {
+                declaration.records.is_empty()
+                    || !records
+                        .iter()
+                        .any(|record| declaration.records.contains_key(record.id()))
             })
-            .unwrap_or(&self.every);
-        let reason = declared.reason.as_deref().or(self.every.reason.as_deref());
-        (declared.disposition, reason)
     }
 
     /// What the payload does with record `id` of `arena` in `namespace`.
@@ -175,18 +203,40 @@ impl NativeDispositions {
     }
 
     /// One `export:native.records-omitted` loss per nonempty dropped arena
-    /// of `ir`, which states the count of dropped ids and lists each id
-    /// once. Where the drops of the arena have one reason, every id follows
-    /// the reason, sorted; where they have several, each reason follows with
-    /// the ids it covers, sorted. `format` is the format's name as its
-    /// write's losses spell it. The `unknowns` arena is never charged.
+    /// of `ir`, which states the count of dropped records in its message and
+    /// its `count`. Where the declaration drops the whole arena and
+    /// overrides no record of it, the message gives the reason of the drop,
+    /// if any, and no id. Otherwise it lists each dropped id once: where the
+    /// drops of the arena have one reason, every id follows the reason,
+    /// sorted; where they have several, each reason follows with the ids it
+    /// covers, sorted. `format` is the format's name as its write's losses
+    /// spell it. The `unknowns` arena is never charged.
     pub(super) fn omission_losses(&self, ir: &CadIr, format: &str) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (namespace, arenas) in &ir.native.0 {
             let namespace = namespace.as_str();
             for (arena, records) in arenas.arenas() {
                 let arena = arena.as_str();
-                if arena == UNKNOWNS_ARENA {
+                if records.is_empty() || arena == UNKNOWNS_ARENA {
+                    continue;
+                }
+                let place = |count: usize| {
+                    format!(
+                        "the {format} write omits {count} native record(s) of `{namespace}` arena `{arena}`"
+                    )
+                };
+                if self.drops_whole_arena(namespace, arena, records) {
+                    let (_, reason) = self.resolve(self.arena_declaration(namespace, arena));
+                    let place = place(records.len());
+                    let message = match reason {
+                        Some(reason) => format!("{place} {reason}"),
+                        None => place,
+                    };
+                    losses.push(
+                        ExportLossCode::NativeRecordsOmitted
+                            .note(message)
+                            .with_count(u64_from_index(records.len())),
+                    );
                     continue;
                 }
                 let mut dropped: BTreeMap<Option<&str>, BTreeSet<&str>> = BTreeMap::new();
@@ -199,10 +249,8 @@ impl NativeDispositions {
                 if dropped.is_empty() {
                     continue;
                 }
-                let place = format!(
-                    "the {format} write omits {} native record(s) of `{namespace}` arena `{arena}`",
-                    dropped.values().map(BTreeSet::len).sum::<usize>()
-                );
+                let count = dropped.values().map(BTreeSet::len).sum::<usize>();
+                let place = place(count);
                 let list =
                     |ids: &BTreeSet<&str>| ids.iter().copied().collect::<Vec<_>>().join(", ");
                 let message = match dropped.iter().collect::<Vec<_>>().as_slice() {
@@ -223,7 +271,11 @@ impl NativeDispositions {
                         format!("{place}: {reasons}")
                     }
                 };
-                losses.push(ExportLossCode::NativeRecordsOmitted.note(message));
+                losses.push(
+                    ExportLossCode::NativeRecordsOmitted
+                        .note(message)
+                        .with_count(u64_from_index(count)),
+                );
             }
         }
         losses
