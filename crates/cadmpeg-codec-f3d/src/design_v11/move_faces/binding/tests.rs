@@ -844,3 +844,65 @@ fn a_rotated_side_face_is_the_selection() {
         None
     );
 }
+
+#[test]
+fn offset_selection_reads_held_topologies_without_materialized_history() {
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalTopologyDelta,
+        AsmHistoricalTransition, AsmHistory,
+    };
+    let state = |state_id, transition| AsmDeltaState {
+        id: format!("f3d:test:state#{state_id}"),
+        parent: "f3d:test:history#1".into(),
+        byte_offset: 0,
+        state_id,
+        version_flag: 0,
+        state_flag: 0,
+        previous_ref: None,
+        next_ref: None,
+        node_index: 0,
+        partner_ref: None,
+        owner_ref: 0,
+        bulletin_boards: Vec::new(),
+        records: Vec::new(),
+        transition,
+    };
+    let history = AsmHistory::new(
+        "f3d:test:history#1".into(),
+        0,
+        None,
+        false,
+        vec![
+            state(1, None),
+            state(
+                2,
+                Some(AsmHistoricalTransition {
+                    geometry_unchanged: false,
+                    previous_state_id: Some(1),
+                    records: Default::default(),
+                    topology: AsmHistoricalTopologyDelta {
+                        faces: AsmHistoricalEntityDelta {
+                            updated: vec![10],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    record_revisions: Vec::new(),
+                    rows: Default::default(),
+                }),
+            ),
+        ],
+    );
+    let operand = member(21, "bounded_face", &[]);
+    assert_eq!(
+        crate::design_v11::offset_face_selection(
+            Length::new(2.0).unwrap(),
+            &history,
+            (&history.states()[1], &history.states()[0]),
+            (&input(), &top_moves_up()),
+            &operand,
+        ),
+        Some(vec![10])
+    );
+    assert_eq!(operand.record_index(), 21);
+}
