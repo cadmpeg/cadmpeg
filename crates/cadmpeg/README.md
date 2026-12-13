@@ -191,6 +191,7 @@ Selection and filtering:
 - `--face ID`, `--edge ID`, `--faces`, `--edges`, `--surface ID` (carrier parameters and referencing faces/bodies).
 - `--body ID` narrows the scope; `--kind KIND[,KIND...]` and `--radius RANGE` (`MIN..MAX`, `MIN..`, `..MAX`, or `R`) filter face rows. IDs accept exact strings or unique suffixes.
 - `--occurrence ID` measures a prototype subtree in assembly occurrence space. Repeat `--occurrence` outermost-first when a subassembly appears multiple times (`--occurrence SUB --occurrence PART`). Unplaceable spaces omit rows and report unavailable totals with a reason.
+- `--instances` enumerates every active, non-suppressed instance from the root definitions (plus root-owned and unlisted bodies), places each body by its occurrence chain and own transform, emits one row per placed instance, and totals area, closed volume, and bounding box across all instances. Mutually exclusive with `--occurrence`.
 
 Face rows report carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation. Body rows report area, closed volume, centroid, second moments of volume about the centroid (mm^5) with principal moments and axes, and with `--density VALUE` (kg/m^3), mass (kg) and inertia tensor about the centroid (kg*mm^2). Every value includes unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
 

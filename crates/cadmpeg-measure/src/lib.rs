@@ -47,6 +47,7 @@ mod face;
 mod failure;
 mod flux;
 mod geom;
+mod instances;
 mod length;
 mod loss;
 mod mesh;

@@ -14,8 +14,9 @@ A hidden gate sets `visible` to `false`. Hidden bodies remain in the report
 and contribute to its geometric totals.
 
 In model space a body shared by several instances is visible when at least
-one instance is visible. With `--occurrence`, visibility uses the complete
-path from the root through the selected occurrence and its descendants.
+one instance is visible. With `--occurrence` or `--instances`, visibility
+uses the complete path from the root to the placed instance (and through
+its descendants for `--occurrence`).
 An unplaced body uses its definition-space display state. An explicit hidden
 body remains hidden. A visibility resolution error gives `null` for other
 bodies unless another instance establishes visibility.
@@ -234,9 +235,11 @@ Face `orientation` compares `declared_normal` against `loop_normal` (`consistent
 
 ## Placement space
 
-Rows carry `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, or `{"space": "stored"}`.
+Rows carry `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, `{"space": "instance", "chain": [ID, ...]}`, or `{"space": "stored"}`.
 
-In occurrence space (`--occurrence [PARENT...] TARGET`), bodies place via `T(top) o ... o T(TARGET) o Body.transform` (respecting nested occurrence transform overrides) across the target prototype and its subtree. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `occurrence-scale`, `prototype-unresolved`, `non-finite`, `occurrence-body-repeated`, `occurrence-empty`). `diff --geometry` always runs in model space.
+In occurrence space (`--occurrence [PARENT...] TARGET`), bodies place via `T(top) o ... o T(TARGET) o Body.transform` (respecting nested occurrence transform overrides) across the target prototype and its subtree. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `occurrence-scale`, `prototype-unresolved`, `non-finite`, `occurrence-body-repeated`, `occurrence-empty`).
+
+With `--instances`, measurement enumerates every active, non-suppressed instance from each root definition (plus unlisted and root-owned bodies), places each body by `T(top) o ... o T(occurrence) o Body.transform` (respecting nested overrides and `instance_bodies`), emits one row per placed instance with `{"space": "instance", "chain": [ID, ...]}`, and totals `area`, `closed_volume`, and `bbox` across all instances. Enumeration failures emit no rows and report unavailable document totals with `placement.occurrence-chain-broken` (cycle), `placement.non-finite` (non-finite transform composition), or `evaluation.work-exhausted` (more than 2^20 instances). `diff --geometry` always runs in model space.
 
 ## Shells, volume, centroid, and mass properties
 
