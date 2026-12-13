@@ -3,7 +3,7 @@
 use super::face_resolution::{entity_in_brep_source, historical_brep_source};
 use super::history_states::history_state_pair;
 use crate::history_records::AsmHistory;
-use crate::ids::same_native_occurrence;
+use crate::ids::{member_key, same_native_occurrence};
 use crate::records::{
     feature::scope::DesignParameterScope,
     topology::{
@@ -57,6 +57,24 @@ fn consensus<'a>(selectors: impl IntoIterator<Item = HashSet<&'a str>>) -> Optio
 
 pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -> HashSet<String> {
     let mut lineage_scopes = HashSet::new();
+    let mut scope_groups = super::binding::FastMap::<_, Vec<_>>::default();
+    for group in inputs.groups {
+        scope_groups
+            .entry((member_key(&group.id), group.scope_record_index))
+            .or_default()
+            .push(group);
+    }
+    let mut group_operands = super::binding::FastMap::<_, Vec<_>>::default();
+    for operand in inputs.operands {
+        group_operands
+            .entry((
+                member_key(&operand.id),
+                operand.scope_record_index,
+                operand.group_record_index,
+            ))
+            .or_default()
+            .push(operand);
+    }
     for scope in inputs.scopes.iter().filter(|scope| {
         matches!(
             crate::design::design_feature_family(&scope.kind()),
@@ -66,23 +84,23 @@ pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -
             )
         )
     }) {
-        let mut groups = inputs.groups.iter().filter(|group| {
-            same_native_occurrence(&group.id, &scope.id)
-                && group.scope_record_index == scope.record_index
-        });
-        let Some(group) = groups.next().filter(|_| groups.next().is_none()) else {
+        let occurrence = member_key(&scope.id);
+        let Some(&[group]) = scope_groups
+            .get(&(occurrence, scope.record_index))
+            .map(Vec::as_slice)
+        else {
             continue;
         };
         let [member] = group.members() else {
             continue;
         };
-        let mut operands = inputs.operands.iter().filter(|operand| {
-            same_native_occurrence(&operand.id, &scope.id)
-                && operand.scope_record_index == scope.record_index
-                && operand.group_record_index == group.record_index
-                && operand.record_index() == member.value
-                && operand.layout().is_compact()
-        });
+        let mut operands = group_operands
+            .get(&(occurrence, scope.record_index, group.record_index))
+            .into_iter()
+            .flatten()
+            .filter(|operand| {
+                operand.record_index() == member.value && operand.layout().is_compact()
+            });
         let Some(operand) = operands.next().filter(|_| operands.next().is_none()) else {
             continue;
         };
