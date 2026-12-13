@@ -21,7 +21,6 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::SourceFidelity;
 
 use super::{recover, write, Omissions};
 use crate::dialect::FcstdDialect;
@@ -125,7 +124,7 @@ pub(crate) fn plan(
         return super::synthesis::plan(input, resolved);
     }
     let (resolution, written_row) = resolve(ctx, input.ir, resolved)?;
-    let baseline = admit_unedited(ctx, input.ir, input.fidelity)?;
+    let baseline = admit_unedited(ctx, &input)?;
     let mut body = finish(ctx, &resolution, input.fidelity, baseline)?;
     body.written_row = written_row;
     Ok(body)
@@ -182,18 +181,28 @@ enum Baseline {
 /// Compare the document with the digest its decode recorded.
 ///
 /// A document whose sidecar records no digest (no sidecar, or every decode
-/// below `Full`) is [`Baseline::Unrecorded`]. A held digest that does not
-/// compute, for a reason other than a resource ceiling, shows an edit.
+/// below `Design`) is [`Baseline::Unrecorded`]. A held digest that does not
+/// compute, for a reason other than a resource ceiling, shows an edit. A
+/// document that the caller states unedited is [`Baseline::Unedited`] where
+/// its decode records the digest or would: a `Design` decode of `FCStd`.
 fn admit_unedited(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    fidelity: Option<&SourceFidelity>,
+    input: &EncodeInput<'_>,
 ) -> Result<Baseline, CodecError> {
-    let Some(expected) = fidelity.and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST))
-    else {
+    let expected = input
+        .fidelity
+        .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
+    if input.unedited
+        && (expected.is_some()
+            || input.ir.source.as_ref().map(cadmpeg_ir::SourceMeta::format) == Some("fcstd")
+                && input.ir.scope().depth() == DecodeDepth::Design)
+    {
+        return Ok(Baseline::Unedited);
+    }
+    let Some(expected) = expected else {
         return Ok(Baseline::Unrecorded);
     };
-    let current = match uncarried_digest(ctx, ir) {
+    let current = match uncarried_digest(ctx, input.ir) {
         Ok(current) => current,
         Err(error) => {
             let reason = error.to_string();

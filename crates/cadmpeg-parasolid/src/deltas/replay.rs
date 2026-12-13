@@ -557,18 +557,8 @@ pub enum StateNode<'r> {
     Delta(DeltasNode<'r>),
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'r> StateNode<'r> {
-    /// The encoded index of every transmitted pointer element, in field
-    /// order; the null index is `1`.
-    #[must_use]
-    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
-        match self {
-            Self::Partition(node) => node.pointer_targets(),
-            Self::Delta(node) => node.pointer_targets(),
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     /// The partition node, when the node is one.
     #[must_use]
     pub const fn as_partition(&self) -> Option<&Node<'r>> {
@@ -578,7 +568,6 @@ impl<'r> StateNode<'r> {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     /// The delta image, when the node is one.
     #[must_use]
     pub const fn as_delta(&self) -> Option<&DeltasNode<'r>> {
@@ -590,6 +579,16 @@ impl<'r> StateNode<'r> {
 }
 
 impl StateNode<'_> {
+    /// The encoded index of every transmitted pointer element, in field
+    /// order; the null index is `1`.
+    #[must_use]
+    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
+        match self {
+            Self::Partition(node) => node.pointer_targets(),
+            Self::Delta(node) => node.pointer_targets(),
+        }
+    }
+
     /// The node type.
     #[must_use]
     pub(crate) fn kind(&self) -> u16 {

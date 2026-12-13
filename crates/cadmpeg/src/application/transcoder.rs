@@ -472,8 +472,10 @@ pub(crate) fn prepare(
         .and_then(PayloadSpool::beside);
     let readers = if format == Format::Cadir {
         loader::DigestReaders::Any
-    } else {
+    } else if target.encoder.compares_unedited() {
         loader::DigestReaders::Writer(target.encoder.id())
+    } else {
+        loader::DigestReaders::None
     };
     let loaded = loader::load_artifact_spooled(
         inputs,
