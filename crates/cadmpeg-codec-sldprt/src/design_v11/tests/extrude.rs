@@ -195,6 +195,7 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
         objects.end_specs.insert(
             record.to_owned(),
             EndSpec {
+                outside: false,
                 start: None,
                 termination,
                 reversed: false,
@@ -261,6 +262,7 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
             objects.end_specs.insert(
                 record.to_owned(),
                 EndSpec {
+                    outside: false,
                     start: Some(start),
                     termination: None,
                     reversed: false,
@@ -504,10 +506,11 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         let solid = start.map(|start| Solid { start });
         let joins = op == BooleanOp::Join;
         let boss = boss(dimensions, solid, |objects, record| {
-            objects.operations.insert(record.to_owned(), op);
+            objects.operations.insert(record.to_owned(), op.clone());
             objects.end_specs.insert(
                 record.to_owned(),
                 EndSpec {
+                    outside: false,
                     start: None,
                     termination: Some(termination.clone()),
                     reversed: reversal,
@@ -546,6 +549,7 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
                 objects.end_specs.insert(
                     record.to_owned(),
                     EndSpec {
+                        outside: false,
                         start: None,
                         termination: Some(Termination::Blind { depth_m: None }),
                         reversed,
@@ -572,6 +576,32 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
     assert!(boss.unread("the side of a reversed cut"));
 }
 
+/// A cut whose end spec states the outside removes the material outside its
+/// profile; an extrude that adds material does not take the word.
+#[test]
+fn the_end_spec_states_a_cut_of_the_outside() {
+    for (op, outside, expected) in [
+        (BooleanOp::Cut, true, Some(Dimension::Literal(true))),
+        (BooleanOp::Cut, false, None),
+        (BooleanOp::Join, true, None),
+    ] {
+        let read = boss(&[], Some(Solid { start: 0.0 }), |objects, record| {
+            objects.operations.insert(record.to_owned(), op.clone());
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside,
+                    start: None,
+                    termination: Some(Termination::ThroughAll),
+                    reversed: false,
+                    travel: None,
+                },
+            );
+        });
+        assert_eq!(read.extrude.outside, expected, "{op:?} {outside}");
+    }
+}
+
 /// The travel that the depth dimension stores sets which side of a
 /// two-direction extrude takes the first depth.
 #[test]
@@ -594,6 +624,7 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
                 objects.end_specs.insert(
                     record.to_owned(),
                     EndSpec {
+                        outside: false,
                         start: None,
                         termination: Some(two.clone()),
                         reversed: true,
@@ -655,6 +686,7 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
                 objects.end_specs.insert(
                     record.to_owned(),
                     EndSpec {
+                        outside: false,
                         start: None,
                         termination: Some(one.clone()),
                         reversed: reversal,
@@ -699,6 +731,7 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
             objects.end_specs.insert(
                 record.to_owned(),
                 EndSpec {
+                    outside: false,
                     start: None,
                     termination: Some(two.clone()),
                     reversed: true,
@@ -736,6 +769,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
         objects.end_specs.insert(
             record.id.clone(),
             EndSpec {
+                outside: false,
                 start: None,
                 termination: Some(Termination::Blind { depth_m: None }),
                 reversed,
