@@ -1044,6 +1044,10 @@ pub struct NativeNamespace {
     arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
 }
 
+pub(crate) fn sort_records(records: &mut [NativeRecord]) {
+    records.sort_by(|left, right| left.id().cmp(right.id()));
+}
+
 impl NativeNamespace {
     /// Admit codec-owned aggregate state from this raw namespace.
     pub fn admit<'a, T>(&'a self) -> Result<T, NativeConvertError>
@@ -1176,7 +1180,7 @@ impl NativeNamespace {
         mut records: Vec<NativeRecord>,
     ) -> Result<(), NativeConvertError> {
         let name = arena_name(name.as_ref())?;
-        records.sort_by(|left, right| left.id().cmp(right.id()));
+        sort_records(&mut records);
         self.arenas.insert(name, records);
         Ok(())
     }
@@ -1614,7 +1618,7 @@ impl Native {
     pub(crate) fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
-                records.sort_by(|left, right| left.id().cmp(right.id()));
+                sort_records(records);
             }
         }
     }
