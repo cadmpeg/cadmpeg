@@ -976,7 +976,7 @@ anchor = "| 28 | `u32` feature name count `n` |"
 name = "parts_lite_body_name"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
-section = "9.2"
+section = "10.2"
 anchor = "Offsets below count from the end of"
 size = 80
 
