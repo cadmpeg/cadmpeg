@@ -138,6 +138,26 @@ Stored geometric validation properties (imported from STEP and preserved in CADI
 
 `--container-only` stops native decoding before geometry and records a `scope` with `model`, `design`, and `process` set to `false`. `convert` still runs on such documents and charges an empty-output loss if the writer has nothing to emit.
 
+## Reproduce a finding
+
+`check --report` records `input_path`. `repro` reads one finding from that report and writes a fragment bundle to a new file:
+
+```sh
+cadmpeg check model.cadir.json --report report.json
+cadmpeg repro --from report.json --finding 0 -o bundle.json
+cadmpeg check --fragment bundle.json
+```
+
+`--shrink` reduces that fragment while its check still reproduces the finding signature. It stops when the time budget ends. The default budget is 10 seconds. `--shrink-budget SECS` sets the budget. The value is a finite number of seconds greater than 0, and the flag requires `--shrink`. The result is not guaranteed to be minimal. Shrinking does not make the fragment anonymous.
+
+```sh
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --json
+```
+
+Standard output then reports the original and shrunk byte and record sizes, the reduction, whether the finding signature reproduced, and the budget. `--json` writes that summary as JSON. The fragment is still written to `-o`. An existing output file is left in place.
+
 ## Raw byte tools
 
 `cadmpeg inspect` includes byte inspection subcommands that work on any file. Offsets and lengths accept decimal or `0x` hex with optional `_` separators.
