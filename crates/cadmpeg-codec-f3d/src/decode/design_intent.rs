@@ -44,7 +44,8 @@ use crate::records::{
     parameters::DesignParameterCompanion,
     references::{LostEdgeReference, PersistentReference},
     sketch_geometry::{
-        SketchCurveIdentity, SketchGeometryGroup, SketchPoint, SketchSurface, SketchText,
+        SketchCurveIdentity, SketchDerivation, SketchGeometryGroup, SketchPoint, SketchSurface,
+        SketchText,
     },
     sketch_links::PersistentSubentityTag,
     sketch_placement::DesignSketchPlacement,
@@ -131,6 +132,7 @@ pub(super) struct DesignNative {
     sketch_curve_identities: Vec<SketchCurveIdentity>,
     sketch_surfaces: Vec<SketchSurface>,
     sketch_geometry_groups: Vec<SketchGeometryGroup>,
+    sketch_derivations: Vec<SketchDerivation>,
     pub(super) design_parameter_companions: Vec<DesignParameterCompanion>,
     design_face_source_groups: Vec<DesignFaceSourceGroup>,
     design_canvas_images: Vec<DesignCanvasImage>,
@@ -195,6 +197,7 @@ impl DesignNative {
             sketch_curve_identities,
             sketch_surfaces,
             sketch_geometry_groups,
+            sketch_derivations,
             design_parameter_companions,
             design_face_source_groups,
             design_canvas_images,
@@ -240,6 +243,7 @@ impl DesignNative {
         native.sketch_curve_identities = sketch_curve_identities;
         native.sketch_surfaces = sketch_surfaces;
         native.sketch_geometry_groups = sketch_geometry_groups;
+        native.sketch_derivations = sketch_derivations;
         native.design_parameter_companions = design_parameter_companions;
         native.design_face_source_groups = design_face_source_groups;
         native.design_canvas_images = design_canvas_images;
@@ -836,6 +840,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     &mut sketch_losses,
                     &mut given_up_frames,
                 )?;
+            let sketch_derivations =
+                crate::design::decode::sketch_derivations::decode_sketch_derivations(
+                    scan,
+                    &mut sketch_losses,
+                )?;
             let mut sketch_relations = sketch_relations;
             crate::design::decode::sketch::bind_sketch_graph(
                 &prereqs.design_entity_headers,
@@ -868,6 +877,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 sketch_curve_identities,
                 sketch_surfaces,
                 sketch_geometry_groups,
+                sketch_derivations,
                 sketch_losses,
                 design_body_bounds,
                 given_up_frames,
@@ -909,6 +919,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         sketch_curve_identities,
         sketch_surfaces,
         sketch_geometry_groups,
+        sketch_derivations,
         sketch_losses,
         pre_body_bounds,
         given_up_frames,
@@ -969,6 +980,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_curve_identities = sketch_curve_identities;
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
+    design.sketch_derivations = sketch_derivations;
     losses.extend(sketch_losses);
     crate::design::decode::placement_construction::coils::bind(
         scan,

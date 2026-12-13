@@ -568,6 +568,14 @@ pub(crate) enum F3dLossCode {
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve state their native kind.
     DesignSketchEntityNative,
+    /// Derived sketch entities whose source is the native selection record
+    /// that follows their derivation record.
+    DesignSketchDerivationSourceNative,
+    /// Derived sketch entities whose derivation kind has no typed mode.
+    DesignSketchDerivationModeNative,
+    /// Sketch derivation records that do not decode, or whose results name
+    /// no decoded sketch record: their results stay free entities.
+    SketchDerivationUndecoded,
     SketchSpatialConstructionAssumed,
     /// Body ownership outside a sketch group scope stays in the model.
     DesignScopeBodyUnspanned,
@@ -1716,6 +1724,9 @@ impl F3dLossCode {
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::SketchSpatialConstructionAssumed => "sketch.spatial-construction-assumed",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignSketchDerivationSourceNative => "design.sketch-derivation-source-native",
+            Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
+            Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
@@ -2900,6 +2911,9 @@ impl F3dLossCode {
             | Self::DesignScopeBodyUnspanned
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
+            | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationModeNative
+            | Self::SketchDerivationUndecoded
             | Self::SketchConicConstructionAssumed
             | Self::DesignSketchDimensionUnbound
             | Self::SketchRelationFinalByteAssumed
@@ -3535,6 +3549,9 @@ impl F3dLossCode {
             | Self::DesignScopeBodyUnspanned
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
+            | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationModeNative
+            | Self::SketchDerivationUndecoded
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
             | Self::DesignIntentUnreadable => LossTaxonomy::DecodeDiagnostic,
@@ -3921,6 +3938,9 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.sketch-derivation-source-native",
+                "design.sketch-derivation-mode-native",
+                "sketch.derivation-undecoded",
                 "sketch.spatial-construction-assumed",
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",

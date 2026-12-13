@@ -36,7 +36,7 @@ use crate::records::parameters::{DesignParameter, DesignParameterCompanion, Desi
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{
-    SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
+    SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
@@ -168,6 +168,7 @@ declare_records! {
     sketch_texts: SketchText, |record| &record.id;
     sketch_surfaces: SketchSurface, |record| &record.id;
     sketch_relations: SketchRelation, |record| &record.id;
+    sketch_derivations: SketchDerivation, |record| &record.id;
     design_parameter_companions: DesignParameterCompanion, |record| record.id();
     design_dimension_locus_groups: DesignDimensionLocusGroup, |record| &record.id;
     design_dimension_recipe_records: DesignDimensionRecipeRecord, |record| &record.id;
