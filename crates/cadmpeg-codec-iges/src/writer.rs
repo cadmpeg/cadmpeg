@@ -344,13 +344,16 @@ fn body_presentation(ir: &CadIr, body: &cadmpeg_ir::topology::Body) -> Presentat
     }
 }
 
-/// The Directory colour of a face, on the Type 510 that writes it.
+/// The Directory colour and the name of a face, on the Type 510 that writes
+/// it, as [`body_presentation`] states them for a body.
 fn face_presentation(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Presentation {
     let (color, color_definition) =
         directory_color(ir, &AppearanceTarget::Face(face.id.clone()), face.color);
+    let name = face.name.as_deref().filter(|name| writable_name(name));
+    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
-        label: None,
-        name: None,
+        label: label.map(str::to_owned),
+        name: name.map(str::to_owned),
         color,
         color_definition,
         visible: None,
@@ -370,9 +373,10 @@ fn trimmed_face_presentation(
 ) -> Presentation {
     let mut presentation = body_presentation(ir, body);
     if face.color.is_some() {
-        let own = face_presentation(ir, face);
-        presentation.color = own.color;
-        presentation.color_definition = own.color_definition;
+        let (color, color_definition) =
+            directory_color(ir, &AppearanceTarget::Face(face.id.clone()), face.color);
+        presentation.color = color;
+        presentation.color_definition = color_definition;
     }
     presentation.face = Some(face.id.clone());
     presentation
@@ -616,6 +620,13 @@ fn append_name_properties(
             .body
             .iter()
             .map(|body| body.as_str().to_owned())
+            .chain(
+                presentation
+                    .face
+                    .iter()
+                    .filter(|_| presentation.body.is_none())
+                    .map(|face| face.as_str().to_owned()),
+            )
             .collect();
         entities.push(Entity {
             type_code: 406,

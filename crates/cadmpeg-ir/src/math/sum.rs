@@ -1264,18 +1264,15 @@ pub(crate) fn product_sum<const N: usize>(
 }
 
 /// The f64 pass of [`product_sum`] over several sums whose terms share their
-/// leading factors. Lane `k` of a term is the product of the shared factors
-/// and then `lanes[k]`, formed in that order, so every product, partial sum
-/// and range test of a lane is the one `product_sum` forms for the terms
-/// `[shared.., lanes[k]]`.
+/// leading factors. Each lane settles or replays as `product_sum` does for
+/// its terms `[shared.., lanes[k]]`.
 #[derive(Clone, Copy)]
 pub(crate) struct LaneProductSums<const LANES: usize> {
     sum: [f64; LANES],
     /// The largest magnitude of a lane product.
     largest: [f64; LANES],
-    /// The smallest magnitude of a lane product or of a product of shared
-    /// factors that a lane product is formed from.
-    smallest: [f64; LANES],
+    /// A shared prefix left the normal range or the lane product underflowed.
+    outside: [bool; LANES],
 }
 
 impl<const LANES: usize> Default for LaneProductSums<LANES> {
@@ -1283,7 +1280,7 @@ impl<const LANES: usize> Default for LaneProductSums<LANES> {
         Self {
             sum: [0.0; LANES],
             largest: [0.0; LANES],
-            smallest: [f64::INFINITY; LANES],
+            outside: [false; LANES],
         }
     }
 }
@@ -1326,20 +1323,19 @@ impl<const LANES: usize> LaneProductSums<LANES> {
             product *= factor;
             smallest = smaller(smallest, product.abs());
         }
-        // A zero lane factor adds negative zero, which leaves the sum
-        // unchanged, so each lane takes the same steps without a branch.
+        // A zero lane skips the term even when the shared product overflowed.
+        if smallest < f64::MIN_POSITIVE || !product.is_finite() {
+            for (lane, factor) in lanes.into_iter().enumerate() {
+                self.outside[lane] |= factor != 0.0;
+            }
+            return;
+        }
         for (lane, factor) in lanes.into_iter().enumerate() {
-            let live = factor != 0.0;
-            let lane_product = product * factor;
-            let term = if live { lane_product } else { -0.0 };
-            let low = if live {
-                smaller(smallest, lane_product.abs())
-            } else {
-                f64::INFINITY
-            };
+            let term = product * factor;
+            let magnitude = term.abs();
             self.sum[lane] += term;
-            self.largest[lane] = larger(self.largest[lane], term.abs());
-            self.smallest[lane] = smaller(self.smallest[lane], low);
+            self.largest[lane] = larger(self.largest[lane], magnitude);
+            self.outside[lane] |= factor != 0.0 && magnitude < f64::MIN_POSITIVE;
         }
     }
 
@@ -1349,8 +1345,7 @@ impl<const LANES: usize> LaneProductSums<LANES> {
             let (sum, largest) = (self.sum[lane], self.largest[lane]);
             // A product outside the normal range, and a sum that left the
             // finite range, which no later finite term brings back.
-            let outside =
-                self.smallest[lane] < f64::MIN_POSITIVE || largest > f64::MAX || !sum.is_finite();
+            let outside = self.outside[lane] || largest > f64::MAX || !sum.is_finite();
             let exact = outside || (largest != 0.0 && sum.abs() / largest < f64::EPSILON);
             if exact {
                 LaneSum::Replay

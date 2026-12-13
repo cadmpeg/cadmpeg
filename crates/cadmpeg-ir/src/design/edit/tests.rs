@@ -49,6 +49,7 @@ mod configuration_switch;
 mod configurations;
 mod contract;
 mod created_occurrences;
+mod dependencies;
 mod held_errors;
 mod product_members;
 mod rollback;

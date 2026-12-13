@@ -6,7 +6,6 @@ mod bodyless;
 mod codec;
 mod container;
 mod curves;
-mod depth;
 mod design_attach;
 mod face_materials;
 mod header_recovery;

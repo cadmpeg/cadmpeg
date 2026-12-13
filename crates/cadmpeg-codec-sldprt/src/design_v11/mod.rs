@@ -205,6 +205,14 @@ pub(crate) fn project(
         marks,
         solves,
     } = part;
+    for sketch in &read.sketches {
+        if sketch.resolved_placement().is_none() {
+            losses.push(SldprtLossCode::SketchPlacementUnread.note(format!(
+                "sketch {} has no decoded placement frame",
+                sketch.id
+            )));
+        }
+    }
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
     if !timeline.unplaced_folders.is_empty() {
@@ -717,11 +725,26 @@ pub(crate) fn project(
     if let Some(flat) = sheet_metal::flat_timeline(&timeline) {
         containers.push(flat);
     }
+    let flat_sketches = sheet_metal::flat_sketches(histories, &timeline.features_by_record);
     let mut features = timeline.features;
     if let Some((group, members)) = group {
         containers.push(group);
         features.extend(members);
     }
+    for restated in &mut sketches.spatial {
+        sheet_metal::mark_flat_sketches(
+            &flat_sketches,
+            &mut [],
+            &mut [],
+            std::slice::from_mut(&mut restated.sketch),
+        );
+    }
+    sheet_metal::mark_flat_sketches(
+        &flat_sketches,
+        &mut features,
+        &mut sketches.records,
+        &mut [],
+    );
     let stated_instances = sketches
         .entities
         .iter()

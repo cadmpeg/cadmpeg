@@ -559,12 +559,8 @@ pub(super) fn subtype_refs(toks: &[Token]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
-/// The subtype scope at payload chunk `chunk_index` when its immediately
-/// following identifier is `expected`.
-///
-/// The scope carries its own balance proof, so a caller that walks it needs no
-/// walk of its own to establish one. The identifier this function matched is
-/// the first token of [`SubtypeScope::interior`].
+/// The subtype scope at payload chunk `chunk_index` with name `expected`.
+/// The name `ref` also selects a compact `{N}` subtype-table reference.
 pub fn payload_subtype_toks<'r>(
     record: &'r crate::sab::Record,
     chunk_index: usize,
@@ -586,13 +582,12 @@ pub fn payload_subtype_toks<'r>(
     if !matches!(record.tokens.get(open), Some(Token::SubtypeOpen)) {
         return None;
     }
-    let (Token::Ident(name) | Token::SubIdent(name)) = record.tokens.get(open + 1)? else {
-        return None;
-    };
-    if name != expected {
-        return None;
+    let scope = subtype_span(&record.tokens, open)?;
+    match scope.interior() {
+        [Token::Long(_)] if expected == "ref" => Some(scope),
+        [Token::Ident(name) | Token::SubIdent(name), ..] if name == expected => Some(scope),
+        _ => None,
     }
-    subtype_span(&record.tokens, open)
 }
 
 /// Token positions of the stream's subtype definitions, in stream order.

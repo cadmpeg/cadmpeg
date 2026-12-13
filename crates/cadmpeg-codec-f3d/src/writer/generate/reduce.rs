@@ -533,6 +533,7 @@ impl<'a> Reduction<'a> {
         self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
         self.drop_unmatched_asm_histories();
+        self.drop_header_only_asm_histories();
         if !self.writes_design() && !self.writes_neutral_design() {
             let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
             self.native.drop_records(
@@ -1692,6 +1693,27 @@ impl<'a> Reduction<'a> {
         self.native.drop_records(
             "f3d",
             &format!("of {histories} ASM history streams (the generator writes the bodies in one B-rep stream, whose history tail holds one history, and the records do not state which history that stream continues)"),
+            dropped,
+        );
+    }
+
+    /// A decoded document keeps the state headers of its ASM histories and
+    /// no history record: the source image holds the history bytes. The
+    /// generator writes a history tail from its records, so the ASM history
+    /// records of a document without history records are dropped (W1).
+    fn drop_header_only_asm_histories(&mut self) {
+        let Some(namespace) = self.ir.native.namespace("f3d") else {
+            return;
+        };
+        let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
+        let histories = arena_len("asm_histories");
+        if histories == 0 || arena_len("asm_history_records") != 0 {
+            return;
+        }
+        let dropped = self.remove_native_arenas(|arena| arena.starts_with("asm_"));
+        self.native.drop_records(
+            "f3d",
+            &format!("of {histories} ASM history stream(s) whose bulletin boards and records were not retained (the generator writes a history tail from its records)"),
             dropped,
         );
     }

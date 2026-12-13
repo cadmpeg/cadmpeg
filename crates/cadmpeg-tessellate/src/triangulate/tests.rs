@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{triangulate, Rings};
+use super::{bridge, clip, inside, segments_cross, triangulate, Rings};
 use crate::plane::{cross2, signed_area, Uv};
 
 fn area(points: &[Uv], triangles: &[[usize; 3]]) -> f64 {
@@ -100,4 +100,135 @@ fn holes_bridged_to_one_vertex_leave_their_area_uncovered() {
         "area {} against {expected}",
         area(&points, &triangles)
     );
+}
+
+/// Ear clipping that checks every corner from the start of the ring each
+/// time it clips.
+fn clip_rescanning(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
+    let mut triangles = Vec::new();
+    while ring.len() > 3 {
+        let count = ring.len();
+        let mut best: Option<(usize, f64)> = None;
+        let mut clipped = None;
+        for at in 0..count {
+            let (a, b, c) = (
+                ring[(at + count - 1) % count],
+                ring[at],
+                ring[(at + 1) % count],
+            );
+            let turn = cross2(points[a], points[b], points[c]);
+            if turn <= 0.0 {
+                continue;
+            }
+            if best.is_none_or(|(_, largest)| turn > largest) {
+                best = Some((at, turn));
+            }
+            if ring
+                .iter()
+                .all(|p| *p == a || *p == b || *p == c || !inside(points, a, b, c, *p))
+                && (0..count).all(|k| {
+                    let (start, end) = (ring[k], ring[(k + 1) % count]);
+                    [start, end].contains(&a)
+                        || [start, end].contains(&c)
+                        || !segments_cross(points[a], points[c], points[start], points[end])
+                })
+            {
+                clipped = Some(at);
+                break;
+            }
+        }
+        let at = clipped.or(best.map(|(at, _)| at)).unwrap_or(0);
+        let (a, b, c) = (
+            ring[(at + count - 1) % count],
+            ring[at],
+            ring[(at + 1) % count],
+        );
+        if cross2(points[a], points[b], points[c]) > 0.0 {
+            triangles.push([a, b, c]);
+        }
+        ring.remove(at);
+    }
+    if ring.len() == 3 && cross2(points[ring[0]], points[ring[1]], points[ring[2]]) > 0.0 {
+        triangles.push([ring[0], ring[1], ring[2]]);
+    }
+    triangles
+}
+
+/// A star ring of `count` vertices about `centre` with radii in
+/// `[low, high)`, on a grid of `step`, counterclockwise.
+fn star(
+    random: &mut impl FnMut() -> f64,
+    points: &mut Vec<Uv>,
+    centre: Uv,
+    [low, high]: [f64; 2],
+    count: u32,
+    step: f64,
+) -> Vec<usize> {
+    (0..count)
+        .map(|at| {
+            let angle = std::f64::consts::TAU * (f64::from(at) + 0.8 * random()) / f64::from(count);
+            let radius = low + (high - low) * random();
+            let snap = |value: f64| (value / step).round() * step;
+            points.push([
+                snap(centre[0] + radius * angle.cos()),
+                snap(centre[1] + radius * angle.sin()),
+            ]);
+            points.len() - 1
+        })
+        .collect()
+}
+
+#[test]
+fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        f64::from_bits(0x3ff0_0000_0000_0000 | (state >> 12)) - 1.0
+    };
+    let mut clipped = 0;
+    for case in 0..400_u32 {
+        let mut points = Vec::new();
+        // Coarse grids repeat and align vertices; fine ones keep the ring
+        // simple.
+        let step = [1e-9, 0.05, 0.25][usize::try_from(case % 3).unwrap()];
+        let count = 4 + case % 60;
+        let outer = star(
+            &mut random,
+            &mut points,
+            [0.0, 0.0],
+            [2.0, 6.0],
+            count,
+            step,
+        );
+        let holes: Vec<Vec<usize>> = (0..case % 4)
+            .map(|hole| {
+                let angle = std::f64::consts::TAU * f64::from(hole) / 4.0;
+                let centre = [1.2 * angle.cos(), 1.2 * angle.sin()];
+                let mut ring = star(&mut random, &mut points, centre, [0.2, 0.5], 5, step);
+                ring.reverse();
+                ring
+            })
+            .collect();
+        let rings = if case % 5 == 4 {
+            // A ring through arbitrary vertices crosses itself.
+            vec![(0..count)
+                .map(|_| {
+                    points.push([(8.0 * random()).round(), (8.0 * random()).round()]);
+                    points.len() - 1
+                })
+                .collect()]
+        } else {
+            let mut ring = bridge(&points, outer, holes).unwrap();
+            ring.dedup_by(|a, b| points[*a] == points[*b]);
+            vec![ring]
+        };
+        for ring in rings {
+            let expected = clip_rescanning(&points, ring.clone());
+            clipped += expected.len();
+            assert_eq!(clip(&points, ring), expected, "case {case}");
+        }
+    }
+    assert!(clipped > 5_000, "{clipped}");
 }

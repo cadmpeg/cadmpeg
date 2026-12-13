@@ -95,7 +95,6 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
-use crate::container::ContainerScan;
 use crate::design::features;
 use crate::loss::F3dLossCode;
 use crate::records::feature::owner::DesignScopeOwner;
@@ -110,12 +109,13 @@ pub(crate) struct Sources<'a> {
     pub(crate) sketches: &'a crate::design::sketches::Sketches,
     /// Parameters already read while decoding this document.
     pub(crate) parameters: &'a [crate::design::parameters::Parameter],
+    pub(crate) body_tails:
+        Result<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>, CodecError>,
 }
 
 /// What the walk of the stored states of the root document reads.
 pub(crate) struct Walk<'a> {
-    /// The archive of the root document.
-    pub(crate) scan: &'a ContainerScan<'a>,
+    pub(crate) histories: states::HistorySource<'a>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: &'a HashMap<String, String>,
     /// The owner that the component-ownership rule gives each history-only
@@ -126,11 +126,11 @@ pub(crate) struct Walk<'a> {
 }
 
 /// What the projection reads beside the native records of the document.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Reads<'a> {
     /// What the decode of a single document keeps, which the projection
     /// reads in place of the native records.
-    pub(crate) document: Option<&'a Sources<'a>>,
+    pub(crate) document: Option<Sources<'a>>,
     /// What the walk of the stored states of the root document reads.
     pub(crate) walk: Option<&'a Walk<'a>>,
     /// Scope histories of archive members, with archive-qualified identities.
@@ -190,11 +190,12 @@ pub(crate) fn project_with_states(
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
     let Reads {
-        document: sources,
+        document,
         walk,
         retain_member_scopes,
         member_scope_histories,
     } = reads;
+    let sources = document.as_ref();
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
     if depth < DecodeDepth::Design {
@@ -384,6 +385,7 @@ pub(crate) fn project_with_states(
             &mut scoped_parameters,
             &places,
         );
+        pattern::type_sketch_counts(sketches, &mut scoped_parameters, &places);
         let features = scopes
             .values()
             .flat_map(|(_, projected)| &projected.features)
@@ -439,11 +441,12 @@ pub(crate) fn project_with_states(
         &ir.design.features,
     );
     // A merged native namespace has no single archive that supplies `records`.
-    if let Some(scan) = sources.and(walk.map(|walk| walk.scan)) {
-        index.body_tails = crate::design::decode::body_reference_tails::decode(ctx, scan)?.nodes;
+    let merged_document = sources.is_none();
+    if let Some(document) = document {
+        index.body_tails = document.body_tails?;
     }
     let body_tails = index.body_tails.clone();
-    let inserted = sources.is_none().then(|| combine_tools::Inserted {
+    let inserted = merged_document.then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
         definitions: &ir.model.product_definitions,
@@ -651,19 +654,30 @@ pub(crate) fn project_with_states(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
-    let diameter_parameters = ir
+    let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
+        (
+            RadialMeasure::Diameter,
+            Dimension::Parameter(parameter) | Dimension::Negated(parameter),
+        ) => Some(parameter.clone()),
+        _ => None,
+    };
+    let planar = ir
         .design
         .sketch_constraints
         .iter()
         .filter_map(|constraint| match &constraint.relation {
-            SketchRelation::Radial {
-                measure: RadialMeasure::Diameter,
-                value: Dimension::Parameter(parameter) | Dimension::Negated(parameter),
-                ..
-            } => Some(parameter),
+            SketchRelation::Radial { measure, value, .. } => diameter(measure, value),
             _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+        });
+    let spatial = ir
+        .design
+        .spatial_sketch_constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.relation {
+            SketchRelation::Radial { measure, value, .. } => diameter(measure, value),
+            _ => None,
+        });
+    let diameter_parameters = planar.chain(spatial).collect::<BTreeSet<_>>();
     for parameter in &mut scoped_parameters {
         if diameter_parameters.contains(&parameter.id) {
             parameter.display = None;
@@ -805,10 +819,18 @@ pub(crate) fn state_tails<'a>(
                 crate::ids::native_stream(&scope.id)?,
                 u64::from(scope.record_index),
             );
+            let result = thread::result_scope(scope, &records.design_parameter_scopes)
+                .filter(|result| {
+                    histories.is_some_and(|histories| {
+                        histories.contains_key(&scope.id)
+                            && histories.get(&scope.id) == histories.get(&result.id)
+                    })
+                })
+                .unwrap_or(scope);
             Some((
                 key,
                 states::Tail {
-                    state: scope.history_state_id(),
+                    state: result.history_state_id(),
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
                     history: histories

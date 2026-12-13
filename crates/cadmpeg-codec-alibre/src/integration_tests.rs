@@ -394,9 +394,18 @@ fn a_loft_keeps_its_spline_faces_as_cached_carriers() {
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 4);
     assert!(loss_kinds(&result).contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()));
-    // The loft's coedges name pcurve records, and the IR holds none of them.
-    assert!(result.ir().geometry.pcurves.is_empty());
-    assert!(loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
+    assert!(!result.ir().geometry.pcurves.is_empty());
+    assert_eq!(
+        result
+            .ir()
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| coedge.pcurves.len() == 1)
+            .count(),
+        16
+    );
+    assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
     let nurbs = result
         .ir()
         .geometry
@@ -439,6 +448,150 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
     });
     corners.dedup();
     corners
+}
+
+/// Each loft pcurve, mapped through the solved cache of its support, lies on
+/// its edge. The cache approximates the `skinsur` construction within the
+/// fit tolerance the part stores for it, so a pcurve image may stand off the
+/// edge by that fit tolerance plus the model tolerance, and by no more.
+#[test]
+fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
+    use cadmpeg_ir::eval::{
+        model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
+        nurbs_pcurve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_partials,
+    };
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+    let result = decode(LOFT);
+    let ir = result.ir();
+    let geometry = &ir.geometry;
+    let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    let tolerance = ir.tolerances.linear.get();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+    let mut excess = f64::NEG_INFINITY;
+    let mut uses = 0;
+    for coedge in &geometry.coedges {
+        let owner = geometry
+            .loops
+            .iter()
+            .find(|owner| owner.id == coedge.owner_loop)
+            .unwrap();
+        let face = geometry
+            .faces
+            .iter()
+            .find(|face| face.id == owner.face)
+            .unwrap();
+        let surface = geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)
+            .unwrap();
+        let fit = surface
+            .geometry
+            .procedural_construction()
+            .and_then(|construction| {
+                geometry
+                    .procedural_surfaces
+                    .iter()
+                    .find(|procedural| &procedural.id == construction)
+            })
+            .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance)
+            .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+        let bound = tolerance + fit;
+        for use_ in &coedge.pcurves {
+            let Some(SolvedSurfaceGeometry::Nurbs(surface)) = surface.geometry.solved() else {
+                panic!("loft pcurve support is a NURBS surface");
+            };
+            let pcurve = geometry
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .unwrap();
+            let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+                panic!("loft pcurve is a NURBS curve");
+            };
+            let edge = geometry
+                .edges
+                .iter()
+                .find(|edge| edge.id == coedge.edge)
+                .unwrap();
+            let curve_id = edge.carrier.curve().unwrap();
+            let points = nurbs
+                .control_points()
+                .into_iter()
+                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .collect::<Vec<_>>();
+            let weights = nurbs.weights().map(|weights| {
+                weights
+                    .into_iter()
+                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                    .collect::<Vec<_>>()
+            });
+            let domain =
+                nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), points.len()).unwrap();
+            let [start, end] = match use_.parameter_range {
+                Some(range) => range.endpoints(),
+                None => [domain.lower(), domain.upper()],
+            };
+            let mut seed = match edge.carrier.param_range() {
+                Some(range) => {
+                    let [lower, upper] = range.get();
+                    lower.midpoint(upper)
+                }
+                None => 0.0,
+            };
+            for sample in 0..=32 {
+                let parameter = start + (end - start) * f64::from(sample) / 32.0;
+                let uv = nurbs_pcurve_uv(
+                    &ctx,
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    &points,
+                    weights.as_deref(),
+                    parameter,
+                )
+                .unwrap()
+                .get();
+                let point = nurbs_surface_partials(&ctx, surface, uv.u, uv.v)
+                    .unwrap()
+                    .point
+                    .get();
+                let at = model_curve_parameter_near_point_in_index_with_tolerance(
+                    &ctx, &index, curve_id, point, seed, bound,
+                )
+                .unwrap()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "pcurve witness missing: coedge={} curve={} sample={} use=[{},{}] domain=[{},{}] tolerance={} seed={}",
+                        coedge.id,
+                        curve_id,
+                        sample,
+                        start,
+                        end,
+                        domain.lower(),
+                        domain.upper(),
+                        tolerance,
+                        seed
+                    )
+                });
+                seed = at.get();
+                let edge_point = model_curve_point_by_id((&ctx).into(), &index, curve_id, seed)
+                    .unwrap()
+                    .get();
+                excess = excess.max(point.distance(edge_point) - bound);
+            }
+            uses += 1;
+        }
+    }
+    assert_eq!(uses, 16);
+    assert!(
+        excess <= 0.0,
+        "a pcurve image stands {excess} beyond its cache fit and the model tolerance"
+    );
+    ctx.finish_session().unwrap();
 }
 
 /// The part and its Alibre-exported STEP twin are one solid, so the IR of the
