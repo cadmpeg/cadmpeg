@@ -205,24 +205,109 @@ impl ProductPrereqs {
 pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    design_body_bindings: Vec<DesignBodyBinding>,
 ) -> Result<ProductPrereqs, CodecError> {
-    let history_retained_allowance = ctx.retained_allowance();
-    // Scope-variant admission reads state identities and chain links only.
-    let mut history_index = Vec::new();
-    for history_brep in container::history_breps(scan) {
-        let bytes = scan.entry_bytes(&history_brep.name)?;
-        if let Some(history) = crate::history::decode_header_index(
-            bytes,
-            &history_brep.name,
-            history_ref_width(history_brep),
-        ) {
-            history_index.push(history);
+    read(ctx, scan, false)
+}
+
+/// Read the model inputs of a document that stops before design projection.
+pub(super) fn decode_geometry(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+) -> Result<ProductPrereqs, CodecError> {
+    read(ctx, scan, true)
+}
+
+fn read(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    geometry_only: bool,
+) -> Result<ProductPrereqs, CodecError> {
+    let history_index = if geometry_only {
+        Vec::new()
+    } else {
+        // Scope-variant admission reads state identities and chain links only.
+        let breps = container::history_breps(scan).collect::<Vec<_>>();
+        let headers = crate::history::map_headers(&breps, |brep| {
+            let bytes = scan.entry_bytes(&brep.name)?;
+            Ok::<_, CodecError>(crate::history::decode_header_index(
+                bytes,
+                &brep.name,
+                history_ref_width(brep),
+            ))
+        });
+        let mut history_index = Vec::new();
+        for header in headers {
+            history_index.extend(header?);
         }
-    }
-    let construction_recipes = crate::design::decode::parameters::decode_recipes(scan)?;
-    let design_material_assignments = crate::materials::decode_design_assignments(scan)?;
-    let design_types = crate::design::decode::meta::decode_types(scan)?;
+        history_index
+    };
+    let workers = cadmpeg_core::parallelism();
+    let (recipes, materials, types, parameters, headers, settings, occurrences) =
+        crate::scoped::scope(|scope| {
+            macro_rules! scan_on {
+                ($lane:literal, $read:expr) => {{
+                    let read = $read;
+                    let task = (workers > $lane).then(|| scope.spawn(read));
+                    move || {
+                        task.map_or_else(read, |handle| {
+                            handle
+                                .join()
+                                .unwrap_or_else(|error| std::panic::resume_unwind(error))
+                        })
+                    }
+                }};
+            }
+            let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
+            let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
+            let recipes = scan_on!(3, || if geometry_only {
+                Ok(Vec::new())
+            } else {
+                crate::design::decode::parameters::decode_recipes(scan)
+            });
+            let parameters = scan_on!(4, || if geometry_only {
+                Ok(crate::design::decode::parameters::DecodedParameters::default())
+            } else {
+                crate::design::decode::parameters::decode_parameters(scan)
+            });
+            let headers = scan_on!(5, || if geometry_only {
+                Ok(Vec::new())
+            } else {
+                crate::design::decode::sketch::decode_entity_headers(scan)
+            });
+            let settings = scan_on!(6, || {
+                let mut given_up = Vec::new();
+                let settings = if geometry_only {
+                    Vec::new()
+                } else {
+                    crate::design::decode::sheet_metal_settings::decode_settings(
+                        scan,
+                        &mut given_up,
+                    )?
+                };
+                Ok::<_, CodecError>((settings, given_up))
+            });
+            let occurrences = if workers > 1 {
+                let arena = cadmpeg_core::decode::DecodeArena::new();
+                let local = ctx.checkpoint().resume(&arena);
+                crate::design::decode::components::decode_component_occurrences(&local, scan)
+                    .ok()
+                    .map(|decoded| (decoded, local.take_trace()))
+            } else {
+                None
+            };
+            (
+                recipes(),
+                materials(),
+                types(),
+                parameters(),
+                headers(),
+                settings(),
+                occurrences,
+            )
+        });
+    let construction_recipes = recipes?;
+    let design_material_assignments = materials?;
+    let design_types = types?;
     let crate::design::decode::parameters::DecodedParameters {
         parameters: design_parameters,
         unparsed: design_parameter_unparsed,
@@ -230,24 +315,41 @@ pub(super) fn decode(
         driven_flags: design_parameter_driven_flags,
         null_owners: design_parameter_null_owners,
         header_flags: design_parameter_header_flags,
-    } = crate::design::decode::parameters::decode_parameters(scan)?;
-    let design_entity_headers = crate::design::decode::sketch::decode_entity_headers(scan)?;
-    let design_record_headers =
-        crate::design::decode::sketch::decode_record_headers(scan, &design_entity_headers)?;
-    let design_owner_record_headers = related_record_headers(
-        scan,
-        &design_record_headers,
-        &parameter_owner_indices(&design_parameters),
-    )?;
+    } = parameters?;
+    let (design_entity_headers, design_record_headers, design_owner_record_headers, owners) =
+        if geometry_only {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                crate::design::decode::parameters::DecodedParameterOwners::default(),
+            )
+        } else {
+            let design_entity_headers = headers?;
+            let design_record_headers =
+                crate::design::decode::sketch::decode_record_headers(scan, &design_entity_headers)?;
+            let design_owner_record_headers = related_record_headers(
+                scan,
+                &design_record_headers,
+                &parameter_owner_indices(&design_parameters),
+            )?;
+            let owners = crate::design::decode::parameters::decode_parameter_owners(
+                scan,
+                &design_parameters,
+                &merged_record_headers(&design_record_headers, &design_owner_record_headers),
+            )?;
+            (
+                design_entity_headers,
+                design_record_headers,
+                design_owner_record_headers,
+                owners,
+            )
+        };
     let crate::design::decode::parameters::DecodedParameterOwners {
         owners: design_parameter_owners,
         unparsed: design_parameter_owner_unparsed,
         trailer_flags: design_parameter_owner_trailer_flags,
-    } = crate::design::decode::parameters::decode_parameter_owners(
-        scan,
-        &design_parameters,
-        &merged_record_headers(&design_record_headers, &design_owner_record_headers),
-    )?;
+    } = owners;
     let crate::design::decode::components::DecodedComponentOccurrences {
         occurrences: design_component_occurrences,
         superseded: design_superseded_component_occurrences,
@@ -255,18 +357,17 @@ pub(super) fn decode(
         losses: design_component_occurrence_losses,
         given_up: design_component_occurrence_given_up,
         paths: design_component_paths,
-    } = crate::design::decode::components::decode_component_occurrences(ctx, scan)?;
-    let mut design_sheet_metal_settings_given_up = Vec::new();
-    let design_sheet_metal_settings = crate::design::decode::sheet_metal_settings::decode_settings(
-        scan,
-        &mut design_sheet_metal_settings_given_up,
-    )?;
+    } = match occurrences {
+        Some((occurrences, trace)) if ctx.accept_trace(&trace) => occurrences,
+        _ => crate::design::decode::components::decode_component_occurrences(ctx, scan)?,
+    };
+    let (design_sheet_metal_settings, design_sheet_metal_settings_given_up) = settings?;
     let crate::design::decode::scopes::parameter_scope::DecodedParameterScopes {
         mut given_up,
         scopes: mut design_parameter_scopes,
         losses: design_parameter_scope_losses,
         work_plane_inferred_axes: design_work_plane_inferred_axes,
-    } = crate::design::decode::scopes::parameter_scope::decode_parameter_scopes(
+    } = crate::design::decode::scopes::parameter_scope::decode_parameter_scopes_for(
         ctx,
         scan,
         &crate::design::decode::scopes::parameter_scope::ParameterScopeSources {
@@ -278,22 +379,37 @@ pub(super) fn decode(
             recipes: &construction_recipes,
             sheet_metal_settings: &design_sheet_metal_settings,
         },
+        geometry_only,
     )?;
-    let primary_frames =
-        crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(scan)?;
-    let design_superseded_scope_envelopes =
-        crate::design::decode::scopes::parameter_scope::admit_history_bound_scope_variants(
-            ctx,
-            &mut design_parameter_scopes,
-            &history_index,
-            &primary_frames,
-        )?;
-    let (design_joint_motions, design_unbound_motions) =
-        crate::design::decode::joint_motion::decode_joint_motions(
-            scan,
-            &design_parameter_scopes,
-            &design_types,
-        )?;
+    let (design_superseded_scope_envelopes, design_joint_motions, design_unbound_motions) =
+        if geometry_only {
+            (
+                crate::design::decode::scopes::parameter_scope::SupersededScopeEnvelopes::default(),
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            let primary_frames =
+                crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(scan)?;
+            let design_superseded_scope_envelopes =
+                crate::design::decode::scopes::parameter_scope::admit_history_bound_scope_variants(
+                    ctx,
+                    &mut design_parameter_scopes,
+                    &history_index,
+                    &primary_frames,
+                )?;
+            let (design_joint_motions, design_unbound_motions) =
+                crate::design::decode::joint_motion::decode_joint_motions(
+                    scan,
+                    &design_parameter_scopes,
+                    &design_types,
+                )?;
+            (
+                design_superseded_scope_envelopes,
+                design_joint_motions,
+                design_unbound_motions,
+            )
+        };
     let primary_given_up = crate::design::decode::meta::primary_frames_given_up(scan)?;
     let mut design_record_losses = Vec::new();
     given_up.extend(crate::design::decode::record::give_up_frames(
@@ -310,11 +426,21 @@ pub(super) fn decode(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         other => other,
     };
-    let design_new_components = crate::design::decode::new_component::decode(ctx, scan)?;
+    let design_new_components = if geometry_only {
+        Vec::new()
+    } else {
+        crate::design::decode::new_component::decode(ctx, scan)?
+    };
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
         unbound: design_unbound_component_naming_spaces,
+        reference_contexts,
     } = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
+    if reference_contexts != 0 {
+        design_record_losses.push(crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note(
+            format!("{reference_contexts} unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID."),
+        ));
+    }
     let design_body_members = crate::design::decode::body::decode_body_members(scan)?;
     let mut xref_unread = Vec::new();
     let mut xref = match crate::xref::decode_with_scopes(
@@ -386,9 +512,9 @@ pub(super) fn decode(
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,
-        design_body_bindings,
+        design_body_bindings: Vec::new(),
         design_body_members,
-        history_retained_allowance,
+        history_retained_allowance: 0,
         xref,
     })
 }

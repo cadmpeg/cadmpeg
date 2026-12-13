@@ -430,6 +430,65 @@ pub(super) fn ring_bounds(ring: &[Point2]) -> Option<Aabb2> {
     Some(bounds)
 }
 
+/// Consecutive edges grouped by their vertical extent. The first edge of
+/// each group starts at the previous group's last vertex, including at the seam.
+struct ScanRing<'a> {
+    vertices: &'a [Point2],
+    bounds: Aabb2,
+    bands: Vec<(f64, f64)>,
+}
+
+impl<'a> ScanRing<'a> {
+    const EDGES_PER_BAND: usize = 16;
+
+    fn new(vertices: &'a [Point2]) -> Self {
+        let mut previous = vertices.last().map_or(0.0, |point| point.v);
+        let bands = vertices
+            .chunks(Self::EDGES_PER_BAND)
+            .map(|chunk| {
+                let mut low = previous;
+                let mut high = previous;
+                for point in chunk {
+                    low = low.min(point.v);
+                    high = high.max(point.v);
+                    previous = point.v;
+                }
+                (low, high)
+            })
+            .collect();
+        Self {
+            vertices,
+            bounds: ring_bounds(vertices).unwrap_or(Aabb2::EMPTY),
+            bands,
+        }
+    }
+
+    fn visit_row(&self, row: f64, mut visit: impl FnMut(Point2, Point2)) {
+        let Some(&last) = self.vertices.last() else {
+            return;
+        };
+        let mut start = last;
+        for (chunk, &(low, high)) in self.vertices.chunks(Self::EDGES_PER_BAND).zip(&self.bands) {
+            if row < low || row > high {
+                start = chunk[chunk.len() - 1];
+                continue;
+            }
+            for &end in chunk {
+                visit(start, end);
+                start = end;
+            }
+        }
+    }
+
+    fn contains(&self, point: Point2) -> bool {
+        let mut inside = false;
+        self.visit_row(point.v, |start, end| {
+            inside ^= crate::design::geometry::ray_crosses(point, start, end);
+        });
+        inside
+    }
+}
+
 /// One planar cap: its loops as closed frame polylines, the proven
 /// pieces they are drawn from, and the loop vertices.
 pub(super) struct Cap {
@@ -2044,22 +2103,26 @@ fn sample_points(
         .iter()
         .map(|region| ring_bounds(&region.polyline).unwrap_or(Aabb2::EMPTY))
         .collect();
-    let inside = |inner: &[Point2], outer: &[Point2]| {
+    let inside = |inner: &[Point2], outer: &ScanRing<'_>| {
         inner
             .iter()
-            .all(|p| point_in_polygon(*p, outer) || clearance(*p, outer) <= tolerance)
+            .all(|p| outer.contains(*p) || clearance(*p, outer.vertices) <= tolerance)
             && inner
                 .iter()
-                .any(|p| point_in_polygon(*p, outer) && clearance(*p, outer) > tolerance)
+                .any(|p| outer.contains(*p) && clearance(*p, outer.vertices) > tolerance)
     };
     let mut contained: Vec<Vec<usize>> = vec![Vec::new(); regions.len()];
     for (outer, region) in regions.iter().enumerate() {
         let outer_expanded = boxes[outer].expanded(tolerance);
+        let mut ring = None;
         for (inner, other) in regions.iter().enumerate() {
             if inner != outer
                 && areas[inner] < areas[outer]
                 && outer_expanded.contains_box(boxes[inner])
-                && inside(&other.polyline, &region.polyline)
+                && inside(
+                    &other.polyline,
+                    ring.get_or_insert_with(|| ScanRing::new(&region.polyline)),
+                )
             {
                 contained[outer].push(inner);
             }

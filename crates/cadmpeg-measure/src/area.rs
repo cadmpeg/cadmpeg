@@ -10,7 +10,8 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
-use crate::boundary::piece::Piece;
+use crate::ahead::integrate_piece;
+use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::Column;
 use crate::canonical::surface::Chart;
@@ -305,6 +306,9 @@ fn inner(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let column = Column::new(eval, chart, u)?;
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
+    }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
         _ => (Vec::new(), 1.0),
@@ -339,6 +343,9 @@ fn inner_across(
     scale: f64,
 ) -> Measure<(f64, f64)> {
     let row = Column::across(eval, chart, v)?;
+    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
+    }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
         _ => (Vec::new(), 1.0),
@@ -380,9 +387,7 @@ fn generic_loop_integral(
     let mut swept = 0.0_f64;
     for (position, piece) in resolved.pieces.iter().enumerate() {
         let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
-        let mut charge = |units| eval.charge(units);
-        let mut density = |t: f64| -> Measure<[f64; 3]> {
-            let sample = piece.sample(eval, chart, t)?;
+        let node = |eval: &Eval<'_, '_>, t: f64, sample: Sample| -> Measure<[f64; 3]> {
             let swept = bridge.swept(eval, chart, t, sample.uv, sample.swept)?;
             if let Some(u0) = along_u {
                 if sample.duv[1] == 0.0 {
@@ -403,13 +408,14 @@ fn generic_loop_integral(
                 swept,
             ])
         };
-        let integral = integrate(
-            &mut charge,
-            &mut density,
-            piece.t0,
-            piece.t1,
+        let density = |t: f64| node(eval, t, piece.sample(eval, chart, t)?);
+        let integral = integrate_piece(
+            eval,
+            chart,
+            piece,
             &crate::flux::outer_breaks(eval, chart, piece)?,
             target,
+            &node,
         )?;
         if !integral.converged {
             return Err(MeasureFailure::unavailable(

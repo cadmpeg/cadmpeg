@@ -7,6 +7,7 @@
 
 mod application;
 mod commands;
+mod edit;
 mod input_format;
 mod inspect;
 #[cfg(test)]
@@ -200,9 +201,11 @@ enum Command {
     ///
     /// Convert writes the file and reports its losses. Each `--reject-*` flag
     /// and `--no-salvage` names report entries that refuse the conversion.
+    /// `--dry-run` runs the same plan and the same refusals, and writes no
+    /// CAD file, temporary file, or decode sidecar.
     #[command(
         display_order = 1,
-        after_help = "Examples:\n  cadmpeg convert part.sldprt -o part.step\n  cadmpeg convert part.sldprt -o out.3dm --to rhino:archive-80\n  cadmpeg convert part.f3d -o out.igs --to 5.1\n  cadmpeg convert part.f3d --to step"
+        after_help = "Examples:\n  cadmpeg convert part.sldprt -o part.step\n  cadmpeg convert part.sldprt -o out.3dm --to rhino:archive-80\n  cadmpeg convert part.f3d -o out.igs --to 5.1\n  cadmpeg convert part.f3d --to step\n  cadmpeg convert part.f3d -o out.step --dry-run --report -"
     )]
     Convert {
         #[command(flatten)]
@@ -216,6 +219,10 @@ enum Command {
         format: Option<String>,
         #[command(flatten)]
         destinations: ConversionDestinations,
+        /// Plan the export and write the report. Write no CAD file, temporary
+        /// file, or decode sidecar.
+        #[arg(long)]
+        dry_run: bool,
         /// Do not write if the check finds an error in what the output writes
         /// (`export:record.invalid`), or cannot run to its end.
         #[arg(long)]
@@ -267,6 +274,64 @@ enum Command {
         input_args: InputArgs,
         #[command(flatten)]
         decode: DecodeArgs,
+    },
+    /// Edit a parameter or the active configuration, then write the target.
+    ///
+    /// `--set` and `--config` are mutually exclusive. The output path's
+    /// extension selects the format. Pass `--to` when the path has no
+    /// recognized extension or when writing to standard output.
+    /// `--dry-run` runs the edit, the check, and the export plan, and writes
+    /// no CAD file, temporary file, or decode sidecar.
+    #[command(
+        display_order = 1,
+        after_help = "Examples:\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --report -\n  cadmpeg edit part.cadir.json --config Machined -o part.edited.cadir.json\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --dry-run --report -"
+    )]
+    Edit {
+        #[command(flatten)]
+        file: inspect::FileArg,
+        #[command(flatten)]
+        _reject_json: crate::reject_json::RejectJson,
+        /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
+        /// dialect of the format the output path implies. Inferred from the
+        /// output extension when omitted.
+        #[arg(short, long, visible_alias = "to", value_name = "FORMAT[:DIALECT]")]
+        format: Option<String>,
+        #[command(flatten)]
+        destinations: ConversionDestinations,
+        /// Run the edit, the check, and the export plan. Write no CAD file,
+        /// temporary file, or decode sidecar.
+        #[arg(long)]
+        dry_run: bool,
+        /// Set a parameter to a value. Repeat the flag for each parameter.
+        /// `PARAM` is an id, one unique id suffix, or one unique parameter
+        /// name. `VALUE` is `true`, `false`, a JSON string, or a number with
+        /// an optional unit (`30mm`, `30 mm`, `-3.5 deg`).
+        #[arg(
+            long,
+            value_name = "PARAM=VALUE",
+            action = clap::ArgAction::Append,
+            required_unless_present = "config",
+            conflicts_with = "config"
+        )]
+        set: Vec<String>,
+        /// Make this configuration active. The value is an id, one unique id
+        /// suffix, or one unique configuration name.
+        #[arg(
+            long,
+            value_name = "CONFIG",
+            required_unless_present = "set",
+            conflicts_with = "set"
+        )]
+        config: Option<String>,
+        /// The product definition of `--config`. The value is an id, one
+        /// unique id suffix, the source name, or the label. One design scope
+        /// selects that scope.
+        #[arg(long, value_name = "SCOPE", requires = "config")]
+        scope: Option<String>,
+        #[command(flatten)]
+        input_args: InputArgs,
+        #[command(flatten)]
+        decode: DecodePolicyArgs,
     },
     /// List the formats this build reads and writes.
     #[command(display_order = 8)]
@@ -320,13 +385,17 @@ enum Command {
         #[command(flatten)]
         decode: DecodeArgs,
     },
-    /// Print a table from a report or CADIR JSON.
+    /// Print a table from a report, CADIR JSON, or a native CAD file.
     ///
-    /// Reads JSON from `--report`, from dump, or from a decode sidecar.
+    /// `summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`,
+    /// `features`, `history`, `assembly`, and `dependents` decode a native
+    /// CAD file at design depth. `coverage`, `findings`, `losses`, and
+    /// `fidelity` read a command report or a decode sidecar. `lowering`
+    /// reads `export.lowering` from a `convert` or `edit` report.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",
-        after_help = "Examples:\n  cadmpeg query losses part.convert.json\n  cadmpeg query counts part.cadir.json\n  cadmpeg query graph part.cadir.json design.features ID\n  cadmpeg query join part.cadir.json model.occurrences model.product_definitions --left-key prototype --right-key id"
+        after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query lowering report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
     )]
     Query {
         /// Table to print.
@@ -334,6 +403,16 @@ enum Command {
         view: query::QueryView,
     },
     /// Cut a private-text-stripped fragment for a report finding.
+    ///
+    /// `--shrink` reduces that fragment while its check still reproduces the
+    /// finding signature. It stops when the time budget ends. The result is
+    /// not guaranteed to be minimal. Shrinking does not make the fragment
+    /// anonymous.
+    #[command(after_help = "Examples:\n  \
+            cadmpeg check model.cadir.json --report report.json\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30")]
     Repro(repro::ReproArgs),
     /// Check a CAD file for errors.
     ///
@@ -369,19 +448,25 @@ enum Command {
     /// Accepts a native CAD file or CADIR JSON. Without a face, edge or
     /// surface selector, prints one row per body. Every quantity is measured
     /// with its method and error terms, or unavailable with a reason.
+    /// `--evaluation` measures a stored evaluation. `--config` measures a
+    /// configuration. Both load at design depth, as does `--reject-stale`.
+    /// `--mesh` adds one tessellation row per face.
     #[command(
         mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 5,
-        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n\n\
+        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
                       measure is not a verdict: exit status 0 means the measurement completed,\n\
                       and an unavailable quantity is data. Exit status 1 is a semantic refusal\n\
-                      of the input. `cadmpeg diff A B --geometry` compares two models."
+                      of the input (`strict_measure_rejected`, `stale_state_rejected`).\n\
+                      `cadmpeg diff A B --geometry` compares two models."
     )]
     Measure {
         #[command(flatten)]
         file: inspect::FileArg,
         #[command(flatten)]
         selection: measure::SelectionArgs,
+        #[command(flatten)]
+        history: measure::HistoryArgs,
         /// Write JSON to standard output.
         #[arg(long, conflicts_with = "tsv")]
         json: bool,
@@ -393,6 +478,17 @@ enum Command {
         /// kg·mm².
         #[arg(long, value_name = "VALUE", value_parser = parse_density)]
         density: Option<cadmpeg_measure::Density>,
+        /// Tessellate every body in scope and report each face's mesh.
+        #[arg(long)]
+        mesh: bool,
+        /// Chord-deviation tolerance of --mesh, in model length units.
+        /// Finite and greater than 0. The default is 0.01.
+        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        chord: Option<f64>,
+        /// Angular tolerance of --mesh, in radians.
+        /// Finite and greater than 0. The default is 0.25.
+        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        angle: Option<f64>,
         #[command(flatten)]
         report: OptionalFileDestination,
         /// Refuse when the document's scope holds no model class
@@ -414,6 +510,7 @@ enum Command {
         after_help = "Examples:\n  cadmpeg diff a.sldprt b.step\n  cadmpeg diff before.f3d after.f3d\n  cadmpeg diff part.step part_rt.step --geometry\n\n\
                       Exit status 1 means the models differ. With --geometry it means the\n\
                       measured geometry does not agree, or the comparison cannot decide.\n\
+                      A refused or exhausted face is named with its reason.\n\
                       `inspect cmp` compares raw bytes, not decoded models."
     )]
     Diff {
@@ -452,6 +549,18 @@ enum Command {
         #[command(flatten)]
         decode: DecodeArgs,
     },
+}
+
+/// Parse a `--mesh` chord or angle: finite and greater than 0.
+fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
+    let value: f64 = text
+        .parse()
+        .map_err(|_| format!("{text} is not a number"))?;
+    if value.is_finite() && value > 0.0 {
+        Ok(value)
+    } else {
+        Err(format!("{text} is not finite and greater than 0"))
+    }
 }
 
 /// Parse a material density in kilograms per cubic metre.
@@ -499,15 +608,18 @@ fn main() -> ExitCode {
         Command::Inspect(inspect::InspectArgs::Bytes(byte_command)) => {
             inspect::run(byte_command).map_err(application::refusal::ApplicationError::from)
         }
-        Command::Inspect(inspect::InspectArgs::Summary(args)) => commands::inspect(
-            &inputs,
-            args.file.path(),
-            args.input_format,
-            args.json,
-            args.report.0.as_ref(),
-            args.limits.limits(args.max_input_bytes),
-        )
-        .map(|()| ExitCode::SUCCESS),
+        Command::Inspect(inspect::InspectArgs::Summary(args)) => {
+            let report = args.report.into_report();
+            commands::inspect(
+                &inputs,
+                args.file.path(),
+                args.input_format,
+                args.json,
+                report.as_ref(),
+                args.limits.limits(args.max_input_bytes),
+            )
+            .map(|()| ExitCode::SUCCESS)
+        }
         Command::Dump {
             file,
             _reject_json: _,
@@ -528,9 +640,7 @@ fn main() -> ExitCode {
             &decode,
         )
         .map(|()| ExitCode::SUCCESS),
-        Command::Query { view } => query::run(&view)
-            .map(|()| ExitCode::SUCCESS)
-            .map_err(application::refusal::ApplicationError::from),
+        Command::Query { view } => query::run(&inputs, &view).map(|()| ExitCode::SUCCESS),
         Command::Repro(args) => repro::run(&inputs, &args)
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),
@@ -541,19 +651,22 @@ fn main() -> ExitCode {
             report,
             input_args,
             decode,
-        } => if fragment {
-            repro::check_fragment(file.path(), json, report.0.as_ref())
-        } else {
-            commands::check_cmd(
-                &inputs,
-                file.path(),
-                input_args.input_format,
-                &decode,
-                json,
-                report.0.as_ref(),
-            )
+        } => {
+            let report = report.into_report();
+            if fragment {
+                repro::check_fragment(file.path(), json, report.as_ref())
+            } else {
+                commands::check_cmd(
+                    &inputs,
+                    file.path(),
+                    input_args.input_format,
+                    &decode,
+                    json,
+                    report.as_ref(),
+                )
+            }
+            .map(|()| ExitCode::SUCCESS)
         }
-        .map(|()| ExitCode::SUCCESS),
         Command::Diff {
             a,
             b,
@@ -565,34 +678,38 @@ fn main() -> ExitCode {
             tsv,
             report,
             decode,
-        } => commands::diff(
-            &inputs,
-            commands::DiffInput {
-                path: &a,
-                forced: input_format_a,
-            },
-            commands::DiffInput {
-                path: &b,
-                forced: input_format_b,
-            },
-            &decode,
-            commands::DiffOutput {
-                json,
-                geometry: geometry.then(|| measure::geometry_diff::GeometryArgs {
-                    compare: geometry_tolerance
-                        .and_then(cadmpeg_measure::compare::CompareOptions::new)
-                        .unwrap_or_default(),
-                    profile: decode.policy.limits.work_profile(),
-                    tsv,
-                }),
-            },
-            report.0.as_ref(),
-        ),
+        } => {
+            let report = report.into_report();
+            commands::diff(
+                &inputs,
+                commands::DiffInput {
+                    path: &a,
+                    forced: input_format_a,
+                },
+                commands::DiffInput {
+                    path: &b,
+                    forced: input_format_b,
+                },
+                &decode,
+                commands::DiffOutput {
+                    json,
+                    geometry: geometry.then(|| measure::geometry_diff::GeometryArgs {
+                        compare: geometry_tolerance
+                            .and_then(cadmpeg_measure::compare::CompareOptions::new)
+                            .unwrap_or_default(),
+                        profile: decode.policy.limits.work_profile(),
+                        tsv,
+                    }),
+                },
+                report.as_ref(),
+            )
+        }
         Command::Convert {
             file,
             _reject_json: _,
             format,
             destinations,
+            dry_run,
             reject_errors,
             reject_empty,
             full_decode,
@@ -617,6 +734,7 @@ fn main() -> ExitCode {
                 destination: destinations.destination,
                 report: destinations.report,
                 forced_input: input_args.input_format,
+                dry_run,
             };
             commands::convert(
                 &inputs,
@@ -627,38 +745,81 @@ fn main() -> ExitCode {
             )
         }
         .map(|()| ExitCode::SUCCESS),
+        Command::Edit {
+            file,
+            _reject_json: _,
+            format,
+            destinations,
+            dry_run,
+            set,
+            config,
+            scope,
+            input_args,
+            decode,
+        } => edit::edit(
+            &inputs,
+            &edit::EditCommand {
+                path: file.path(),
+                to: format.as_deref(),
+                destinations: &destinations,
+                dry_run,
+                sets: &set,
+                config: config.as_deref(),
+                scope: scope.as_deref(),
+                forced: input_args.input_format,
+                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                )),
+                work: decode.limits.work_profile(),
+            },
+        )
+        .map(|()| ExitCode::SUCCESS),
         Command::Measure {
             file,
             selection,
+            history,
             json,
             tsv,
             density,
+            mesh,
+            chord,
+            angle,
             report,
             reject_empty,
             input_args,
             decode,
-        } => measure::measure(
-            &inputs,
-            &measure::MeasureCommand {
-                density,
-                path: file.path(),
-                selection: &selection,
-                output: if json {
-                    measure::Output::Json
-                } else if tsv {
-                    measure::Output::Tsv
-                } else {
-                    measure::Output::Text
+        } => {
+            let report = report.into_report();
+            let depth = if history.needs_design() {
+                cadmpeg_core::decode::DecodeDepth::Design
+            } else {
+                cadmpeg_core::decode::DecodeDepth::Geometry
+            };
+            measure::measure(
+                &inputs,
+                &measure::MeasureCommand {
+                    density,
+                    mesh,
+                    chord,
+                    angle,
+                    path: file.path(),
+                    selection: &selection,
+                    output: if json {
+                        measure::Output::Json
+                    } else if tsv {
+                        measure::Output::Tsv
+                    } else {
+                        measure::Output::Text
+                    },
+                    report: report.as_ref(),
+                    forced: input_args.input_format,
+                    options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(depth)),
+                    profile: decode.limits.work_profile(),
+                    reject_empty,
+                    history: &history,
                 },
-                report: report.0.as_ref(),
-                forced: input_args.input_format,
-                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
-                    cadmpeg_core::decode::DecodeDepth::Geometry,
-                )),
-                profile: decode.limits.work_profile(),
-                reject_empty,
-            },
-        ),
+            )
+        }
         Command::Formats => print_formats(&inputs)
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),

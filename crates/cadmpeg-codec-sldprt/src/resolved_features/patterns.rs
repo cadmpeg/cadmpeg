@@ -18,7 +18,7 @@ use super::datums::PlaneFrame;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjectNames;
 use super::selections::generated_surface_identities;
-use crate::classification::{native_object_class, NativeClassKind};
+use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::history::literals::parse_positive_dimension_length_mm;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
@@ -26,6 +26,12 @@ use crate::records::{
 
 /// How far the cosine of two parallel directions may lie from one.
 const EPS_PATTERN_PARALLEL: f64 = 1e-12;
+
+/// How far the norm of a mirror-plane `moCompRefPlane_c` unit normal may lie from one.
+const EPS_MIRROR_PLANE_NORMAL: f64 = 1e-9;
+
+/// End-of-header sentinel in an embedded `moCompRefPlane_c` mirror-plane block.
+const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
 
 /// The operands that the lane objects of a pattern store, each with the
 /// values that the lanes give it.
@@ -94,13 +100,20 @@ pub(crate) fn pattern_operands<'a>(
                 end,
             };
             if native_object_class(class) == NativeClassKind::MirrorPattern {
-                let frame = explicit_reference_plane_frame(&lane.native_payload[start..end]);
+                let slice = &lane.native_payload[start..end];
+                let frame = explicit_reference_plane_frame(slice);
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.planes, frame.ok().flatten());
-                if let Some(source) = plane_index.reference_source(start, end) {
+                let compact = plane_index.reference_source(start, end);
+                let embedded = mirror_plane_source(slice);
+                let source = match (compact, embedded) {
+                    (Some(compact), Some(embedded)) if compact != embedded => None,
+                    _ => compact.or(embedded),
+                };
+                if let Some(source) = source {
                     let mut matching = records.iter().copied().filter(|candidate| {
                         candidate.source_value() == Some(source)
-                            && candidate.input_class.as_deref() == Some("moRefPlane_c")
+                            && classify(candidate) == Some(FeatureClass::ReferencePlane)
                     });
                     if let Some(plane) = matching.next().filter(|_| matching.next().is_none()) {
                         extend(&mut pattern.plane_sources, Some(plane));
@@ -144,6 +157,137 @@ fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>)
             known.push(value);
         }
     }
+}
+
+fn mirror_plane_source(payload: &[u8]) -> Option<u32> {
+    let mut sources = Vec::new();
+    for m3 in memchr::memmem::find_iter(payload, &MIRROR_PLANE_SENTINEL) {
+        if m3 >= 4 && payload.get(m3 - 4..m3) == Some(&MIRROR_PLANE_SENTINEL[..4]) {
+            continue;
+        }
+        let Some(fid_offset) = m3.checked_sub(38) else {
+            continue;
+        };
+        let Some(fid) = View::u32_le_at(payload, fid_offset) else {
+            continue;
+        };
+        if fid == 0 || fid == u32::MAX {
+            continue;
+        }
+        let header_ok = payload.get(fid_offset + 8..fid_offset + 10) == Some(&[0, 0][..])
+            && View::u32_le_at(payload, fid_offset + 10).is_some_and(|sel| sel <= 3)
+            && View::u32_le_at(payload, fid_offset + 14) == Some(1)
+            && View::u32_le_at(payload, m3 - 12) == Some(0)
+            && View::u32_le_at(payload, m3 - 4) == Some(0);
+        if !header_ok || !has_unit_component_prefix(&payload[..fid_offset]) {
+            continue;
+        }
+        let sentinel_len = if payload.get(m3 + 8..m3 + 12) == Some(&MIRROR_PLANE_SENTINEL[..4]) {
+            12
+        } else {
+            8
+        };
+        let Some(tail) = payload.get(m3 + sentinel_len..) else {
+            continue;
+        };
+        if !mirror_plane_tail_matches(tail) {
+            continue;
+        }
+        extend(&mut sources, Some(fid));
+    }
+    match sources[..] {
+        [source] => Some(source),
+        _ => None,
+    }
+}
+
+fn has_unit_component_prefix(prefix: &[u8]) -> bool {
+    let is_zeros = |slice: Option<&[u8]>| slice.is_some_and(|bytes| bytes.iter().all(|&b| b == 0));
+    let compact_or_v9 = prefix.len().checked_sub(43).is_some_and(|start| {
+        prefix.get(start..start + 2) == Some(&[2, 0][..]) && is_zeros(prefix.get(start + 2..))
+    });
+    let config_zero = prefix.len().checked_sub(39).is_some_and(|start| {
+        prefix.get(start..start + 2) == Some(&[2, 0][..]) && is_zeros(prefix.get(start + 2..))
+    });
+    let modern = [8usize, 12, 16, 20, 24].into_iter().any(|tail| {
+        prefix
+            .len()
+            .checked_sub(43 + 16 + tail)
+            .is_some_and(|start| {
+                prefix.get(start..start + 2) == Some(&[2, 0][..])
+                    && is_zeros(prefix.get(start + 2..start + 43))
+                    && prefix
+                        .get(start + 43..start + 43 + 16)
+                        .is_some_and(|bytes| bytes.iter().all(|&b| b == 0xff))
+            })
+    });
+    compact_or_v9 || config_zero || modern
+}
+
+fn has_mirror_plane_pad(pad: &[u8]) -> bool {
+    match pad.len() {
+        0 => true,
+        8 | 12 => pad.iter().all(|&b| b == 0),
+        16 => {
+            pad.iter().all(|&b| b == 0)
+                || (pad.get(..12) == Some(&[0u8; 12][..])
+                    && pad.get(12..16) == Some(&[0xffu8; 4][..]))
+        }
+        _ => false,
+    }
+}
+
+fn finite_f64s(bytes: &[u8], offset: usize, count: usize) -> bool {
+    (0..count).all(|index| {
+        offset
+            .checked_add(index * 8)
+            .and_then(|at| View::f64_le_at(bytes, at))
+            .is_some_and(f64::is_finite)
+    })
+}
+
+fn mirror_plane_tail_matches(tail: &[u8]) -> bool {
+    let Some(word) = View::u32_le_at(tail, 0) else {
+        return false;
+    };
+    if word > 2 || View::u32_le_at(tail, 4).is_none() {
+        return false;
+    }
+    [0usize, 8, 12, 16].into_iter().any(|pad_len| {
+        let Some(pad) = tail.get(8..8 + pad_len) else {
+            return false;
+        };
+        if !has_mirror_plane_pad(pad) {
+            return false;
+        }
+        let body_start = 8 + pad_len;
+        if !finite_f64s(tail, body_start, 10) {
+            return false;
+        }
+        let (Some(nx), Some(ny), Some(nz)) = (
+            View::f64_le_at(tail, body_start + 56),
+            View::f64_le_at(tail, body_start + 64),
+            View::f64_le_at(tail, body_start + 72),
+        ) else {
+            return false;
+        };
+        let norm = (nx * nx + ny * ny + nz * nz).sqrt();
+        if !norm.is_finite() || (norm - 1.0).abs() > EPS_MIRROR_PLANE_NORMAL {
+            return false;
+        }
+        let transform_count = match tail.get(body_start + 80).copied() {
+            Some(0) => 3usize,
+            Some(1) => 12,
+            _ => return false,
+        };
+        if !finite_f64s(tail, body_start + 81, transform_count) {
+            return false;
+        }
+        let scale_offset = body_start + 81 + transform_count * 8;
+        View::f64_le_at(tail, scale_offset)
+            .is_some_and(|scale| scale.to_bits() == 1.0_f64.to_bits())
+            && tail.get(scale_offset + 8..scale_offset + 29) == Some(&[0u8; 21][..])
+    })
 }
 
 /// The object of a pattern in a lane.

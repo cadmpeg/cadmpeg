@@ -49,7 +49,7 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
     );
     assert!(losses[1]
         .message
-        .starts_with("Retained 1 native Inventor loft"));
+        .starts_with("Construction operands remain native for 1 Inventor loft"));
     assert_eq!(
         losses[2].code,
         InventorLossCode::FeatureSurfaceLoftSectionsNative.kind()

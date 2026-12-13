@@ -47,6 +47,8 @@ pub(crate) struct Walk {
     /// The sketch profile bodies read, each with the extent of the
     /// profile-family object that holds it.
     pub(crate) sketch_profiles: Vec<SketchProfile>,
+    /// The plane pointers of the `sgSketch` tails read, in stream order.
+    pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -113,6 +115,8 @@ pub(crate) struct PatternSeeds {
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
+    /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
+    pub(crate) mirror_plane: Option<u32>,
 }
 
 /// The seeds of `lists`, named through `positions` and `names`.
@@ -138,6 +142,7 @@ fn pattern_seeds(
             parameters: list.parameters.clone(),
             axis: list.axis,
             other_sources: list.other_sources,
+            mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
         })
         .collect()
 }
@@ -239,6 +244,7 @@ fn read<'b>(
         stop_site,
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
+        sketch_planes: r.sketch_planes,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,

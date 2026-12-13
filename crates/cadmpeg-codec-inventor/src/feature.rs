@@ -222,6 +222,8 @@ pub(crate) struct FeatureInventory {
     pub(crate) sheet_metal_unfold_selections: Vec<sheet_metal::unfold::Selection>,
     pub(crate) sheet_metal_styles: Vec<sheet_metal::style::Style>,
     pub(crate) sheet_metal_flanges: Vec<sheet_metal::flange::Flange>,
+    /// Sheet-metal face records that a Mirror lists as participants.
+    pub(crate) sheet_metal_faces: Vec<sheet_metal::flange::Flange>,
     /// Segment major versions of sheet-metal style records without a field layout.
     pub(crate) unread_style_versions: std::collections::BTreeSet<u8>,
     pub(crate) dimensions: Vec<revolve::Dimension>,
@@ -1035,6 +1037,7 @@ pub(crate) fn inventory(
     )?;
     mirror::admit_operands(ctx, document, &mut inventory)?;
     sheet_metal::contour::read_attachments(ctx, document, &mut inventory)?;
+    sheet_metal::plate_inputs::read(ctx, document, &mut inventory)?;
     Ok(inventory)
 }
 
@@ -1177,6 +1180,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
         BOOLEAN_TYPE => Some(parse_boolean),
+        coil::EXTENT_TYPE => Some(coil::parse_extent),
         BOUNDARY_PATCH_TYPE => Some(parse_boundary_patch),
         SELECTION_LIST_TYPE => Some(parse_selection_list),
         hole::CENTERS_TYPE => Some(parse_hole_centers),
@@ -1906,6 +1910,9 @@ pub(crate) const THREAD_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 pub(crate) const THICKEN_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xec, 0xf4, 0x81, 0x72, 0x9c, 0x4d, 0x5f, 0x92, 0x5f, 0x21, 0x92, 0xb4, 0xa8, 0x30, 0x96, 0xac,
 ]));
+const THICKEN_SURFACE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
+    0x9e, 0xf0, 0x2c, 0xa8, 0xe0, 0x47, 0x86, 0x9b, 0xaa, 0x22, 0x23, 0x82, 0x3f, 0x55, 0x06, 0xd2,
+]));
 const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x12, 0x96, 0x3c, 0xb8, 0xd1, 0x11, 0x8a, 0x28, 0x60, 0x00, 0x8b, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ]));
@@ -2092,6 +2099,7 @@ pub(crate) enum FeatureFamily {
     Sweep,
     Loft,
     SurfaceLoft,
+    Coil,
     Revolve,
     Motion,
     Combine,
@@ -2111,11 +2119,12 @@ impl FeatureFamily {
             Self::Hole => &[HOLE_CLASS_ID],
             Self::Plate => &[PLATE_CLASS_ID],
             Self::Bend => &[sheet_metal::BEND_CLASS],
-            Self::Thicken => &[THICKEN_CLASS_ID],
+            Self::Thicken => &[THICKEN_CLASS_ID, THICKEN_SURFACE_CLASS_ID],
             Self::Shell => &[SHELL_CLASS_ID],
             Self::Sweep => &[loft_sweep::slots::SWEEP_CLASS],
             Self::Loft => &[loft_sweep::slots::LOFT_CLASS],
             Self::SurfaceLoft => &[loft_sweep::slots::SURFACE_LOFT_CLASS],
+            Self::Coil => &[coil::CLASS_ID],
             Self::Revolve => &[REVOLVE_CLASS_ID],
             Self::Motion => &[
                 motion::MOVE_CLASS_ID,
@@ -2156,6 +2165,7 @@ impl FeatureFamily {
             Self::Sweep => 15,
             Self::Loft => 13,
             Self::SurfaceLoft => 6,
+            Self::Coil => 19,
             Self::Revolve => 17,
             Self::Motion if source.properties.references().len() == 13 => 8,
             Self::Motion => 0,
@@ -2180,6 +2190,7 @@ impl FeatureFamily {
             Self::Sweep,
             Self::Loft,
             Self::SurfaceLoft,
+            Self::Coil,
             Self::Revolve,
             Self::Motion,
             Self::Combine,
@@ -2582,82 +2593,94 @@ pub(crate) fn project(
             match label.and_then(|label| {
                 FeatureFamily::from_class_id(label.class_id()).map(|family| (label, family))
             }) {
-                Some((label, family)) => match family {
-                    FeatureFamily::Base => None,
-                    FeatureFamily::Extrusion => {
-                        extrusion::project(ctx, feature, label, &index, &mut extrusion_losses)
-                    }
-                    FeatureFamily::SurfaceExtrusion => extrusion::project_surface(
-                        ctx,
-                        feature,
-                        label,
-                        &index,
-                        &mut extrusion_losses,
-                    ),
-                    FeatureFamily::Fillet => project_fillet(ctx, feature, label, &index),
-                    FeatureFamily::Chamfer => project_chamfer(ctx, feature, &index),
-                    FeatureFamily::Hole => project_hole(ctx, feature, label, &index),
-                    FeatureFamily::Plate => project_plate(ctx, feature, &index).or_else(|| {
-                        match sheet_metal::projection::project_plate(
-                            ctx, feature, &index, inventory,
-                        ) {
-                            Ok(value) => Some(Ok(value)),
-                            Err(PlateError::Codec(error)) => Some(Err(error)),
-                            Err(PlateError::Refused(refusal)) => {
-                                if is_bent_plate(feature) {
-                                    plate_refusals.insert(feature.id(), refusal);
-                                } else {
-                                    face_refusals
-                                        .insert(feature.id(), face_refusal(feature, &index));
+                Some((label, family)) => {
+                    match family {
+                        FeatureFamily::Base => None,
+                        FeatureFamily::Extrusion => {
+                            extrusion::project(ctx, feature, label, &index, &mut extrusion_losses)
+                        }
+                        FeatureFamily::SurfaceExtrusion => extrusion::project_surface(
+                            ctx,
+                            feature,
+                            label,
+                            &index,
+                            &mut extrusion_losses,
+                        ),
+                        FeatureFamily::Fillet => project_fillet(ctx, feature, label, &index),
+                        FeatureFamily::Chamfer => project_chamfer(ctx, feature, &index),
+                        FeatureFamily::Hole => project_hole(ctx, feature, label, &index),
+                        FeatureFamily::Plate => project_plate(ctx, feature, &index).or_else(|| {
+                            match sheet_metal::projection::project_plate(
+                                ctx, feature, &index, inventory,
+                            ) {
+                                Ok(value) => Some(Ok(value)),
+                                Err(PlateError::Codec(error)) => Some(Err(error)),
+                                Err(PlateError::Refused(refusal)) => {
+                                    if let Some(result) =
+                                        sheet_metal::projection::project_partial_plate(
+                                            ctx, feature, &index, inventory,
+                                        )
+                                    {
+                                        return Some(result);
+                                    }
+                                    if is_bent_plate(feature) {
+                                        plate_refusals.insert(feature.id(), refusal);
+                                    } else {
+                                        face_refusals
+                                            .insert(feature.id(), face_refusal(feature, &index));
+                                    }
+                                    None
                                 }
+                            }
+                        }),
+                        FeatureFamily::Bend => None,
+                        FeatureFamily::Thicken => project_thicken(ctx, feature, &index, inventory),
+                        FeatureFamily::Shell => project_shell(ctx, feature, &index),
+                        FeatureFamily::Sweep | FeatureFamily::Loft | FeatureFamily::SurfaceLoft => {
+                            if matches!(family, FeatureFamily::SurfaceLoft)
+                                && loft_sweep::projection::refuse_used_wrapper(
+                                    feature,
+                                    &inventory.features,
+                                    &index.positions,
+                                    &mut loft_losses,
+                                )
+                            {
+                                refused_surface_lofts.insert(feature.id());
                                 None
+                            } else {
+                                loft_sweep::projection::project(
+                                    ctx,
+                                    feature,
+                                    label,
+                                    &index,
+                                    family,
+                                    |ordinal| {
+                                        inventory
+                                            .record_types
+                                            .get(&feature.identity.segment_token)?
+                                            .get(&ordinal)?
+                                            .as_deref()
+                                    },
+                                    &mut loft_losses,
+                                )
                             }
                         }
-                    }),
-                    FeatureFamily::Bend => None,
-                    FeatureFamily::Thicken => project_thicken(ctx, feature, &index, inventory),
-                    FeatureFamily::Shell => project_shell(ctx, feature, &index),
-                    FeatureFamily::Sweep | FeatureFamily::Loft | FeatureFamily::SurfaceLoft => {
-                        if matches!(family, FeatureFamily::SurfaceLoft)
-                            && loft_sweep::projection::refuse_used_wrapper(
-                                feature,
-                                &inventory.features,
-                                &index.positions,
-                                &mut loft_losses,
-                            )
-                        {
-                            refused_surface_lofts.insert(feature.id());
-                            None
-                        } else {
-                            loft_sweep::projection::project(
-                                ctx,
-                                feature,
-                                label,
-                                &index,
-                                family,
-                                |ordinal| {
-                                    inventory
-                                        .record_types
-                                        .get(&feature.identity.segment_token)?
-                                        .get(&ordinal)?
-                                        .as_deref()
-                                },
-                                &mut loft_losses,
-                            )
+                        FeatureFamily::Coil => {
+                            coil::project(ctx, feature, label, &index, &mut revolve_losses)
                         }
+                        FeatureFamily::Revolve => {
+                            project_revolve(ctx, feature, label, &index, &mut revolve_losses)
+                        }
+                        FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
+                        FeatureFamily::Combine => combine::project(ctx, feature, &index),
+                        FeatureFamily::Split => {
+                            split::project(ctx, feature, &index, &history, &mut split_losses)
+                        }
+                        FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
                     }
-                    FeatureFamily::Revolve => {
-                        project_revolve(ctx, feature, label, &index, &mut revolve_losses)
-                    }
-                    FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
-                    FeatureFamily::Combine => combine::project(ctx, feature, &index),
-                    FeatureFamily::Split => {
-                        split::project(ctx, feature, &index, &history, &mut split_losses)
-                    }
-                    FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
+                    .transpose()?
+                    .map(Some)
                 }
-                .transpose()?
-                .map(Some),
                 None => None,
             }
         };
@@ -2712,7 +2735,9 @@ pub(crate) fn project(
                             .note(),
                     );
                 }
-                if label.is_some_and(|label| label.class_id() == THICKEN_CLASS_ID) {
+                if label.is_some_and(|label| {
+                    [THICKEN_CLASS_ID, THICKEN_SURFACE_CLASS_ID].contains(&label.class_id())
+                }) {
                     let reason = indexed_thicken_operation(feature, &index, inventory)
                         .err()
                         .unwrap_or(thicken::NativeReason::Result);
@@ -2789,7 +2814,13 @@ pub(crate) fn project(
                 &sketch.transforms,
                 &inventory.work_planes,
             )
-            .with_generated_nodes(&inventory.features, &inventory.labels);
+            .with_generated_nodes(&inventory.features, &inventory.labels)
+            .with_sheet_metal_parents(
+                inventory
+                    .sheet_metal_flanges
+                    .iter()
+                    .chain(&inventory.sheet_metal_faces),
+            );
             let seeds = unique_index(
                 inventory
                     .features
@@ -2907,7 +2938,7 @@ pub(crate) fn project(
     }
     let mut operations = index.operations.take();
     apply_history(&mut projected, &history)?;
-    let unresolved_states = projected
+    let mut unresolved_states = projected
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
@@ -2936,13 +2967,6 @@ pub(crate) fn project(
             item.neutral && matches!(item.operation(&operations), Some(Operation::Contour { .. }))
         })
         .count();
-    neutral -= sheet_metal::projection::reject_unresolved_inputs(
-        ctx,
-        &mut projected,
-        &mut operations,
-        inventory,
-        &mut plate_refusals,
-    )?;
     neutral += sheet_metal::projection::project_bends(
         ctx,
         &mut projected,
@@ -2978,6 +3002,34 @@ pub(crate) fn project(
         &mut corner_losses,
         &mut feature_options,
     )?;
+    let source_features = unique_index(
+        inventory
+            .features
+            .iter()
+            .map(|source| (source.id(), source)),
+    );
+    for item in &mut projected {
+        if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
+            continue;
+        }
+        let Some(source) = source_features
+            .get(item.node.record.as_str())
+            .copied()
+            .flatten()
+        else {
+            continue;
+        };
+        let Some(result) =
+            sheet_metal::projection::project_bend_with_unread_line(ctx, source, &index)
+        else {
+            continue;
+        };
+        item.result = Some(result?);
+        item.neutral = true;
+        neutral += 1;
+        unresolved_states += usize::from(history.placement(item.record).is_none());
+    }
+    operations.extend(index.operations.take());
     projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
     let stated = projected
@@ -3192,6 +3244,7 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
             FeatureFamily::Sweep => "Sweep".into(),
             FeatureFamily::Loft => "Loft".into(),
             FeatureFamily::SurfaceLoft => "LoftSurface".into(),
+            FeatureFamily::Coil => "Coil".into(),
             FeatureFamily::Revolve => "Revolve".into(),
             FeatureFamily::Motion => NATIVE_CLASSES
                 .iter()
@@ -3607,8 +3660,18 @@ fn project_revolve(
     Some(Ok(result))
 }
 
-/// The profile sketch of each plate: a face label's participants are one
-/// planar sketch and one plate feature record.
+fn face_profile_pair(
+    participants: &[crate::pmdc::PmDcReference],
+    is_bend: impl Fn(crate::pmdc::PmDcReference) -> bool,
+) -> Option<(u32, u32)> {
+    let (sketch, plate) = match participants {
+        [sketch, plate] => (sketch, plate),
+        [sketch, plate, bend] if is_bend(*bend) => (sketch, plate),
+        _ => return None,
+    };
+    Some((sketch.record_ordinal()?, plate.record_ordinal()?))
+}
+
 fn plate_sketches<'a>(
     inventory: &'a FeatureInventory,
     sketch: &'a SketchInventory,
@@ -3634,19 +3697,43 @@ fn plate_sketches<'a>(
         })
         .collect::<HashSet<_>>();
     let mut plates = sheet_metal::projection::profiles(inventory, &sketches);
+    let classes = unique_index(inventory.labels.iter().filter_map(|label| {
+        Some((
+            (
+                label.identity.segment_token.as_str(),
+                label.header.owner.record_ordinal()?,
+            ),
+            label.class_id(),
+        ))
+    }));
+    let mut bent_faces = Vec::new();
     for label in &inventory.labels {
         let token = label.identity.segment_token.as_str();
-        let [first, second] = label.participants.references() else {
-            continue;
-        };
-        let (Some(sketch_ordinal), Some(plate_ordinal)) =
-            (first.index().checked_sub(1), second.index().checked_sub(1))
+        let Some((sketch_ordinal, plate_ordinal)) =
+            face_profile_pair(label.participants.references(), |bend| {
+                bend.record_ordinal().is_some_and(|ordinal| {
+                    features.contains(&(token, ordinal))
+                        && matches!(
+                            classes.get(&(token, ordinal)),
+                            Some(Some(class)) if *class == sheet_metal::BEND_CLASS
+                        )
+                })
+            })
         else {
             continue;
         };
         if sketches.contains(&(token, sketch_ordinal)) && features.contains(&(token, plate_ordinal))
         {
-            plates.insert((token, plate_ordinal), sketch_ordinal);
+            if label.participants.references().len() == 3 {
+                bent_faces.push(((token, plate_ordinal), sketch_ordinal));
+            } else {
+                plates.insert((token, plate_ordinal), sketch_ordinal);
+            }
+        }
+    }
+    for (plate, sketch) in unique_index(bent_faces) {
+        if let Some(sketch) = sketch {
+            plates.entry(plate).or_insert(sketch);
         }
     }
     plates
@@ -4448,9 +4535,11 @@ pub(crate) fn thicken_operand_losses(
         .iter()
         .filter(|node| match node.operation(nodes.operations) {
             Some(Operation::Thicken { .. }) => true,
-            Some(Operation::OffsetFaces { faces, .. }) => {
-                !matches!(faces, FaceRead::Historical { .. })
-            }
+            Some(Operation::OffsetFaces {
+                faces,
+                unread_controls,
+                ..
+            }) => *unread_controls || !matches!(faces, FaceRead::Historical { .. }),
             Some(_) => false,
             None => node.native(nodes.operations) == Some("Thicken"),
         })
@@ -4458,9 +4547,38 @@ pub(crate) fn thicken_operand_losses(
     if count == 0 {
         return Vec::new();
     }
-    vec![crate::loss::InventorLossCode::FeatureThickenOperandsNative.note(format!(
+    let mut losses = vec![crate::loss::InventorLossCode::FeatureThickenOperandsNative.note(format!(
         "{count} Inventor Thicken operation(s) retain native face selections or construction operands."
-    ))]
+    ))];
+    if nodes.nodes.iter().any(|node| {
+        matches!(
+            node.operation(nodes.operations),
+            Some(
+                Operation::Thicken {
+                    controls: Some(_),
+                    ..
+                } | Operation::OffsetFaces {
+                    unread_controls: true,
+                    ..
+                }
+            )
+        )
+    }) {
+        losses.push(crate::loss::InventorLossCode::FeatureThickenControlsNative.note("Thicken slots 4, 7, 10, 17 and numeric slot 12 and enumeration slots 13, 14 retain native values; their construction meanings are unresolved. Join and cut target-body selections remain unread.".to_owned()));
+        losses.push(crate::loss::InventorLossCode::FeatureThickenAutomaticBlendingNative.note("Thicken slot 16 retains automatic blending in native options; the neutral operation has no blending field.".to_owned()));
+    }
+    if nodes.nodes.iter().any(|node| {
+        matches!(
+            node.operation(nodes.operations),
+            Some(Operation::OffsetFaces {
+                unread_controls: true,
+                ..
+            })
+        )
+    }) {
+        losses.push(crate::loss::InventorLossCode::FeatureThickenSurfaceOutputNative.note("Thicken surface output retains the slot-1 operation value in native options on the neutral face offset.".to_owned()));
+    }
+    losses
 }
 
 fn indexed_thicken_operation(
@@ -4516,7 +4634,18 @@ fn project_thicken(
     inventory: &FeatureInventory,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let operation = indexed_thicken_operation(source, index, inventory).ok()?;
-    let result = match feature_result(ctx, source, 15, index)? {
+    let projected = if source.properties.references()[15].index() == 0 {
+        let body = slot_property(source, 11, index)?;
+        charged_result(
+            ctx,
+            &source.identity,
+            vec![cadmpeg_core::text::NonBlankString::new(body.id())?],
+            body.id(),
+        )
+    } else {
+        feature_result(ctx, source, 15, index)
+    };
+    let result = match projected? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -4956,6 +5085,29 @@ pub(crate) mod tests {
         assert!(super::FeatureFamily::Fillet
             .class_ids()
             .contains(&super::CORNER_ROUND_CLASS_ID));
+    }
+
+    #[test]
+    fn a_face_profile_can_have_a_separate_bend_participant() {
+        use crate::test_support::sheet_metal::reference;
+        let participants = [reference(1), reference(2), reference(3)];
+        assert_eq!(
+            super::face_profile_pair(&participants, |bend| bend == reference(3)),
+            Some((0, 1))
+        );
+        assert_eq!(super::face_profile_pair(&participants, |_| false), None);
+        assert_eq!(
+            super::face_profile_pair(&participants[..2], |_| false),
+            Some((0, 1))
+        );
+        assert_eq!(
+            super::face_profile_pair(&[reference(0), reference(2)], |_| true),
+            None
+        );
+        assert_eq!(
+            super::face_profile_pair(&[reference(1), reference(0)], |_| true),
+            None
+        );
     }
 
     #[test]

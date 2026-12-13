@@ -1817,3 +1817,27 @@ fn geometry_record_count_counts_geometry_records_only() {
         .push(crate::test_support::sketch_text::neutral_text_record());
     assert_eq!(native.geometry_record_count(), 2);
 }
+
+#[test]
+fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
+    let rows = (0..600)
+        .map(|index| cadmpeg_core::json!({"id": format!("f3d:native:row#{}", index % 7), "n": index}))
+        .collect::<Vec<_>>();
+    let store = |rows: &[_], batched| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut ns = cadmpeg_ir::NativeNamespace::default();
+        if batched {
+            super::store_rows(&mut ns, &ctx, "rows", rows)?;
+        } else {
+            ns.set_arena(&ctx, "rows", rows)?;
+        }
+        Ok::<_, cadmpeg_ir::NativeConvertError>(ns)
+    };
+    assert_eq!(store(&rows, true).unwrap(), store(&rows, false).unwrap());
+    let mut malformed = rows;
+    malformed[540] = cadmpeg_core::json!({"n":540});
+    assert_eq!(
+        store(&malformed, true).unwrap_err().to_string(),
+        store(&malformed, false).unwrap_err().to_string()
+    );
+}

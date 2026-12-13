@@ -9,18 +9,17 @@ use std::path::Path;
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::tree::XmlDocument;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::brep::ShapePayloadRecord;
 use crate::gui;
 use crate::native::element_map::ElementMapRecord;
 use crate::native::{
-    ArchiveSpan, ByteCoverageRecord, DocumentFacts, EntryRecord, LogicalClassification,
+    ArchiveSpan, ByteCoverageRecord, DocumentFacts, EntryFacts, EntryRecord, LogicalClassification,
     LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
 };
 
@@ -134,10 +133,19 @@ pub(crate) struct Scan<'a> {
     pub(crate) unreadable_names: BTreeSet<String>,
     /// Inflated entry views, each retaining its [`SpaceId`](cadmpeg_core::decode::SpaceId).
     pub(crate) data: BTreeMap<String, View<'a>>,
+    /// The raw-DEFLATE stream of each inflated entry the archive stores
+    /// deflated.
+    pub(crate) deflated: HashMap<String, &'a [u8]>,
+    /// Independently owned until the shape and any other readers finish.
+    pub(crate) shapes: BTreeMap<String, Vec<u8>>,
 }
 
 /// Scan an archive through the session resource budget.
-pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'a>, CodecError> {
+pub(crate) fn scan<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    side: &'a DecodeArena,
+) -> Result<Scan<'a>, CodecError> {
     let archive = ArchiveSnapshot::new(ctx, root)?;
     if !archive
         .entries()
@@ -177,16 +185,43 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
         });
     }
     let mut data = BTreeMap::new();
+    let mut deflated = HashMap::new();
     let mut unreadable = Vec::new();
     let mut unreadable_names = BTreeSet::new();
-    for file in archive.entries() {
+    let mut shapes = BTreeMap::new();
+    let mut accept = |file: &cadmpeg_container::EntryRecord,
+                      expanded: Option<Vec<u8>>|
+     -> Result<(), CodecError> {
         let name = file.name.clone();
         if !crate::native::is_safe_entry_name(&name) {
             return Err(CodecError::malformed(format_args!(
                 "unsafe ZIP entry path {name:?}"
             )));
         }
-        let opened = if name == "Document.xml" {
+        let opened = if let Some(bytes) = expanded {
+            let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
+            if deflate {
+                deflated.insert(name.clone(), stored_bytes(root, file)?.window());
+            }
+            let span = ByteRange {
+                start: 0,
+                end: file.uncompressed_size,
+            };
+            if deflate
+                && classify(&name) == ContainerRole::Brep
+                && ctx.wants(cadmpeg_core::decode::Product::StoredStates)
+            {
+                ctx.register_slice(View::over_retained(&bytes), span)?;
+                shapes.insert(name, bytes);
+            } else {
+                let view = ctx.register_slice(
+                    View::over_retained(side.alloc(bytes.into_boxed_slice())),
+                    span,
+                )?;
+                data.insert(name, view);
+            }
+            return Ok(());
+        } else if name == "Document.xml" {
             document
                 .take()
                 .ok_or_else(|| CodecError::malformed("ZIP has two Document.xml entries"))?
@@ -195,17 +230,15 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
         };
         let error = match opened {
             Ok(view) => {
+                if file.compression == cadmpeg_container::ZipCompression::Deflate {
+                    deflated.insert(name.clone(), stored_bytes(root, file)?.window());
+                }
                 data.insert(name, view);
-                continue;
+                return Ok(());
             }
             Err(error) => error,
         };
-        let range = file.stored_range()?;
-        let stored = usize::try_from(range.start)
-            .ok()
-            .zip(usize::try_from(range.end).ok())
-            .and_then(|(start, end)| root.child(start, end))
-            .ok_or_else(|| CodecError::malformed("ZIP payload escapes archive"))?;
+        let stored = stored_bytes(root, file)?;
         // The ledger span of the stored payload names the entry; an empty
         // payload has no span and belongs to the document, or with no
         // document, to the span of its name.
@@ -240,7 +273,9 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
         }
         unreadable_names.insert(name.clone());
         unreadable.push(UnreadableEntry { name, part, error });
-    }
+        Ok(())
+    };
+    open_members(ctx, root, &archive, &mut accept)?;
     Ok(Scan {
         losses,
         entries: archive.container_entries(classify),
@@ -249,7 +284,111 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
         unreadable_names,
         ledger,
         data,
+        deflated,
+        shapes,
     })
+}
+
+/// Admit the aggregate extent before any worker can allocate. A session
+/// with less headroom opens members serially, as does a failed frame, so
+/// the ZIP reader owns the exact refusal and part recovery.
+fn open_members<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    archive: &ArchiveSnapshot<'a>,
+    mut accept: impl FnMut(&cadmpeg_container::EntryRecord, Option<Vec<u8>>) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    use cadmpeg_container::ZipCompression;
+    use cadmpeg_core::parallelism::{parallelism, stream, Window};
+    let files = archive.entries();
+    let start = ctx.checkpoint();
+    let total = files
+        .iter()
+        .filter(|file| {
+            file.name != "Document.xml"
+                && !file.encrypted
+                && matches!(
+                    file.compression,
+                    ZipCompression::Deflate | ZipCompression::Zstd
+                )
+        })
+        .try_fold(0_u64, |total, file| {
+            total.checked_add(file.uncompressed_size)
+        });
+    let arena = DecodeArena::new();
+    let probe = start.resume(&arena);
+    if !total.is_some_and(|size| size != 0 && probe.begin_expand(ExpandSpec::Exact(size)).is_ok()) {
+        return files.iter().try_for_each(|file| accept(file, None));
+    }
+    let workers = parallelism().min(files.len());
+    let mut result = Ok(());
+    stream(
+        files.len(),
+        workers,
+        Window {
+            items: 2 * workers,
+            weight: usize::MAX,
+        },
+        |index| {
+            let file = &files[index];
+            if file.name == "Document.xml"
+                || file.encrypted
+                || !matches!(
+                    file.compression,
+                    ZipCompression::Deflate | ZipCompression::Zstd
+                )
+            {
+                return None;
+            }
+            archive.validate_member(&file.name).ok()?;
+            let source = stored_bytes(root, file).ok()?;
+            let arena = DecodeArena::new();
+            let worker = start.resume(&arena);
+            let spec = ExpandSpec::Exact(file.uncompressed_size);
+            let bytes = match file.compression {
+                ZipCompression::Deflate => {
+                    cadmpeg_container::compression::inflate_deflate_owned(&worker, source, spec)
+                        .ok()?
+                }
+                ZipCompression::Zstd => {
+                    let mut decoder = worker.open_zstd(source).ok()?;
+                    let mut writer = worker.begin_expand(spec).ok()?;
+                    let mut chunk = [0; 16 * 1024];
+                    loop {
+                        let read = decoder.read_chunk(&mut chunk).ok()?;
+                        if read == 0 {
+                            break;
+                        }
+                        writer.write(&chunk[..read]).ok()?;
+                    }
+                    writer.finalize_owned().ok()?
+                }
+                _ => return None,
+            };
+            (crc32fast::hash(&bytes) == file.crc32).then(|| (bytes, worker.take_trace()))
+        },
+        |_| 0,
+        |index, prepared| {
+            let bytes =
+                prepared.and_then(|(bytes, trace)| ctx.accept_trace(&trace).then_some(bytes));
+            result = accept(&files[index], bytes);
+            result.is_ok()
+        },
+    );
+    result
+}
+
+/// The stored bytes of archive member `file`.
+fn stored_bytes<'a>(
+    root: View<'a>,
+    file: &cadmpeg_container::EntryRecord,
+) -> Result<View<'a>, CodecError> {
+    let range = file.stored_range()?;
+    usize::try_from(range.start)
+        .ok()
+        .zip(usize::try_from(range.end).ok())
+        .and_then(|(start, end)| root.child(start, end))
+        .ok_or_else(|| CodecError::malformed("ZIP payload escapes archive"))
 }
 
 /// Admits the opened `Document.xml`, returning its view, the persistence
@@ -294,12 +433,16 @@ fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     }
 }
 
-pub(crate) fn entry_records(
+/// The entry record of each readable archive entry, in archive order, each
+/// borrowing its inflated bytes. The records are built and their bytes
+/// digested on worker threads; each entry's retained bytes are charged in
+/// archive order before its record is taken.
+pub(crate) fn entry_records<'a>(
     ctx: &DecodeContext<'_>,
-    scan: &Scan<'_>,
+    scan: &Scan<'a>,
+    shapes: &'a BTreeMap<String, Vec<u8>>,
     properties: &[PropertyRecord],
-) -> Result<Vec<EntryRecord>, CodecError> {
-    let mut records = Vec::new();
+) -> Result<Vec<EntryRecord<'a>>, CodecError> {
     let references = {
         let mut references = HashMap::<&str, Vec<usize>>::new();
         for (index, property) in properties.iter().enumerate() {
@@ -311,39 +454,60 @@ pub(crate) fn entry_records(
                 }
             }
         }
-        Ok::<_, CodecError>(references)
-    }?;
+        references
+    };
+    let mut readable = Vec::new();
+    let mut stop = None;
     for entry in &scan.entries {
-        let Some(bytes) = scan.data.get(&entry.name).map(|view| view.window()) else {
+        let Some(bytes) = shapes
+            .get(&entry.name)
+            .map(Vec::as_slice)
+            .or_else(|| scan.data.get(&entry.name).map(|view| view.window()))
+        else {
             if scan.unreadable_names.contains(&entry.name) {
                 // Stored source-only bytes have no expanded-byte coverage.
                 continue;
             }
-            return Err(CodecError::malformed(format_args!(
+            stop = Some(CodecError::malformed(format_args!(
                 "entry {} disappeared after scan",
                 entry.name
             )));
+            break;
         };
+        readable.push((entry, bytes));
+    }
+    let built = crate::parallel::ordered(&readable, |&(entry, bytes)| {
         let owners = references
             .get(entry.name.as_str())
             .map_or(&[][..], Vec::as_slice);
-        let mut referenced_by = Vec::new();
-        for &index in owners {
-            referenced_by.push(properties[index].id.clone());
-        }
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain FCStd entry",
-        )?;
-        records.push(EntryRecord::new(
+        let referenced_by = owners
+            .iter()
+            .map(|&index| properties[index].id.clone())
+            .collect();
+        let record = EntryRecord::new(
             crate::native::native_id("entry", &entry.name),
             entry.name.clone(),
             entry.role,
             referenced_by,
-            bytes.to_vec(),
-        )?);
+            bytes,
+        )?;
+        Ok::<_, CodecError>(match scan.deflated.get(entry.name.as_str()) {
+            Some(&stream) => record.deflated_as(stream),
+            None => record,
+        })
+    });
+    let mut records = Vec::with_capacity(built.len());
+    for ((_, bytes), record) in readable.iter().zip(built) {
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(bytes.len()),
+            "retain FCStd entry",
+        )?;
+        records.push(record?);
     }
-    Ok(records)
+    match stop {
+        Some(error) => Err(error),
+        None => Ok(records),
+    }
 }
 
 pub(crate) fn source_attributes(
@@ -729,17 +893,17 @@ fn metadata_attribute(
 }
 
 pub(crate) fn logical_ledger(
-    entries: &[EntryRecord],
+    entries: &[impl EntryFacts],
     properties: &[PropertyRecord],
     gui: &gui::Graph,
-    shape_payloads: &[ShapePayloadRecord],
+    shape_entries: &[String],
     string_tables: &[StringTableRecord],
     element_maps: &[ElementMapRecord],
 ) -> Result<Vec<LogicalSpan>, CodecError> {
-    let mut typed_entries = HashSet::new();
-    for payload in shape_payloads {
-        typed_entries.insert(payload.entry.as_str());
-    }
+    let mut typed_entries = shape_entries
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     for name in string_tables
         .iter()
         .filter_map(|table| table.source_entry.as_deref())
@@ -867,9 +1031,9 @@ pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>,
     Ok(output)
 }
 
-pub(crate) fn byte_coverage(
+pub(crate) fn byte_coverage<E: EntryFacts>(
     physical: &[ArchiveSpan],
-    entries: &[EntryRecord],
+    entries: &[E],
     logical: &[LogicalSpan],
     physical_byte_len: u64,
 ) -> ByteCoverageRecord {
@@ -903,10 +1067,7 @@ pub(crate) fn byte_coverage(
         && ordered_physical
             .last()
             .is_some_and(|span| span.span.end() == physical_byte_len);
-    let entry_names = entries
-        .iter()
-        .map(EntryRecord::name)
-        .collect::<HashSet<_>>();
+    let entry_names = entries.iter().map(E::name).collect::<HashSet<_>>();
     let mut logical_exact = logical
         .iter()
         .all(|span| entry_names.contains(span.entry.as_str()));
@@ -948,10 +1109,7 @@ pub(crate) fn byte_coverage(
         physical_byte_len,
         physical_span_count: physical.len(),
         logical_entry_count: entries.len(),
-        logical_byte_len: entries
-            .iter()
-            .map(super::native::EntryRecord::byte_len)
-            .sum(),
+        logical_byte_len: entries.iter().map(E::byte_len).sum(),
         logical_span_count: logical.len(),
         classification_bytes,
         named_opaque_entries: opaque_entries,
@@ -961,7 +1119,7 @@ pub(crate) fn byte_coverage(
 
 fn push_logical_span(
     output: &mut Vec<LogicalSpan>,
-    entry: &EntryRecord,
+    entry: &impl EntryFacts,
     start: u64,
     end: u64,
     classification: LogicalClassification,

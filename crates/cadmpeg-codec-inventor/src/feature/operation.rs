@@ -214,6 +214,12 @@ pub(crate) enum Operation {
         op: BodyBoolean,
         solid: bool,
     },
+    Coil {
+        profile: ProfileRead,
+        helix: Box<cadmpeg_ir::design::ops::swept::Helix>,
+        op: BodyBoolean,
+        options: cadmpeg_ir::design::options::NativeOptions,
+    },
     Revolve {
         profile: ProfileRead,
         origin: FinitePoint3,
@@ -241,6 +247,7 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
         inside_radius: NonNegativeLength,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
+        attachment: Option<operands::ContourAttachment>,
     },
     Fillet {
         sets: Vec<FilletSet>,
@@ -257,10 +264,12 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
     },
     Thicken {
+        controls: Option<(u16, u16)>,
         faces: FaceRead,
         thickness: PositiveLength,
     },
     OffsetFaces {
+        unread_controls: bool,
         faces: FaceRead,
         distance: Length,
     },
@@ -291,6 +300,17 @@ pub(crate) enum Operation {
         profile: ProfileRead,
         thickness: PositiveLength,
         side: PlateSide,
+    },
+    WallWithUnreadAttachment {
+        profile: ProfileRead,
+        thickness: PositiveLength,
+        side: Option<PlateSide>,
+        attachment: String,
+        selection: Option<EdgeRead>,
+    },
+    BendWithUnreadLine {
+        native: String,
+        inside_radius: NonNegativeLength,
     },
     /// A flat sheet-metal plate that attaches to edges of the existing sheet.
     AttachedPlate {
@@ -335,6 +355,10 @@ impl Operation {
             Self::Chamfer { edges, .. }
             | Self::AttachedPlate {
                 attachment: edges, ..
+            }
+            | Self::WallWithUnreadAttachment {
+                selection: Some(edges),
+                ..
             } => vec![edges],
             Self::Bend(bend) => vec![&bend.attachment],
             _ => Vec::new(),
@@ -347,6 +371,10 @@ impl Operation {
             Self::Chamfer { edges, .. }
             | Self::AttachedPlate {
                 attachment: edges, ..
+            }
+            | Self::WallWithUnreadAttachment {
+                selection: Some(edges),
+                ..
             } => vec![edges],
             Self::Bend(bend) => vec![&mut bend.attachment],
             _ => Vec::new(),
@@ -446,6 +474,7 @@ impl Operation {
             Self::Stitch { .. }
             | Self::SplitFace { .. }
             | Self::Extrude { .. }
+            | Self::Coil { .. }
             | Self::Revolve { .. }
             | Self::Sweep { .. }
             | Self::Loft { .. }
@@ -459,6 +488,8 @@ impl Operation {
             | Self::Hole(_)
             | Self::Thread { .. }
             | Self::Wall { .. }
+            | Self::WallWithUnreadAttachment { .. }
+            | Self::BendWithUnreadLine { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -482,6 +513,7 @@ impl Operation {
             Self::Pattern { .. } => OperationFamily::Pattern,
             Self::Stitch { .. } => OperationFamily::Knit,
             Self::Extrude { .. } => OperationFamily::Extrude,
+            Self::Coil { .. } => OperationFamily::HelicalSweep,
             Self::Revolve { .. } => OperationFamily::Revolve,
             Self::Sweep { .. } => OperationFamily::Sweep,
             Self::Loft { .. } => OperationFamily::Loft,
@@ -496,6 +528,8 @@ impl Operation {
             Self::Thread { .. } => OperationFamily::Thread,
             Self::MirrorBodies { .. } => OperationFamily::Pattern,
             Self::Wall { .. }
+            | Self::WallWithUnreadAttachment { .. }
+            | Self::BendWithUnreadLine { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -514,8 +548,14 @@ impl Operation {
                 unread_control: true,
                 ..
             } | Self::Contour { .. }
+                | Self::WallWithUnreadAttachment { .. }
+                | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
                 | Self::Thicken { .. }
+                | Self::OffsetFaces {
+                    unread_controls: true,
+                    ..
+                }
                 | Self::Thread { .. }
                 | Self::Unfold { .. }
                 | Self::Refold
@@ -597,6 +637,7 @@ impl Operation {
             | Self::MirrorBodies { .. } => "mirror",
             Self::Stitch { .. } => super::stitch::TAG,
             Self::Extrude { .. } => "extrude",
+            Self::Coil { .. } => "helical_sweep",
             Self::Revolve { .. } => "revolve",
             Self::Sweep { .. } => "sweep",
             Self::Loft { .. } => LOFT_TAG,
@@ -607,9 +648,9 @@ impl Operation {
             Self::Thicken { .. } | Self::OffsetFaces { .. } => "thicken",
             Self::Hole(_) => "hole",
             Self::Thread { .. } => "thread",
-            Self::Wall { .. } => "sheet_metal_face",
+            Self::Wall { .. } | Self::WallWithUnreadAttachment { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
-            Self::Bend(_) => "sheet_metal_bend",
+            Self::Bend(_) | Self::BendWithUnreadLine { .. } => "sheet_metal_bend",
             Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",

@@ -166,6 +166,8 @@ pub(crate) enum SldprtLossCode {
     /// A sketch line, circle, or arc handle keeps its marker role because no
     /// geometry was admitted for it.
     SketchHandleUnresolved,
+    /// A sketch has no decoded placement frame.
+    SketchPlacementUnread,
     /// A sketch line handle keeps its marker role because its two read
     /// endpoints coincide.
     SketchLineDegenerate,
@@ -201,9 +203,10 @@ pub(crate) enum SldprtLossCode {
     SketchRelationPointPlaceUnsettled,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
-    /// reference names, the Top plane its feature-input reference names, the
-    /// only frame of its legacy configuration lane, or the Front lane fallback
-    /// frame (SF-01).
+    /// reference names where neither its own object nor the plane object that
+    /// its `sgSketch` plane pointer names gives one, the Top plane its
+    /// feature-input reference names, the only frame of its legacy
+    /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
     /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
@@ -243,6 +246,7 @@ pub(crate) enum SldprtLossCode {
     FeatureSplitSurfacePrefixConflict,
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
+    FeatureImportedOptionsUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -287,9 +291,10 @@ pub(crate) enum SldprtLossCode {
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
-    /// A fillet or chamfer names its edges by the feature-local component paths
-    /// of the feature that made them; the sketch entities that generate those
-    /// edges are not established, so the selection keeps the paths.
+    /// A fillet or chamfer states edge picks that do not name the sketch
+    /// entities generating their faces: a pick that keeps its native
+    /// component path, a side face with no unique sketch generator, or a face
+    /// whose class has no established role.
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,
@@ -917,6 +922,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
+            Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
             Self::SketchArcRecordConflict => "sketch.arc-record-conflict",
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
@@ -940,6 +946,7 @@ impl SldprtLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1305,6 +1312,7 @@ impl SldprtLossCode {
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
+            | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
@@ -1331,6 +1339,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1783,6 +1792,7 @@ impl SldprtLossCode {
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
+            | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
@@ -1811,6 +1821,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2073,6 +2084,7 @@ mod tests {
                 "history.xml-normalised",
                 "history.summary-ignored",
                 "sketch.handle-unresolved",
+                "sketch.placement-unread",
                 "sketch.line-degenerate",
                 "sketch.arc-record-conflict",
                 "sketch.marker-record-unread",
@@ -2099,6 +2111,7 @@ mod tests {
                 "feature.split-surface-prefix-conflict",
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
+                "feature.imported-options-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",

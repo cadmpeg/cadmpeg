@@ -24,8 +24,19 @@ fn face_split_preserves_both_controls_and_uses_the_input_body_as_result() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for side in [false, true] {
+    for (version, side) in [19, 16, 23, 31]
+        .into_iter()
+        .flat_map(|version| [false, true].map(|side| (version, side)))
+    {
         let (source, properties) = fixture(side);
+        let mut payload = (*source).clone();
+        payload.save_version_major = version;
+        let source = Located::new(
+            payload,
+            source.identity.type_id.clone(),
+            source.identity.segment_token.clone(),
+            source.identity.record_ordinal,
+        );
         let plane = work_plane(42, [0.0, 0.0, 1.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let plane_id = crate::feature::history_feature_id(&plane.identity).expect("plane id");
         let index = ProjectionIndex {
@@ -83,9 +94,18 @@ fn face_split_preserves_both_controls_and_uses_the_input_body_as_result() {
                 .collect::<Vec<_>>(),
             vec![properties[7].id()]
         );
-        assert_eq!(losses.len(), 1);
+        let assumed = version != 19;
+        assert_eq!(losses.len(), if assumed { 2 } else { 1 });
+        if assumed {
+            assert_eq!(
+                losses[0].code,
+                crate::loss::InventorLossCode::FeatureSplitFaceControlsAssumed
+                    .note("test")
+                    .code
+            );
+        }
         assert_eq!(
-            losses[0].code,
+            losses[usize::from(assumed)].code,
             crate::loss::InventorLossCode::FeatureSplitFaceSelectionNative
                 .note("test")
                 .code
@@ -147,7 +167,7 @@ fn admit(
 }
 
 #[test]
-fn face_split_checks_every_slot_and_segment_version() {
+fn face_split_checks_every_slot_and_accepts_the_same_grammar_across_versions() {
     let (source, properties) = fixture(false);
     assert!(admit(&source, &properties).is_ok());
     for slot in 0..10 {
@@ -169,7 +189,7 @@ fn face_split_checks_every_slot_and_segment_version() {
             source.identity.segment_token.clone(),
             source.identity.record_ordinal,
         );
-        assert!(admit(&source, &properties).is_err(), "version {version}");
+        assert!(admit(&source, &properties).is_ok(), "version {version}");
     }
     assert!(split::noted(
         &source,

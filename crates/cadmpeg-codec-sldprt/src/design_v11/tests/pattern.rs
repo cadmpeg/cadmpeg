@@ -123,6 +123,7 @@ fn pattern(
             .collect(),
         parameters: Vec::new(),
         axis: stored.axis.map(|tail| (tail, 0)),
+        mirror_plane: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -610,4 +611,110 @@ fn two_circular_instances_use_the_angle_as_the_single_step() {
             assert!(pattern.native_options.is_empty());
         },
     );
+}
+
+#[test]
+fn a_mirror_plane_names_its_datum_and_keeps_its_resolved_frame() {
+    let stored = Stored {
+        plane_source: true,
+        operands: PatternOperands {
+            planes: vec![(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            )],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("one datum input");
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("datum selection");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named datum");
+        };
+        assert_eq!(
+            picks.as_slice()[0].target,
+            PickTarget::FeatureResult(datum.clone())
+        );
+        assert!(layout.plane.resolved.is_some());
+        assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+    });
+}
+
+#[test]
+fn a_mirror_plane_names_its_walked_datum_plane() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Plane Name="Plane1" id="8"/><Feature Name="Pattern1" id="30"/></Keywords>"#,
+        &[("moRefPlane_c", "Plane1", 8), ("moMirrorPattern_c", "Pattern1", 30)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let list = SeedList {
+        at: 40,
+        pattern: Some("Pattern1".into()),
+        seeds: Vec::new(),
+        parameters: Vec::new(),
+        axis: None,
+        mirror_plane: Some(8),
+        other_sources: false,
+    };
+    let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.patterns = &walked;
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let datum = timeline_feature(&timeline, "Plane1").id.clone();
+    let FeatureOperation::Pattern(pattern) =
+        &timeline_feature(&timeline, "Pattern1").definition.operation
+    else {
+        panic!("expected pattern");
+    };
+    let PatternLayout::Mirror(layout) = &pattern.layout else {
+        panic!("mirror layout");
+    };
+    let [input] = layout.plane.inputs.as_slice() else {
+        panic!("one walked datum input");
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("datum selection");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named datum");
+    };
+    assert_eq!(picks.as_slice()[0].target, PickTarget::FeatureResult(datum));
+    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+}
+
+#[test]
+fn a_mirror_plane_on_a_face_keeps_its_resolved_frame() {
+    let stored = Stored {
+        face: true,
+        operands: PatternOperands {
+            planes: vec![(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        assert_eq!(layout.plane.inputs.len(), 1);
+        assert!(layout.plane.resolved.is_some());
+    });
 }

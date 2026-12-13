@@ -28,6 +28,10 @@ pub(crate) struct AsmHistory {
     states: Vec<AsmDeltaState>,
     pub(crate) topology_scope: AsmTopologyScope,
     pub(crate) materialized: MaterializedTopologies,
+    /// Framing errors of the source records, in record order.
+    pub(crate) framing_errors: Vec<String>,
+    pub(crate) changes: Vec<cadmpeg_asm::history::DeltaStateView<'static>>,
+    pub(crate) snapshot_edges: Vec<(u64, u64)>,
 }
 
 impl AsmHistory {
@@ -46,6 +50,9 @@ impl AsmHistory {
             states,
             topology_scope: AsmTopologyScope::Complete,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         }
     }
 
@@ -64,6 +71,96 @@ impl AsmHistory {
 
     pub(crate) fn history_entry_count(&self) -> Option<i64> {
         self.preamble.map(|preamble| preamble.history_entry_count)
+    }
+
+    /// The errors of the history records whose framing failed, in record
+    /// order, including those of records that were dropped.
+    pub(crate) fn framing_errors(&self) -> impl Iterator<Item = &str> {
+        self.framing_errors.iter().map(String::as_str).chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .filter_map(AsmHistoryRecord::framing_error),
+        )
+    }
+
+    /// Drops the bulletin boards and history records of every state and
+    /// keeps the framing errors of the records. The source image holds the
+    /// bytes of both verbatim.
+    #[cfg(test)]
+    pub(crate) fn retain_state_headers(&mut self) {
+        self.snapshot_edges = self.snapshot_records().collect();
+        self.changes = self
+            .states
+            .iter()
+            .map(|state| cadmpeg_asm::history::DeltaStateView {
+                state_id: state.state_id,
+                node_index: state.node_index,
+                previous_ref: state.previous_ref,
+                next_ref: state.next_ref,
+                changes: state
+                    .bulletin_boards
+                    .iter()
+                    .flat_map(|board| &board.changes)
+                    .map(|change| crate::history::entity_change(change.kind))
+                    .collect(),
+                records: Vec::new(),
+            })
+            .collect();
+        for state in &mut self.states {
+            self.framing_errors.extend(
+                state
+                    .records
+                    .iter()
+                    .filter_map(AsmHistoryRecord::framing_error)
+                    .map(str::to_owned),
+            );
+            state.bulletin_boards = Vec::new();
+            state.records = Vec::new();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore_children(&mut self, children: Vec<AsmDeltaState>) {
+        self.framing_errors.clear();
+        self.release_selection_inputs();
+        for (state, child) in self.states.iter_mut().zip(children) {
+            state.records = child.records;
+            state.bulletin_boards = child.bulletin_boards;
+        }
+    }
+
+    pub(crate) fn snapshot_records(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.snapshot_edges.iter().copied().chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .map(|record| {
+                    let index = match &record.framing {
+                        AsmHistoryRecordFraming::Framed { index, .. } => *index,
+                        AsmHistoryRecordFraming::Opaque { .. } => 0,
+                    };
+                    // Non-edges also disqualify a duplicate index.
+                    let revision = record
+                        .revision_id
+                        .filter(|_| record.name() == "edge")
+                        .and_then(|id| u64::try_from(id).ok())
+                        .unwrap_or_default();
+                    (index, revision)
+                }),
+        )
+    }
+
+    pub(crate) fn release_selection_inputs(&mut self) {
+        self.snapshot_edges = Vec::new();
+        self.changes = Vec::new();
+    }
+
+    /// Whether the states keep no bulletin board and no history record.
+    pub(crate) fn holds_state_headers_only(&self) -> bool {
+        self.states
+            .iter()
+            .all(|state| state.bulletin_boards.is_empty() && state.records.is_empty())
     }
 }
 
@@ -115,6 +212,9 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
             states: wire.states,
             topology_scope: wire.topology_scope,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         })
     }
 }
@@ -1673,4 +1773,4 @@ pub(crate) enum AsmTransitionError {
 pub(crate) use chain::{
     AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
 };
-mod chain;
+pub(crate) mod chain;

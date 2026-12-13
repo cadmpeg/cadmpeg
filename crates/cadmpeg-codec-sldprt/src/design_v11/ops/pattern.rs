@@ -21,6 +21,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
+use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::resolved_features::patterns::PatternOperands;
@@ -323,14 +324,29 @@ impl Reader<'_> {
         }
     }
 
+    fn walked_mirror_plane(&self) -> Option<&records::Feature> {
+        let (_, list) = self.context.read.seeds(self.record)?;
+        let source = list.mirror_plane?;
+        let mut matching = self
+            .context
+            .read
+            .histories
+            .iter()
+            .filter(|history| history.id == self.record.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| {
+                record.source_value() == Some(source)
+                    && classify(record) == Some(FeatureClass::ReferencePlane)
+            });
+        let plane = matching.next()?;
+        matching.next().is_none().then_some(plane)
+    }
+
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let frame = one(&operands.planes);
-        let faces = self.context.read.faces(self.record);
-        let face = match &faces[..] {
-            [face] if frame.is_none() => self.faces([face]),
-            _ => None,
-        };
+        let resolved = frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));
         let datum = one(&operands.plane_sources)
+            .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
             .filter(|feature| self.context.precedes(feature, &self.feature.id))
             .cloned()
@@ -339,19 +355,24 @@ impl Reader<'_> {
                     datum,
                 )))))
             });
+        let faces = self.context.read.faces(self.record);
+        let face = match &faces[..] {
+            [face] if datum.is_none() || frame.is_none() => self.faces([face]),
+            _ => None,
+        };
         let plane = match (datum, face) {
-            (_, Some(face)) => picks::coincident(face),
+            (_, Some(face)) => {
+                let mut plane = picks::coincident(face);
+                plane.resolved = resolved;
+                plane
+            }
             (Some(datum), None) => {
                 let selection = self.selection(datum);
                 let mut plane = picks::coincident(selection);
-                plane.resolved =
-                    frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));
+                plane.resolved = resolved;
                 plane
             }
-            (None, None) => self.placed(
-                "the plane of a mirror",
-                frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular)),
-            ),
+            (None, None) => self.placed("the plane of a mirror", resolved),
         };
         PatternLayout::Mirror(MirrorLayout {
             plane,
