@@ -466,24 +466,12 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
 /// The triangle body whose face carries the `FACE_ID_2001` list `face` and
 /// whose body carries the `ATOM_ID_2001` list `[body]`.
 fn identified_triangle(face: &[u32], body: u32) -> Vec<u8> {
-    use crate::test_support::parasolid::int_list_attribute;
+    use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
 
-    let mut bytes = triangle_body();
-    bytes.extend(int_list_attribute(
-        "FACE_ID_2001",
-        &[9, 9, 1, 1],
-        1100,
-        10,
-        face,
-    ));
-    bytes.extend(int_list_attribute(
-        "ATOM_ID_2001",
-        &[9, 1],
-        1110,
-        900,
-        &[body],
-    ));
-    bytes
+    let mut nodes = triangle_nodes();
+    int_list_attribute(&mut nodes, "FACE_ID_2001", &[9, 9, 1, 1], 1100, 10, face);
+    int_list_attribute(&mut nodes, "ATOM_ID_2001", &[9, 1], 1110, 900, &[body]);
+    nodes.stream_body()
 }
 
 fn native_name(values: &[i64]) -> NativeName {
@@ -1205,7 +1193,7 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             &crate::resolved_features::datums::Datums::default(),
-            Hops::read(lanes, None, no_ids(), active),
+            Hops::read(lanes, None, no_ids(), active, &mut Vec::new()),
             objects,
             ir.tolerances.angular.get(),
         ),
@@ -1667,6 +1655,24 @@ fn members_follow_the_features_they_pick() {
         "{:#?}",
         boss.definition.operation
     );
+}
+
+#[test]
+fn picked_sketch_precedes_its_consumer_when_marks_reverse_them() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let dependency = picks(&timeline, "Boss", "Sketch1");
+    let id = |name| {
+        timeline.features[member_position(&timeline, name)]
+            .id
+            .clone()
+    };
+    let marked = [id("Boss"), id("Sketch1"), id("Fillet1"), id("Odd")];
+    super::order::regeneration_order(&mut timeline, &dependency, [&marked[..]]);
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
+    assert!(member_position(&timeline, "Fillet1") < member_position(&timeline, "Odd"));
+    assert_eq!(timeline.features.len(), 5);
 }
 
 #[test]

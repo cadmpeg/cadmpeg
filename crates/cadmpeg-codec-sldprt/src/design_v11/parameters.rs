@@ -1225,11 +1225,7 @@ fn entries<'a>(
                 .get(name.as_str())
                 .and_then(|properties| properties.get("EquationId"))
                 .map(String::as_str);
-            let text = if owner.is_none() {
-                without_own_name(text, &[Some(name.as_str()), alias])
-            } else {
-                text
-            };
+            let text = without_own_name(text, &[Some(name.as_str()), alias]);
             let Some(key) = NonBlankString::new(name) else {
                 continue;
             };
@@ -1266,12 +1262,12 @@ fn entries<'a>(
     Ok((entries, outside))
 }
 
-/// A global variable's text that is one literal followed by its own name
+/// A dimension's text that is one literal followed by its own name
 /// (`0.13Port1 C`, `15°"Lg (E)"`) is that literal: the name states the
 /// dimension, not a reference to it. `names` are the names the dimension
 /// answers to, compared in any letter case, bare or double-quoted. A text
 /// whose head is not one literal, or that ends in another name, is unchanged.
-fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
+pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
     let trimmed = text.trim_end();
     for name in names.iter().flatten().filter(|name| !name.is_empty()) {
         let quoted = format!("\"{}\"", name.replace('"', "\"\""));
@@ -1550,9 +1546,17 @@ fn read(
                 } else if let Some(kind) = bound {
                     (kind.clone(), None)
                 } else {
+                    // A feature dimension's bare number is a display in the
+                    // document's unit; untyped, its stored text stays the value.
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-                        decoded.native_cache(&entry.id, name, bare),
+                        decoded.native_cache(&entry.id, name, bare).or_else(|| {
+                            feature
+                                .parameters
+                                .get(name)
+                                .filter(|raw| raw.trim() != text.trim())
+                                .map(|raw| ParameterValue::Text(raw.clone()))
+                        }),
                     )
                 }
             }

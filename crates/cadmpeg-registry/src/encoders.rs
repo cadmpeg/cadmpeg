@@ -22,7 +22,7 @@ pub fn build_encoder(format: Format) -> Box<dyn Encoder> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, Product};
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand, Product};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::FormatId;
@@ -73,13 +73,34 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" => DecodeDemand::at(DecodeDepth::Geometry),
+                "step" | "iges" | "rhino" | "xt" => DecodeDemand::at(DecodeDepth::Geometry),
                 "cadir" => DecodeDemand::everything(),
                 "f3d" | "sldprt" | "fcstd" | "solidcraft" => DecodeDemand::at(DecodeDepth::Design),
-                "usd" => DecodeDemand::at(DecodeDepth::Design).without(Product::StoredStates),
+                "usd" => DecodeDemand::at(DecodeDepth::Design)
+                    .without(Product::StoredStates)
+                    .without(Product::ModelingHistory)
+                    .with_native(NativeDemand::None),
                 other => panic!("{other}: no pinned decode demand"),
             };
             assert_eq!(encoder.demand(), expected, "{}", encoder.id());
+        }
+    }
+
+    /// Each encoder's edit support, pinned: a geometry writer that starts
+    /// admitting parameter edits, or a history writer whose cache-free edit
+    /// reopen becomes verified, must change the pin here, where review sees it.
+    #[test]
+    fn every_encoder_declares_its_edit_support() {
+        use cadmpeg_ir::codec::write::EditSupport;
+        for format in Format::all() {
+            let encoder = build_encoder(format);
+            let expected = match encoder.id().as_str() {
+                "step" | "iges" | "rhino" | "xt" | "usd" => EditSupport::EvaluatedOnly,
+                "f3d" | "sldprt" | "fcstd" | "solidcraft" => EditSupport::UnverifiedHistory,
+                "cadir" => EditSupport::VerifiedHistory,
+                other => panic!("{other}: no pinned edit support"),
+            };
+            assert_eq!(encoder.edit_support(), expected, "{}", encoder.id());
         }
     }
 

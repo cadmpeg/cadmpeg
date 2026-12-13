@@ -19,8 +19,9 @@ use crate::history_records::{
 };
 
 use super::{
-    changed_planes, face_cap, face_cap_reading, face_outlines_cover_caps, outlines_agree,
-    polygon_area, sample_regions, trimmed_selection, Agreement, PlaneFrame, Sampled,
+    changed_planes, face_cap, face_cap_reading, face_outlines_cover_caps, oriented_loops,
+    oriented_loops_indexed, outlines_agree, polygon_area, sample_regions, trimmed_selection,
+    Agreement, HistoricalTopologyIndex, PlaneFrame, Sampled,
 };
 use crate::design::profile_select::ResolvedProfileSelection;
 use crate::design::profiles::SketchProfileRegion;
@@ -158,6 +159,50 @@ fn a_loop_that_does_not_close_proves_no_cap() {
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
     straight_carriers(&mut topology);
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
+}
+
+#[test]
+fn the_indexed_loops_of_a_face_are_the_loops_its_rows_give() {
+    let square = || loop_topology(&unit_square_corners(), &[(1, 0), (1, 2), (2, 3), (3, 0)]);
+    let open = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
+    let mut two_points = square();
+    two_points.vertex_points.push(AsmHistoricalCarrierBinding {
+        entity: 502,
+        carrier: 601,
+    });
+    let mut two_positions = square();
+    two_positions.point_positions.push(AsmHistoricalPoint {
+        point: 603,
+        position: Point3::new(0.0, 1.0, 2.0),
+    });
+    let mut two_loop_rows = square();
+    two_loop_rows.face_loops.push(AsmHistoricalRelation {
+        owner_ref: CAP,
+        member_refs: vec![200],
+    });
+    let mut two_edge_rows = square();
+    two_edge_rows.edge_vertices.push(AsmHistoricalEdge {
+        edge: 402,
+        start_vertex: 502,
+        end_vertex: 503,
+    });
+    for topology in [
+        square(),
+        open,
+        two_points,
+        two_positions,
+        two_loop_rows,
+        two_edge_rows,
+    ] {
+        let index = HistoricalTopologyIndex::new(&topology);
+        for face in [CAP, CAP + 1] {
+            assert_eq!(
+                oriented_loops_indexed(&index, face),
+                oriented_loops(&topology, face)
+            );
+        }
+    }
+    assert!(oriented_loops(&square(), CAP).is_some());
 }
 
 /// The unit square cap with edge 2, from corner 2 to corner 3, stripped of
@@ -1532,4 +1577,69 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
     });
     sampled[0].nested.clear();
     assert!(trimmed_selection(&sampled, &[0, 1], TOLERANCE).is_none());
+}
+
+#[test]
+fn scan_bands_include_the_seam_and_the_edge_between_groups() {
+    let mut ring = vec![Point2::new(0.0, -1.0); super::ScanRing::EDGES_PER_BAND];
+    ring.push(Point2::new(2.0, 1.0));
+    ring.push(Point2::new(0.0, 1.0));
+    let scan = super::ScanRing::new(&ring);
+    for v in [-1.0, -0.0, 0.0, 0.5, 1.0, 2.0] {
+        for u in [-1.0, 0.0, 0.5, 1.0, 2.0] {
+            let point = Point2::new(u, v);
+            assert_eq!(scan.contains(point), super::point_in_polygon(point, &ring));
+        }
+    }
+    assert!(scan.contains(Point2::new(0.5, 0.0)));
+}
+
+#[test]
+fn overlap_requires_clearance_from_both_boundaries() {
+    let rectangle = |left, right| {
+        vec![
+            Point2::new(left, 0.0),
+            Point2::new(left, 4.0),
+            Point2::new(right, 4.0),
+            Point2::new(right, 0.0),
+        ]
+    };
+    let left = rectangle(0.0, 4.0);
+    for start in [2.0, 3.5, 3.75, 4.0, 4.5] {
+        let right = rectangle(start, 8.0);
+        let tolerance = 0.25;
+        assert_eq!(
+            super::overlap::interiors_are_disjoint(&[vec![&left], vec![&right]], &[], tolerance),
+            start >= 3.5
+        );
+    }
+}
+
+#[test]
+fn overlap_selects_rows_before_clipping_to_the_common_bounds() {
+    let tall: Vec<_> = (0..=600)
+        .map(|v| Point2::new(0.0, f64::from(v)))
+        .chain([Point2::new(4.0, 600.0), Point2::new(4.0, 0.0)])
+        .collect();
+    for bottom in [1.0, 2.0] {
+        let strip = [
+            Point2::new(2.0, bottom),
+            Point2::new(6.0, bottom),
+            Point2::new(6.0, bottom + 1.0),
+            Point2::new(2.0, bottom + 1.0),
+        ];
+        let regions = [vec![tall.as_slice()], vec![strip.as_slice()]];
+        // The scan visits rows 0.5, 2.5, ... . A supplied witness also
+        // detects overlap in the skipped band.
+        assert_eq!(
+            super::overlap::interiors_are_disjoint(&regions, &[], TOLERANCE),
+            bottom == 1.0
+        );
+        let witness = Point2::new(3.0, bottom + 0.5);
+        assert!(!super::overlap::interiors_are_disjoint(
+            &regions,
+            &[witness],
+            TOLERANCE
+        ));
+    }
 }

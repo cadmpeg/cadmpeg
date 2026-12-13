@@ -122,6 +122,7 @@ pub(crate) struct DecodedParameterScopes {
     pub(crate) work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
 }
 
+#[cfg(test)]
 /// Decode every canonical sketch or construction-operation scope, including
 /// scopes that own no parameters and therefore have no owner-frame backlink.
 pub(crate) fn decode_parameter_scopes(
@@ -129,16 +130,75 @@ pub(crate) fn decode_parameter_scopes(
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
 ) -> Result<DecodedParameterScopes, CodecError> {
-    decode_parameter_scopes_for(ctx, scan, sources, None)
+    decode_parameter_scopes_for(ctx, scan, sources, false)
 }
 
-/// Decode configuration-linked scopes through the shared scope reader.
+/// At geometry depth, retain the scopes that place occurrences or supply model assets.
 pub(crate) fn decode_parameter_scopes_for(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
-    selected: Option<&std::collections::BTreeSet<u32>>,
+    geometry_only: bool,
 ) -> Result<DecodedParameterScopes, CodecError> {
+    let mut given_up = Vec::new();
+    let mut out = Vec::new();
+    let mut losses = Vec::new();
+    let mut work_plane_inferred_axes = HashMap::new();
+    let entries = scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+        .collect::<Vec<_>>();
+    let mut done = 0;
+    if !geometry_only && entries.len() > 1 {
+        let results = ctx.fork_each(cadmpeg_core::parallelism(), &entries, |ctx, entry| {
+            read_streams(ctx, scan, sources, false, std::slice::from_ref(entry)).ok()
+        });
+        for result in results {
+            if !ctx.commit_fork(&result) {
+                break;
+            }
+            let part = result.value;
+            given_up.extend(part.given_up);
+            out.extend(part.scopes);
+            losses.extend(part.losses);
+            work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+            done += 1;
+        }
+    }
+    if done < entries.len() {
+        let part = read_streams(ctx, scan, sources, geometry_only, &entries[done..])?;
+        given_up.extend(part.given_up);
+        out.extend(part.scopes);
+        losses.extend(part.losses);
+        work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    for scope in out.iter().filter(|scope| {
+        scope.kind() == scope::DesignFeatureKind::Align && scope.move_operation().is_none()
+    }) {
+        losses.push(super::align::align_native_loss(
+            scope,
+            scope.align_envelope(),
+        ));
+    }
+    Ok(DecodedParameterScopes {
+        given_up: cadmpeg_ir::unknown::part::GivenUpPart::coalesce(given_up)?,
+        scopes: out,
+        losses,
+        work_plane_inferred_axes,
+    })
+}
+
+fn read_streams(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    sources: &ParameterScopeSources<'_>,
+    geometry_only: bool,
+    entries: &[&cadmpeg_core::ContainerEntry],
+) -> Result<DecodedParameterScopes, CodecError> {
+    use scope::DesignFeatureKind as Kind;
     let &ParameterScopeSources {
         entities,
         types,
@@ -152,11 +212,9 @@ pub(crate) fn decode_parameter_scopes_for(
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
+    let mut placement_owners = None;
+    for &entry in entries {
+        let stream_scope_start = out.len();
         let stream_view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
@@ -223,7 +281,6 @@ pub(crate) fn decode_parameter_scopes_for(
                 })
                 .unwrap_or_default(),
         };
-        let stream_scope_start = out.len();
         let mut direct_joint_origin_offsets = HashSet::new();
         let mut mesh_scope_ranges = HashMap::new();
         if class_types.values().any(|info| {
@@ -251,9 +308,6 @@ pub(crate) fn decode_parameter_scopes_for(
             }
         }
         for header in parameter_scope_candidate_headers(bytes, &records)? {
-            if selected.is_some_and(|selected| !selected.contains(&header.record_index)) {
-                continue;
-            }
             let Some(mut scope) = parse_parameter_scope_with_type_guid(
                 bytes,
                 &records,
@@ -290,6 +344,36 @@ pub(crate) fn decode_parameter_scopes_for(
                 }
                 continue;
             };
+            if geometry_only
+                && !matches!(
+                    scope.kind(),
+                    Kind::ComponentInsert
+                        | Kind::Assemble
+                        | Kind::AsBuilt
+                        | Kind::CopyPaste
+                        | Kind::DerivedInstance
+                        | Kind::RPattern
+                        | Kind::RectangularPattern
+                        | Kind::Canvas
+                        | Kind::Decal
+                )
+            {
+                continue;
+            }
+            // Alignment and component-pattern scopes prove their occurrence
+            // paths with parameter-owner backlinks. Read those headers only
+            // when the model has carriers that can use them.
+            if geometry_only
+                && placement_owners.is_none()
+                && !component_occurrences.is_empty()
+                && matches!(
+                    scope.kind(),
+                    Kind::Assemble | Kind::AsBuilt | Kind::RPattern | Kind::RectangularPattern
+                )
+            {
+                placement_owners = Some(crate::design::decode::parameters::placement_owners(scan)?);
+            }
+            let parameter_owners = placement_owners.as_deref().unwrap_or(parameter_owners);
             if mesh_scope_ranges
                 .get(&u64::from(scope.record_index))
                 .is_some_and(|(start, _)| u64::try_from(*start).ok() != Some(scope.byte_offset()))
@@ -1123,18 +1207,8 @@ pub(crate) fn decode_parameter_scopes_for(
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    out.dedup_by(|a, b| a.id == b.id);
-    for scope in out.iter().filter(|scope| {
-        scope.kind() == scope::DesignFeatureKind::Align && scope.move_operation().is_none()
-    }) {
-        losses.push(super::align::align_native_loss(
-            scope,
-            scope.align_envelope(),
-        ));
-    }
     Ok(DecodedParameterScopes {
-        given_up: cadmpeg_ir::unknown::part::GivenUpPart::coalesce(given_up)?,
+        given_up,
         scopes: out,
         losses,
         work_plane_inferred_axes,
@@ -2510,6 +2584,18 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 tail_form == ScopeTailForm::TypedExtended,
                 label_units,
             ),
+            ScopeTailForm::Fixed
+                if kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty() =>
+            {
+                crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                    .map(|layout| {
+                        let (state, flags) = layout.state_and_flags();
+                        TailStateAt { state, flags }
+                    })
+                    .or_else(|| {
+                        plain_scope_tail(bytes, kind_end, paired_at).map(|plain| plain.state)
+                    })
+            }
             ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
                 .map(|plain| plain.state)
                 .or_else(|| {
@@ -2761,7 +2847,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         if let Some(companion) = thread_companion {
             scope.companion_suppressed = Some(crate::records::identity::Located {
                 value: companion.suppressed,
-                offset: u64_from_index(kind_end.checked_add(thread_companion_tail::FLAGS)?),
+                offset: u64_from_index(kind_end.checked_add(companion.flag)?),
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
@@ -2977,15 +3063,50 @@ fn bind_reciprocal_hole_thread_suppression(
                 usize::try_from(hole.reciprocal_hole_thread_reference_offset()?).ok()?;
             let thread = super::shared_frames::marked_record_reference(bytes, reference_at)?;
             let [_, (flag_at, flag)] = reciprocal_hole_flags(bytes, hole)?;
-            Some((hole.id.clone(), thread, flag_at, flag == 1))
+            Some((
+                hole.id.clone(),
+                thread,
+                flag_at,
+                flag == 1,
+                (hole.record_index, hole.reciprocal_hole_marked(), flag == 1),
+            ))
         })
         .collect::<Vec<_>>();
-    for (hole, thread, flag_at, suppressed) in members {
+    // The Hole, marker and Thread flag of each Thread member, when every
+    // reciprocal Hole tail that names it agrees.
+    let mut forms = std::collections::HashMap::<u32, Option<(u32, bool, bool)>>::new();
+    for (_, thread, _, _, form) in &members {
+        forms
+            .entry(*thread)
+            .and_modify(|agreed| {
+                if *agreed != Some(*form) {
+                    *agreed = None;
+                }
+            })
+            .or_insert(Some(*form));
+    }
+    for (hole, thread, flag_at, suppressed, _) in members {
         let mut bound = false;
         for scope in scopes.iter_mut().filter(|scope| {
             scope.kind() == scope::DesignFeatureKind::Thread && scope.record_index == thread
         }) {
             bound = true;
+            if let Some(Some((named, true, false))) = forms.get(&thread) {
+                if ambiguous_thread_flag_hole(bytes, scope) == Some(*named) {
+                    let first_at = scope.feature_ordinal_offset()
+                        + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+                    let marked_at = scope.feature_ordinal_offset()
+                        + u64_from_index(super::thread::MARKED_ACTIVE_FLAG);
+                    scope.companion_suppressed = Some(crate::records::identity::Located {
+                        value: false,
+                        offset: marked_at,
+                    });
+                    losses.push(crate::loss::F3dLossCode::FeatureThreadFlagMarkedFormAssumed.note(format!(
+                        "Thread scope {} stores flag bytes 01 00 00 at byte {first_at} and names Hole record {named}, and the marked reciprocal tail of Hole scope {hole} names the Thread and stores Thread flag 0 at byte {flag_at}. Read the Thread as active by its marked-form flag at byte {marked_at}.",
+                        scope.id,
+                    )));
+                }
+            }
             match scope.stored_suppression() {
                 None => {
                     scope.companion_suppressed = Some(crate::records::identity::Located {
@@ -3011,6 +3132,39 @@ fn bind_reciprocal_hole_thread_suppression(
             )));
         }
     }
+    for scope in scopes.iter() {
+        let Some(named) = ambiguous_thread_flag_hole(bytes, scope) else {
+            continue;
+        };
+        let flag_at = scope.feature_ordinal_offset()
+            + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+        let tails = match forms.get(&scope.record_index) {
+            None => "no reciprocal Hole tail names the Thread".to_owned(),
+            Some(None) => "the reciprocal Hole tails that name the Thread differ".to_owned(),
+            Some(Some((hole, marked, suppressed))) => format!(
+                "the reciprocal Hole tails that name the Thread belong to Hole record {hole}, are {}, and store Thread flag {}",
+                if *marked { "marked" } else { "unmarked" },
+                u8::from(*suppressed),
+            ),
+        };
+        losses.push(crate::loss::F3dLossCode::FeatureThreadFlagFormAssumed.note(format!(
+            "Thread scope {} stores flag bytes 01 00 00 at byte {flag_at} and names Hole record {named}, and {tails}. Read the Thread as suppressed by its first-form flag.",
+            scope.id,
+        )));
+    }
+}
+
+/// The Hole that a Thread scope's companion tail names when the tail stores
+/// `01 00 00` and the scope keeps the first-form flag.
+fn ambiguous_thread_flag_hole(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
+    let start = usize::try_from(scope.feature_ordinal_offset()).ok()?;
+    let end = usize::try_from(scope.paired_byte_offset()).ok()?;
+    let first_form =
+        u64_from_index(start.checked_add(crate::layout::thread_hole_companion_tail::FLAGS)?);
+    (scope.kind() == scope::DesignFeatureKind::Thread
+        && scope.companion_suppressed.as_ref().map(|flag| flag.offset) == Some(first_form))
+    .then(|| super::thread::ambiguous_companion_hole(bytes.get(start..end)?))
+    .flatten()
 }
 
 fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {

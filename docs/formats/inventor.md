@@ -146,7 +146,7 @@ A schema or instance member that does not read gives up its own `protein-member`
 
 ## 8. External references
 
-`UFRxDoc` schemas 11 through 15 start with a u16 schema and a u16 section-version count. Schema 9 has the same grammar as schemas 11 through 14, except where this section states a schema-9 form. The section-version table governs optional header fields. When section-version entry 2 is 17, or when a schema-15 assembly has section-version entry 2 equal to 16 and original file-name state `0x0100`, each entry of the u32-counted level-of-detail table adds a u16 state and a counted UTF-16LE model-state identifier after its two-byte state, and the header-pair table and the u16 active level-of-detail state are absent. The schema-15 representation branch follows the header-pair table with a u16 state, a u16 design-view count, and a u16 representation prefix. Parts and assemblies then store that many design-view entries. Each entry is a counted UTF-16LE name and a counted UTF-16LE kind, and the entries keep the order of the design-view list. Both document kinds continue with a two-u16 secondary LOD state, a counted UTF-16LE active design-view name, and a two-u16 state pair; they omit the older header-version-flags field. The active design-view name selects one entry of the list. Schema 15 then stores a u32 and a u16 header state, one more u32, and the u16 invariant 1. The model-state table precedes the external-reference table. Each model-state record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 prefix count, u32 parameter count, the counted parameter records, and a suffix. A part's suffix has 77 bytes. An assembly's suffix has 77 bytes when section-version entry 2 is 16 or earlier and 81 bytes when it is 17 or later. Each parameter record contains a counted UTF-16LE name, u8 tag, u16 kind, u16 state, counted UTF-16LE value, and u16 trailer. In these two extended-table forms, the u32 model-state count includes every model state, and only the first model state has a record. At section-version entry 2 values 16 through 18, a parameter with tag 1 has no value field.
+`UFRxDoc` schemas 11 through 15 start with a u16 schema and a u16 section-version count. Schema 9 has the same grammar as schemas 11 through 14, except where this section states a schema-9 form. The section-version table governs optional header fields. When section-version entry 2 is 17, or when a schema-15 assembly has section-version entry 2 equal to 16 and original file-name state `0x0100`, each entry of the u32-counted level-of-detail table adds a u16 state and a counted UTF-16LE model-state identifier after its two-byte state, and the header-pair table and the u16 active level-of-detail state are absent. The schema-15 representation branch follows the header-pair table with a u16 state, a u16 design-view count, and a u16 representation prefix. Parts and assemblies then store that many design-view entries. Each entry is a counted UTF-16LE name and a counted UTF-16LE kind, and the entries keep the order of the design-view list. Both document kinds continue with a two-u16 secondary LOD state, a counted UTF-16LE active design-view name, and a two-u16 state pair; they omit the older header-version-flags field. The active design-view name selects one entry of the list. Schema 15 then stores a u32 and a u16 header state, one more u32 when section-version entry 2 is 16 or later, and the u16 invariant 1. The model-state table precedes the external-reference table. Each model-state record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 prefix count, u32 parameter count, the counted parameter records, and a suffix. A part's suffix has 77 bytes. An assembly's suffix has 77 bytes when section-version entry 2 is 16 or earlier and 81 bytes when it is 17 or later. Each parameter record contains a counted UTF-16LE name, u8 tag, u16 kind, u16 state, counted UTF-16LE value, and u16 trailer. In these two extended-table forms, the u32 model-state count includes every model state, and only the first model state has a record. At section-version entry 2 values 16 through 18, a parameter with tag 1 has no value field.
 
 Schemas before 15 store level-of-detail records at the same position, after the u32 LOD count. Each record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 member count, the members, and a zero-byte record terminator. A member contains a counted UTF-16LE occurrence key, a u8 kind, and a zero-byte member trailer. Kind 1 has no payload. Kind 2 inserts a two-u16 state pair and a counted UTF-16LE level-of-detail name of the referenced subassembly before the trailer. Other kinds are not implemented. The member keys are the decimal form of the occurrence key described below.
 
@@ -178,7 +178,7 @@ name UTF-16LE, name_count code units
 
 The extended header repeats after the name block: at most eight zero u16 values, marker `0x2080`, and the words 0, 1, 0. The property sections follow that second header. The name block counts as one entry of the occurrence table, so a table of `count` entries holds `count` records minus the number of name blocks. The header id of such a record names the first of its two entries, and the name block entry takes the next id: the occurrence of the record has `occurrence_id` equal to the header id plus 1. The ids of the assembly occurrence records then match the ids of these records. A name block that would exceed `count` ends the table read. The record of a name block has `reference_id` 0. The name stores a text of unknown role. It is not the title of the record and it is not stated as an occurrence name.
 
-Two property sections follow the header. Each starts with a u32 section value and u32 property count. A property contains a Boolean presence byte, u8 type tag, u32 value, the repeated type tag, the tag-selected value, and a u32 trailer. In the first property section, tag `0x03` holds the 16-byte document identifier of the component the occurrence instantiates, and tag `0x05` holds the component file name without its directory and extension. In either property section, tag `0x2e` holds a 16-byte identifier. Settings follow as counted UTF-16LE name, 16-byte identifier, and counted UTF-8 value records. The export section contains ten state bytes, version-selected padding, and either an empty count, a `0x00ffffff` or `0xffffffff` sentinel followed by zero u32, or a bounded typed export table. Saves from 2025 onward store no padding after the ten state bytes; they end the export section with a padding byte and a u32. In saves from 2026 onward, the occurrence with `reference_id` 0 adds a 16-byte document identifier and a u32 state after that u32. Each export entry contains a counted UTF-16LE name, the typed item list, eight state bytes, a u32 linked-name count, that many counted UTF-16LE names of other export entries, and, for saves from 2015 onward, one padding byte. In schema 9, an export entry ends after its eight state bytes: the linked-name count and the linked names are absent. Export item tag `0x1a` carries a 16-byte identifier. Each occurrence record is bounded by exhaustion of these nested counts.
+Two property sections follow the header. Each starts with a u32 section value and u32 property count. A property contains a Boolean presence byte, u8 type tag, u32 value, the repeated type tag, the tag-selected value, and a u32 trailer. In the first property section, tag `0x03` holds the 16-byte document identifier of the component the occurrence instantiates, and tag `0x05` holds the component file name without its directory and extension. In either property section, tag `0x2e` holds a 16-byte identifier. Settings follow as counted UTF-16LE name, 16-byte identifier, and counted UTF-8 value records. The export section contains ten state bytes, version-selected padding, and either an empty count, a `0x00ffffff` or `0xffffffff` sentinel followed by zero u32, or a bounded typed export table. Saves from 2022 onward store no padding after the ten state bytes; they end the export section with a padding byte and a u32. In saves from 2026 onward, the occurrence with `reference_id` 0 adds a 16-byte document identifier and a u32 state after that u32. Each export entry contains a counted UTF-16LE name, the typed item list, eight state bytes, a u32 linked-name count, that many counted UTF-16LE names of other export entries, and, for saves from 2015 onward, one padding byte. In schema 9, an export entry ends after its eight state bytes: the linked-name count and the linked names are absent. Export item tag `0x1a` carries a 16-byte identifier. Each occurrence record is bounded by exhaustion of these nested counts.
 
 ## 9. Assembly records
 
@@ -242,7 +242,7 @@ version_word u32 = 18
 
 The record ends after the last version word. `state_0` and `state_1` are the two `state` values of the later form.
 
-An `AmGraphics` record with type identifier `a26371cad011b2d30008bfbb21eddc09` or `07d0d0b9d4112d5f6000f8830e73fcb0` stores an assembly placement. Its common payload prefix contains u32 zero, u16 header identifier, u32 owner reference, u32 attribute reference, u8 state, and a compact 4-by-4 transform. The transform can start with optional u32 `0x00000203`, followed by a u16 set mask and a u16 zero mask. The 16 matrix elements use row-major bit positions. A clear zero-mask bit stores an f64 when the set-mask bit is clear and represents `1` when the set-mask bit is set. A set zero-mask bit represents `0` when the set-mask bit is clear and `-1` when the set-mask bit is set. Stored f64 values are finite.
+An `AmGraphics` record with type identifier `a26371cad011b2d30008bfbb21eddc09` or `07d0d0b9d4112d5f6000f8830e73fcb0` stores an assembly placement. Its common payload prefix contains u32 header value, u16 header identifier, u32 owner reference, u32 attribute reference, u8 state, and a compact 4-by-4 transform. The transform can start with optional u32 `0x00000203`, followed by a u16 set mask and a u16 zero mask. The 16 matrix elements use row-major bit positions. A clear zero-mask bit stores an f64 when the set-mask bit is clear and represents `1` when the set-mask bit is set. A set zero-mask bit represents `0` when the set-mask bit is clear and `-1` when the set-mask bit is set. Stored f64 values are finite.
 
 The active placement branch continues with u8 branch, u8 graphics state, u32 occurrence identifier, counted UTF-16LE label `"GRx"`, u16 invariant 1, u32 graphics index, u32 object reference, and the occurrence identifier again. Both occurrence-identifier fields are equal. The remaining branch-specific suffix is retained. A placement joins an occurrence through the exact occurrence identifier.
 
@@ -761,7 +761,7 @@ Type `008c10e1d11102e680006db1e13554c7` binds a circular entity to its center-po
 
 Type `58850511d211e39560000cb38932edb0` encodes a distance dimension. After the constraint header it stores `value:u32`, two entity references, and six f64 values. The constraint-header parameter drives the Euclidean distance between the two entities: between two points, from a point to a line's carrier, or between two parallel line carriers. When an operand is a line whose entity flags include bit `0x8000`, the parameter value is twice that distance.
 
-Type `100a0d59d111cae680006fb1e13554c7` encodes an angle dimension between two lines. After the constraint header it stores `value:u32`, two line references, two f64 values, and `flags:u16`. The constraint-header parameter, in radians, is the angle between the two line directions or its supplement.
+Type `100a0d59d111cae680006fb1e13554c7` encodes an angle dimension between two lines. After the constraint header it stores `value:u32`, two line references, two f64 values, and `flags:u16`. The constraint-header parameter, in radians, is the angle between the two line directions or its supplement. The reader states the ordered line operands and parameter as a neutral angle dimension. The sector selector remains native as `inventor:angle-flags:<flags>` and carries the loss `sketch.design-constraint-native`.
 
 Types `bf70e821d011d0d20008ccbc0663dc09`, `b07b170fd11196e680006fb1e13554c7`, `c0a3558fd1115ee0800066b1e13554c7`, `5052da64d1115ee0800066b1e13554c7`, `e07b9a5ad1115de0800066b1e13554c7`, and `107cdd0dd1119ce680006fb1e13554c7` encode midpoint, fix, horizontal-alignment, vertical-alignment, collinear, and symmetric relations. Their constraint-header parameter is null. After the constraint header:
 
@@ -1049,7 +1049,11 @@ Feature-label class identifier `ecf481729c4d5f925f2192b4a83096ac` identifies Thi
 
 A selection-list member of type `68888bbfd11105af000847b00524dc09` contains the versioned content header, a face-collection reference, and a parameter reference, then ends. The two references form the eight-byte Thicken selection tail. Control records in slots 13 and 14 use the feature-enumeration grammar.
 
-Slot 6 supplies the thickness length in internal centimetres. Slot 12 supplies a dimensionless value. Both parameters use the ownership rules of section 11. Part-operation value 3 selects a solid join, and value 2 selects a cut. Slot 0 supplies the selected support geometry through a selection list. Each non-null selection reference resolves in the same PmDc segment and identifies a native selection-property record.
+In segment major version 20, slot 6 is null. Slot 0 contains one selection wrapper whose face collection supplies all selected faces. The wrapper parameter equals the parameter of the sole feature dimension in slot 9. This length parameter supplies the distance and its expression binding. Slot 2 selects the negative direction when true and the positive direction when false. Slot 3 selects symmetric thickness when true; the distance is the total thickness, split equally on both sides. Slot 16 selects automatic blending. Part-operation values 1, 2, and 3 select new body, cut, and join respectively. The result collection is in slot 15.
+
+Feature-label class identifier `9ef02ca8e047869baa2223823f5506d2` identifies the surface-output form of Thicken. Part-operation value 5 selects surface output as a new sheet body. Slot 11 supplies the result surface-body wrapper and slot 15 is null. The wrapper parameter supplies the signed face offset, with direction from slot 2.
+
+In the other admitted forms, slot 6 supplies the thickness length in internal centimetres. Slot 12 supplies a dimensionless value. Both parameters use the ownership rules of section 11. Part-operation value 3 selects a solid join, and value 2 selects a cut. Slot 0 supplies the selected support geometry through a selection list. Each non-null selection reference resolves in the same PmDc segment and identifies a native selection-property record.
 
 In segment major versions 19 and 25, the following control tuple defines an in-place forward face offset:
 
@@ -1125,7 +1129,7 @@ The slot-12 plane has zero entity flags, three zero u32 values through segment m
 
 In segment major version 19, a plane-reference record of type `61b8480cd2110541600093b7b035c3b0` names the entity that supplied the slot-12 plane. After the content header it stores `state:i32`, `owner:u32`, the bytes `0x01` and `0x05`, `target:u32`, and `role:u32`. The state is -1. The owner and target are qualified, nonzero record references. The owner selects the slot-12 plane. A target of type `42df52ced011d0d20008ccbc0663dc09` is a work plane, and the supplied plane is that work plane when its origin and u and v axes give the same plane as the slot-12 plane. A supplying work plane that precedes the Mirror in the browser is a history node, and the Mirror consumes it as a dependency in place of a plane reference. For any other target, the Mirror keeps the stored plane record as its plane reference.
 
-In feature mode, the nonempty pattern participant list gives distinct ordered seeds. Each seed is a generic feature or pattern feature that precedes the mirror under the same model root. Slot 9 gives a nonempty ordered collection of distinct result surface-body records. In body mode, the pattern participant list is empty. Slot 10 gives a nonempty ordered collection of distinct source surface-body records. With a null slot 8, the source and result use the same surface-body identities. The source is the ordered set of those surface-body records. Each record that has a current-model body join in section 13.4 selects that body, and the source selects the ordered bodies only when every record has the join. With a null slot 8, the mirror label's participant list is empty.
+In feature mode, the nonempty pattern participant list gives distinct ordered seeds. Each seed is a generic feature or pattern feature that precedes the mirror under the same model root. A participant that is a sheet-metal flange, contour-flange, or face record (section 13.5) stands for the generic feature records in its reference list, in list order; each of those records is a seed, and no record is a seed more than once, directly or through a parent. Slot 9 gives a nonempty ordered collection of distinct result surface-body records. In body mode, the pattern participant list is empty. Slot 10 gives a nonempty ordered collection of distinct source surface-body records. With a null slot 8, the source and result use the same surface-body identities. The source is the ordered set of those surface-body records. Each record that has a current-model body join in section 13.4 selects that body, and the source selects the ordered bodies only when every record has the join. With a null slot 8, the mirror label's participant list is empty.
 
 In segment major version 19, the body-replacement Mirror form with content-header flags `0x6200` has true slots 6 and 7, false slot 11, null slots 8 and 9, and one source wrapper in the slot-10 collection. The other operands have the zero-option values above. Its participant list and label participant list are empty. Each non-null property reference is qualified; each null property reference is unqualified. The collection has content-header flags zero and type-2 metadata `[1, 0]`. The source wrapper has content-header flags `0x03004200` and a nonzero unqualified external body reference. The Mirror, collection, and wrapper have no header flag extension or stamps. The selected body is reflected about the slot-12 plane and retains its body identity. Body count, face count, and the other bodies remain unchanged. The source wrapper's body join in section 13.4, when it exists, selects the reflected body in the current model.
 
@@ -1135,17 +1139,27 @@ The generated body node has label class `5bb87e87ac4a0f14d314ef89ad8b5a7f`. It h
 
 Feature-label class `da1419b4d211dad0600012a99dccefb0` identifies Coil. Its owner uses the generic feature record grammar of this section. In segment major version 19, its type-2 property vector has 20 slots. The slots select these property records:
 
-| Slot | Property record |
+| Slot | Property record and role |
 | --- | --- |
-| 0 | Part-operation enumeration |
-| 1 | Boundary patch |
-| 2 | Work axis |
-| 3, 4, 10, 13 | Boolean |
-| 5 | Property reference |
-| 6, 7, 8, 9, 11, 12, 14, 15 | Numeric parameter |
+| 0 | Part-operation enumeration: 1 new body, 2 cut, 3 join, 4 intersect |
+| 1 | Boundary patch; its profile selection resolves through the entity link |
+| 2 | Work axis; origin and span define the axis line in centimetres |
+| 3 | Boolean axis-direction control |
+| 4 | Rotation Boolean of type `9f8f2a40d21120e66000aaabc8433cb0`: true counterclockwise, false clockwise |
+| 5 | Coil extent selector |
+| 6 | Pitch parameter in centimetres |
+| 7 | Height parameter in centimetres |
+| 8 | Revolution parameter, dimensionless |
+| 9 | Taper-angle parameter in radians |
+| 10 | Flat-start Boolean |
+| 11, 12 | Start angular-span parameters in radians |
+| 13 | Flat-end Boolean |
+| 14, 15 | End angular-span parameters in radians |
 | 16, 17 | Null |
 | 18 | Feature dimensions |
-| 19 | Object collection |
+| 19 | Object collection of result-body wrappers |
+
+The rotation Boolean uses the Boolean grammar. The Coil extent selector has type `b80cb14fd21158d6600013a99dccefb0`. After the content header it stores `type_value:i16 = 3`, `value:u16`, and `terminal:u32 = 0`. The selector values are 0 for pitch and revolutions, 1 for revolutions and height, 2 for pitch and height, and 3 for spiral. The active parameters are slots 6 and 8, 7 and 8, 6 and 7, and 6 and 8 respectively. Inactive parameters remain stored. A numeric parameter retains its unit and formula references through section 11.
 
 ### 13.1 Feature history
 
@@ -1265,7 +1279,7 @@ The slot-3 enumeration selects the tool reference. Value 2 selects the work plan
 
 The slot-0 enumeration has type value 3. Value 3 is a solid split: the slot-1 Boolean is false, slot 2 is null, the slot-4 boundary-patch list is empty, the slot-7 selection has one surface-body wrapper, and the slot-9 collection has two distinct surface-body wrappers. The slot-7 wrapper is the body that the tool partitions. The slot-9 wrappers are the result bodies, one for each side of the tool. A work-plane tool is a work-plane browser node (section 13.1), and the split extends its plane through the body. A surface tool is a surface-body wrapper distinct from the slot-7 wrapper, and the split extends its faces through the body.
 
-In segment major version 19, the selected-face split has a type-2 property list with ten slots and slot-0 type/value `(3, 2)`. Slot 1 is false. Slot 2 is a face collection with one face item. The face item has a type-2 index list with one nonzero u32 selector. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty boundary-patch list. The slot-2, slot-4, and slot-7 reference lists have type 2. Slot 5 identifies the work plane. Slot 6 is false or true; both values retain every resulting face region. The Booleans in slots 1 and 6 have an empty name and a zero name-value word. Slot 7 is a body selection with one surface-body wrapper. Slots 8 and 9 are unqualified null references. Slots 0 through 7 and the face-collection and body-selection members are qualified references. The plane partitions the selected faces. The selected body keeps its wrapper identity, volume, and surface area. The slot-7 wrapper is also the result-body identity.
+In segment major version 19, the selected-face split has a type-2 property list with ten slots and slot-0 type/value `(3, 2)`. Slot 1 is false. Slot 2 is a face collection with one face item. The face item has a type-2 index list with one nonzero u32 selector. Slot 3 has type/value `(4, 2)`. Slot 4 is an empty boundary-patch list. The slot-2, slot-4, and slot-7 reference lists have type 2. Slot 5 identifies the work plane. Slot 6 is false or true; both values retain every resulting face region. The Booleans in slots 1 and 6 have an empty name and a zero name-value word. Slot 7 is a body selection with one surface-body wrapper. Slots 8 and 9 are unqualified null references. Slots 0 through 7 and the face-collection and body-selection members are qualified references. The plane partitions the selected faces. The selected body keeps its wrapper identity, volume, and surface area. The slot-7 wrapper is also the result-body identity. The selected-face operand grammar is independent of the segment major version. Outside segment major version 19, the decoder applies the same face-control reading, retains every resulting face region, and charges `feature.split-face-controls-assumed`.
 
 In segment major version 19, the surface-tool body trim has a type-2 property list with ten slots and slot-0 type/value `(3, 1)`. Slot 1 is false. Slots 2, 5, and 9 are unqualified null references. Slot 3 has type/value `(4, 3)`. Slot 4 is an empty type-2 boundary-patch list. Slot 6 is false. Both Booleans have an empty name and a zero name-value word. Slot 7 is a type-2 body selection with one qualified surface-body member. Slot 8 is a distinct surface-body wrapper that supplies the trimming surface. Both wrappers have non-null unqualified body references. Slots 0, 1, 3, 4, 6, 7, and 8 are qualified references. The surface trims the selected body, and the slot-7 wrapper identifies the modified result body.
 
@@ -1314,6 +1328,27 @@ terminal u32
 The version-19 component ends after `terminal`. In segment major versions 23, 25, and 31, the component has a four-byte suffix, `suffix_state:u32 = 0`, after `terminal`, then ends. The four references and the terminal reference are non-null qualified references in the same segment. Their target types, in order, are `9f34363fd31191b5c0000385e89c6b4f`, `604d8790d011f8d10008cabc0663dc09`, `184d8790d011f8d10008cabc0663dc09`, `d77e5d25d311f2b5c0000385e89c6b4f`, and `a7fbcb1db64f16cfe979019eae94a4df`. The third reference selects a transform record. The result-body wrapper selects the current-model body independently of that reference.
 
 ### 13.5 Attached plates and bend properties
+
+A Corner Seam feature has a 20-slot property list. Its native sheet-metal form retains the source kind and the selected edges. The Corner Seam slots are:
+
+| Slot | Operand |
+| ---: | --- |
+| 0 | Seam and gap-measure enumeration, type 8 |
+| 1 | Reverse overlap Boolean |
+| 2 | Thickness parameter |
+| 3 | Gap length parameter |
+| 4 | Auxiliary length parameter |
+| 5 | Edge collection |
+| 12 | Relief size length parameter |
+| 13 | Relief shape enumeration |
+| 18 | Overlap ratio parameter |
+| 19 | Result body collection |
+
+The slot-0 enumeration combines seam option and gap measurement. Its readings are no overlap with maximum gap, no overlap with face/edge distance, and overlap. Slot 1 reverses the overlap side. Slot 18 stores the overlap ratio as a scalar parameter. Slot 13 selects round, square, tear, trim to bend, linear weld, or arc weld relief. Slot 12 stores the relief size independently of the selected shape.
+
+The native sheet-metal options retain seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
+
+The flange corner control below configures a child corner. A separate Corner Seam stores its controls in its own property slots.
 
 The 17-property attached-plate form has these slots:
 
@@ -1387,6 +1422,12 @@ The corner-control values configure the flange's corner child feature. The plate
 
 The attachment selection list contains a type-2 reference list after the versioned content header and stamps. Each member selects a selection wrapper of type `799c7cfa5a4ef5b2597b6494fc798db5`. A wrapper contains the versioned content header and stamps followed by `edges:u32`, then ends. `edges` references an edge collection. Its edge-item indexes name edge-selector source indexes as defined in section 13. This path selects edges on the input sheet. It does not name the new plate's profile edges. The plate and bend edge collection can be empty while the attachment selection list is nonempty.
 
+The plate of a plate-and-bend face record joins the existing sheet at one edge. The 17-property form can store the joined edge in slot 5: slot 5 is an edge collection with one edge item, and slots 9 through 14 are null. The item's index reference is an edge-selector source index as defined in section 13. The archived edge revision of the existing sheet that carries an `INV_NMX_MATCHED_ATTRIB` with qualifier 0 and that source index is the joined edge. The slot-7 edge collection is shared with the bend and can be nonempty. A plate with null slots 5 and 12 stores no attachment selection, in the 15-property form and in the 17-property form: no record of the plate, the bend, or the face record names the joined edge. The 15-property form has the attachment control in slot 4 and null slots 9 through 14. A plate whose slots 4 and 9 through 13 are null has no attachment control; it is not an attached plate.
+
+The matching attributes of one selector source index and key can lie on several edge revisions of different geometry in the construction history. The edge that an attached plate selects is the revision of the matching owner that is live in the state before the plate, as section 13.10 defines the state before a feature. The selection resolves when exactly one owner is live in that state.
+
+The generator array of the selector of a joined edge lists source indexes of the records that produced the edge revision. Each value is the `source_index` of exactly one feature record or one pattern feature record of the plate's segment, and the record precedes the plate in the browser history. Plate, bend, extrusion, mirror, and rectangular pattern records occur as generators. A bend record generates edges of its plate, so a plate that joins an edge of an earlier bend follows the plate-and-bend pair of that bend. The joined edge has no producer when a generator value names no record, names more than one record, or names a record that is not part of the neutral history.
+
 Feature-label class `f258f74cd3114f24600047a99dccefb0` identifies a bend. Its 11-property form has these slots:
 
 | Slot | Operand |
@@ -1404,6 +1445,8 @@ Feature-label class `f258f74cd3114f24600047a99dccefb0` identifies a bend. Its 11
 | 10 | Boolean control |
 
 The 9-property bend form has slots 0 through 8 of that table. Its slot 5 holds the surface-body property shared with plate slot 6, and it has no slot 9 and no slot 10.
+
+The bend of a 15-property plate with null slots 9 through 14 shares plate slots 7, 3, 4, and 6 at bend slots 0, 2, 3, and 5, and slot 0 is an empty edge collection. Its slots 4 and 7 hold relief and transition records of the bend itself, because plate slots 10 and 11 are null. A bend of this form names no attachment: the plate stores none, and no bend slot selects an edge.
 
 Type `08dcddc3d311d0976000a7a99dccefb0` stores the flange parent. It contains the state content header without stamps, `state:i32`, a type-2 reference list, and `value:u32`, then ends. The reference list selects the plate, bend, and corner generic-feature records in that order. The parent's feature label has four ordered participants: the consumed planar sketch, that plate, that bend, and that corner. The consumed sketch defines the plate's planar profile. The attached-plate slot-0 kernel selection stores its construction wire; that wire is not the closed boundary of the consumed sketch.
 
@@ -1633,6 +1676,12 @@ The body selection names one body. The stationary face item selects one face. Th
 
 In the projected form, slot 3 is Boolean true, the fold list is empty, and the fold enumeration is `(5, 1)`. The Unfold keeps the slot-1 face item as its stationary face and the slot-2 face collection as its bend faces. The Refold has no source Unfold.
 
+Feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0` identifies a sheet-metal Cut with 20 or 34 property slots. Slot 0 references the part-operation enumeration `(5, 2)`. Slot 6 references an extent enumeration of type 11 before segment major version 22 and type 12 from version 22. The feature label has one sketch participant.
+
+The 20-property Cut has a boundary patch in slot 1, a direction in slot 2, parameters in slots 4 and 5, Booleans in slots 3, 7, 16, and 18, feature dimensions in slot 15, and a result object collection in slot 19. Slot 4 references the distance parameter. Slot 5 references the taper parameter. Extent value 1 selects distance and value 5 selects through-all. Slot 16 is the cut-across-bends Boolean. A cut across bends terminates through all material. Slot 18 is the cut-normal-to-flat Boolean.
+
+The 34-property Cut has slots 0 through 7 and slot 15 in the roles of the 20-property Cut. Slot 26 is its result object collection. Slots 31 and 33 are Booleans. Slots 8 through 14, 16 through 25, 27 through 30, and 32 are null. The decoder reads a 34-property Cut only when these slots are null; otherwise the Cut stays native with `feature.extrusion-operands-native`. Slot 23 is null, so the 34-property Cut does not store the extrusion's copy of the slot-1 boundary patch. The decoder reads slot 31 as the cut-across-bends Boolean and slot 33 as the cut-normal-to-flat Boolean, in the order of slots 16 and 18, and charges the Cut layout assumption.
+
 ### 13.6 Rectangular patterns
 
 Feature-label class `dac27a76d2110d2e60002aab01f31bb0` identifies a rectangular pattern. In feature mode, the participant list of the pattern record gives the seed feature records in seed order. Each seed is a distinct feature or pattern-feature record in the same segment and precedes the pattern in the same model history.
@@ -1727,7 +1776,7 @@ A body key of a surface-body wrapper is the entity identifier of the kernel-enti
 
 A Split with a solid target is bound only when its target body key leaves between the two states. The target wrapper is the slot-7 surface-body wrapper of the Split (section 13.3). The key is the key of a body record live in `state_before` and of no body record live in `state_after`. A Base feature or a derived stored-body feature (`derived_part`, class `eecb298e…`; section 13.4) is bound only when the body key of its result wrapper, the slot-1 wrapper of the feature (section 13.4), is the key of a body record live in `state_after` and of none in `state_before`. The two checks refuse a feature whose key does not resolve, whose state before is absent, or whose key does not change as stated. The disappearance or appearance of a body key without a naming tag that lists the source index does not bind a feature. Features of other kinds are bound by the naming tag alone.
 
-A bound Split or Base feature that projects to a neutral feature has a history body when the state that holds its body materializes to a closed solid. The state is `state_before` for a Split and `state_after` for a Base. The record table of a state has, for each slot of the entity-version map of the state, the record of the revision that the map selects. The record index is the slot, and each non-negative reference names the slot of the revision it referred to. The table exists when every reference names a slot of the map. The body of the feature is the `body` record with the checked body key, and the records it reaches through references. The body is closed when it is a solid body and each edge that has a carrier joins exactly two coedges. A carrier that a procedural construction produces has a solved form when it has a solved cache. A carrier without a solved form gives no history body. The history body of a Split is consumed by the Split feature. The history body of a Base is produced by the Base feature. A bound derived feature has no history body. The bound Split and Base features of a part that have a body key and the state that holds the body are numbered from zero in record order. The history body of feature `n` is `inventor:history-body:nest#h<n>`, with `n` in four decimal digits. The reader gives up a history body by that id when the carrier header or the state does not read, a carrier has no solved form, the body is not closed, the feature does not project, or the body passes the cap of history bodies of the part. A decoded state without a body record that has the body key gives no history body. A history body that the operation of its feature does not name, or whose state identifier no record holds, is a loss.
+A bound Split or Base feature that projects to a neutral feature has a history body when the state that holds its body materializes to a closed solid. The state is `state_before` for a Split and `state_after` for a Base. The record table of a state has, for each slot of the entity-version map of the state, the record of the revision that the map selects. The record index is the slot, and each non-negative reference names the slot of the revision it referred to. The table exists when every reference names a slot of the map. The body of the feature is the `body` record with the checked body key, and the records it reaches through references. The body is closed when it is a solid body and each edge that has a carrier joins exactly two coedges. A carrier that a procedural construction produces has a solved form when it has a solved cache. A carrier without a solved form gives no history body. The history body of a Split is consumed by the Split feature. The history body of a Base is produced by the Base feature. A bound derived feature has no history body. A bound feature without a body key whose `state_after` holds exactly one body has a history body: that body, in `state_after`. The reader reads it as the result of the feature and charges `feature.result-body-assumed`, because no record names the body as the result. A state with no body or with more than one body gives such a feature no history body. The bound Split and Base features of a part that have a body key and the state that holds the body are numbered from zero in record order, followed by the bound features with a sole-body state in record order. The history body of feature `n` is `inventor:history-body:nest#h<n>`, with `n` in four decimal digits. The reader gives up a history body by that id when the carrier header or the state does not read, a carrier has no solved form, the body is not closed, the feature does not project, or the body passes the cap of history bodies of the part. A decoded state without a body record that has the body key gives no history body. A history body that the operation of its feature does not name, or whose state identifier no record holds, is a loss.
 
 When the carrier has a `delta_state` record and the chain has no states, or the state scan passes its work limit, the reader gives up the chain as a `history-chain` part. The part starts at the first `delta_state` record and ends at the end of the kernel bytes. The features then have no history states. When the reader retains the whole carrier, the part keeps only its length and digest.
 
@@ -1805,7 +1854,23 @@ upper f64
 lower f64
 ```
 
-A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. A thread, counterbore, or countersink note is a hole note of open item DE-15.
+A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. Counterbore and countersink notes are hole notes of open item DE-15.
+
+In a thread hole note, two counted UTF-16LE texts precede the first run of four hole parameters, and the thread fields follow it:
+
+```text
+size counted UTF-16LE
+designation counted UTF-16LE
+hole parameters reference[4]   264d8790d011f8d10008cabc0663dc09
+bytes[3]
+tap_drill counted UTF-16LE
+class counted UTF-16LE
+byte u8
+value u32
+text counted UTF-16LE
+```
+
+Its text shows `<THDCD>`. Open item DE-15 gives the reading of its diameter.
 
 A leader annotation has owner type `a7d4b06f6d472bf657d38bab5ce59050`. Its feature label selects that owner.
 

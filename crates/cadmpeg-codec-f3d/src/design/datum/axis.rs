@@ -26,6 +26,7 @@ use super::MM_PER_CM;
 
 const EPS_ENDPOINT_CM: f64 = 1.0e-9;
 const NORMAL_TO_FACE_AT_POINT: u32 = 18;
+const PERPENDICULAR_AT_POINT: u32 = 19;
 const FACE_RECIPE_SELECTION_TYPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const DIRECT_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
@@ -406,7 +407,8 @@ pub(crate) fn read(
                     .filter(|relations| {
                         relations.len() == axis.inputs.len()
                             && geometry
-                            && parameters_zero
+                            && (parameters_zero
+                                || *reference_type == ReadField::Value(PERPENDICULAR_AT_POINT))
                             && candidate.complete
                             && !leading_layout_assumed
                     })
@@ -525,10 +527,11 @@ pub(crate) fn read(
 
 /// The relations that the inputs of a run take under the rule of
 /// `reference_type`: `16`, the line where two planes meet; `8`, a straight
-/// edge; `6`, the axis of a face of revolution. `None` for another rule, or a
-/// run that does not hold that many distinct same-segment inputs read in full,
-/// each without an inline class other than the recipe selection, none of which
-/// names a record with a point-data frame.
+/// edge; `6`, the axis of a face of revolution; `19`, the line through a point
+/// perpendicular to a face, whose one input is the face. `None` for another
+/// rule, or a run that does not hold that many distinct same-segment inputs
+/// read in full, each without an inline class other than the recipe selection,
+/// none of which names a record with a point-data frame.
 fn rule_roles(
     reference_type: ReadField<u32>,
     run: &AxisReferenceRun,
@@ -536,10 +539,11 @@ fn rule_roles(
 ) -> Option<Vec<Relation>> {
     use crate::records::feature::path_features::pipe::RECIPE_GUID;
 
-    let relations = match reference_type.value()? {
+    let relations = match reference_type.value().copied()? {
         16 => vec![Relation::Coincident, Relation::Coincident],
         8 => vec![Relation::Coincident],
         6 => vec![Relation::AxisOf],
+        PERPENDICULAR_AT_POINT => vec![Relation::Perpendicular],
         _ => return None,
     };
     let targets = run

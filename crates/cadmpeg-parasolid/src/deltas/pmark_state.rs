@@ -97,12 +97,6 @@ impl PmarkState {
     pub const fn delta_is_forward(self) -> bool {
         self.delta_is_forward
     }
-
-    /// Transmitted key of the mark's delta.
-    #[must_use]
-    pub const fn delta_key(self) -> u32 {
-        self.delta_key
-    }
 }
 
 #[cfg(test)]

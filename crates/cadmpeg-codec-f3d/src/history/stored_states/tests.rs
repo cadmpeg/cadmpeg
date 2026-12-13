@@ -9,43 +9,18 @@ use cadmpeg_core::decode::{DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::history_records::{
-    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
-};
+use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
 use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
-fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
-    AsmDeltaState {
-        id: format!("history:state#{state_id}"),
-        parent: "history".into(),
-        byte_offset: 0,
+fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
+    DeltaStateView {
         state_id,
-        version_flag: 1,
-        state_flag: 0,
+        node_index: 1,
         previous_ref: None,
         next_ref: None,
-        node_index: state_id,
-        partner_ref: None,
-        owner_ref: 0,
-        bulletin_boards: vec![AsmBulletinBoard {
-            id: format!("history:board#{state_id}").into(),
-            parent: "history".into(),
-            byte_offset: 0,
-            owner_ref: 0,
-            number: 0,
-            changes: changes
-                .into_iter()
-                .map(|kind| AsmEntityChange {
-                    id: String::new().into(),
-                    parent: String::new().into(),
-                    byte_offset: 0,
-                    kind,
-                })
-                .collect(),
-        }],
+        changes,
         records: Vec::new(),
-        transition: None,
     }
 }
 
@@ -55,18 +30,15 @@ fn a_slot_that_a_later_board_updates_twice_stays_ambiguous_until_an_earlier_boar
     ambiguous.undo(&state(
         9,
         vec![
-            AsmEntityChangeKind::Update { old: 1, new: 5 },
-            AsmEntityChangeKind::Update { old: 2, new: 5 },
-            AsmEntityChangeKind::Update { old: 3, new: 6 },
+            EntityChange::Update { old: 1, new: 5 },
+            EntityChange::Update { old: 2, new: 5 },
+            EntityChange::Update { old: 3, new: 6 },
         ],
     ));
     assert_eq!(ambiguous.first(), Some((5, 9)));
-    ambiguous.undo(&state(
-        8,
-        vec![AsmEntityChangeKind::Update { old: 4, new: 6 }],
-    ));
+    ambiguous.undo(&state(8, vec![EntityChange::Update { old: 4, new: 6 }]));
     assert_eq!(ambiguous.first(), Some((5, 9)));
-    ambiguous.undo(&state(7, vec![AsmEntityChangeKind::Insert { new: 5 }]));
+    ambiguous.undo(&state(7, vec![EntityChange::Insert { new: 5 }]));
     assert_eq!(ambiguous.first(), None);
 }
 
@@ -76,9 +48,9 @@ fn a_board_that_updates_each_slot_once_leaves_no_slot_ambiguous() {
     ambiguous.undo(&state(
         9,
         vec![
-            AsmEntityChangeKind::Update { old: 1, new: 5 },
-            AsmEntityChangeKind::Update { old: 3, new: 6 },
-            AsmEntityChangeKind::Delete { old: 7 },
+            EntityChange::Update { old: 1, new: 5 },
+            EntityChange::Update { old: 3, new: 6 },
+            EntityChange::Delete { old: 7 },
         ],
     ));
     assert_eq!(ambiguous.first(), None);
@@ -451,6 +423,57 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
             want.state
         );
     }
+}
+
+/// A sink that uses no state after the first `left` states it takes.
+struct Taking {
+    left: usize,
+    taken: Vec<Want>,
+}
+
+impl super::Sink for Taking {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, _: Result<StateRecords, String>) {
+        self.taken.push(want.clone());
+        self.left = self.left.saturating_sub(1);
+    }
+
+    fn done(&self) -> bool {
+        self.left == 0
+    }
+}
+
+#[test]
+fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let all =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    assert!(all.len() > 1);
+    let mut sink = Taking {
+        left: 1,
+        taken: Vec::new(),
+    };
+    let read = crate::test_support::with_decode_context(|ctx| {
+        StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+            .read(
+                ctx,
+                &blob(&bytes),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                },
+                &wanted,
+                &mut sink,
+            )
+            .expect("no ceiling")
+    });
+    assert!(read.is_ok(), "{:?}", read.err());
+    assert_eq!(sink.taken, [all[0].0.clone()]);
 }
 
 #[test]

@@ -79,13 +79,13 @@ impl MapEntry {
 
     /// Node index of the entry.
     #[must_use]
-    pub fn index(self) -> u32 {
+    pub(crate) fn index(self) -> u32 {
         self.0.into()
     }
 
     /// Node type of the entry.
     #[must_use]
-    pub fn kind(self) -> u16 {
+    pub(crate) fn kind(self) -> u16 {
         self.1.into()
     }
 

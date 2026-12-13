@@ -1,39 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Source-less generation: a `solidcraft/57` design written from the neutral
+//! Source-less generation: a `solidcraft/87` design written from the neutral
 //! model alone.
 //!
-//! The builder writes the design parameters and the primitive features (box,
-//! cylinder, cone, sphere, torus) in timeline order. It never writes a
-//! `cache/`: `SolidCraft` evaluates the history on open and rebuilds it. Any
-//! other feature, and geometry that no feature builds, has no serializer yet
-//! and is refused by name instead of dropped. A feature's dimensions are
-//! numbers in millimetres, so they do not follow a parameter.
+//! The builder writes design parameters, supported planar sketches, extrudes,
+//! and primitive features in timeline order. A model without history uses a
+//! STEP import. A stored base feature writes a STEP import of the bodies it
+//! held before later features changed them. `SolidCraft` evaluates the history
+//! on open and rebuilds the cache. Feature dimensions preserve parameter bindings.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
 
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
-    EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
+    evaluation_stale, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
+    DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
+    WritePath,
 };
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode};
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use cadmpeg_ir::report::export::{
+    CensusBasis, EntityCensus, FeatureLowering, FeatureOperationKind, FreezeBoundary,
+    LoweringOutcome, LoweringReport,
+};
 use serde_json::{Map, Value};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, System, ZipWriter};
 
+use super::assembly::AssemblyPlan;
+use super::lower::{LoweredDesign, LoweredFeature};
 use crate::dialect::CURRENT_FORMAT;
+use crate::loss::SolidcraftLossCode;
 use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 /// How far a partial primitive's bound may be from the full range and still
@@ -55,9 +64,69 @@ fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
 }
 
-/// A length as the expression text `SolidCraft` reads.
-fn mm(value: f64) -> Value {
-    Value::String(format!("{value} mm"))
+fn operation_kind(operation: &FeatureOperation) -> String {
+    match operation {
+        FeatureOperation::Native { kind, .. } => format!("Native:{}", kind.as_str()),
+        FeatureOperation::Unresolved { family, .. } => format!("Unresolved:{family:?}"),
+        other => format!("{other:?}")
+            .split(['(', '{', ' '])
+            .next()
+            .unwrap_or("Feature")
+            .to_owned(),
+    }
+}
+
+fn record_modifier_targets(
+    lineage: &mut super::lower::Lineage,
+    feature: &cadmpeg_ir::design::ids::FeatureId,
+    record: &Value,
+) -> Result<(), CodecError> {
+    if record.get("operation").and_then(Value::as_str) == Some("new_body") {
+        return Ok(());
+    }
+    let names = explicit_body_names(record);
+    if names.is_empty() {
+        // The JSON does not constrain a body. Recording the sole active body
+        // would make a later pattern of this feature seal only that body,
+        // while SolidCraft applies the copy to every overlapping body.
+        return lineage.refuse_untargeted();
+    }
+    for body in &names {
+        lineage.require_body(body)?;
+    }
+    lineage.feature_targets.insert(feature.clone(), names);
+    Ok(())
+}
+
+fn explicit_body_names(record: &Value) -> Vec<String> {
+    let listed = |key: &str| -> Option<Vec<String>> {
+        let names: Vec<String> = record
+            .get(key)
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        (!names.is_empty()).then_some(names)
+    };
+    if let Some(names) = listed("targets").or_else(|| listed("participants")) {
+        return names;
+    }
+    record
+        .get("body")
+        .or_else(|| record.get("target"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(|name| vec![name.to_owned()])
+        .unwrap_or_default()
+}
+
+fn name_refusal(error: CodecError, name: &str) -> CodecError {
+    match error {
+        CodecError::NotImplemented(reason) => refuse(format!("{name}: {reason}")),
+        error => error,
+    }
 }
 
 fn near(value: f64, target: f64) -> bool {
@@ -68,43 +137,20 @@ fn point(values: [f64; 3]) -> Value {
     json!([values[0], values[1], values[2]])
 }
 
-/// The value of a dimension: its literal, or the value of its parameter.
-fn amount<T: Copy>(
-    ir: &CadIr,
-    dimension: Option<&Dimension<T>>,
-    literal: impl Fn(T) -> f64,
-    what: &str,
-) -> Result<f64, CodecError> {
-    let number = |id: &cadmpeg_ir::design::ids::ParameterId| {
-        ir.design
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == *id)
-            .and_then(|parameter| match parameter.value.as_ref()? {
-                cadmpeg_ir::design::parameter::ParameterValue::Number(value) => Some(value.get()),
-                _ => None,
-            })
-    };
-    match dimension {
-        Some(Dimension::Literal(value)) => Some(literal(*value)),
-        Some(Dimension::Parameter(id)) => number(id),
-        Some(Dimension::Negated(id)) => number(id).map(|value| -value),
-        None => None,
-    }
-    .ok_or_else(|| refuse(format!("a primitive has no numeric {what}")))
-}
-
-/// The value of a radius stated as a radius or a diameter.
-fn radius<T: Copy>(
-    ir: &CadIr,
+fn radius_expression<T: Copy>(
     dimension: Option<&RadialDimension<T>>,
+    names: &super::expr::Names,
     literal: impl Fn(T) -> f64,
-    what: &str,
-) -> Result<f64, CodecError> {
+) -> Result<String, CodecError> {
     match dimension {
-        Some(RadialDimension::Radius(value)) => amount(ir, Some(value), literal, what),
-        Some(RadialDimension::Diameter(value)) => Ok(amount(ir, Some(value), literal, what)? / 2.0),
-        None => Err(refuse(format!("a primitive has no numeric {what}"))),
+        Some(RadialDimension::Radius(value)) => {
+            super::expr::dimension(Some(value), names, literal, " mm")
+        }
+        Some(RadialDimension::Diameter(value)) => Ok(format!(
+            "({}) / 2",
+            super::expr::dimension(Some(value), names, literal, " mm")?
+        )),
+        None => Err(refuse("a primitive has no radius")),
     }
 }
 
@@ -134,13 +180,17 @@ fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecEr
 }
 
 /// The `SolidCraft` feature record of one neutral feature.
-fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value, CodecError> {
+fn feature(
+    names: &super::expr::Names,
+    neutral: &Feature,
+    id: u64,
+    index: usize,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
     let name = neutral.name.as_deref();
     let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
-        return Err(refuse(format!(
-            "{label} is not a primitive: this writer has a serializer for primitives only"
-        )));
+        return Err(refuse(format!("{label} has no serializer")));
     };
     // An absent placement is the model frame.
     let (origin, [x, y, z]) = match &primitive.placement {
@@ -165,7 +215,6 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
     };
     let upright = near(z[0], 0.0) && near(z[1], 0.0) && near(z[2], 1.0);
     let square = upright && near(x[0], 1.0) && near(y[1], 1.0);
-    let suppressed = matches!(neutral.suppressed, Some(Dimension::Literal(true)));
     let kind = match &primitive.shape {
         PrimitiveShape::Box { .. } => "box",
         PrimitiveShape::Cylinder { .. } => "cylinder",
@@ -188,8 +237,11 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
         ("type".to_owned(), json!(kind)),
         ("operation".to_owned(), json!(operation(primitive, &label)?)),
     ]);
-    let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| {
-        amount(ir, value, cadmpeg_ir::scalar::Angle::get, "angle").map(|value| near(value, target))
+    let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| match value {
+        Some(Dimension::Literal(value)) => Ok(near(value.get(), target)),
+        _ => Err(refuse(
+            "a primitive has an unresolved or parameterized angular range",
+        )),
     };
     let partial = || {
         refuse(format!(
@@ -210,13 +262,13 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("corner".into(), point(origin));
             for (key, side) in ["length", "width", "height"].iter().zip(size) {
-                let side = amount(
-                    ir,
+                let side = super::expr::dimension(
                     side.as_ref(),
+                    names,
                     cadmpeg_ir::scalar::PositiveLength::get,
-                    key,
+                    " mm",
                 )?;
-                fields.insert((*key).into(), mm(side));
+                fields.insert((*key).into(), Value::String(side));
             }
         }
         PrimitiveShape::Cylinder {
@@ -229,20 +281,15 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("base".into(), point(origin));
             fields.insert("axis".into(), point(z));
-            let height = amount(
-                ir,
+            let height = super::expr::dimension(
                 height.as_ref(),
+                names,
                 cadmpeg_ir::scalar::PositiveLength::get,
-                "height",
+                " mm",
             )?;
-            fields.insert("height".into(), mm(height));
-            let r = radius(
-                ir,
-                r.as_ref(),
-                cadmpeg_ir::scalar::PositiveLength::get,
-                "radius",
-            )?;
-            fields.insert("radius".into(), mm(r));
+            fields.insert("height".into(), Value::String(height));
+            let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+            fields.insert("radius".into(), Value::String(r));
         }
         PrimitiveShape::Cone {
             radii,
@@ -254,21 +301,20 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("base".into(), point(origin));
             fields.insert("axis".into(), point(z));
-            let height = amount(
-                ir,
+            let height = super::expr::dimension(
                 height.as_ref(),
+                names,
                 cadmpeg_ir::scalar::PositiveLength::get,
-                "height",
+                " mm",
             )?;
-            fields.insert("height".into(), mm(height));
+            fields.insert("height".into(), Value::String(height));
             for (key, r) in ["radius", "top_radius"].iter().zip(radii) {
-                let r = radius(
-                    ir,
+                let r = radius_expression(
                     r.as_ref(),
+                    names,
                     cadmpeg_ir::scalar::NonNegativeLength::get,
-                    key,
                 )?;
-                fields.insert((*key).into(), mm(r));
+                fields.insert((*key).into(), Value::String(r));
             }
         }
         PrimitiveShape::Sphere {
@@ -287,13 +333,8 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
                 return Err(tilted());
             }
             fields.insert("center".into(), point(origin));
-            let r = radius(
-                ir,
-                r.as_ref(),
-                cadmpeg_ir::scalar::PositiveLength::get,
-                "radius",
-            )?;
-            fields.insert("radius".into(), mm(r));
+            let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+            fields.insert("radius".into(), Value::String(r));
         }
         PrimitiveShape::Torus {
             radii,
@@ -312,8 +353,9 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
             }
             fields.insert("center".into(), point(origin));
             for (key, r) in ["major", "minor"].iter().zip(radii) {
-                let r = radius(ir, r.as_ref(), cadmpeg_ir::scalar::PositiveLength::get, key)?;
-                fields.insert((*key).into(), mm(r));
+                let r =
+                    radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+                fields.insert((*key).into(), Value::String(r));
             }
         }
         _ => {}
@@ -321,74 +363,1236 @@ fn feature(ir: &CadIr, neutral: &Feature, id: u64, index: usize) -> Result<Value
     Ok(Value::Object(fields))
 }
 
-/// The features in the order of the timelines, then any other feature.
-fn ordered(ir: &CadIr) -> Vec<&Feature> {
-    let members: Vec<_> = ir
-        .design
-        .containers
-        .iter()
-        .filter_map(|container| match container {
-            Container::Ordered {
-                kind: OrderedKind::Timeline,
-                members,
-                ..
-            } => Some(members),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|member| match member {
-            Member::Feature(id) => ir.design.features.iter().find(|feature| feature.id == *id),
-            Member::Container(_) => None,
-        })
-        .collect();
-    let rest = ir
-        .design
+fn is_omitted_timeline_marker(
+    item: &LoweredFeature,
+    assembly: &AssemblyPlan,
+    has_joints: bool,
+) -> Result<bool, CodecError> {
+    let represented = match &item.feature.definition.operation {
+        FeatureOperation::Place(place) => {
+            place.placement.is_none()
+                && place.scale.is_none()
+                && place.base.is_none()
+                && place.packaged.is_none()
+                && place.constraints.is_empty()
+                && place.native_options.is_empty()
+                && assembly.occurrences.contains_key(&place.occurrence)
+        }
+        FeatureOperation::Native {
+            kind,
+            native_options,
+            ..
+        } => {
+            let present = match kind.as_str() {
+                "f3d:Canvas" => return Ok(true),
+                "f3d:NewComponent" => !assembly.component_records.is_empty(),
+                "f3d:Ground" => assembly
+                    .occurrence_records
+                    .iter()
+                    .any(|record| record["grounded"] == true),
+                "f3d:Position" => !assembly.occurrence_records.is_empty() && !has_joints,
+                _ => return Ok(false),
+            };
+            present && native_options.is_empty()
+        }
+        _ => return Ok(false),
+    };
+    if !represented
+        || item.suppressed
+        || item.rolled_back
+        || item.feature.placement.is_some()
+        || item.feature.unstated.is_some()
+        || item.feature.definition.assembly.is_some()
+    {
+        return Err(refuse(format!(
+            "feature {} ({}) has unsupported assembly state",
+            item.feature.id,
+            operation_kind(&item.feature.definition.operation)
+        )));
+    }
+    Ok(true)
+}
+
+fn omit_marker(item: &LoweredFeature, lineage: &mut super::lower::Lineage) {
+    let id = &item.feature.id;
+    lineage.features.remove(id);
+    lineage.unavailable_features.insert(id.clone());
+    if let FeatureOperation::Native { kind, .. } = &item.feature.definition.operation {
+        let loss = match kind.as_str() {
+            "f3d:Canvas" => SolidcraftLossCode::WriterPresentationFeatureOmitted.note(format!(
+                "The writer omits feature {id}. The operation f3d:Canvas is a reference image."
+            )),
+            "f3d:Position" => SolidcraftLossCode::WriterPositionHistoryBaked.note(format!(
+                "The writer omits feature {id} (f3d:Position). It bakes the captured position into the occurrence transforms and discards the position history."
+            )),
+            _ => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
+                "The assembly records replace feature {id} ({}).", kind.as_str()
+            )),
+        };
+        lineage.losses.borrow_mut().push(loss);
+    }
+}
+
+struct BuiltDocument {
+    document: Value,
+    blob: Vec<super::import::Blob>,
+    frozen_imports: usize,
+    stored_imports: usize,
+    feature_outcomes: Option<String>,
+    sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    lowering: LoweringReport,
+}
+
+struct SerializedFeatures {
+    records: Vec<Value>,
+    sources: Vec<FeatureId>,
+    blobs: Vec<super::import::Blob>,
+    stored_imports: usize,
+}
+
+/// One freeze the writer committed, in timeline order of `frozen`.
+struct FreezeCut {
+    targets: Vec<NonBlankString>,
+    trigger: FeatureId,
+    frozen: Vec<FeatureId>,
+}
+
+#[cfg(test)]
+type GeneratedDocument = (
+    Value,
+    Vec<super::import::Blob>,
+    bool,
+    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+);
+
+struct FeatureWrite<'a> {
+    start: usize,
+    omitted: BTreeSet<FeatureId>,
+    failed_at: &'a std::cell::Cell<usize>,
+    encoding: Encoding,
+    exporter: Option<crate::StepExporter>,
+}
+
+impl FeatureWrite<'_> {
+    fn emits_record(&self, item: &LoweredFeature) -> bool {
+        !self.omitted.contains(&item.feature.id)
+            && !matches!(
+                item.feature.definition.operation,
+                FeatureOperation::Joint(_)
+            )
+    }
+}
+
+fn serialize_features(
+    ir: &CadIr,
+    lowered: &mut LoweredDesign,
+    write: &FeatureWrite<'_>,
+    assembly: &AssemblyPlan,
+    body_components: &mut BTreeMap<String, u64>,
+) -> Result<SerializedFeatures, CodecError> {
+    let total_features = lowered.features.len();
+    let mut blobs = Vec::new();
+    let mut stored_imports = 0usize;
+    let mut sources = Vec::new();
+    let records = lowered
         .features
         .iter()
-        .filter(|feature| members.iter().all(|member| member.id != feature.id));
-    members.iter().copied().chain(rest).collect()
+        .enumerate()
+        .skip(write.start)
+        .filter_map(|(index, item)| {
+            if !write.emits_record(item) {
+                return None;
+            }
+            let source = item.feature.id.clone();
+            let before = lowered.lineage.body_counter;
+            let result = (|| -> Result<Value, CodecError> {
+            write.failed_at.set(index);
+            if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
+                let name = item.feature.name.as_deref().unwrap_or("Sketch");
+                let (record, entities) = super::sketch::record(
+                    ir,
+                    sketch,
+                    item.id,
+                    name,
+                    item.suppressed,
+                    item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).is_some_and(|&id| id != 0),
+                    &lowered.lineage,
+                )?;
+                let sketch_data = ir
+                    .design
+                    .sketches
+                    .iter()
+                    .find(|s| s.id == *sketch)
+                    .ok_or_else(|| refuse("sketch missing"))?;
+                if let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
+                    &sketch_data.plane
+                {
+                    if let Some(frame) = &plane.resolved {
+                        let o = frame.origin.get();
+                        let n = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                        lowered
+                            .lineage
+                            .sketch_frames
+                            .insert(sketch.clone(), ([o.x, o.y, o.z], [n.x, n.y, n.z]));
+                    }
+                }
+                lowered.lineage.sketches.insert(sketch.clone(), entities);
+                return Ok(record);
+            }
+            if let FeatureOperation::Datum(datum) = &item.feature.definition.operation {
+                let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
+                    return Err(refuse("unsupported datum"));
+                };
+                let non_root_component = item
+                    .feature
+                    .component
+                    .as_ref()
+                    .and_then(|id| assembly.components.get(id))
+                    .is_some_and(|&id| id != 0);
+                let lowered_plane = super::planes::construction_plane_ref(
+                    ir,
+                    plane,
+                    &lowered.lineage,
+                    super::planes::PlaneOwnership {
+                        non_root_component,
+                        body_components,
+                    },
+                )?;
+                lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
+                lowered.lineage.datum_plane_frames.insert(
+                    item.feature.id.clone(),
+                    lowered_plane.frame,
+                );
+                return Ok(json!({
+                    "id": item.id,
+                    "name": item.feature.name.as_deref().unwrap_or("Plane"),
+                    "suppressed": item.suppressed,
+                    "type": "construction_plane",
+                    "plane": lowered_plane.plane
+                }));
+            }
+            if let FeatureOperation::Stored {
+                bodies,
+                tessellations,
+                native_options,
+                ..
+            } = &item.feature.definition.operation
+            {
+                if lowered.lineage.body_counter_unavailable {
+                    return Err(refuse(
+                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                    ));
+                }
+                let imported = super::stored::import(&super::stored::StoredRequest {
+                    ir,
+                    scope: lowered.scope.as_ref(),
+                    configuration: lowered.configuration.as_ref(),
+                    feature_id: &item.feature.id,
+                    name: item.feature.name.as_deref().unwrap_or("Import"),
+                    suppressed: item.suppressed,
+                    id: item.id,
+                    bodies: bodies.as_deref().unwrap_or(&[]),
+                    tessellations,
+                    native_options,
+                    has_later_features: index + 1 < total_features,
+                    body_counter: lowered.lineage.body_counter,
+                    encoding: write.encoding,
+                    step_exporter: write.exporter,
+                })?;
+                for (body, name) in imported.bodies.iter().zip(&imported.names) {
+                    lowered
+                        .lineage
+                        .body_ids
+                        .insert(body.clone(), name.clone());
+                }
+                if !item.suppressed {
+                    lowered
+                        .lineage
+                        .active_bodies
+                        .extend(imported.names.iter().cloned());
+                    if let [name] = imported.names.as_slice() {
+                        lowered
+                            .lineage
+                            .feature_bodies
+                            .insert(item.feature.id.clone(), name.clone());
+                    }
+                }
+                lowered.lineage.body_counter +=
+                    cadmpeg_core::decode::u64_from_index(imported.names.len());
+                if let Some(blob) = imported.blob {
+                    blobs.push(blob);
+                }
+                if !item.suppressed && !item.rolled_back {
+                    stored_imports += 1;
+                }
+                return Ok(imported.record);
+            }
+            if let FeatureOperation::Split(split) = &item.feature.definition.operation {
+                let non_root_component = item
+                    .feature
+                    .component
+                    .as_ref()
+                    .and_then(|id| assembly.components.get(id))
+                    .is_some_and(|&id| id != 0);
+                let record = super::split::record(
+                    ir,
+                    &mut lowered.lineage,
+                    split,
+                    item,
+                    super::planes::PlaneOwnership {
+                        non_root_component,
+                        body_components,
+                    },
+                )?;
+                if !item.suppressed {
+                    record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
+                }
+                return Ok(record);
+            }
+            if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
+                use cadmpeg_ir::design::ops::shared::ToolDisposition;
+                use cadmpeg_ir::design::selection::Picks;
+                let target = combine.target.as_ref().ok_or_else(|| refuse("combine target missing"))?;
+                let Picks::Named(targets) = &target.picks else { return Err(refuse("combine target unsupported")); };
+                let [target] = targets.as_slice() else { return Err(refuse("combine requires one target")); };
+                let target = super::extrude::resolve_body(&lowered.lineage, target, true)?.cloned().ok_or_else(|| refuse("combine target unresolved"))?;
+                let Picks::Named(tools) = &combine.tools.picks else { return Err(refuse("combine tools unsupported")); };
+                let tools = tools.as_slice().iter().map(|pick| super::extrude::resolve_body(&lowered.lineage, pick, false)?.cloned().ok_or_else(|| refuse("combine tool unresolved"))).collect::<Result<Vec<_>, _>>()?;
+                if tools.is_empty() || combine.new_component.is_some() || !combine.native_options.is_empty() { return Err(refuse("combine options unsupported")); }
+                let operation = match combine.op { Some(BooleanOp::Join) => "join", Some(BooleanOp::Cut) => "cut", Some(BooleanOp::Intersect) => "intersect", _ => return Err(refuse("combine operation unsupported")) };
+                let keep_tools = match combine.tools_after { Some(ToolDisposition::Kept) => true, Some(ToolDisposition::Consumed) => false, _ => return Err(refuse("combine tool disposition unsupported")) };
+                if !keep_tools && !item.suppressed { lowered.lineage.active_bodies.retain(|body| !tools.contains(body)); }
+                if !item.suppressed { lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone()); }
+                let record = json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools});
+                if !item.suppressed {
+                    record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
+                }
+                return Ok(record);
+            }
+            if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
+                return super::body_ops::remove(&mut lowered.lineage, delete, item.id, item.feature.name.as_deref().unwrap_or("Remove"), item.suppressed);
+            }
+            if let FeatureOperation::Pattern(pattern) = &item.feature.definition.operation {
+                let feature = item.feature.id.clone();
+                return super::body_ops::pattern(ir, &mut lowered.lineage, pattern, item.id, &feature, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
+            }
+            if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
+                if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {
+                    return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
+                }
+                let feature = item.feature.id.clone();
+                return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
+            }
+            let record = if let FeatureOperation::Extrude(extrude) =
+                &item.feature.definition.operation
+            {
+                let name = item.feature.name.as_deref().unwrap_or("Extrude");
+                super::extrude::record(
+                    ir,
+                    &lowered.lineage,
+                    extrude,
+                    item.id,
+                    name,
+                    item.suppressed,
+                )?
+            } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
+                super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
+            } else if let FeatureOperation::Shell(shell) = &item.feature.definition.operation {
+                super::dressup::shell(ir, &lowered.lineage, shell, item.id, item.feature.name.as_deref().unwrap_or("Shell"), item.suppressed)?
+            } else if let FeatureOperation::Offset(offset) = &item.feature.definition.operation {
+                super::dressup::offset(ir, &lowered.lineage, offset, item.id, item.feature.name.as_deref().unwrap_or("Offset"), item.suppressed)?
+            } else if let FeatureOperation::Draft(draft) = &item.feature.definition.operation {
+                super::dressup::draft(ir, &lowered.lineage, draft, item.id, item.feature.name.as_deref().unwrap_or("Draft"), item.suppressed)?
+            } else if let FeatureOperation::Hole(hole) = &item.feature.definition.operation {
+                super::dressup::hole(ir, &lowered.lineage, hole, item.id, item.feature.name.as_deref().unwrap_or("Hole"), item.suppressed)?
+            } else if let FeatureOperation::Fillet(fillet) = &item.feature.definition.operation {
+                super::dressup::fillet(
+                    ir,
+                    &lowered.lineage,
+                    fillet,
+                    item.id,
+                    item.feature.name.as_deref().unwrap_or("Fillet"),
+                    item.suppressed,
+                )
+                .map_err(|error| {
+                    name_refusal(error, item.feature.name.as_deref().unwrap_or("Fillet"))
+                })?
+            } else if let FeatureOperation::Chamfer(chamfer) = &item.feature.definition.operation {
+                super::dressup::chamfer(
+                    ir,
+                    &lowered.lineage,
+                    chamfer,
+                    item.id,
+                    item.feature.name.as_deref().unwrap_or("Chamfer"),
+                    item.suppressed,
+                )
+                .map_err(|error| {
+                    name_refusal(error, item.feature.name.as_deref().unwrap_or("Chamfer"))
+                })?
+            } else {
+                feature(
+                    &lowered.lineage.parameters,
+                    &item.feature,
+                    item.id,
+                    index,
+                    item.suppressed,
+                )?
+            };
+            let body = if item.suppressed {
+                None
+            } else if record["operation"] == "new_body" {
+                if lowered.lineage.body_counter_unavailable {
+                    return Err(refuse(
+                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                    ));
+                }
+                lowered.lineage.body_counter += 1;
+                let body = format!("Body{}", lowered.lineage.body_counter);
+                lowered.lineage.active_bodies.push(body.clone());
+                let position = Position::After(Member::Feature(item.feature.id.clone()));
+                if let Some(scope) = &lowered.scope {
+                    if let Some(state) = super::lower::admit_state(
+                        ir,
+                        scope,
+                        lowered.configuration.as_ref(),
+                        &position,
+                        &cadmpeg_core::decode::ResourceLimits::default(),
+                    ) {
+                        for record in &state.records().bodies {
+                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
+                        }
+                        for (entity, entry) in state.names() {
+                            if let (
+                                cadmpeg_ir::design::refs::EntityRef::Body(id),
+                                Some(cadmpeg_ir::design::names::TopoName::Generated {
+                                    kind: cadmpeg_ir::design::names::NameKind::Body,
+                                    feature,
+                                    ..
+                                }),
+                            ) = (entity, &entry.name)
+                            {
+                                if feature == &item.feature.id {
+                                    lowered.lineage.body_ids.entry(id.clone()).or_insert_with(|| body.clone());
+                                }
+                            }
+                        }
+                    } else if let Some(content) = ir.design.evaluations.iter().find(|evaluation| {
+                        &evaluation.scope == scope
+                            && evaluation.configuration == lowered.configuration
+                            && evaluation.of == cadmpeg_ir::design::refs::Evaluated::State(position.clone())
+                            && evaluation.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                    }).and_then(|evaluation| evaluation.content.as_ref()) {
+                        for record in &content.delta.records.bodies {
+                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
+                        }
+                    }
+                }
+                Some(body)
+            } else if let Some(targets) = record.get("targets").and_then(Value::as_array) {
+                if targets.len() == 1 {
+                    targets[0].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            } else {
+                lowered.lineage.sole_active_body()?.cloned()
+            };
+            if let Some(body) = body {
+                lowered
+                    .lineage
+                    .feature_bodies
+                    .insert(item.feature.id.clone(), body.clone());
+                let meta = match &item.feature.definition.operation {
+                    FeatureOperation::Extrude(_) => {
+                        let sketch = ir
+                            .design
+                            .sketches
+                            .iter()
+                            .find(|s| {
+                                lowered.lineage.features.get(&s.owner)
+                                    == record["sketch"].as_u64().as_ref()
+                            })
+                            .ok_or_else(|| refuse("extrude sketch missing"))?;
+                        let (plane_origin, plane_normal) = *lowered
+                            .lineage
+                            .sketch_frames
+                            .get(&sketch.id)
+                            .ok_or_else(|| refuse("extrude sketch frame missing"))?;
+                        let extent = &record["extent"];
+                        Some(super::lower::ProducerMeta::Extrude {
+                            target_id: item.id,
+                            sketch: sketch.id.clone(),
+                            body,
+                            plane_origin,
+                            plane_normal,
+                            reversed: extent["direction"] == "negative",
+                            symmetric: extent["direction"] == "symmetric",
+                            start_offset: extent.get("start_offset").is_some(),
+                            two_sided: extent.get("distance2").is_some(),
+                        })
+                    }
+                    FeatureOperation::Primitive(primitive) => match &primitive.shape {
+                        PrimitiveShape::Box { size } => {
+                            let corner = record["corner"]
+                                .as_array()
+                                .ok_or_else(|| refuse("primitive frame missing"))?;
+                            let corner = [
+                                corner.first().and_then(Value::as_f64),
+                                corner.get(1).and_then(Value::as_f64),
+                                corner.get(2).and_then(Value::as_f64),
+                            ];
+                            let corner = [
+                                corner[0].ok_or_else(|| refuse("primitive frame missing"))?,
+                                corner[1].ok_or_else(|| refuse("primitive frame missing"))?,
+                                corner[2].ok_or_else(|| refuse("primitive frame missing"))?,
+                            ];
+                            let size = size
+                                .iter()
+                                .map(|dimension| match dimension.as_ref()? {
+                                    Dimension::Literal(value) => Some(value.get()),
+                                    Dimension::Parameter(id) => ir
+                                        .design
+                                        .parameters
+                                        .iter()
+                                        .find(|parameter| &parameter.id == id)
+                                        .and_then(|parameter| parameter.value.as_ref())
+                                        .and_then(|value| match value {
+                                            cadmpeg_ir::design::parameter::ParameterValue::Number(
+                                                value,
+                                            ) => Some(value.get()),
+                                            _ => None,
+                                        }),
+                                    Dimension::Negated(_) => None,
+                                })
+                                .collect::<Option<Vec<_>>>()
+                                .and_then(|values| <[f64; 3]>::try_from(values).ok());
+                            Some(super::lower::ProducerMeta::PrimitiveBox {
+                                target_id: item.id,
+                                body,
+                                corner,
+                                size,
+                            })
+                        }
+                        PrimitiveShape::Cylinder { .. } => {
+                            let vector = |key: &str| -> Result<[f64; 3], CodecError> {
+                                let a = record[key]
+                                    .as_array()
+                                    .ok_or_else(|| refuse("primitive frame missing"))?;
+                                Ok([
+                                    a.first()
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                    a.get(1)
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                    a.get(2)
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                ])
+                            };
+                            Some(super::lower::ProducerMeta::PrimitiveCylinder {
+                                target_id: item.id,
+                                body,
+                                base: vector("base")?,
+                                axis: vector("axis")?,
+                            })
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(meta) = meta {
+                    lowered
+                        .lineage
+                        .producers
+                        .insert(item.feature.id.clone(), meta);
+                }
+            }
+            if !item.suppressed {
+                record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
+            }
+            Ok(record)
+            })();
+            Some(result.map(|mut record| {
+                if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
+                    record["component"] = json!(component);
+                    if !item.suppressed {
+                        for id in before + 1..=lowered.lineage.body_counter {
+                            body_components.insert(format!("Body{id}"), component);
+                        }
+                    }
+                }
+                sources.push(source);
+                record
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SerializedFeatures {
+        records,
+        sources,
+        blobs,
+        stored_imports,
+    })
 }
 
 /// The document of `ir`.
-fn document(ir: &CadIr) -> Result<Value, CodecError> {
-    let mut params = Vec::new();
-    for parameter in &ir.design.parameters {
-        let (name, expression) = super::parameter_text(ir, parameter)?;
-        let mut record = json!({
-            "name": name,
-            "expr": expression,
-            "model": false,
-        });
-        if let Some(unit) = super::unit_text(parameter) {
-            record["unit"] = Value::String(unit.to_owned());
+#[cfg(test)]
+fn document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<GeneratedDocument, CodecError> {
+    let built = build_document(ir, encoding, step_exporter)?;
+    Ok((
+        built.document,
+        built.blob,
+        built.frozen_imports > 0,
+        built.sketches,
+        built.losses,
+    ))
+}
+
+// A failed serializer can stop before a later pick reaches the lineage checks.
+fn check_marker_picks(
+    value: &Value,
+    omitted: &BTreeMap<&str, &FeatureId>,
+    lineage: &super::lower::Lineage,
+) -> Result<(), CodecError> {
+    match value {
+        Value::String(value) => {
+            if let Some(id) = omitted.get(value.as_str()) {
+                lineage.require_feature(id)?;
+            }
         }
-        params.push(record);
+        Value::Object(fields) => {
+            for child in fields.values() {
+                check_marker_picks(child, omitted, lineage)?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                check_marker_picks(item, omitted, lineage)?;
+            }
+        }
+        _ => {}
     }
-    let features = ordered(ir);
-    if features.is_empty() && ir.census().values().any(|count| *count > 0) {
+    Ok(())
+}
+
+fn imported_stale_geometry(ir: &CadIr) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let states = ir.design.scopes.iter().flat_map(|scope| {
+        scope.current.iter().filter_map(|state| {
+            if state.status == EvaluationStatus::Current
+                || (state.bodies.is_empty() && state.poses.is_empty())
+            {
+                return None;
+            }
+            let id = match &state.at {
+                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                Position::After(Member::Feature(id)) => id.as_str(),
+            };
+            Some(id.to_owned())
+        })
+    });
+    evaluation_stale(
+        <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
+        "writes the current geometry of these stale or failed states without a stale mark",
+        states,
+    )
+}
+
+fn final_current(ir: &CadIr, lowered: &LoweredDesign, position: &Position) -> bool {
+    let Some(scope) = ir.design.scopes.iter().find(|scope| {
+        Some(&scope.definition) == lowered.scope.as_ref()
+            && scope.active_configuration == lowered.configuration
+    }) else {
+        return false;
+    };
+    scope.current.iter().any(|current| {
+        if &current.at != position
+            || current.status != EvaluationStatus::Current
+            || !current.poses.is_empty()
+            || current.bodies.is_empty()
+            || current.bodies.len() != ir.geometry.bodies.len()
+        {
+            return false;
+        }
+        let mut bodies: BTreeSet<_> = current.bodies.iter().collect();
+        ir.geometry
+            .bodies
+            .iter()
+            .all(|body| bodies.remove(&body.id))
+    })
+}
+
+fn assembly_body_groups<'a>(
+    ir: &'a CadIr,
+    assembly: &AssemblyPlan,
+) -> Result<BTreeMap<u64, &'a cadmpeg_ir::products::ProductDefinition>, CodecError> {
+    let mut unowned: BTreeSet<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    if unowned.is_empty() || unowned.len() != ir.geometry.bodies.len() {
+        return Err(refuse("assembly requires distinct bodies"));
+    }
+    let mut groups = BTreeMap::new();
+    for product in &ir.model.product_definitions {
+        if product.bodies.is_empty() {
+            continue;
+        }
+        let component = assembly
+            .components
+            .get(&product.id)
+            .ok_or_else(|| refuse("assembly has an unknown component"))?;
+        if groups.insert(*component, product).is_some() {
+            return Err(refuse("assembly repeats a component"));
+        }
+        for id in &product.bodies {
+            if !unowned.remove(id) {
+                return Err(refuse(format!("assembly body {id} is missing or shared")));
+            }
+        }
+    }
+    if let Some(id) = unowned.first() {
+        return Err(refuse(format!("assembly body {id} has no owner")));
+    }
+
+    Ok(groups)
+}
+
+fn assembly_imports(
+    ir: &CadIr,
+    groups: BTreeMap<u64, &cadmpeg_ir::products::ProductDefinition>,
+    lowered: &mut LoweredDesign,
+    write: &FeatureWrite<'_>,
+    body_components: &mut BTreeMap<String, u64>,
+    failure: Option<&CodecError>,
+) -> Result<SerializedFeatures, CodecError> {
+    if lowered.features.iter().any(|item| item.rolled_back) {
+        return Err(refuse("assembly STEP import cannot preserve rollback"));
+    }
+    if ir
+        .design
+        .scopes
+        .iter()
+        .flat_map(|scope| &scope.current)
+        .any(|state| state.status != EvaluationStatus::Current || !state.poses.is_empty())
+    {
         return Err(refuse(
-            "the model holds geometry or records but no feature history, and this writer \
-             cannot generate a SolidCraft feature from a B-rep alone",
+            "assembly STEP import requires current geometry without poses",
         ));
     }
-    let records = features
+    if let Some(last) = lowered.features.last() {
+        let at = Position::After(Member::Feature(last.feature.id.clone()));
+        if !final_current(ir, lowered, &at) {
+            return Err(refuse(
+                "assembly STEP import requires the final current body set",
+            ));
+        }
+    }
+    // A stored import must select the final geometry, even if the failed
+    // feature has a historical evaluation with the same body ids.
+    let mut final_state = CadIr::empty();
+    final_state.tolerances = ir.tolerances;
+    final_state.geometry = ir.geometry.clone();
+    let import_id = FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
+        cadmpeg_ir::identity_key!("import"),
+    );
+    let mut imports = Vec::new();
+    let mut records = Vec::new();
+    let mut blobs = Vec::new();
+    body_components.clear();
+    lowered.lineage.body_ids.clear();
+    lowered.lineage.sketches.clear();
+    for (component, product) in groups {
+        let id = cadmpeg_core::decode::u64_from_index(records.len()) + 1;
+        let mut import = super::stored::import(&super::stored::StoredRequest {
+            ir: &final_state,
+            scope: Some(&product.id),
+            configuration: None,
+            feature_id: &import_id,
+            name: &format!("Import{id}"),
+            suppressed: false,
+            id,
+            bodies: &product.bodies,
+            tessellations: &[],
+            native_options: &BTreeMap::new(),
+            has_later_features: false,
+            body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
+            encoding: write.encoding,
+            step_exporter: write.exporter,
+        })?;
+        import.record["component"] = json!(component);
+        imports.push(format!(
+            "Import{id} (component {component}, {})",
+            product.id
+        ));
+        for (body, name) in import.bodies.into_iter().zip(import.names) {
+            body_components.insert(name.clone(), component);
+            lowered.lineage.body_ids.insert(body, name);
+        }
+        records.push(import.record);
+        blobs.extend(import.blob);
+    }
+    if let Some(reason) = failure {
+        let trigger = &lowered.features[write.failed_at.get()].feature;
+        let id = &trigger.id;
+        let name = trigger.name.as_deref().unwrap_or("");
+        let kind = operation_kind(&trigger.definition.operation);
+        let frozen = lowered
+            .features
+            .iter()
+            .filter(|item| write.emits_record(item))
+            .map(|item| item.feature.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let imports = imports.join(", ");
+        lowered.lineage.losses.borrow_mut().push(
+            SolidcraftLossCode::WriterHistoryStepFallback.note(format!(
+                "The writer refused feature {id} name {name} operation {kind}. {reason}. The STEP imports {imports} freeze feature ids {frozen}."
+            )),
+        );
+    }
+    Ok(SerializedFeatures {
+        records,
+        sources: Vec::new(),
+        blobs,
+        stored_imports: 0,
+    })
+}
+
+/// The document and cut boundary of `ir`.
+fn build_document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<BuiltDocument, CodecError> {
+    let assembly = AssemblyPlan::build(ir)?;
+    let mut joints = Vec::new();
+    let mut body_components = BTreeMap::new();
+    let mut lowered = super::lower::lower(ir)?;
+    if lowered
+        .features
         .iter()
-        .enumerate()
-        .map(|(index, neutral)| feature(ir, neutral, u64_from_index(index) + 1, index))
-        .collect::<Result<Vec<_>, _>>()?;
+        .skip_while(|f| !f.rolled_back)
+        .any(|f| !f.rolled_back)
+    {
+        return Err(refuse(
+            "nested rollback cannot be represented by one SolidCraft marker",
+        ));
+    }
+    let params: Vec<_> = lowered
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let mut record =
+                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+            let inferred_unit = || {
+                let expression = parameter.expression.trim();
+                if expression.parse::<f64>().is_ok() {
+                    return Some("");
+                }
+                ["mm", "cm", "in", "ft", "rad", "deg", "m"]
+                    .into_iter()
+                    .find(|unit| {
+                        expression
+                            .strip_suffix(unit)
+                            .is_some_and(|number| number.trim().parse::<f64>().is_ok())
+                    })
+            };
+            if let Some(unit) = parameter.unit.or_else(inferred_unit) {
+                record["unit"] = json!(unit);
+            }
+            record
+        })
+        .collect();
+    let has_assembly =
+        !assembly.component_records.is_empty() || !assembly.occurrence_records.is_empty();
+    if lowered.features.is_empty() && !has_assembly {
+        if ir.geometry.bodies.is_empty()
+            || ir
+                .geometry
+                .bodies
+                .iter()
+                .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Solid)
+        {
+            return Err(refuse(
+                "the model has no feature history or exportable solid bodies",
+            ));
+        }
+        let (record, blob) = super::import::record(ir, encoding, 1, "Import1", &[], step_exporter)?;
+        let name = ir
+            .source
+            .as_ref()
+            .and_then(|source| source.attributes.get("document_name"))
+            .map_or(DEFAULT_NAME, String::as_str);
+        let mut losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+        losses.extend(imported_stale_geometry(ir));
+        let lowering = lowering_report(
+            ir,
+            &lowered,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            None,
+            0,
+        )?;
+        return Ok(BuiltDocument {
+            document: json!({
+                "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+                "name": name, "units": "mm", "params": params, "features": [record],
+                "marker": null, "appearances": {"bodies": {}}
+            }),
+            blob: blob.into_iter().collect(),
+            frozen_imports: 1,
+            stored_imports: 0,
+            feature_outcomes: None,
+            sketches: std::collections::BTreeSet::new(),
+            losses,
+            lowering,
+        });
+    }
+    let is_joint =
+        |feature: &Feature| matches!(feature.definition.operation, FeatureOperation::Joint(_));
+    let has_joints = ir.design.features.iter().any(is_joint)
+        || lowered.features.iter().any(|item| is_joint(&item.feature));
+    let mut omitted = BTreeSet::new();
+    let mut joint_targets: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
+    for item in &lowered.features {
+        if is_omitted_timeline_marker(item, &assembly, has_joints)? {
+            omit_marker(item, &mut lowered.lineage);
+            omitted.insert(item.feature.id.clone());
+        }
+        if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
+            let name = item.feature.name.as_deref().unwrap_or("Joint");
+            let mut record = super::assembly::joint_record(joint, item.id, name, &assembly)?;
+            record["suppressed"] = json!(item.suppressed);
+            joints.push(record);
+            joint_targets
+                .entry(item.feature.id.clone())
+                .or_default()
+                .extend(NonBlankString::new(name));
+        }
+    }
+    if has_assembly && !omitted.is_empty() {
+        let ids = omitted.iter().map(|id| (id.as_str(), id)).collect();
+        for item in &lowered.features {
+            let feature = &item.feature;
+            let references = cadmpeg_core::serde_erase::json::to_value((
+                &feature.definition,
+                &feature.placement,
+                &feature.driven_by,
+            ))
+            .map_err(|error| refuse(error.to_string()))?;
+            check_marker_picks(&references, &ids, &lowered.lineage)?;
+        }
+    }
+    let failed_at = std::cell::Cell::new(0);
+    let mut write = FeatureWrite {
+        start: 0,
+        omitted,
+        failed_at: &failed_at,
+        encoding,
+        exporter: step_exporter,
+    };
+    let initial_losses = lowered.lineage.losses.borrow().len();
+    let serialized = serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components);
+    let needs_import = lowered.features.is_empty()
+        || (!ir.geometry.bodies.is_empty()
+            && serialized
+                .as_ref()
+                .is_ok_and(|done| done.records.is_empty()));
+    let mut emitted: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
+    let mut freeze: Option<FreezeCut> = None;
+    let (records, blob, frozen_imports, cut, stored_imports) = match serialized {
+        result if has_assembly && (result.is_err() || needs_import) => {
+            let failure = match result {
+                Err(error @ CodecError::NotImplemented(_))
+                    if step_exporter.is_some() && !ir.geometry.bodies.is_empty() =>
+                {
+                    Some(error)
+                }
+                Err(error) => return Err(error),
+                Ok(_) if step_exporter.is_none() => {
+                    return Err(refuse("assembly bodies require a STEP exporter"));
+                }
+                Ok(_) => None,
+            };
+            lowered.lineage.losses.borrow_mut().truncate(initial_losses);
+            let done = assembly_imports(
+                ir,
+                assembly_body_groups(ir, &assembly)?,
+                &mut lowered,
+                &write,
+                &mut body_components,
+                failure.as_ref(),
+            )?;
+            let count = done.records.len();
+            if failure.is_some() {
+                let targets = done
+                    .records
+                    .iter()
+                    .map(record_name)
+                    .collect::<Option<Vec<_>>>();
+                let trigger = lowered
+                    .features
+                    .get(write.failed_at.get())
+                    .map(|item| item.feature.id.clone());
+                if let (Some(targets), Some(trigger)) = (targets, trigger) {
+                    freeze = Some(FreezeCut {
+                        targets,
+                        trigger,
+                        frozen: lowered
+                            .features
+                            .iter()
+                            .filter(|item| write.emits_record(item))
+                            .map(|item| item.feature.id.clone())
+                            .collect(),
+                    });
+                }
+            }
+            (done.records, done.blobs, count, lowered.features.len(), 0)
+        }
+        Ok(done) => {
+            if has_assembly && !ir.geometry.bodies.is_empty() {
+                let mut produced = BTreeMap::<u64, usize>::new();
+                for body in &lowered.lineage.active_bodies {
+                    let component = body_components.get(body).copied().unwrap_or(0);
+                    *produced.entry(component).or_default() += 1;
+                }
+                for (component, product) in assembly_body_groups(ir, &assembly)? {
+                    if produced.get(&component).copied().unwrap_or(0) < product.bodies.len() {
+                        return Err(refuse(format!(
+                            "component {} has bodies without a producing feature",
+                            product.id
+                        )));
+                    }
+                }
+            }
+            emitted = emitted_names(&done.sources, &done.records);
+            (done.records, done.blobs, 0, 0, done.stored_imports)
+        }
+        Err(native_err) => {
+            let trigger_at = failed_at.get();
+            let (trigger_id, trigger_name, trigger_kind) =
+                lowered.features.get(trigger_at).map_or_else(
+                    || ("unknown".to_owned(), None, "unknown".to_owned()),
+                    |item| {
+                        (
+                            item.feature.id.to_string(),
+                            item.feature.name.clone(),
+                            operation_kind(&item.feature.definition.operation),
+                        )
+                    },
+                );
+            let reason = native_err.to_string();
+            let mut result = None;
+            'cuts: for cut in failed_at.get()..lowered.features.len() {
+                if lowered.features[cut].rolled_back {
+                    break;
+                }
+                let position =
+                    Position::After(Member::Feature(lowered.features[cut].feature.id.clone()));
+                let Some(scope) = lowered.scope.as_ref() else {
+                    break;
+                };
+                let state = super::lower::admit_state(
+                    ir,
+                    scope,
+                    lowered.configuration.as_ref(),
+                    &position,
+                    &cadmpeg_core::decode::ResourceLimits::default(),
+                );
+                let use_current = cut + 1 == lowered.features.len()
+                    && !lowered.features.iter().any(|item| item.rolled_back)
+                    && final_current(ir, &lowered, &position);
+                let admitted = state
+                    .as_ref()
+                    .filter(|s| {
+                        !s.records().bodies.is_empty()
+                            && s.poses().is_empty()
+                            && s.instance_bodies().is_empty()
+                    })
+                    .map(cadmpeg_ir::design::edit::state_view::ResolvedState::records);
+                for topology in admitted
+                    .into_iter()
+                    .chain(use_current.then_some(&ir.geometry))
+                {
+                    let boundary = super::import::boundary_ir(ir, topology, scope);
+                    let names: Vec<_> = (1..=topology.bodies.len())
+                        .map(|i| format!("Body{i}"))
+                        .collect();
+                    let Ok((import, blob)) = super::import::record(
+                        &boundary,
+                        encoding,
+                        1,
+                        "Import1",
+                        &names,
+                        step_exporter,
+                    ) else {
+                        continue;
+                    };
+                    let Ok(mut trial) = super::lower::lower(ir) else {
+                        continue;
+                    };
+                    let parameters = std::mem::take(&mut trial.lineage.parameters);
+                    let losses = std::mem::take(&mut trial.lineage.losses);
+                    trial.lineage = super::lower::Lineage {
+                        parameters,
+                        losses,
+                        body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
+                        active_bodies: names.clone(),
+                        ..Default::default()
+                    };
+                    for (body, name) in topology.bodies.iter().zip(&names) {
+                        trial.lineage.body_ids.insert(body.id.clone(), name.clone());
+                    }
+                    for (index, item) in trial.features.iter_mut().enumerate().skip(cut + 1) {
+                        item.id = cadmpeg_core::decode::u64_from_index(index - cut + 1);
+                        trial
+                            .lineage
+                            .features
+                            .insert(item.feature.id.clone(), item.id);
+                    }
+                    for item in &trial.features {
+                        if write.omitted.contains(&item.feature.id) {
+                            omit_marker(item, &mut trial.lineage);
+                        }
+                    }
+                    body_components.clear();
+                    write.start = cut + 1;
+                    if let Ok(downstream) =
+                        serialize_features(ir, &mut trial, &write, &assembly, &mut body_components)
+                    {
+                        let Some(import_name) = record_name(&import) else {
+                            continue;
+                        };
+                        let frozen_ids: Vec<_> = lowered.features[..=cut]
+                            .iter()
+                            .filter(|item| write.emits_record(item))
+                            .map(|item| item.feature.id.clone())
+                            .collect();
+                        let frozen = frozen_ids
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let name = trigger_name.as_deref().unwrap_or("");
+                        trial.lineage.losses.borrow_mut().push(
+                            crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.note(
+                                format!(
+                                    "feature {trigger_id} name {name} operation {trigger_kind} refused: {reason}; cut boundary {}; frozen feature ids {frozen} subsumed into Import1",
+                                    cut + 1
+                                ),
+                            ),
+                        );
+                        emitted = emitted_names(&downstream.sources, &downstream.records);
+                        freeze = Some(FreezeCut {
+                            targets: vec![import_name],
+                            trigger: lowered
+                                .features
+                                .get(trigger_at)
+                                .unwrap_or(&lowered.features[cut])
+                                .feature
+                                .id
+                                .clone(),
+                            frozen: frozen_ids,
+                        });
+                        let mut records = vec![import];
+                        records.extend(downstream.records);
+                        let mut blobs = blob.into_iter().collect::<Vec<_>>();
+                        blobs.extend(downstream.blobs);
+                        lowered = trial;
+                        result = Some((records, blobs, 1, cut + 1, downstream.stored_imports));
+                        break 'cuts;
+                    }
+                }
+            }
+            result.ok_or(native_err)?
+        }
+    };
+    let marker = lowered
+        .features
+        .iter()
+        .skip(cut)
+        .filter(|item| write.emits_record(item))
+        .position(|item| item.rolled_back)
+        .map(|index| index + frozen_imports);
     let name = ir
         .source
         .as_ref()
         .and_then(|source| source.attributes.get("document_name"))
         .map_or(DEFAULT_NAME, String::as_str);
-    Ok(json!({
+    let mut document = json!({
         "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
         "name": name,
         "units": "mm",
         "params": params,
         "features": records,
-        "appearances": {"bodies": {}},
-    }))
+        "marker": marker,
+        "appearances": super::assembly::body_appearances(ir, &lowered.lineage.body_ids),
+    });
+    if !assembly.component_records.is_empty() {
+        document["components"] = json!(assembly.component_records);
+    }
+    if !assembly.occurrence_records.is_empty() {
+        document["occurrences"] = json!(assembly.occurrence_records);
+    }
+    if !assembly.hidden_occurrences.is_empty() {
+        document["visibility"] = json!({"hidden_occurrences": assembly.hidden_occurrences});
+    }
+    if !body_components.is_empty() {
+        document["body_components"] = json!(body_components);
+    }
+    if !joints.is_empty() {
+        document["assembly"] = json!({"joints": joints});
+    }
+    let imported = frozen_imports > 0;
+    let feature_outcomes =
+        (!lowered.features.is_empty() && (imported || stored_imports > 0)).then(|| {
+            let live = lowered.features[cut..]
+                .iter()
+                .filter(|item| {
+                    !item.rolled_back
+                        && !item.suppressed
+                        && !write.omitted.contains(&item.feature.id)
+                        && !matches!(
+                            item.feature.definition.operation,
+                            FeatureOperation::Stored { .. }
+                        )
+                })
+                .count();
+            let subsumed = if has_assembly {
+                lowered.features[..cut]
+                    .iter()
+                    .filter(|item| write.emits_record(item))
+                    .count()
+            } else {
+                cut
+            };
+            outcome_note(live, frozen_imports, subsumed, stored_imports)
+        });
+    let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+    let lowering = lowering_report(
+        ir,
+        &lowered,
+        &emitted,
+        &joint_targets,
+        &write.omitted,
+        freeze,
+        cut,
+    )?;
+    Ok(BuiltDocument {
+        document,
+        blob,
+        frozen_imports,
+        stored_imports,
+        feature_outcomes,
+        sketches: lowered.lineage.sketches.keys().cloned().collect(),
+        losses,
+        lowering,
+    })
 }
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
@@ -401,37 +1605,46 @@ fn options(method: CompressionMethod) -> SimpleFileOptions {
         .system(System::Unix)
 }
 
-/// What the builder does with each arena: the parameters and features are
-/// written; the rest is omitted and charged by the sealed wrapper.
+/// The disposition of each arena in the generated document.
 ///
 /// The root product and its one occurrence are what every design has: a
 /// design with only those is written whole, since `SolidCraft` makes them on
-/// open. More than one is a component tree this writer has no serializer for.
-fn coverage(ir: &CadIr) -> ArenaDispositions {
+/// open. Larger assemblies use the component and occurrence tables.
+fn coverage(
+    ir: &CadIr,
+    geometry_written: bool,
+    sketches: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    assembly_written: bool,
+) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Written};
+    let geometry = if geometry_written {
+        ArenaDisposition::Written
+    } else {
+        ArenaDisposition::Omitted
+    };
     ArenaDispositions {
-        bodies: Omitted,
-        regions: Omitted,
-        shells: Omitted,
-        faces: Omitted,
-        loops: Omitted,
-        coedges: Omitted,
-        edges: Omitted,
-        vertices: Omitted,
-        points: Omitted,
-        surfaces: Omitted,
-        curves: Omitted,
+        bodies: geometry,
+        regions: geometry,
+        shells: geometry,
+        faces: geometry,
+        loops: geometry,
+        coedges: geometry,
+        edges: geometry,
+        vertices: geometry,
+        points: geometry,
+        surfaces: geometry,
+        curves: geometry,
         subds: Omitted,
-        pcurves: Omitted,
+        pcurves: geometry,
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Omitted,
-        product_definitions: if ir.model.product_definitions.len() <= 1 {
+        product_definitions: if assembly_written || ir.model.product_definitions.len() <= 1 {
             Written
         } else {
             Omitted
         },
-        occurrences: if ir.model.occurrences.len() <= 1 {
+        occurrences: if assembly_written || ir.model.occurrences.len() <= 1 {
             Written
         } else {
             Omitted
@@ -457,9 +1670,226 @@ fn coverage(ir: &CadIr) -> ArenaDispositions {
             containers: Written,
             features: Written,
             parameters: Written,
+            sketches: if ir
+                .design
+                .sketches
+                .iter()
+                .all(|sketch| sketches.contains(&sketch.id))
+            {
+                Written
+            } else {
+                Omitted
+            },
+            sketch_entities: if ir
+                .design
+                .sketch_entities
+                .iter()
+                .all(|entity| sketches.contains(&entity.sketch))
+            {
+                Written
+            } else {
+                Omitted
+            },
+            sketch_constraints: if ir.design.sketch_constraints.iter().all(|constraint| {
+                sketches.contains(&constraint.sketch)
+                    && !matches!(constraint.active, Some(Dimension::Literal(false)))
+            }) {
+                Written
+            } else {
+                Omitted
+            },
             ..DesignArenaDispositions::uniform(Omitted)
         },
         process: ProcessArenaDispositions::uniform(Omitted),
+    }
+}
+
+fn stored_import_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 stored import".to_owned()
+    } else {
+        format!("{count} stored imports")
+    }
+}
+
+fn record_name(record: &Value) -> Option<NonBlankString> {
+    record
+        .get("name")
+        .and_then(Value::as_str)
+        .and_then(NonBlankString::new)
+}
+
+fn feature_source_name(feature: &Feature) -> Option<NonBlankString> {
+    feature.name.as_deref().and_then(NonBlankString::new)
+}
+
+fn emitted_names(
+    sources: &[FeatureId],
+    records: &[Value],
+) -> BTreeMap<FeatureId, Vec<NonBlankString>> {
+    let mut emitted: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
+    for (id, record) in sources.iter().zip(records) {
+        emitted
+            .entry(id.clone())
+            .or_default()
+            .extend(record_name(record));
+    }
+    emitted
+}
+
+fn severed_links(
+    ir: &CadIr,
+    frozen: &[FeatureId],
+    omitted: &BTreeSet<FeatureId>,
+    joints: &BTreeMap<FeatureId, Vec<NonBlankString>>,
+    timeline_index: &BTreeMap<FeatureId, usize>,
+    live_from: usize,
+) -> Result<(Vec<ParameterId>, Vec<FeatureId>), CodecError> {
+    let dependencies = ir.design_dependencies().map_err(|error| {
+        CodecError::malformed(format_args!("SolidCraft design dependencies: {error}"))
+    })?;
+    let frozen_set: BTreeSet<_> = frozen.iter().cloned().collect();
+    let mut seen = BTreeSet::new();
+    let mut queue = Vec::new();
+    for id in frozen {
+        let node = DependencyNode::Feature(id.clone());
+        if seen.insert(node.clone()) {
+            queue.push(node);
+        }
+    }
+    let mut severed_parameters = BTreeSet::new();
+    let mut severed_features = BTreeSet::new();
+    while let Some(node) = queue.pop() {
+        match &node {
+            DependencyNode::Parameter(id) => {
+                severed_parameters.insert(id.clone());
+            }
+            DependencyNode::Feature(id) if !frozen_set.contains(id) => {
+                severed_features.insert(id.clone());
+            }
+            DependencyNode::Feature(_) => {}
+        }
+        for edge in dependencies.direct_edges(&node) {
+            if edge.kind == DependencyEdgeKind::StateRead {
+                if let DependencyNode::Feature(id) = &edge.to {
+                    let later = timeline_index
+                        .get(id)
+                        .is_some_and(|index| *index >= live_from);
+                    if omitted.contains(id) || joints.contains_key(id) || later {
+                        continue;
+                    }
+                }
+            }
+            if seen.insert(edge.to.clone()) {
+                queue.push(edge.to);
+            }
+        }
+    }
+    Ok((
+        severed_parameters.into_iter().collect(),
+        severed_features.into_iter().collect(),
+    ))
+}
+
+fn lowering_report(
+    ir: &CadIr,
+    lowered: &LoweredDesign,
+    emitted: &BTreeMap<FeatureId, Vec<NonBlankString>>,
+    joints: &BTreeMap<FeatureId, Vec<NonBlankString>>,
+    omitted: &BTreeSet<FeatureId>,
+    freeze: Option<FreezeCut>,
+    live_from: usize,
+) -> Result<LoweringReport, CodecError> {
+    let frozen_set: BTreeSet<_> = freeze
+        .iter()
+        .flat_map(|cut| cut.frozen.iter().cloned())
+        .collect();
+    let boundary_targets = freeze
+        .as_ref()
+        .map(|cut| cut.targets.clone())
+        .unwrap_or_default();
+    let mut live_downstream_features = Vec::new();
+    let mut features = Vec::new();
+    for (index, item) in lowered.features.iter().enumerate() {
+        let (outcome, target_features) = if frozen_set.contains(&item.feature.id) {
+            (LoweringOutcome::Frozen, boundary_targets.clone())
+        } else if let Some(names) = emitted.get(&item.feature.id) {
+            (LoweringOutcome::Editable, names.clone())
+        } else if let Some(names) = joints.get(&item.feature.id) {
+            (LoweringOutcome::Editable, names.clone())
+        } else {
+            (LoweringOutcome::Omitted, Vec::new())
+        };
+        if outcome == LoweringOutcome::Editable && index >= live_from {
+            live_downstream_features.push(item.feature.id.clone());
+        }
+        features.push(FeatureLowering {
+            source_feature: item.feature.id.clone(),
+            source_name: feature_source_name(&item.feature),
+            source_operation: FeatureOperationKind::from_operation(
+                &item.feature.definition.operation,
+            ),
+            outcome,
+            target_features,
+        });
+    }
+    let walked: BTreeSet<_> = lowered
+        .features
+        .iter()
+        .map(|item| item.feature.id.clone())
+        .collect();
+    for feature in &ir.design.features {
+        if walked.contains(&feature.id) {
+            continue;
+        }
+        features.push(FeatureLowering {
+            source_feature: feature.id.clone(),
+            source_name: feature_source_name(feature),
+            source_operation: FeatureOperationKind::from_operation(&feature.definition.operation),
+            outcome: LoweringOutcome::Omitted,
+            target_features: Vec::new(),
+        });
+    }
+    let freeze_boundaries = if let Some(cut) = freeze.filter(|cut| !cut.frozen.is_empty()) {
+        let timeline_index = lowered
+            .features
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (item.feature.id.clone(), index))
+            .collect();
+        let (severed_parameters, severed_features) =
+            severed_links(ir, &cut.frozen, omitted, joints, &timeline_index, live_from)?;
+        vec![FreezeBoundary {
+            boundary_targets: cut.targets,
+            trigger_feature: cut.trigger,
+            frozen_features: cut.frozen,
+            severed_parameters,
+            severed_features,
+            live_downstream_features,
+        }]
+    } else {
+        Vec::new()
+    };
+    Ok(LoweringReport {
+        features,
+        freeze_boundaries,
+    })
+}
+
+fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) -> String {
+    let suffix = if imports == 1 { "" } else { "s" };
+    if imports > 0 && stored_imports > 0 {
+        format!(
+            "feature outcomes: {live} live native, {imports} frozen import{suffix} ({cut} subsumed), {}",
+            stored_import_phrase(stored_imports)
+        )
+    } else if imports > 0 {
+        format!("feature outcomes: {live} live native, {imports} frozen import{suffix} ({cut} subsumed)")
+    } else {
+        format!(
+            "feature outcomes: {live} live native, {}",
+            stored_import_phrase(stored_imports)
+        )
     }
 }
 
@@ -468,8 +1898,18 @@ pub(super) fn write(
     input: EncodeInput<'_>,
     encoding: Encoding,
     consumption: Consumption,
+    step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
-    let document = document(input.ir)?;
+    let BuiltDocument {
+        document,
+        blob,
+        frozen_imports,
+        stored_imports,
+        feature_outcomes,
+        sketches,
+        losses,
+        lowering,
+    } = build_document(input.ir, encoding, step_exporter)?;
     let bytes = match encoding {
         Encoding::Json => {
             let mut out =
@@ -487,6 +1927,15 @@ pub(super) fn write(
             zip.write_all(
                 &serde_json::to_vec(&document).map_err(|error| refuse(error.to_string()))?,
             )?;
+            let mut written_blobs = std::collections::BTreeSet::new();
+            for (path, bytes) in blob {
+                if !written_blobs.insert(path.clone()) {
+                    continue;
+                }
+                zip.start_file(path, options(CompressionMethod::Deflated))
+                    .map_err(|error| zip_error(&error))?;
+                zip.write_all(&bytes)?;
+            }
             zip.finish()
                 .map_err(|error| zip_error(&error))?
                 .into_inner()
@@ -499,7 +1948,12 @@ pub(super) fn write(
             counts: input.ir.census(),
         },
         WritePath::Synthesized { consumption },
-        ArenaCoverage::Declared(coverage(input.ir)),
+        ArenaCoverage::Declared(coverage(
+            input.ir,
+            frozen_imports > 0 || stored_imports > 0,
+            &sketches,
+            document.get("components").is_some() || document.get("occurrences").is_some(),
+        )),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );
     body.notes = vec![format!(
@@ -507,5 +1961,1577 @@ pub(super) fn write(
         input.ir.design.parameters.len(),
         input.ir.design.features.len()
     )];
-    Ok(body)
+    if let Some(note) = feature_outcomes {
+        body.notes.push(note);
+    } else if frozen_imports > 0 {
+        let suffix = if frozen_imports == 1 { "" } else { "s" };
+        body.notes.push(format!(
+            "feature outcome: {frozen_imports} frozen import{suffix}"
+        ));
+    }
+    body.losses = losses;
+    Ok(body.with_lowering(lowering))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use cadmpeg_ir::design::ops::body::Combine;
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
+    use cadmpeg_ir::design::refs::{EntityRef, Evaluated, RecordRef};
+    use std::collections::BTreeMap;
+
+    use cadmpeg_ir::design::construction::{
+        kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, PlaneValue,
+        PostStep, Relation, ScalarDimension, Subject,
+    };
+    use cadmpeg_ir::design::names::{GenerationRole, NameKind, SplitSide, TopoName};
+    use cadmpeg_ir::design::ops::body::{
+        Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
+    };
+    use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::selection::{
+        Anchor, Members, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection, Witness,
+    };
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::design;
+
+    #[test]
+    fn nested_rollback_refuses_before_dependency_cut() {
+        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+        let mut ir = design::cube_with_extrusion();
+        let first = ir.design.features[0].id.clone();
+        let second = ir.design.features[1].id.clone();
+        ir.design.features[0].definition.operation =
+            crate::integration_tests::sketch_writer::dependency_cut_ir()
+                .design
+                .features[0]
+                .definition
+                .operation
+                .clone();
+        let nested: cadmpeg_ir::design::ids::ContainerId =
+            "synthetic:test:container#nested".try_into().unwrap();
+        ir.design.containers.push(Container::Ordered {
+            id: nested.clone(),
+            name: None,
+            kind: OrderedKind::Body,
+            members: vec![Member::Feature(first.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::Before(Member::Feature(first))),
+            placement: None,
+        });
+        let root = &ir.design.scopes[0].roots[0];
+        let Container::Ordered { members, .. } = ir
+            .design
+            .containers
+            .iter_mut()
+            .find(|c| c.id() == root)
+            .unwrap()
+        else {
+            panic!()
+        };
+        *members = vec![Member::Container(nested), Member::Feature(second)];
+        assert!(
+            matches!(document(&ir, Encoding::Json, Some(super::super::import::test_step_exporter)), Err(CodecError::NotImplemented(reason)) if reason.contains("nested rollback"))
+        );
+    }
+
+    #[test]
+    fn rollback_marker_excludes_preceding_joint() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use cadmpeg_ir::design::container::{Container, Rollback};
+        let mut source = crate::test_support::box_document("solidcraft/87");
+        source["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
+        source["occurrences"] =
+            json!([{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}]);
+        source["assembly"] = json!({"joints": [{"id": 10, "name": "Joint", "kind": "rigid", "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}, "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}}]});
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let mut ir = cadmpeg_test_support::EditableDecodeResult::from(decoded)
+            .ir()
+            .clone();
+        let joint = ir
+            .design
+            .features
+            .iter()
+            .find(|f| matches!(f.definition.operation, FeatureOperation::Joint(_)))
+            .unwrap()
+            .id
+            .clone();
+        let box_id = ir
+            .design
+            .features
+            .iter()
+            .find(|f| matches!(f.definition.operation, FeatureOperation::Primitive(_)))
+            .unwrap()
+            .id
+            .clone();
+        let root = &ir.design.scopes[0].roots[0];
+        let Container::Ordered {
+            members, rollback, ..
+        } = ir
+            .design
+            .containers
+            .iter_mut()
+            .find(|c| c.id() == root)
+            .unwrap()
+        else {
+            panic!()
+        };
+        *members = vec![Member::Feature(joint), Member::Feature(box_id.clone())];
+        *rollback = Some(Rollback::Before(Member::Feature(box_id)));
+        ir.design.scopes[0].roots.truncate(1);
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["marker"], 0);
+        assert_eq!(output["features"].as_array().unwrap().len(), 1);
+        assert_eq!(output["assembly"]["joints"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn parameter_unit_uses_quantity_or_expression_inference() {
+        let mut ir = design::cube_with_extrusion();
+        design::push_length::<f64>(&mut ir, "Boss", "length", 10.0);
+        let (output, _, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let parameter = &output["params"][0];
+        assert_eq!(parameter["expr"], "10 mm");
+        assert_eq!(parameter["unit"], "mm");
+
+        ir.design.parameters[0].kind = None;
+        let (output, _, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let parameter = &output["params"][0];
+        assert_eq!(parameter["expr"], "10 mm");
+        assert_eq!(parameter["unit"], "mm");
+
+        ir.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::REAL,
+        ));
+        let (output, _, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert_eq!(output["params"][0]["unit"], "mm");
+    }
+
+    #[test]
+    fn writes_remove_after_its_body_producer() {
+        use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+        let mut ir = design::cube_with_extrusion();
+        let producer = ir.design.features.last().unwrap().id.clone();
+        let bodies = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target: PickTarget::FeatureResult(producer),
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        };
+        design::push_feature(
+            &mut ir,
+            "Remove",
+            FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
+                bodies,
+                retain: Some(Retention::DeleteSelected),
+                native_options: std::collections::BTreeMap::new(),
+                source_settings: std::collections::BTreeMap::new(),
+            })),
+        );
+        let (output, _, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let remove = output["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(remove["type"], "remove");
+        assert_eq!(remove["bodies"], json!(["Body1"]));
+    }
+
+    #[test]
+    fn cut_subsumes_native_prefix() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+        let mut native_box = crate::test_support::box_document("solidcraft/87");
+        native_box["features"][0]["length"] = json!("20 mm");
+        let bytes = serde_json::to_vec(&native_box).unwrap();
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(bytes),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let mut first = ir.design.features[0].clone();
+        first.id = "synthetic:test:feature#box".try_into().unwrap();
+        first.definition.operation = decoded.ir().design.features[0].definition.operation.clone();
+        ir.design.features.truncate(1);
+        ir.design.features.insert(0, first.clone());
+        let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+            &mut ir.design.containers[0]
+        else {
+            panic!()
+        };
+        members.truncate(1);
+        members.insert(0, Member::Feature(first.id));
+        let (document, _, imported, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(imported);
+        assert_eq!(document["features"].as_array().unwrap().len(), 1);
+        assert_eq!(document["features"][0]["type"], "import");
+    }
+
+    #[test]
+    fn cut_refuses_stale_or_failed_boundary() {
+        for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
+            let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+            ir.design.evaluations[0].status = status;
+            assert!(matches!(
+                document(
+                    &ir,
+                    Encoding::Json,
+                    Some(super::super::import::test_step_exporter)
+                ),
+                Err(CodecError::NotImplemented(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn historyless_cube_is_stored_as_a_step_blob() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use std::io::Read;
+        let ir = design::cube();
+        let body = write(
+            EncodeInput::new(&ir, None),
+            Encoding::Container,
+            Consumption::NotConsumed,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(body
+            .notes
+            .iter()
+            .any(|note| note == "feature outcome: 1 frozen import"));
+        let decoded = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&body.bytes), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.code.local_code().starts_with("container.blob")));
+        let mut zip = zip::ZipArchive::new(Cursor::new(body.bytes)).unwrap();
+        let mut text = String::new();
+        zip.by_name(DOCUMENT_MEMBER)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        let document: Value = serde_json::from_str(&text).unwrap();
+        let feature = &document["features"][0];
+        assert_eq!(feature["type"], "import");
+        assert_eq!(feature["step"], "");
+        let path = feature["step_blob"].as_str().unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name(path).unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(
+            path,
+            format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes))
+        );
+    }
+
+    #[test]
+    fn backward_deltas_preserve_body_lineage_for_combine() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch", Boolean::NewBody, 10.0);
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch", Boolean::NewBody, 10.0);
+        let first = ir.design.features[1].id.clone();
+        let second = ir.design.features[2].id.clone();
+        let body1 = ir.geometry.bodies[0].clone();
+        let mut body2 = body1.clone();
+        body2.id = "synthetic:test:body#second".try_into().unwrap();
+        let pick = |id| Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: Some(vec![EntityRef::Body(id)]),
+        };
+        let target = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
+            native: None,
+        };
+        let tools = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
+            native: None,
+        };
+        design::push_feature(
+            &mut ir,
+            "Combine",
+            FeatureOperation::Combine(Box::new(Combine {
+                target: Some(target),
+                tools,
+                op: Some(BooleanOp::Cut),
+                tools_after: Some(ToolDisposition::Kept),
+                new_component: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+        );
+        let scope = ir.design.scopes[0].definition.clone();
+        let later: cadmpeg_ir::design::ids::EvaluationId =
+            "synthetic:test:evaluation#later".try_into().unwrap();
+        let mut full = StateDelta::default();
+        full.records.bodies = vec![body1, body2.clone()];
+        let mut earlier = StateDelta::default();
+        earlier.removed.push(RecordRef::Body(body2.id));
+        ir.design.evaluations = vec![
+            Evaluation {
+                id: "synthetic:test:evaluation#earlier".try_into().unwrap(),
+                scope: scope.clone(),
+                configuration: None,
+                of: Evaluated::State(Position::After(Member::Feature(first))),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Evaluation(later.clone()),
+                    delta: earlier,
+                }),
+                native_ref: None,
+            },
+            Evaluation {
+                id: later,
+                scope,
+                configuration: None,
+                of: Evaluated::State(Position::After(Member::Feature(second))),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Empty,
+                    delta: full,
+                }),
+                native_ref: None,
+            },
+        ];
+        let (output, _, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let combine = output["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(combine["target"], "Body1");
+        assert_eq!(combine["tools"], json!(["Body2"]));
+    }
+
+    fn point3(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
+    }
+
+    fn plane_value(origin: [f64; 3], normal: UnitVector3, x_axis: UnitVector3) -> PlaneValue {
+        PlaneValue {
+            origin: point3(origin[0], origin[1], origin[2]),
+            normal,
+            x_axis,
+        }
+    }
+
+    fn ordered_pick(target: PickTarget) -> Selection<Ordered> {
+        Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target,
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        }
+    }
+
+    fn plane_input(
+        relation: Relation,
+        target: PickTarget,
+        value: Option<ScalarDimension>,
+        reversed: Option<bool>,
+    ) -> ConstructionInput {
+        ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation,
+            }),
+            reference: Some(InputReference::Picks(ordered_pick(target))),
+            value,
+            reversed,
+        }
+    }
+
+    fn constructed_plane(
+        inputs: Vec<ConstructionInput>,
+        resolved: Option<PlaneValue>,
+    ) -> Construction<kinds::Plane> {
+        Construction {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        }
+    }
+
+    fn push_plane(ir: &mut CadIr, plane: Construction<kinds::Plane>) {
+        design::push_feature(
+            ir,
+            "Plane",
+            FeatureOperation::Datum(Box::new(Datum {
+                element: DatumElement::Plane(plane),
+                link: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+    }
+
+    fn refusal(result: Result<super::GeneratedDocument, CodecError>) -> String {
+        match result {
+            Err(CodecError::NotImplemented(reason)) => reason,
+            Ok(_) => panic!("the write was accepted"),
+            Err(other) => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    fn xz_origin() -> PickTarget {
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    }
+
+    #[test]
+    fn resolved_datum_without_inputs_stays_a_custom_plane() {
+        let mut ir = design::cube();
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                Vec::new(),
+                Some(plane_value(
+                    [1.0, 2.0, 3.0],
+                    UnitVector3::Z_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(output["features"][0]["plane"]["type"], "custom");
+        assert_eq!(
+            output["features"][0]["plane"]["plane"]["origin"],
+            json!([1.0, 2.0, 3.0])
+        );
+    }
+
+    #[test]
+    fn offset_datum_keeps_a_live_distance() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(
+                    Relation::Offset,
+                    xz_origin(),
+                    Some(ScalarDimension::Length(distance)),
+                    None,
+                )],
+                Some(plane_value(
+                    [0.0, 10.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "split_x"})
+        );
+    }
+
+    fn yz_frame(x: f64) -> PlaneValue {
+        plane_value([x, 0.0, 0.0], UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
+    }
+
+    fn unread_offset(distance: Dimension<Length>, reversed: Option<bool>) -> ConstructionInput {
+        ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            }),
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            })),
+            value: Some(ScalarDimension::Length(distance)),
+            reversed,
+        }
+    }
+
+    fn f3d_native(record: i64) -> cadmpeg_ir::design::names::NativeName {
+        cadmpeg_ir::design::names::NativeName {
+            codec: cadmpeg_ir::codec_id!("f3d"),
+            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![record]),
+        }
+    }
+
+    fn stamp_native(input: &mut ConstructionInput, record: i64) {
+        let Some(InputReference::Picks(selection)) = &mut input.reference else {
+            panic!("plane pick");
+        };
+        let Picks::Named(picks) = &mut selection.picks else {
+            panic!("named pick");
+        };
+        let mut items = picks.clone().into_vec();
+        items[0].native = Some(f3d_native(record));
+        selection.picks = Picks::Named(Members::new(items).unwrap());
+    }
+
+    #[test]
+    fn unread_offset_of_a_principal_plane_stays_live() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "YZ"}, "distance": "split_x"})
+        );
+
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![unread_offset(distance, Some(true))],
+                Some(yz_frame(-30.0)),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["features"][0]["plane"]["distance"], "-(split_x)");
+        assert_eq!(
+            output["features"][0]["plane"]["base"],
+            json!({"type": "origin", "name": "YZ"})
+        );
+    }
+
+    #[test]
+    fn a_mismatched_unread_offset_is_refused() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("named pick"));
+    }
+
+    #[test]
+    fn native_on_a_principal_plane_pick_still_emits_the_offset() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
+        let mut input = plane_input(
+            Relation::Offset,
+            PickTarget::Principal {
+                entity: PrincipalEntity::YzPlane,
+                container: None,
+            },
+            Some(ScalarDimension::Length(distance)),
+            None,
+        );
+        stamp_native(&mut input, 4);
+        push_plane(
+            &mut ir,
+            constructed_plane(vec![input], Some(yz_frame(30.0))),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "YZ"}, "distance": "split_x"})
+        );
+    }
+
+    #[test]
+    fn reversed_offset_negates_the_distance_and_a_flip_wraps_the_base() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(
+                    Relation::Offset,
+                    xz_origin(),
+                    Some(ScalarDimension::Length(distance)),
+                    Some(true),
+                )],
+                Some(plane_value(
+                    [0.0, -10.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["features"][0]["plane"]["distance"], "-(split_x)");
+
+        let mut ir = design::cube();
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(
+                    Relation::Coincident,
+                    PickTarget::Principal {
+                        entity: PrincipalEntity::XyPlane,
+                        container: None,
+                    },
+                    None,
+                    Some(true),
+                )],
+                Some(plane_value(
+                    [0.0, 0.0, 0.0],
+                    UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)).unwrap(),
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "flipped", "base": {"type": "origin", "name": "XY"}})
+        );
+    }
+
+    #[test]
+    fn parameterized_datum_inputs_are_refused() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        let mut plane = constructed_plane(
+            vec![plane_input(
+                Relation::Offset,
+                xz_origin(),
+                Some(ScalarDimension::Length(distance)),
+                None,
+            )],
+            Some(plane_value(
+                [0.0, 10.0, 0.0],
+                UnitVector3::Y_AXIS,
+                UnitVector3::X_AXIS,
+            )),
+        );
+        plane.after = vec![PostStep::Flip(Dimension::Literal(true))];
+        push_plane(&mut ir, plane);
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported steps"));
+
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        let input = plane_input(
+            Relation::Offset,
+            xz_origin(),
+            Some(ScalarDimension::Length(distance)),
+            None,
+        );
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![input.clone(), input],
+                Some(plane_value(
+                    [0.0, 10.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported inputs"));
+
+        let mut ir = design::cube();
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![plane_input(Relation::Parallel, xz_origin(), None, None)],
+                Some(plane_value(
+                    [0.0, 0.0, 0.0],
+                    UnitVector3::Y_AXIS,
+                    UnitVector3::X_AXIS,
+                )),
+            ),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported relation"));
+    }
+
+    fn witness_at(at: [f64; 3]) -> Witness {
+        Witness {
+            point: Some(point3(at[0], at[1], at[2])),
+            ..Witness::default()
+        }
+    }
+
+    fn split_name(feature: &str, side: Option<SplitSide>, piece: Option<u32>) -> TopoName {
+        TopoName::Split {
+            feature: Some(design::feature_id(feature)),
+            from: Box::new(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: design::feature_id("Extrude1"),
+                role: Some(GenerationRole::End),
+                generator: None,
+                index: None,
+            }),
+            piece,
+            side,
+        }
+    }
+
+    fn split_plate(piece: TopoName, witness: Option<Witness>) -> CadIr {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
+        let plate_h = design::push_length::<Length>(&mut ir, "Extrude1", "plate_h", 10.0);
+        let extrude = design::extrude(&mut ir, "Extrude1");
+        let Some(Span::Between { end, .. }) = &mut extrude.span else {
+            panic!("extrude span");
+        };
+        **end = Limit::Amount(plate_h);
+        let split_x = design::push_length::<Length>(&mut ir, "SplitPlane", "split_x", 10.0);
+        let split_frame = plane_value([0.0, 10.0, 0.0], UnitVector3::Y_AXIS, UnitVector3::X_AXIS);
+        design::push_feature(
+            &mut ir,
+            "SplitPlane",
+            FeatureOperation::Datum(Box::new(Datum {
+                element: DatumElement::Plane(constructed_plane(
+                    vec![plane_input(
+                        Relation::Offset,
+                        xz_origin(),
+                        Some(ScalarDimension::Length(split_x)),
+                        None,
+                    )],
+                    Some(split_frame.clone()),
+                )),
+                link: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+        design::push_feature(
+            &mut ir,
+            "SplitFace1",
+            FeatureOperation::Split(Box::new(Split {
+                mode: SplitMode::ByTools {
+                    targets: Some(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![Picked {
+                                target: PickTarget::Entity(TopoName::Generated {
+                                    kind: NameKind::Face,
+                                    feature: design::feature_id("Extrude1"),
+                                    role: Some(GenerationRole::End),
+                                    generator: None,
+                                    index: None,
+                                }),
+                                context: None,
+                                native: None,
+                                domain: None,
+                                witness: Some(witness_at([20.0, 15.0, 10.0])),
+                                resolved: None,
+                            }])
+                            .unwrap(),
+                        ),
+                        native: None,
+                    }),
+                    tools: SplitTool::Plane(Box::new(constructed_plane(
+                        vec![plane_input(
+                            Relation::Coincident,
+                            PickTarget::Datum {
+                                feature: design::feature_id("SplitPlane"),
+                                part: None,
+                            },
+                            None,
+                            None,
+                        )],
+                        Some(split_frame),
+                    ))),
+                    method: Some(SplitMethod::Intersect),
+                    kept: Some(Kept::All { form: None }),
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+        design::push_sketch(
+            &mut ir,
+            "Sketch2",
+            FrameValue {
+                origin: point3(20.0, 25.0, 10.0),
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: UnitVector3::Y_AXIS,
+                z_axis: UnitVector3::Z_AXIS,
+            },
+            design::polygon(&[[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]]),
+        );
+        let sketch = ir
+            .design
+            .sketches
+            .iter_mut()
+            .find(|sketch| sketch.id == design::sketch_id("Sketch2"))
+            .unwrap();
+        let SketchPlane::Placed(plane) = &mut sketch.plane else {
+            panic!("sketch plane");
+        };
+        plane.inputs = vec![plane_input(
+            Relation::Coincident,
+            PickTarget::Entity(piece),
+            None,
+            None,
+        )];
+        let input = plane.inputs.last_mut().unwrap();
+        let Some(InputReference::Picks(selection)) = &mut input.reference else {
+            panic!("sketch pick");
+        };
+        let Picks::Named(picks) = &mut selection.picks else {
+            panic!("sketch picks");
+        };
+        let mut picks = picks.clone().into_vec();
+        picks[0].witness = witness;
+        selection.picks = Picks::Named(Members::new(picks).unwrap());
+        let mut cut = design::extrusion(
+            design::sketch_id("Sketch2"),
+            Boolean::Apply {
+                op: BooleanOp::Cut,
+                targets: None,
+            },
+            1.0,
+        );
+        cut.direction = Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        });
+        cut.span = Some(Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::ThroughAll),
+        });
+        design::push_feature(&mut ir, "Cut1", FeatureOperation::Extrude(Box::new(cut)));
+        ir
+    }
+
+    fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
+        document["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|feature| feature["name"] == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn split_face_names_the_selected_piece() {
+        let ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            feature(&output, "SplitPlane")["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "split_x"})
+        );
+        assert_eq!(
+            feature(&output, "Extrude1")["extent"]["distance"],
+            "plate_h"
+        );
+        let split = feature(&output, "SplitFace1");
+        assert_eq!(split["type"], "split_face");
+        assert_eq!(split["body"], "Body1");
+        assert_eq!(split["faces"], json!([[20.0, 15.0, 10.0]]));
+        assert_eq!(split["face_names"], json!(["F2:top"]));
+        assert_eq!(
+            split["plane"],
+            json!({"type": "construction", "feature": 3})
+        );
+        let sketch = feature(&output, "Sketch2");
+        assert_eq!(sketch["plane"]["type"], "face");
+        assert_eq!(sketch["plane"]["name"], "F2:top#[F4:split:+]");
+        assert_eq!(sketch["plane"]["anchor"]["target"]["origin_feature"], 2);
+        assert_eq!(
+            sketch["plane"]["anchor"]["target"]["certificate"],
+            json!({"kind": "lineage"})
+        );
+
+        let ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Negative), None),
+            Some(witness_at([20.0, 5.0, 10.0])),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:-]"
+        );
+    }
+
+    #[test]
+    fn split_side_can_be_inferred_from_the_witness_point() {
+        let positive = split_plate(
+            split_name("SplitFace1", None, Some(1)),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let (output, _, _, _, losses) = document(&positive, Encoding::Json, None).unwrap();
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:+]"
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::SolidcraftLossCode::SplitSideInferred.kind()
+        );
+        assert_eq!(
+            losses[0].message,
+            "the split side was inferred from the saved witness point"
+        );
+        assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Info);
+
+        let negative = split_plate(
+            split_name("SplitFace1", None, Some(1)),
+            Some(witness_at([20.0, 5.0, 10.0])),
+        );
+        let (output, _, _, _, _) = document(&negative, Encoding::Json, None).unwrap();
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:-]"
+        );
+    }
+
+    #[test]
+    fn split_side_inference_refuses_without_a_decisive_witness() {
+        let on_plane = split_plate(
+            split_name("SplitFace1", None, Some(1)),
+            Some(witness_at([20.0, 10.0, 10.0])),
+        );
+        assert!(
+            refusal(document(&on_plane, Encoding::Json, None)).contains("on the splitting plane")
+        );
+
+        let missing = split_plate(split_name("SplitFace1", None, Some(1)), None);
+        assert!(refusal(document(&missing, Encoding::Json, None)).contains("no witness point"));
+
+        let frame_only = Witness {
+            frame: Some(FrameValue {
+                origin: point3(20.0, 25.0, 10.0),
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: UnitVector3::Y_AXIS,
+                z_axis: UnitVector3::Z_AXIS,
+            }),
+            ..Witness::default()
+        };
+        let from_frame = split_plate(split_name("SplitFace1", None, Some(1)), Some(frame_only));
+        assert!(refusal(document(&from_frame, Encoding::Json, None)).contains("no witness point"));
+
+        let unstated = split_plate(
+            split_name("SplitFace1", None, None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        assert!(
+            refusal(document(&unstated, Encoding::Json, None)).contains("split side is not stated")
+        );
+
+        let missing_split = split_plate(
+            split_name("Missing", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        assert!(refusal(document(&missing_split, Encoding::Json, None))
+            .contains("split that was not written"));
+    }
+
+    #[test]
+    fn unsupported_splits_are_refused() {
+        let mut ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let FeatureOperation::Split(split) =
+            &mut design::feature(&mut ir, "SplitFace1").definition.operation
+        else {
+            panic!("split");
+        };
+        let SplitMode::ByTools { kept, .. } = &mut split.mode else {
+            panic!("by tools");
+        };
+        *kept = Some(Kept::All {
+            form: Some(PieceForm::Bodies),
+        });
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("face pieces"));
+
+        let mut ir = design::cube();
+        design::push_feature(
+            &mut ir,
+            "Split",
+            FeatureOperation::Split(Box::new(Split {
+                mode: SplitMode::Mutual {
+                    elements: Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(Members::new(Vec::<Picked>::new()).unwrap()),
+                        native: None,
+                    },
+                    kept: None,
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("not a split by tools"));
+    }
+
+    fn along(axis: UnitVector3) -> Construction<kinds::Direction> {
+        Construction {
+            inputs: Vec::new(),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: Some(axis),
+            resolved_in: BTreeMap::new(),
+        }
+    }
+
+    fn rectangular(seed: &str, count: Dimension<u32>, pitch: f64) -> FeatureOperation {
+        use cadmpeg_ir::design::ops::body::{
+            Pattern, PatternInstances, PatternMethod, PatternSeeds,
+        };
+        use cadmpeg_ir::design::ops::shared::{
+            LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
+        };
+        FeatureOperation::Pattern(Box::new(Pattern {
+            seeds: PatternSeeds::Features {
+                features: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
+                method: Some(PatternMethod::Identical),
+            },
+            layout: PatternLayout::Linear(LinearLayout {
+                first: LinearRun {
+                    direction: along(UnitVector3::X_AXIS),
+                    run: PatternRun {
+                        spacing: Spacing::Pitch {
+                            count: Some(count),
+                            pitch: Some(Dimension::Literal(Length::new(pitch).expect("pitch"))),
+                        },
+                        sides: None,
+                        seed: None,
+                        increments: Vec::new(),
+                    },
+                },
+                second: None,
+                seed_only: None,
+            }),
+            instances: PatternInstances::Implicit(Vec::new()),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    }
+
+    fn translate(seed: &str) -> FeatureOperation {
+        use cadmpeg_ir::design::ops::body::{
+            TransformBodies, TransformMode, TransformStep, Transformation,
+        };
+        FeatureOperation::TransformBodies(Box::new(TransformBodies {
+            bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
+            transformation: Transformation {
+                steps: vec![TransformStep::Components {
+                    frame: None,
+                    delta: [
+                        Some(Dimension::Literal(Length::new(30.0).expect("x"))),
+                        Some(Dimension::Literal(Length::new(0.0).expect("y"))),
+                        Some(Dimension::Literal(Length::new(0.0).expect("z"))),
+                    ],
+                }],
+                resolved: None,
+            },
+            mode: Some(TransformMode::Move),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    }
+
+    fn cut_of(ir: &mut CadIr, name: &str, sketch: &str, seed: &str, depth: f64) {
+        let cut = design::extrusion(
+            design::sketch_id(sketch),
+            Boolean::Apply {
+                op: BooleanOp::Cut,
+                targets: Some(Targets::Selected(design::picked(
+                    PickTarget::FeatureResult(design::feature_id(seed)),
+                ))),
+            },
+            depth,
+        );
+        design::push_feature(ir, name, FeatureOperation::Extrude(Box::new(cut)));
+    }
+
+    fn blind_cut_plate() -> CadIr {
+        let mut ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let cut = design::extrude(&mut ir, "Cut1");
+        cut.output.boolean = Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(design::picked(
+                PickTarget::FeatureResult(design::feature_id("Extrude1")),
+            ))),
+        });
+        cut.span = Some(Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Amount(Dimension::Literal(
+                Length::new(4.0).expect("depth"),
+            ))),
+        });
+        ir
+    }
+
+    fn names_of(document: &Value) -> Vec<&str> {
+        document["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|feature| feature["name"].as_str().unwrap())
+            .collect()
+    }
+
+    fn assert_native(document: &Value, count: usize) {
+        let features = document["features"].as_array().unwrap();
+        assert_eq!(features.len(), count);
+        assert!(features.iter().all(|feature| feature["type"] != "import"));
+    }
+
+    fn solidcraft_cli_path() -> Option<std::path::PathBuf> {
+        if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
+            let path = std::path::PathBuf::from(explicit);
+            assert!(
+                path.is_file(),
+                "SOLIDCRAFT_CLI not found: {}",
+                path.display()
+            );
+            return Some(path);
+        }
+        std::env::var_os("HOME")
+            .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
+            .filter(|path| path.is_file())
+    }
+
+    fn eval_cli(name: &str, document: &Value) -> Option<Value> {
+        let cli = solidcraft_cli_path()?;
+        let path =
+            std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
+        let report =
+            std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
+        let output = std::process::Command::new(cli)
+            .args([
+                "eval",
+                &path.to_string_lossy(),
+                "--json-out",
+                &report.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{name} eval failed {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let parsed: Value =
+            cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        for item in parsed["timeline"].as_array().expect("timeline") {
+            assert!(item["error"].is_null(), "{item}");
+            assert_eq!(item["rolled_back"], false, "{item}");
+        }
+        Some(parsed)
+    }
+
+    #[test]
+    fn body_after_a_cut_pattern_is_a_native_feature() {
+        let mut ir = blind_cut_plate();
+        design::push_feature(
+            &mut ir,
+            "Pattern1",
+            rectangular("Cut1", Dimension::Literal(2), 15.0),
+        );
+        design::push_sketch(
+            &mut ir,
+            "Sketch3",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch3", Boolean::NewBody, 8.0);
+        let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(!imported);
+        assert!(losses.iter().all(|loss| {
+            loss.code != crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+        }));
+        assert_native(&output, 9);
+        assert_eq!(
+            names_of(&output),
+            [
+                "Sketch1",
+                "Extrude1",
+                "SplitPlane",
+                "SplitFace1",
+                "Sketch2",
+                "Cut1",
+                "Pattern1",
+                "Sketch3",
+                "Extrude2"
+            ]
+        );
+        assert_eq!(feature(&output, "Cut1")["targets"], json!(["Body1"]));
+        assert_eq!(feature(&output, "Pattern1")["features"], json!([6]));
+        assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
+        if let Some(report) = eval_cli("authored-chain", &output) {
+            assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    fn extend_tool_setting(
+    ) -> BTreeMap<cadmpeg_ir::design::names::CodecName, cadmpeg_ir::design::options::NativeOption>
+    {
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
+            cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(true)),
+        )])
+    }
+
+    fn inactive_second() -> cadmpeg_ir::design::ops::shared::LinearRun {
+        use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
+        cadmpeg_ir::design::ops::shared::LinearRun {
+            direction: Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: None,
+                resolved_in: BTreeMap::new(),
+            },
+            run: PatternRun {
+                spacing: Spacing::Pitch {
+                    count: Some(Dimension::Literal(1)),
+                    pitch: Some(Dimension::Literal(Length::ZERO)),
+                },
+                sides: None,
+                seed: None,
+                increments: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn an_f3d_extend_setting_does_not_refuse_a_plane_split() {
+        let mut ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let FeatureOperation::Split(split) =
+            &mut design::feature(&mut ir, "SplitFace1").definition.operation
+        else {
+            panic!("split");
+        };
+        split.source_settings = extend_tool_setting();
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:+]"
+        );
+    }
+
+    #[test]
+    fn a_false_seed_only_and_an_inactive_axis_write_one_direction() {
+        use cadmpeg_ir::design::ops::shared::PatternLayout;
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(2), 15.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Linear(layout) = &mut pattern.layout else {
+            panic!("linear");
+        };
+        layout.seed_only = Some(Dimension::Literal(false));
+        layout.second = Some(inactive_second());
+        design::push_feature(&mut ir, "Pattern1", operation);
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        let pattern = &feature(&output, "Pattern1")["pattern"];
+        assert_eq!(pattern["dir1"], json!([1.0, 0.0, 0.0]));
+        assert_eq!(pattern["count1"], "2");
+        assert!(pattern.get("dir2").is_none());
+    }
+
+    #[test]
+    fn a_feature_seed_native_name_still_writes_the_pattern() {
+        use cadmpeg_ir::design::ops::body::PatternSeeds;
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(2), 15.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternSeeds::Features { features, .. } = &mut pattern.seeds else {
+            panic!("seeds");
+        };
+        let Picks::Named(picks) = &mut features.picks else {
+            panic!("picks");
+        };
+        let mut items = picks.clone().into_vec();
+        items[0].native = Some(f3d_native(9));
+        features.picks = Picks::Named(Members::new(items).unwrap());
+        design::push_feature(&mut ir, "Pattern1", operation);
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(feature(&output, "Pattern1")["features"], json!([6]));
+    }
+
+    #[test]
+    fn a_true_seed_only_and_an_empty_pattern_stay_refused() {
+        use cadmpeg_ir::design::ops::shared::PatternLayout;
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(2), 15.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Linear(layout) = &mut pattern.layout else {
+            panic!("linear");
+        };
+        layout.second = Some(layout.first.clone());
+        layout.seed_only = Some(Dimension::Literal(true));
+        design::push_feature(&mut ir, "Pattern1", operation);
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported"));
+
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(1), 0.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Linear(layout) = &mut pattern.layout else {
+            panic!("linear");
+        };
+        layout.first.direction.resolved = None;
+        layout.first.run.spacing = cadmpeg_ir::design::ops::shared::Spacing::Pitch {
+            count: Some(Dimension::Literal(1)),
+            pitch: Some(Dimension::Literal(Length::ZERO)),
+        };
+        design::push_feature(&mut ir, "Pattern1", operation);
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported"));
+    }
+
+    #[test]
+    fn body_built_and_cut_after_a_move_stays_native() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
+        design::push_feature(&mut ir, "Move1", translate("Extrude1"));
+        design::push_sketch(
+            &mut ir,
+            "Sketch2",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch2", Boolean::NewBody, 8.0);
+        design::push_sketch(
+            &mut ir,
+            "Sketch3",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[101.0, 1.0], [103.0, 1.0], [103.0, 3.0], [101.0, 3.0]]),
+        );
+        cut_of(&mut ir, "Cut2", "Sketch3", "Extrude2", 2.0);
+        let (output, _, imported, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(!imported);
+        assert_native(&output, 7);
+        assert_eq!(
+            names_of(&output),
+            ["Sketch1", "Extrude1", "Move1", "Sketch2", "Extrude2", "Sketch3", "Cut2"]
+        );
+        assert_eq!(feature(&output, "Move1")["type"], "move");
+        assert_eq!(feature(&output, "Move1")["bodies"], json!(["Body1"]));
+        assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
+        assert_eq!(feature(&output, "Cut2")["targets"], json!(["Body2"]));
+        if let Some(report) = eval_cli("move-then-body", &output) {
+            assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_later_edit_of_a_patterned_or_moved_body_is_refused() {
+        let mut patterned = blind_cut_plate();
+        design::push_feature(
+            &mut patterned,
+            "Pattern1",
+            rectangular("Cut1", Dimension::Literal(2), 15.0),
+        );
+        design::push_sketch(
+            &mut patterned,
+            "Sketch3",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [104.0, 0.0], [104.0, 4.0], [100.0, 4.0]]),
+        );
+        cut_of(&mut patterned, "Cut2", "Sketch3", "Extrude1", 2.0);
+        let patterned = refusal(document(&patterned, Encoding::Json, None));
+        assert!(patterned.contains("Body1"), "{patterned}");
+        assert!(patterned.contains("unavailable"), "{patterned}");
+
+        let mut moved = design::cube();
+        design::push_sketch(
+            &mut moved,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]]),
+        );
+        design::push_extrusion(&mut moved, "Extrude1", "Sketch1", Boolean::NewBody, 8.0);
+        design::push_feature(&mut moved, "Move1", translate("Extrude1"));
+        design::push_sketch(
+            &mut moved,
+            "Sketch2",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0]]),
+        );
+        cut_of(&mut moved, "Cut2", "Sketch2", "Extrude1", 2.0);
+        let moved = refusal(document(&moved, Encoding::Json, None));
+        assert!(moved.contains("Body1"), "{moved}");
+        assert!(moved.contains("unavailable"), "{moved}");
+    }
+
+    #[test]
+    fn a_new_body_after_a_pattern_of_a_new_body_is_refused() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch1",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Boss", "Sketch1", Boolean::NewBody, 5.0);
+        let copies = design::push_length::<u32>(&mut ir, "Pattern1", "copies", 3.0);
+        design::push_feature(&mut ir, "Pattern1", rectangular("Boss", copies, 20.0));
+        design::push_sketch(
+            &mut ir,
+            "Sketch2",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[100.0, 0.0], [110.0, 0.0], [110.0, 10.0], [100.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Boss2", "Sketch2", Boolean::NewBody, 5.0);
+        let reason = refusal(document(&ir, Encoding::Json, None));
+        assert!(reason.contains("body counter is unavailable"), "{reason}");
+    }
+
+    #[test]
+    fn step_fallback_names_the_feature_that_forced_the_import() {
+        use cadmpeg_ir::codec::write::Encoder;
+        let ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+        let (output, _, imported, _, losses) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(imported);
+        assert_eq!(output["features"][0]["type"], "import");
+        let trigger = ir.design.features[0].id.to_string();
+        let loss = losses
+            .iter()
+            .find(|loss| {
+                loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            })
+            .expect("fallback loss");
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        let message = &loss.message;
+        assert!(message.contains(&trigger), "{message}");
+        assert!(message.contains("name Base"), "{message}");
+        assert!(message.contains("Native:"), "{message}");
+        assert!(message.contains("not implemented yet:"), "{message}");
+        assert!(message.contains("has no serializer"), "{message}");
+        assert!(message.contains("cut boundary 1"), "{message}");
+        assert!(message.contains("frozen feature ids"), "{message}");
+        assert!(message.contains("Import1"), "{message}");
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, None).with_target(
+                cadmpeg_ir::codec::write::target::TargetRequest::Explicit("solidcraft:json-v87"),
+            ))
+            .unwrap();
+        assert!(plan.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+                && loss.message.contains(&trigger)
+                && loss.message.contains("Base")
+        }));
+    }
+
+    mod assembly_unlock;
+    mod lowering;
+    mod native_unlock;
+    mod profile_correctness;
+    mod split_face_pattern;
+    mod stale_import;
+    mod stored_base;
 }

@@ -80,6 +80,10 @@ impl Tally {
                         "{count} cached blend faces keep their net as their carrier; the blend \
                          definitions stay in the retained cache"
                     ),
+                    SolidcraftLossCode::SweepReduced => format!(
+                        "{count} cached sweep faces keep their net as their carrier; the sweep \
+                         definitions stay in the retained cache"
+                    ),
                     SolidcraftLossCode::FaceShared => format!(
                         "{count} cached faces are used by two shells and are written in the \
                          first one only"
@@ -312,7 +316,6 @@ pub(super) fn emit(
     // Faces, their surfaces, loops, coedges, and pcurves.
     let mut untyped_surfaces = 0;
     let mut omitted = 0;
-    let mut blends = 0;
     for (face, record) in brep.faces.iter().enumerate() {
         let Some((shell, forward)) = face_use[face] else {
             return Err(CodecError::malformed(format_args!(
@@ -321,8 +324,8 @@ pub(super) fn emit(
         };
         let (geometry, transfer, agrees) = match carrier::face_carrier(record) {
             Ok(found) => {
-                if found.blend {
-                    blends += 1;
+                if let Some(code) = found.reduced {
+                    sink.tally.add(code, 1);
                 }
                 (found.geometry, found.transfer, found.agrees)
             }
@@ -452,7 +455,6 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::SurfaceUntyped, untyped_surfaces);
     sink.tally.add(SolidcraftLossCode::PcurveOmitted, omitted);
-    sink.tally.add(SolidcraftLossCode::BlendReduced, blends);
 
     // Shells, regions, and the body.
     let body = ids.body();

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! USDA text emission: indentation, names, strings, and numbers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+
+use crate::text::grammar::STORED;
+use crate::text::syntax::{Numbers, Packed, Value};
 
 /// Spaces per nesting level.
 const INDENT: usize = 4;
@@ -11,6 +14,10 @@ const LARGEST_PLAIN: f64 = 1e15;
 const SMALLEST_PLAIN: f64 = 1e-5;
 /// Values written on one line of an array before a line break.
 const VALUES_PER_LINE: usize = 8;
+/// Numeric arrays split at line boundaries so workers format complete lines.
+const VALUES_PER_CHUNK: usize = 512 * VALUES_PER_LINE;
+/// Start workers only for arrays large enough to fill the window.
+const FORMAT_WINDOW: usize = 8;
 
 /// The text [`point32`] writes for a coordinate past the binary32 range.
 /// No USDA token holds a NUL character (strings write control characters
@@ -41,6 +48,7 @@ struct Block {
 #[derive(Debug, Default)]
 pub(super) struct Finished {
     pub(super) text: String,
+    pub(super) has_physx_placeholders: bool,
     /// The paths of the prims left out because their geometry holds a
     /// point past the binary32 range.
     pub(super) prims: Vec<String>,
@@ -50,6 +58,8 @@ pub(super) struct Finished {
     pub(super) values: Vec<String>,
     /// The points written that binary32 rounds, in the prims written.
     pub(super) rounded: usize,
+    /// The values held beside the text ([`Emitter::holding`]).
+    pub(super) stored: Vec<Value>,
 }
 
 /// A text buffer with a nesting depth and the names of the open prims.
@@ -74,13 +84,78 @@ pub(super) struct Emitter {
     /// left out.
     skipping: bool,
     left_out: Finished,
+    /// The array values held beside the text, when the emitter holds them.
+    stored: Option<Vec<Value>>,
 }
 
 impl Emitter {
+    /// An emitter that holds the value of each numeric array beside the
+    /// text and writes [`STORED`] and its index in its place, for
+    /// [`crate::text::grammar::parse_written_layer`] to read.
+    pub(crate) fn holding() -> Self {
+        Self {
+            stored: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn holds_arrays(&self) -> bool {
+        self.stored.is_some()
+    }
+
+    /// Prepare numeric properties at relative indentation. Properties
+    /// outside the binary32 range need the enclosing prim to record losses.
+    pub(super) fn properties(holding: bool, write: impl FnOnce(&mut Self)) -> Option<Finished> {
+        let mut out = if holding {
+            Self::holding()
+        } else {
+            Self::default()
+        };
+        write(&mut out);
+        let mut finished = out.finish();
+        if !finished.values.is_empty() {
+            return None;
+        }
+        if holding {
+            crate::usdc::write::compress_indices(&mut finished.stored);
+        }
+        Some(finished)
+    }
+
+    /// Append prepared properties at the current depth, numbering held
+    /// arrays after all properties already emitted in scene order.
+    pub(super) fn append(&mut self, properties: Finished) {
+        if let Some(block) = self.blocks.last_mut() {
+            block.rounded += properties.rounded;
+        }
+        let mut next = self.stored.as_ref().map_or(0, Vec::len);
+        for line in properties.text.split_terminator('\n') {
+            if self.stored.is_some() {
+                if let Some((before, after)) = line.split_once(STORED) {
+                    let tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
+                    self.raw_line(&format!("{before}{STORED}{next}{tail}"));
+                    next += 1;
+                    continue;
+                }
+            }
+            self.raw_line(line);
+        }
+        if let Some(stored) = &mut self.stored {
+            stored.extend(properties.stored);
+            debug_assert_eq!(stored.len(), next);
+        }
+    }
+
+    pub(super) fn begin_layer(&mut self, header: &str) {
+        debug_assert!(self.text.is_empty());
+        self.text.push_str(header);
+    }
+
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
         Finished {
             text: self.text,
+            stored: self.stored.unwrap_or_default(),
             ..self.left_out
         }
     }
@@ -91,6 +166,7 @@ impl Emitter {
             self.skipping = content != ")";
             return;
         }
+        self.left_out.has_physx_placeholders |= content.contains(super::physx::MARK);
         if content.contains(PAST_RANGE_POINT) {
             if let Some((_, _, head)) = &mut self.pending {
                 *head = true;
@@ -109,9 +185,25 @@ impl Emitter {
             self.leave_out(content);
             return;
         }
-        for _ in 0..self.depth * INDENT {
-            self.text.push(' ');
+        self.raw_line(content);
+    }
+
+    fn reserve(&mut self, additional: usize) {
+        const STEP: usize = 16 << 20;
+        if self.text.len() >= 2 * STEP && self.text.capacity() - self.text.len() < additional {
+            self.text.reserve_exact(STEP.max(additional));
         }
+    }
+
+    fn raw_line(&mut self, content: &str) {
+        const SPACES: &str = "                                                                ";
+        let mut indent = self.depth * INDENT;
+        self.reserve(indent + content.len() + 1);
+        while indent >= SPACES.len() {
+            self.text.push_str(SPACES);
+            indent -= SPACES.len();
+        }
+        self.text.push_str(&SPACES[..indent]);
         self.text.push_str(content);
         self.text.push('\n');
     }
@@ -144,6 +236,7 @@ impl Emitter {
     }
 
     pub(crate) fn blank(&mut self) {
+        self.reserve(1);
         self.text.push('\n');
     }
 
@@ -231,16 +324,29 @@ impl Emitter {
         self.line(&format!("]{tail}"));
     }
 
-    /// Writes `items` as [`Self::array`] writes their texts, each appended
-    /// by `item`, one line at a time. No item text may hold a value past
-    /// the binary32 range.
-    pub(crate) fn values<T: Copy>(
+    /// Writes numeric items as [`Self::array`] writes their texts, each as
+    /// `format` writes it. A holding emitter holds the numbers of the items
+    /// instead where each item states its numbers.
+    pub(crate) fn values<T: Copy + Sync>(
         &mut self,
         head: &str,
         items: &[T],
         tail: &str,
-        item: impl Fn(&mut String, T),
+        format: &impl Format<T>,
     ) {
+        if let Some(stored) = &mut self.stored {
+            if let Some(numbers) = (!items.is_empty()).then(|| format.pack(items)).flatten() {
+                let value = Value::Packed(Packed {
+                    numbers,
+                    width: format.width(),
+                });
+                let line = format!("{head} = {STORED}{}{tail}", stored.len());
+                stored.push(value);
+                self.line(&line);
+                return;
+            }
+        }
+        let item = |line: &mut String, value: T| format.text(line, value);
         let joined = |line: &mut String, chunk: &[T]| {
             for (at, value) in chunk.iter().enumerate() {
                 if at > 0 {
@@ -259,18 +365,236 @@ impl Emitter {
         }
         self.line(&format!("{head} = ["));
         self.depth += 1;
-        let mut line = String::new();
         let last = items.len().div_ceil(VALUES_PER_LINE) - 1;
-        for (index, chunk) in items.chunks(VALUES_PER_LINE).enumerate() {
-            line.clear();
-            joined(&mut line, chunk);
+        let append = |out: &mut String, index: usize, values: &[T]| {
+            joined(out, values);
             if index < last {
-                line.push(',');
+                out.push(',');
             }
-            self.line(&line);
+        };
+        if format.threes() && !self.skipping {
+            let mut line = " ".repeat(self.depth * INDENT);
+            line.push_str("3, 3, 3, 3, 3, 3, 3, 3,\n");
+            let lines = (4096 / line.len()).max(1).min(last);
+            let block = line.repeat(lines);
+            for _ in 0..last / lines {
+                self.reserve(block.len());
+                self.text.push_str(&block);
+            }
+            let rest = &block[..last % lines * line.len()];
+            self.reserve(rest.len());
+            self.text.push_str(rest);
+            line.clear();
+            joined(&mut line, &items[last * VALUES_PER_LINE..]);
+            self.raw_line(&line);
+            self.outdent();
+            self.line(&format!("]{tail}"));
+            return;
+        }
+        let checked = format.may_mark() || self.skipping;
+        let mut emit = |line: &str| {
+            if checked {
+                self.line(line);
+            } else {
+                self.raw_line(line);
+            }
+        };
+        let workers = cadmpeg_core::parallelism().min(FORMAT_WINDOW);
+        if workers > 1 && items.len() >= FORMAT_WINDOW * VALUES_PER_CHUNK {
+            cadmpeg_core::parallelism::stream(
+                items.len().div_ceil(VALUES_PER_CHUNK),
+                workers,
+                cadmpeg_core::parallelism::Window {
+                    items: FORMAT_WINDOW,
+                    weight: 1 << 20,
+                },
+                |at| {
+                    let first = at * VALUES_PER_CHUNK;
+                    let chunk = &items[first..items.len().min(first + VALUES_PER_CHUNK)];
+                    let mut text = String::new();
+                    for (offset, values) in chunk.chunks(VALUES_PER_LINE).enumerate() {
+                        append(&mut text, first / VALUES_PER_LINE + offset, values);
+                        text.push('\n');
+                    }
+                    text
+                },
+                String::capacity,
+                |_, text| {
+                    for line in text.lines() {
+                        emit(line);
+                    }
+                    true
+                },
+            );
+        } else {
+            let mut line = String::new();
+            for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
+                line.clear();
+                append(&mut line, index, values);
+                emit(&line);
+            }
         }
         self.outdent();
         self.line(&format!("]{tail}"));
+    }
+}
+
+pub(crate) trait Format<T>: Sync {
+    fn text(&self, out: &mut String, value: T);
+    fn pack(&self, items: &[T]) -> Option<Numbers>;
+    fn width(&self) -> usize {
+        1
+    }
+    fn may_mark(&self) -> bool {
+        false
+    }
+    fn threes(&self) -> bool {
+        false
+    }
+}
+
+const PAIRS:&[u8;200]=b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+/// Integers in decimal digits, and tuples of them.
+pub(crate) struct Integers;
+
+impl Format<u32> for Integers {
+    fn text(&self, out: &mut String, value: u32) {
+        let mut digits = [0; 10];
+        let mut start = digits.len();
+        let mut v = value;
+        loop {
+            let pair = usize::try_from(v % 100).unwrap_or_default() * 2;
+            start -= 2;
+            digits[start..start + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+            if v < 100 {
+                start += usize::from(v < 10);
+                break;
+            }
+            v /= 100;
+        }
+        if let Ok(text) = std::str::from_utf8(&digits[start..]) {
+            out.push_str(text);
+        }
+    }
+
+    fn pack(&self, items: &[u32]) -> Option<Numbers> {
+        Some(Numbers::DirectU32(items.to_vec()))
+    }
+}
+
+impl<const N: usize> Format<[u32; N]> for Integers {
+    fn text(&self, out: &mut String, value: [u32; N]) {
+        out.push('(');
+        for (at, value) in value.into_iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            self.text(out, value);
+        }
+        out.push(')');
+    }
+
+    fn width(&self) -> usize {
+        N
+    }
+    fn pack(&self, items: &[[u32; N]]) -> Option<Numbers> {
+        Some(Numbers::DirectU32(items.as_flattened().to_vec()))
+    }
+}
+
+/// One integer for every item.
+pub(crate) struct Constant(pub(crate) u32);
+
+impl<T> Format<T> for Constant {
+    fn text(&self, out: &mut String, _: T) {
+        Integers.text(out, self.0);
+    }
+
+    fn pack(&self, items: &[T]) -> Option<Numbers> {
+        Some(Numbers::DirectConstU32 {
+            value: self.0,
+            len: items.len(),
+        })
+    }
+    fn threes(&self) -> bool {
+        self.0 == 3
+    }
+}
+
+/// Binary64 values as [`push_real`] writes them, a negative zero as zero,
+/// and tuples of them.
+pub(crate) struct Reals;
+
+impl Format<f64> for Reals {
+    fn text(&self, out: &mut String, value: f64) {
+        push_real(out, unsigned_zero(value));
+    }
+
+    fn pack(&self, items: &[f64]) -> Option<Numbers> {
+        items
+            .iter()
+            .map(|&v| v.is_finite().then(|| unsigned_zero(v)))
+            .collect::<Option<Vec<_>>>()
+            .map(Numbers::DirectF64)
+    }
+}
+
+impl<const N: usize> Format<[f64; N]> for Reals {
+    fn text(&self, out: &mut String, value: [f64; N]) {
+        push_tuple(out, &value.map(unsigned_zero));
+    }
+
+    fn width(&self) -> usize {
+        N
+    }
+    fn pack(&self, items: &[[f64; N]]) -> Option<Numbers> {
+        self.pack(items.as_flattened())
+    }
+}
+
+/// Tuples of values rounded to binary32, a value past the binary32 range
+/// written as the marker the field holds.
+pub(crate) struct Binary32(&'static str);
+
+/// Points of a prim's geometry: a point past the binary32 range leaves the
+/// prim out ([`point32`]).
+pub(crate) const POINTS: Binary32 = Binary32(PAST_RANGE_POINT);
+
+/// `float` tuples: a value past the binary32 range leaves the attribute out
+/// ([`floats`]).
+pub(crate) const FLOATS: Binary32 = Binary32(PAST_RANGE_VALUE);
+
+impl<const N: usize> Format<[f64; N]> for Binary32 {
+    fn text(&self, out: &mut String, value: [f64; N]) {
+        push_binary32_tuple(out, &value, self.0);
+    }
+
+    fn may_mark(&self) -> bool {
+        true
+    }
+    fn width(&self) -> usize {
+        N
+    }
+    fn pack(&self, items: &[[f64; N]]) -> Option<Numbers> {
+        items
+            .as_flattened()
+            .iter()
+            .map(|&v| {
+                let rounded = crate::text::value::round_f32(v);
+                rounded.is_finite().then_some(rounded)
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(Numbers::DirectF32)
+    }
+}
+
+/// `value` with a negative zero written as zero.
+fn unsigned_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
     }
 }
 
@@ -564,9 +888,11 @@ pub(super) fn identifier(name: &str) -> String {
 }
 
 /// Unique sibling names.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Names {
     taken: BTreeSet<String>,
+    /// Per base, the least suffix that [`Self::unique`] has not found taken.
+    next_suffix: HashMap<String, usize>,
     /// Names given by [`Self::unique`], in order.
     given: Vec<String>,
 }
@@ -582,13 +908,13 @@ impl Names {
         let name = if self.taken.insert(base.clone()) {
             base
         } else {
-            let mut suffix = 1_usize;
+            let suffix = self.next_suffix.entry(base.clone()).or_insert(1);
             loop {
                 let candidate = format!("{base}_{suffix}");
+                *suffix += 1;
                 if self.taken.insert(candidate.clone()) {
                     break candidate;
                 }
-                suffix += 1;
             }
         };
         self.given.push(name.clone());

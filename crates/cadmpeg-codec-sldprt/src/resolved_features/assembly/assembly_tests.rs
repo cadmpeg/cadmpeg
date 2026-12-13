@@ -71,9 +71,11 @@ fn scalar_archive_classes_map_each_value_offset() {
     let walk = Walk {
         status: Status::End,
         sketch_profiles: Vec::new(),
+        sketch_planes: Vec::new(),
         marks: Vec::new(),
         native_body_lists: Vec::new(),
         cabinet_tails: Vec::new(),
+        scale_tails: Vec::new(),
         layout_assumptions: Vec::new(),
         profile_inputs: Vec::new(),
         pattern_seeds: Vec::new(),

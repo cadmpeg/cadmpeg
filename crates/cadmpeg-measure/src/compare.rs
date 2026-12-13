@@ -351,6 +351,34 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    /// Record the sampled distance between a pair of trimmed surfaces.
+    pub fn record_surface_distance(&mut self, pair_index: usize, distance: f64, tolerance: f64) {
+        self.pairs[pair_index].quantities.push(Row {
+            quantity: "surface_distance".to_owned(),
+            unit: Some(Unit::Millimeter),
+            a: Some(Operand::Number(0.0)),
+            b: Some(Operand::Number(distance)),
+            difference: Some(distance),
+            tolerance: Some(tolerance),
+            rule: Rule::Equal,
+            agrees: Some(distance <= tolerance),
+            cause: None,
+        });
+        if distance > tolerance {
+            self.verdict = Verdict::Disagree;
+        }
+    }
+
+    /// Record a cause that prevents an otherwise agreeing comparison from deciding.
+    pub fn add_inconclusive_cause(&mut self, cause: CompareCause) {
+        self.inconclusive_causes.push(cause);
+        self.inconclusive_causes.sort();
+        self.inconclusive_causes.dedup();
+        if self.verdict == Verdict::Agree {
+            self.verdict = Verdict::Inconclusive;
+        }
+    }
+
     /// The verdict.
     #[must_use]
     pub const fn verdict(&self) -> Verdict {

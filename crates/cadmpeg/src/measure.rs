@@ -3,12 +3,16 @@
 //!
 //! The command loads a native file or CADIR at geometry depth, measures the
 //! selected rows under one session, and prints text, TSV or the JSON command
-//! report. A document whose scope holds no model class measures no body and
+//! report. `--evaluation`, `--config`, and `--reject-stale` load at design
+//! depth. A document whose scope holds no model class measures no body and
 //! charges `measure:output.empty`, which `--reject-empty` refuses.
 
 mod args;
 pub(crate) mod geometry_diff;
+mod history;
+mod mesh;
 mod render;
+mod surface_diff;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -24,9 +28,9 @@ use cadmpeg_measure::{MeasureError, MeasureInput, MeasureOptions, Measurer, Work
 use cadmpeg_registry::{ForcedInput, InputCatalog};
 use serde::Serialize;
 
-pub(crate) use args::SelectionArgs;
+pub(crate) use args::{HistoryArgs, SelectionArgs};
 
-use crate::application::artifact_store::FileDestination;
+use crate::application::artifact_store::ReportDestination;
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
 use crate::commands::report_failure;
@@ -50,13 +54,20 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) path: &'a Path,
     pub(crate) selection: &'a SelectionArgs,
     pub(crate) output: Output,
-    pub(crate) report: Option<&'a FileDestination>,
+    pub(crate) report: Option<&'a ReportDestination>,
     pub(crate) forced: Option<ForcedInput>,
     pub(crate) options: DecodeOptions,
     pub(crate) profile: WorkProfile,
     pub(crate) density: Option<cadmpeg_measure::Density>,
+    /// Tessellate every body in scope and report each face.
+    pub(crate) mesh: bool,
+    /// Chord deviation of `--mesh`, in model length units.
+    pub(crate) chord: Option<f64>,
+    /// Angular tolerance of `--mesh`, in radians.
+    pub(crate) angle: Option<f64>,
     /// Refuse a measurement that charges `measure:output.empty`.
     pub(crate) reject_empty: bool,
+    pub(crate) history: &'a HistoryArgs,
 }
 
 /// Where the measured document came from.
@@ -70,8 +81,12 @@ struct InputSummary<'a> {
 #[derive(Serialize)]
 struct MeasureBody<'a> {
     input: InputSummary<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'a history::MeasuredState>,
     #[serde(flatten)]
     report: &'a MeasureReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mesh: Option<&'a mesh::MeshReport>,
 }
 
 /// The `measure` body of a command report.
@@ -101,7 +116,8 @@ pub(crate) fn measure(
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
     let result = (|| {
-        if let Some(report) = command.report {
+        crate::commands::admit_report_destination(command.report, true)?;
+        if let Some(report) = command.report.and_then(ReportDestination::file) {
             report.check(command.path)?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
@@ -109,9 +125,15 @@ pub(crate) fn measure(
                 anyhow!("--tsv prints one table; select one of faces, edges or surfaces").into(),
             );
         }
-        let loaded = loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
+        let mut loaded =
+            loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
+        }
+        let selected =
+            history::select(&mut loaded, command.history, &command.options.policy.limits)?;
+        if let Some(warning) = selected.as_ref().and_then(history::MeasuredState::warning) {
+            eprintln!("{warning}");
         }
         let selection = command.selection.resolve(&loaded.ir)?;
         let geometry_transferred = loaded
@@ -142,11 +164,22 @@ pub(crate) fn measure(
         if let Some(note) = command.selection.empty_note(&report) {
             eprintln!("{note}");
         }
+        let mesh_report = command.mesh.then(|| {
+            mesh::diagnose(
+                &loaded.ir,
+                &selection,
+                &report,
+                command.chord,
+                command.angle,
+            )
+        });
         let payload = MeasurePayload {
             load: loaded.load_reports(),
             measure: MeasureBody {
                 input: input_summary(&loaded),
+                state: selected.as_ref(),
                 report: &report,
+                mesh: mesh_report.as_ref(),
             },
         };
         write_json_report(command.path, command.report, "measure", &payload)?;
@@ -160,11 +193,19 @@ pub(crate) fn measure(
                     render::tsv(&report, command.selection.level())
                 )?;
             }
-            Output::Text => render::text(&mut stdout, &report)?,
+            Output::Text => {
+                if let Some(state) = &selected {
+                    writeln!(stdout, "{}", state.line())?;
+                }
+                render::text(&mut stdout, &report)?;
+                if let Some(mesh_report) = &mesh_report {
+                    mesh::write_text(&mut stdout, mesh_report)?;
+                }
+            }
         }
         Ok(ExitCode::SUCCESS)
     })();
-    report_failure(result, command.path, command.report, "measure", json)
+    report_failure(result, command.path, command.report, "measure", json, false)
 }
 
 /// The decode policy and work profile one measurement session runs under.
@@ -249,7 +290,8 @@ fn run(
             }
             Err(
                 error @ (MeasureError::UnknownEntity { .. }
-                | MeasureError::OutsideOccurrence { .. }),
+                | MeasureError::OutsideOccurrence { .. }
+                | MeasureError::ConflictingSelection),
             ) => return Err(anyhow!("{error}").into()),
         };
         finished.map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;

@@ -327,6 +327,9 @@ mod sheet_metal {
         generates::<TableLookup>(&mut generator);
         generates::<KFactorRow>(&mut generator);
         generates::<SheetMetalKind>(&mut generator);
+        generates::<AttachedRelief>(&mut generator);
+        generates::<AttachedReliefForm>(&mut generator);
+        generates::<TransitionForm>(&mut generator);
         generates::<ConnectBetween>(&mut generator);
         generates::<Rip>(&mut generator);
         generates::<RipPath>(&mut generator);
@@ -338,6 +341,8 @@ mod sheet_metal {
         generates::<ConvertRip>(&mut generator);
         generates::<ConvertSide>(&mut generator);
         generates::<CornerBreak>(&mut generator);
+        generates::<CornerSeamForm>(&mut generator);
+        generates::<CornerRelief>(&mut generator);
         generates::<ConvertBend>(&mut generator);
         generates::<NormalSide>(&mut generator);
         generates::<VertexBend>(&mut generator);
@@ -360,6 +365,7 @@ mod sheet_metal {
         generates::<DoubleBend>(&mut generator);
         generates::<Hem>(&mut generator);
         generates::<HemSide>(&mut generator);
+        generates::<HemLengthBasis>(&mut generator);
         generates::<HemForm>(&mut generator);
     }
 }

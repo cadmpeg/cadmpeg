@@ -37,7 +37,10 @@ use super::combine_tools::{self, Inserted};
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
-use crate::design::decode::meta::{sole_origin, OriginEntity};
+use crate::design::decode::meta::{
+    classify_origin_entity, is_construction_plane_entity, sole_origin, OriginClassification,
+    OriginEntity,
+};
 use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
@@ -45,6 +48,7 @@ use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
+use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
@@ -609,6 +613,17 @@ impl<'a> Read<'a> {
         .then_some(group)
     }
 
+    /// Whether every body that the feature of `scope` produces resolves and
+    /// has `kind`.
+    pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
+        scope.output_bodies.iter().all(|output| {
+            self.index
+                .bodies
+                .get(output)
+                .is_some_and(|body| body.kind == kind)
+        })
+    }
+
     /// The form of every body that the feature of `scope` produces.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope
@@ -881,8 +896,8 @@ impl<'a> Read<'a> {
     }
 
     /// The anchor of the state that supplies the faces that `group` resolves to
-    /// model geometry: the state before an Extrude start face, or the state
-    /// that its extent faces are selected in. `None` where that state is not a
+    /// model geometry: the selected extent-group state, or the preceding
+    /// state of an Extrude start or termination member. `None` where that state is not a
     /// state of the document.
     fn face_state_anchor(
         &self,
@@ -891,6 +906,11 @@ impl<'a> Read<'a> {
     ) -> Option<Anchor> {
         let state = if group.extrude_face_role()
             == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+            || (group.extrude_face_role()
+                == Some(
+                    crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
+                )
+                && group.selected.is_none())
         {
             scope.previous_history_state_id()?
         } else {
@@ -924,13 +944,16 @@ impl<'a> Read<'a> {
                     .collect::<Vec<_>>();
                 let [tail] = tails.as_slice() else {
                     let mut pick = self.pick(scope, member.value);
-                    if group.extrude_face_role()
-                        == Some(
-                            crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
+                    if matches!(
+                        group.extrude_face_role(),
+                        Some(
+                            crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start
+                                | crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination
                         )
+                    )
                     {
                         pick.resolved = self
-                            .start_face(scope, member.value)
+                            .extrude_face(scope, member.value)
                             .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]);
                     }
                     return vec![pick];
@@ -970,7 +993,7 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    fn start_face(
+    fn extrude_face(
         &self,
         scope: &'a DesignParameterScope,
         record: u32,
@@ -1446,6 +1469,38 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The pick of the plane that the direct selection `selection` of `scope`
+    /// names, where the selection stores no secondary identity: the origin
+    /// plane of the one origin of the stream whose identity is its primary
+    /// identity, or else the scope at the record after its primary identity,
+    /// where the type table lists that identity as a construction plane and
+    /// as no origin entity.
+    pub(super) fn selected_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignHoleFaceSelection,
+    ) -> Option<Picked> {
+        let stream = native_stream(&scope.id)?;
+        let identity = selection.primary_identity;
+        if selection.secondary.is_some() {
+            return None;
+        }
+        if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
+            return Some(self.origin_pick(scope, selection.record_index, entity));
+        }
+        if classify_origin_entity(self.index.design_types, stream, identity)
+            != OriginClassification::NotOrigin
+            || !is_construction_plane_entity(self.index.design_types, stream, identity)
+        {
+            return None;
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        let plane = self
+            .scope(scope, record)
+            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
+        self.datum(plane)
+    }
+
     /// The work plane that the operand at `record` names.
     pub(super) fn named_work_plane(
         &self,
@@ -1524,10 +1579,38 @@ impl<'a> Read<'a> {
             return Self::input(scope, state, DesignGroupEntity::Face, *slot)
                 .map(|face| face.witness.clone());
         }
+        if let Some((slot, _)) = self.hole_start_face(scope, record) {
+            let state = scope.previous_history_state_id()?;
+            return Self::input(scope, state, DesignGroupEntity::Face, slot)
+                .map(|face| face.witness.clone());
+        }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         let (recipe, slot) = (*self.index.edges.get(&key)?)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+    }
+
+    /// The face slot that the face selection of the Hole `scope` at `record`
+    /// names in the state before the Hole, with whether its placement supplies it.
+    pub(super) fn hole_start_face(
+        &self,
+        scope: &DesignParameterScope,
+        record: u32,
+    ) -> Option<(i64, bool)> {
+        if scope
+            .hole_construction()?
+            .face_selection
+            .as_ref()
+            .is_some_and(|selection| selection.record_index == record)
+        {
+            return crate::history::input_states::hole_start_face(
+                scope,
+                &self.index.scope_histories,
+            );
+        }
+        let (selected, slot) =
+            crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
+        (selected == record).then_some((slot, true))
     }
 
     /// The outward normal of the one plane face that `group` selects.
@@ -1793,7 +1876,7 @@ pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
 /// Whether the records of `scope` name whole bodies by whole-body reference
 /// tails: the body group of a `RemoveBody`, and the seed group of a Mirror or a
 /// body pattern.
-fn takes_body_tails(scope: &DesignParameterScope) -> bool {
+pub(super) fn takes_body_tails(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
         DesignFeatureKind::RemoveBody
@@ -1949,28 +2032,44 @@ mod start_face_tests {
             (vec![FaceId::mint("f3d:brep/a:entity#8").unwrap()], None),
         ] {
             read.model_faces.insert(scope.id.clone(), faces);
-            let selection: cadmpeg_ir::design::selection::SetSelection =
-                read.group_selection(scope, &start).unwrap();
-            let Picks::Named(members) = selection.picks else {
-                panic!("expected named picks")
-            };
-            let pick = &members.as_slice()[0];
-            assert_eq!(
-                pick.resolved,
-                expected.map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)])
-            );
-            assert_eq!(pick.witness, Some(Witness::default()));
-            assert!(pick.native.is_some());
+            for usage in [
+                DesignExtrudeFaceRole::Start,
+                DesignExtrudeFaceRole::Termination,
+            ] {
+                start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+                    encoding: DesignExtrudeFaceEncoding::Faces,
+                    usage,
+                };
+                let selection: cadmpeg_ir::design::selection::SetSelection =
+                    read.group_selection(scope, &start).unwrap();
+                let Picks::Named(members) = selection.picks else {
+                    panic!("expected named picks")
+                };
+                let pick = &members.as_slice()[0];
+                assert_eq!(
+                    pick.resolved,
+                    expected
+                        .clone()
+                        .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)])
+                );
+                assert_eq!(pick.witness, Some(Witness::default()));
+                assert!(pick.native.is_some());
+            }
         }
         read.model_faces.insert(scope.id.clone(), vec![a]);
         assert!(read
-            .start_face(&document.records.design_parameter_scopes[1], 121)
+            .extrude_face(&document.records.design_parameter_scopes[1], 121)
             .is_none());
         start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
             encoding: DesignExtrudeFaceEncoding::Faces,
             usage: DesignExtrudeFaceRole::Termination,
         };
-        assert!(read.members(scope, &start)[0].resolved.is_none());
+        assert_eq!(
+            read.members(scope, &start)[0].resolved,
+            Some(vec![cadmpeg_ir::design::refs::EntityRef::Face(
+                FaceId::mint("f3d:brep/a:entity#7").unwrap(),
+            )]),
+        );
         let unqualified = "f3d:brep:entity#7";
         let foreign = "f3d:brep/b/brep:entity#7";
         read.assumed_faces.take();
@@ -1985,7 +2084,7 @@ mod start_face_tests {
             )]),
         );
         assert_eq!(
-            read.start_face(scope, 121),
+            read.extrude_face(scope, 121),
             Some(FaceId::mint(unqualified).unwrap())
         );
         let mut losses = Vec::new();

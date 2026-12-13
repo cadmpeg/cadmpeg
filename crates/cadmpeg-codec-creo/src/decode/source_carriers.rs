@@ -888,6 +888,16 @@ mod tests {
                 distance: Some(length(unit)),
                 distance_from_dimension: false,
             }),
+            Operation::Shell {
+                removed: Faces::Unread,
+                thickness: Some(length(unit)),
+                side: Some(cadmpeg_ir::design::options::WallSide::Inside),
+            },
+            Operation::Chamfer(Chamfer {
+                edges: crate::decode::operation::Edges::Unread,
+                distance: Some(length(unit)),
+                distance_from_dimension: true,
+            }),
             Operation::Thicken(Thicken {
                 faces: Faces::Unread,
                 offset: Some((length(unit), ThickenSide::Forward)),

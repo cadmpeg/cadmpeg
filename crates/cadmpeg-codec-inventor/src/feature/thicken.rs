@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Thicken operands, selection properties, and control properties.
 
+mod controlled;
+
 use std::collections::HashSet;
 
 use crate::design::ParameterValue;
@@ -134,6 +136,9 @@ pub(crate) fn operation<'a>(
     if source.properties.references().len() != 18 {
         return Err(NativeReason::Slots);
     }
+    if source.save_version_major == 20 && source.properties.references()[6].index() == 0 {
+        return controlled::operation(source, property, parameter, dimension);
+    }
     let property_at = |slot: usize| property(source.properties.references()[slot]);
     let parameter_at = |slot: usize| parameter(source.properties.references()[slot]);
     for slot in [5, 8, 11] {
@@ -226,11 +231,13 @@ pub(crate) fn operation<'a>(
     if offset {
         let distance = offset_distance(source, property, parameter, dimension)?;
         return Ok(Operation::OffsetFaces {
+            unread_controls: false,
             faces: FaceRead::Native(selections.id()),
             distance,
         });
     }
     Ok(Operation::Thicken {
+        controls: None,
         faces: FaceRead::Native(selections.id()),
         thickness,
     })

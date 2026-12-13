@@ -550,3 +550,43 @@ proptest::proptest! {
         );
     }
 }
+
+/// Values that reach every case of a cross product component: zeros of
+/// both signs, exact cancellation, subnormal and huge products, and
+/// non-finite components.
+const CROSS_COMPONENTS: [f64; 14] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    3.0,
+    0.1,
+    1.0 + f64::EPSILON,
+    1.0e-160,
+    -2.5e-170,
+    1.0e160,
+    -3.0e200,
+    f64::MIN_POSITIVE,
+    f64::INFINITY,
+    f64::NAN,
+];
+
+#[test]
+fn cross_has_the_bits_of_the_plain_dot_components() {
+    let component = |a: f64, b: f64, c: f64, d: f64| {
+        crate::math::sum::plain_dot([a, -b], [c, d]).map(|value| value.get().to_bits())
+    };
+    for &a in &CROSS_COMPONENTS {
+        for &b in &CROSS_COMPONENTS {
+            for &c in &CROSS_COMPONENTS {
+                for &d in &CROSS_COMPONENTS {
+                    assert_eq!(
+                        super::plain_cross_component(a, b, c, d).map(f64::to_bits),
+                        component(a, b, c, d),
+                        "{a} {b} {c} {d}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -194,6 +194,7 @@ fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveId
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 

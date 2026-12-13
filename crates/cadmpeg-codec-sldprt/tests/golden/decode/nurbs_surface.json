@@ -40,7 +40,7 @@
           },
           "sense": "forward",
           "shell": "sldprt:brep:shell#0",
-          "surface": "sldprt:brep:surf#10"
+          "surface": "sldprt:brep:surface#unknown-180"
         }
       ],
       "loops": [],
@@ -70,56 +70,11 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "kind": "nurbs",
-              "normal_reversed": false,
-              "poles": {
-                "kind": "polynomial",
-                "rows": [
-                  [
-                    {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    {
-                      "x": 0.0,
-                      "y": 1000.0,
-                      "z": 0.0
-                    }
-                  ],
-                  [
-                    {
-                      "x": 1000.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    {
-                      "x": 1000.0,
-                      "y": 1000.0,
-                      "z": 500.0
-                    }
-                  ]
-                ]
-              },
-              "u_degree": 1,
-              "u_knots": [
-                0.0,
-                0.0,
-                1.0,
-                1.0
-              ],
-              "u_periodic": false,
-              "v_degree": 1,
-              "v_knots": [
-                0.0,
-                0.0,
-                1.0,
-                1.0
-              ],
-              "v_periodic": false
+              "kind": "unknown",
+              "record": "sldprt:file:block#8"
             }
           },
-          "id": "sldprt:brep:surf#10"
+          "id": "sldprt:brep:surface#unknown-180"
         }
       ],
       "vertices": []
@@ -181,7 +136,9 @@
         "unknowns": [
           {
             "id": "sldprt:file:block#8",
-            "links": []
+            "links": [
+              "sldprt:brep:surface#unknown-180"
+            ]
           }
         ]
       }
@@ -278,58 +235,65 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.face-support-surface-untyped",
+            "kind": "geometry_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "1 face(s) rest on a support surface whose stored carrier this codec does not type; the face, its loops, and trims are emitted with an unknown-geometry surface linking to the preserved record bytes. Topology is transferred; the underlying surface shape is not.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "record.undecoded",
+            "kind": "decode_diagnostic",
+            "namespace": "decode"
+          }
+        },
+        "message": "record sldprt:brep:loop#20 stream=\"Contents/Config-0-Partition\" offset=171 given up: sldprt/topology.not-transferred: LOOP 20 of FACE 10 is withheld: the face's loop chain does not resolve: FIN 30 in LOOP 20 refers to unresolved EDGE 40; dropped=[sldprt:brep:coedge#30, sldprt:brep:coedge#31, sldprt:brep:coedge#32]; marked=[sldprt:brep:face#10]",
+        "provenance": {
+          "format": "sldprt",
+          "offset": 171,
+          "stream": "Contents/Config-0-Partition"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.carrier-not-transferred",
+            "kind": "geometry_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "1 surface carrier(s) and 0 curve carrier(s) that no emitted face, edge, or construction references are not transferred.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "topology.not-transferred",
+            "kind": "topology_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "FACE 10 has an unresolved boundary: FIN 30 in LOOP 20 refers to unresolved EDGE 40; face sldprt:brep:face#10 is stated partial",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "body.resolution-unread",
             "kind": "decode_diagnostic",
             "namespace": "sldprt"
           }
         },
         "message": "body sldprt:brep:body#0 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#40 stream=\"Contents/Config-0-Partition\" offset=215 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30, sldprt:brep:coedge#31, sldprt:brep:loop#20]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 215,
-          "stream": "Contents/Config-0-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "record.undecoded",
-            "kind": "decode_diagnostic",
-            "namespace": "decode"
-          }
-        },
-        "message": "record sldprt:brep:edge#42 stream=\"Contents/Config-0-Partition\" offset=275 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#32]",
-        "provenance": {
-          "format": "sldprt",
-          "offset": 275,
-          "stream": "Contents/Config-0-Partition"
-        },
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "topology.vertex-record-unresolved",
-            "kind": "topology_not_transferred",
-            "namespace": "sldprt"
-          }
-        },
-        "message": "3 referenced VERTEX record(s) lack a uniquely framed record with a verified owner class and IR-supported tolerance.",
         "severity": "warning"
       },
       {
@@ -399,18 +363,23 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
+        },
+        "sldprt:brep:surface#unknown-180": {
+          "entity": "unknown",
+          "fields": {},
+          "kind": "entity"
         }
       },
       "provenance": {
         "sldprt:brep:face#10": {
-          "offset": 91,
+          "offset": 132,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "FACE"
         },
-        "sldprt:brep:surf#10": {
-          "offset": 503,
+        "sldprt:brep:surface#unknown-180": {
+          "offset": 132,
           "stream": "Contents/Config-0-Partition",
-          "tag": "compact_surface"
+          "tag": "unknown_surface"
         },
         "sldprt:file:block#8": {
           "offset": 8,
@@ -439,7 +408,9 @@
         },
         "offset": 0,
         "stream": "Contents/Config-0-Partition",
-        "untyped": []
+        "untyped": [
+          "model"
+        ]
       },
       "sldprt:file:source-image#0": {
         "bytes": {
@@ -451,6 +422,8 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model"
+    ]
   }
 }

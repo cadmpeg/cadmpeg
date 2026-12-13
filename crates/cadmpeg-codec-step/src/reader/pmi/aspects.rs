@@ -357,6 +357,12 @@ impl<'a> Aspects<'a> {
                 )));
             }
         }
+        if parts.is_empty() && !self.usages.contains_key(&aspect) {
+            if let Some(datum) = self.sole_datum_with_items(aspect) {
+                self.datum_items(aspect, datum, place, found);
+                return Ok(false);
+            }
+        }
         let mut by_targets = found.without_targets
             && self.has_partial(aspect, |name| name == "DATUM")
             && parts
@@ -374,6 +380,58 @@ impl<'a> Aspects<'a> {
             self.claims.insert(aspect);
         }
         Ok(by_targets)
+    }
+
+    /// The one datum that the datum feature `feature` names as related, when
+    /// no other datum relates to `feature` in either direction and each item
+    /// of each usage of the datum decodes.
+    fn sole_datum_with_items(&self, feature: u64) -> Option<u64> {
+        if !self.has_partial(feature, |name| {
+            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
+        }) {
+            return None;
+        }
+        let is_datum = |id: &u64| self.has_partial(*id, |name| name == "DATUM");
+        let named = |map: &BTreeMap<u64, Vec<Link>>| {
+            map.get(&feature)
+                .into_iter()
+                .flatten()
+                .map(|link| link.aspect)
+                .filter(is_datum)
+                .collect::<BTreeSet<u64>>()
+        };
+        let related = named(&self.related);
+        let all = related
+            .union(&named(&self.relating))
+            .copied()
+            .collect::<Vec<u64>>();
+        let [datum] = all[..] else {
+            return None;
+        };
+        let usages = self.usages.get(&datum)?;
+        let decodes = !usages.is_empty()
+            && usages.iter().all(|usage| {
+                !usage.items.is_empty()
+                    && usage
+                        .items
+                        .iter()
+                        .all(|item| !self.item_targets(*item).is_empty())
+            });
+        (related.contains(&datum) && decodes).then_some(datum)
+    }
+
+    /// Adds the items that usages of `datum` identify as the items of the
+    /// datum feature `feature`, which identifies none of its own, and charges
+    /// the assumption.
+    fn datum_items(&mut self, feature: u64, datum: u64, place: Option<&Place>, found: &mut Found) {
+        self.claims.insert(feature);
+        if self.assumed.insert(feature) {
+            self.losses
+                .push(StepLossCode::PmiDatumFeatureItemsAssumed.note(format!(
+                    "datum feature #{feature} identifies no item of its own; it takes the items that usages of the datum #{datum} identify"
+                )));
+        }
+        self.own_items(datum, place, found);
     }
 
     /// Adds the items that usages of `aspect` identify.

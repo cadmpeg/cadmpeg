@@ -573,6 +573,45 @@ fn assert_no_design_findings(ir: &CadIr) {
 }
 
 #[test]
+fn demand_keeps_globals_declared_only_in_the_equation_manager() {
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+
+    let settings = manager(&[
+        "\"thickness\" = 2.5 'minted",
+        "\"wall\" = \"thickness\" * 2",
+    ]);
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", KEYWORDS));
+    source.extend(make_block(0x42, "Contents/Config-0", &settings));
+    let source = native_envelope_fixture(&source);
+    let globals = |demand| {
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(&source),
+                &DecodeOptions {
+                    demand,
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let ir = result.ir();
+        assert!(cadmpeg_ir::validate_neutral(ir).unwrap().is_ok());
+        [
+            parameter(ir, "thickness").clone(),
+            parameter(ir, "wall").clone(),
+        ]
+    };
+    let all = DecodeDemand::everything();
+    assert_eq!(
+        globals(all),
+        globals(
+            all.without(Product::ModelingHistory)
+                .with_native(NativeDemand::None)
+        )
+    );
+}
+
+#[test]
 fn equation_manager_lines_link_the_parameters_they_assign() {
     let (ir, losses) = decode_with(&[(
         "Contents/Config-0",

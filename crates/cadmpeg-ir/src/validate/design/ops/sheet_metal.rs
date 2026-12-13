@@ -500,6 +500,40 @@ pub(super) fn check_sheet_metal(
                 );
             }
         }
+        SheetMetalKind::CornerSeam { corners, .. } => {
+            if corners.is_empty() {
+                error(
+                    findings,
+                    site.entity,
+                    crate::rule!(
+                        "design.cornerseam-corners-empty",
+                        "CornerSeam.corners is empty"
+                    ),
+                );
+            }
+            for [first, second] in corners {
+                for selection in [first, second] {
+                    check_one(
+                        site,
+                        "CornerSeam.corners",
+                        "edge",
+                        selection,
+                        picks::is_edge,
+                        findings,
+                    );
+                }
+                if picks::named(first).is_some() && picks::named(first) == picks::named(second) {
+                    error(
+                        findings,
+                        site.entity,
+                        crate::rule!(
+                            "design.cornerseam-corner-two-selections-one",
+                            "a CornerSeam corner's two selections are one"
+                        ),
+                    );
+                }
+            }
+        }
         SheetMetalKind::ExtendWall { edge, .. } => {
             check_one(
                 site,
@@ -631,7 +665,12 @@ pub(super) fn check_sheet_metal(
                 findings,
             );
         }
-        SheetMetalKind::ApplyRule { .. }
+        // The attached plate, bend and unchanged corner operands are checked
+        // by the attached sheet-metal pass.
+        SheetMetalKind::AttachedPlate { .. }
+        | SheetMetalKind::AttachedBend { .. }
+        | SheetMetalKind::UnchangedCorner { .. }
+        | SheetMetalKind::ApplyRule { .. }
         | SheetMetalKind::FlatPattern { fixed: None }
         | SheetMetalKind::Native(_) => {}
     }

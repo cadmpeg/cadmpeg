@@ -4,7 +4,7 @@
 //! current state. Every check of a state's names, owners, members, instance
 //! bodies, poses, and closure runs against the resolved state.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -228,12 +228,16 @@ impl<'a> Resolver<'a, '_, '_> {
         }) else {
             return Ok(None);
         };
-        let extent = self.geometry_extent(&current.bodies)?;
+        let extent = self.geometry_extent(&current.bodies, closure.checks.is_some())?;
         State::bottom(
             closure,
             extent.records,
             extent.names,
-            current.poses.iter().collect(),
+            if closure.checks.is_some() {
+                current.poses.iter().collect()
+            } else {
+                BTreeMap::new()
+            },
         )
         .map(Some)
     }
@@ -243,6 +247,7 @@ impl<'a> Resolver<'a, '_, '_> {
     fn geometry_extent(
         &self,
         bodies: impl IntoIterator<Item = &'a BodyId>,
+        include_names: bool,
     ) -> Result<Extent<'a>, CodecError> {
         let mut records = Records::default();
         let mut pending: Vec<&'a str> = bodies
@@ -271,6 +276,9 @@ impl<'a> Resolver<'a, '_, '_> {
             })?;
         }
         let mut names = BTreeMap::new();
+        if !include_names {
+            return Ok(Extent { records, names });
+        }
         for (entity, entry) in self.index.ir.design.names.entries() {
             let (arena, id) = Arena::of_entity(entity);
             if records
@@ -284,13 +292,25 @@ impl<'a> Resolver<'a, '_, '_> {
     }
 }
 
+impl IdentitySet for BTreeSet<&str> {
+    fn contains(&self, id: &str) -> bool {
+        self.contains(id)
+    }
+}
+
+impl IdentitySet for HashSet<&str, FastBuildHasher> {
+    fn contains(&self, id: &str) -> bool {
+        self.contains(id)
+    }
+}
+
 /// Whether a reference to `target` from a state leaves it: the state does
 /// not hold `target` (`held` false), and `target` is a record of a
 /// `Topology` of the document or no record of it.
 pub(crate) fn leaves_state(
     held: bool,
     target: &str,
-    topology: &BTreeSet<&str>,
+    topology: &impl IdentitySet,
     ids: &ModelIndex<'_>,
 ) -> bool {
     !held && (topology.contains(target) || !IdentitySet::contains(ids, target))
@@ -301,8 +321,8 @@ pub(crate) fn leaves_state(
 fn topology_ids<'a>(
     geometry: &Records<'a>,
     deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
-) -> BTreeSet<&'a str> {
-    let mut topology: BTreeSet<&str> = geometry.keys().copied().collect();
+) -> HashSet<&'a str, FastBuildHasher> {
+    let mut topology: HashSet<_, FastBuildHasher> = geometry.keys().copied().collect();
     for delta in deltas {
         topology.extend(records(&delta.records).into_iter().map(|(_, id, _)| id));
     }
@@ -346,7 +366,7 @@ pub(super) fn check_resolved_states(
         children: ir.geometry.child_lists(),
     };
     if has_names && !unproduced.is_empty() {
-        let extent = resolver.geometry_extent(unproduced.iter().copied())?;
+        let extent = resolver.geometry_extent(unproduced.iter().copied(), true)?;
         for (entity, entry) in &extent.names {
             if entry.name.is_some() {
                 super::error(
@@ -377,53 +397,192 @@ pub(super) fn check_resolved_states(
             ids,
         }),
     };
-    let moved = index.moved_occurrences();
-    let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_evaluations(evaluations);
-    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
-    let (found, stored) = rules.run(workers, &mut ruled, |checks| {
-        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
-        let mut stored: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
-        forest.walk(
-            ctx,
-            |bottom| resolver.bottom(&closure, bottom),
-            |at, record, state| {
-                let (Stored::Evaluation(evaluation), Some(delta)) = (record, record.delta()) else {
-                    return Ok(());
+    let (bottoms, children) = forest.branches();
+    let mut by_record = vec![Vec::new(); evaluations.len()];
+    let mut ruled = vec![Vec::new(); evaluations.len()];
+    let rule_workers = if bottoms.len() == 1 { workers } else { 1 };
+    for (below, roots) in bottoms {
+        let Some(state) = resolver.bottom(&closure, below)? else {
+            continue;
+        };
+        // Each fork needs a thread-local design index and a copy of the
+        // bottom. Bound the copies across all current bases by the amount
+        // of new topology. The empty bottom has only one group of roots.
+        let changed = roots
+            .iter()
+            .filter_map(|&at| evaluations[at].content.as_ref())
+            .map(|content| content.delta.records.vertices.len() + content.delta.records.edges.len())
+            .sum::<usize>();
+        let copies = match below {
+            Bottom::Empty => workers,
+            Bottom::Current(..) => changed / state.records.len().max(evaluations.len()),
+        };
+        let width = copies.min(workers).min(roots.len()).max(1);
+        let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
+        #[cfg(test)]
+        let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
+        let forks = ctx.fork_each(width, &batches, |ctx, &batch| {
+            let run = || {
+                let index = DesignRecords::new(ir);
+                let closure = Closure {
+                    ctx,
+                    checks: Some(Checks {
+                        topology: &topology,
+                        ids,
+                    }),
                 };
-                let id = evaluation.id.as_str();
-                let findings = &mut found[at];
-                let applied = state.apply(&closure, delta, Some((id, &mut *findings)))?;
-                for body in &unproduced {
-                    if state.holds(Arena::Body, body.as_str()) {
-                        super::error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "design.evaluation-states-unproduced-body",
-                                "evaluation states unproduced body {}",
-                                body.as_str()
-                            ),
-                        );
-                    }
+                let rules = StateRules::new(ctx, ids.native_view());
+                let mut results = Vec::new();
+                forest
+                    .walk_roots(
+                        ctx,
+                        state.clone(),
+                        batch,
+                        &children,
+                        batch.last() == roots.last(),
+                        |at, record, state| {
+                            let (Stored::Evaluation(evaluation), Some(delta)) =
+                                (record, record.delta())
+                            else {
+                                return Ok(());
+                            };
+                            let mut found = Vec::new();
+                            let applied = apply_evaluation(
+                                &index,
+                                &closure,
+                                state,
+                                evaluation,
+                                delta,
+                                &unproduced,
+                                &mut found,
+                            )?;
+                            rules.run(1, std::slice::from_mut(&mut found), |checks| {
+                                checks.check(
+                                    0,
+                                    state,
+                                    &applied,
+                                    evaluation.id.as_str(),
+                                    evaluation.status == EvaluationStatus::Current,
+                                )
+                            })?;
+                            check_stored_bodies(&index, evaluation, state, &mut found);
+                            if !found.is_empty() {
+                                results.push((at, found));
+                            }
+                            Ok(())
+                        },
+                    )
+                    .ok()?;
+                Some(results)
+            };
+            #[cfg(test)]
+            if let Some(cap) = cap {
+                return crate::test_support::evaluation_work::with_evaluation_cap(cap, run);
+            }
+            run()
+        });
+        let mut committed = 0;
+        for (fork, batch) in forks.into_iter().zip(&batches) {
+            if !ctx.commit_fork(&fork) {
+                break;
+            }
+            for (at, found) in fork.value {
+                by_record[at] = found;
+            }
+            committed += batch.len();
+        }
+        if committed == roots.len() {
+            continue;
+        }
+        let rules = StateRules::new(ctx, ids.native_view());
+        let mut state = Some(state);
+        let results = rules.run(rule_workers, &mut ruled, |checks| {
+            let state = match state.take() {
+                Some(state) => state,
+                None => {
+                    let Some(state) = resolver.bottom(&closure, below)? else {
+                        return Ok(Vec::new());
+                    };
+                    state
                 }
-                let root = Some(evaluation.scope.as_str());
-                check_entries(index, state, root, moved, id, findings);
-                check_closure(state, id, findings);
-                let caches = evaluation.status == EvaluationStatus::Current;
-                checks.check(at, state, &applied, id, caches)?;
-                check_stored_bodies(index, evaluation, state, &mut stored[at]);
-                Ok(())
-            },
-        )?;
-        Ok((found, stored))
-    })?;
-    for ((found, ruled), stored) in found.into_iter().zip(ruled).zip(stored) {
-        findings.extend(found);
-        findings.extend(ruled);
-        findings.extend(stored);
+            };
+            let mut results = Vec::new();
+            forest.walk_roots(
+                ctx,
+                state,
+                &roots[committed..],
+                &children,
+                true,
+                |at, record, state| {
+                    let (Stored::Evaluation(evaluation), Some(delta)) = (record, record.delta())
+                    else {
+                        return Ok(());
+                    };
+                    let mut found = Vec::new();
+                    let applied = apply_evaluation(
+                        index,
+                        &closure,
+                        state,
+                        evaluation,
+                        delta,
+                        &unproduced,
+                        &mut found,
+                    )?;
+                    checks.check(
+                        at,
+                        state,
+                        &applied,
+                        evaluation.id.as_str(),
+                        evaluation.status == EvaluationStatus::Current,
+                    )?;
+                    let mut stored = Vec::new();
+                    check_stored_bodies(index, evaluation, state, &mut stored);
+                    results.push((at, found, stored));
+                    Ok(())
+                },
+            )?;
+            Ok(results)
+        })?;
+        for (at, mut found, stored) in results {
+            found.append(&mut ruled[at]);
+            found.extend(stored);
+            by_record[at] = found;
+        }
     }
+    findings.extend(by_record.into_iter().flatten());
     Ok(())
+}
+
+fn apply_evaluation<'a>(
+    index: &DesignRecords<'a>,
+    closure: &Closure<'_, 'a, '_, '_>,
+    state: &mut State<'a>,
+    evaluation: &'a Evaluation,
+    delta: &'a crate::design::evaluation::StateDelta,
+    unproduced: &BTreeSet<&BodyId>,
+    findings: &mut Vec<Finding>,
+) -> Result<state::Applied<'a>, CodecError> {
+    let id = evaluation.id.as_str();
+
+    let applied = state.apply(closure, delta, Some((id, &mut *findings)))?;
+    for body in unproduced {
+        if state.holds(Arena::Body, body.as_str()) {
+            super::error(
+                findings,
+                id,
+                crate::rule!(
+                    "design.evaluation-states-unproduced-body",
+                    "evaluation states unproduced body {}",
+                    body.as_str()
+                ),
+            );
+        }
+    }
+    let root = Some(evaluation.scope.as_str());
+    check_entries(index, state, root, index.moved_occurrences(), id, findings);
+    check_closure(state, id, findings);
+    Ok(applied)
 }
 
 /// Every name entry of the current geometry names an entity of it.

@@ -20,6 +20,8 @@
 //! is typed by lexical form alone: every field stays one token, so record
 //! indexing and reference resolution hold for every record.
 
+use std::borrow::Cow;
+
 use crate::kernel_header::KernelHeader;
 use crate::sab::{Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
@@ -272,7 +274,7 @@ struct FieldReader<'a> {
     invalid_utf8: Option<(usize, usize)>,
 }
 
-impl FieldReader<'_> {
+impl<'a> FieldReader<'a> {
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && is_ws(self.bytes[self.pos]) {
             self.pos += 1;
@@ -281,7 +283,7 @@ impl FieldReader<'_> {
 
     /// Read one raw field bounded by whitespace or a SAT delimiter. Counted
     /// payloads are read separately and can contain either kind of boundary.
-    fn next_field(&mut self) -> Option<(usize, String)> {
+    fn next_field(&mut self) -> Option<(usize, Cow<'a, str>)> {
         self.skip_ws();
         if self.pos >= self.bytes.len() {
             return None;
@@ -297,22 +299,24 @@ impl FieldReader<'_> {
                 self.pos += 1;
             }
         }
-        let word = self.text(start, self.pos).into_owned();
-        Some((start, word))
+        Some((start, self.text(start, self.pos)))
     }
 
     /// The field bytes `start..end` as text. A field that is not valid UTF-8
     /// keeps its framed boundary; it is read with replacement characters and
     /// reported once per stream.
-    fn text(&mut self, start: usize, end: usize) -> std::borrow::Cow<'_, str> {
+    fn text(&mut self, start: usize, end: usize) -> Cow<'a, str> {
         let raw = &self.bytes[start..end];
-        if let Err(error) = std::str::from_utf8(raw) {
-            let (_, count) = self
-                .invalid_utf8
-                .get_or_insert((start + error.valid_up_to(), 0));
-            *count += 1;
+        match std::str::from_utf8(raw) {
+            Ok(text) => Cow::Borrowed(text),
+            Err(error) => {
+                let (_, count) = self
+                    .invalid_utf8
+                    .get_or_insert((start + error.valid_up_to(), 0));
+                *count += 1;
+                String::from_utf8_lossy(raw)
+            }
         }
-        String::from_utf8_lossy(raw)
     }
 
     /// Consume the `@N` payload after its length field: one separator byte,
@@ -838,9 +842,10 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             concatenated_streams = true;
             continue;
         }
-        let Some((rec_start, mut name)) = reader.next_field() else {
+        let Some((rec_start, name)) = reader.next_field() else {
             break;
         };
+        let mut name = name.into_owned();
         // A stream saved with sequence numbers writes `-N` before each record
         // name. The record table index remains the file-order position.
         if is_sequence_number(&name) {
@@ -848,7 +853,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                 incomplete = Some((rec_start, name));
                 break;
             };
-            name = record_name;
+            name = record_name.into_owned();
         }
         match name.as_str() {
             "End-of-ASM-data" | "End-of-ACIS-data" => {
@@ -1020,7 +1025,11 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     })
 }
 
-fn lex_prim(reader: &mut FieldReader<'_>, at: usize, field: String) -> Result<Prim, StreamFailure> {
+fn lex_prim(
+    reader: &mut FieldReader<'_>,
+    at: usize,
+    field: Cow<'_, str>,
+) -> Result<Prim, StreamFailure> {
     if let Some(rest) = field.strip_prefix('$') {
         let index = rest.parse::<i64>().map_err(|_| StreamError {
             format: StreamFormat::Text,
@@ -1060,7 +1069,7 @@ fn lex_prim(reader: &mut FieldReader<'_>, at: usize, field: String) -> Result<Pr
     if let Ok(value) = field.parse::<f64>() {
         return Ok(Prim::Real(value));
     }
-    Ok(Prim::Word(field))
+    Ok(Prim::Word(field.into_owned()))
 }
 
 // ---------------------------------------------------------------------------

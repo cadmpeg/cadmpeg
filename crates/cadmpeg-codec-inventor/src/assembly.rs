@@ -1028,7 +1028,7 @@ fn parse_placement<'a>(
 ) -> Result<AssemblyPlacement<'a>, CodecError> {
     let words = stores_version_words(version);
     let mut cursor = Cursor::new(payload);
-    require(cursor.u32("placement prefix")?, 0, "placement prefix")?;
+    let _header_value = cursor.u32("placement header value")?;
     let header_id = cursor.u16("placement header id")?;
     cursor.version_word(words, "placement header version word")?;
     let owner_reference = cursor.u32("placement owner reference")?;
@@ -1772,6 +1772,25 @@ mod tests {
         let placement = parse_placement(&ctx, root, 22).expect("synthetic rotation parses");
         assert_eq!(placement.transform.rows()[0][1], -1.0);
         assert_eq!(placement.transform.rows()[1][0], 1.0);
+    }
+
+    #[test]
+    fn placement_accepts_nonzero_header_value() {
+        for header_value in [1_u32, 2, 3] {
+            let mut bytes = placement_fixture(11, true, 0x8124, 0x7657, &[1.0, 2.0, 3.0]);
+            bytes[0..4].copy_from_slice(&header_value.to_le_bytes());
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic placement fits policy");
+            let placement =
+                parse_placement(&ctx, root, 22).expect("placement with nonzero header value");
+            assert_eq!(placement.header_id, 0xa2);
+            assert_eq!(placement.occurrence_id, 11);
+            assert_eq!(placement.transform.rows()[0][3], 1.0);
+            assert_eq!(placement.transform.rows()[1][3], 2.0);
+            assert_eq!(placement.transform.rows()[2][3], 3.0);
+        }
     }
 
     #[test]

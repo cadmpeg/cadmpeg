@@ -27,6 +27,7 @@ fn traced(coedge: &Coedge, uv: Vec<[f64; 2]>, points: Vec<Point3>) -> Traced<'_>
         params: Vec::new(),
         degenerate: false,
         from_pcurve: false,
+        refinement_exhausted: false,
     }
 }
 
@@ -142,8 +143,27 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
     };
     let (mut params, mut points) = (vec![0.0], vec![noisy(0.0).unwrap()]);
     let end = (1.0, noisy(1.0).unwrap());
+    let mut exhausted = false;
     sampler
-        .bisect(&noisy, (0.0, points[0]), end, 0, &mut params, &mut points)
+        .bisect(
+            &noisy,
+            (0.0, points[0]),
+            end,
+            0,
+            (&mut params, &mut points, &mut exhausted),
+        )
         .unwrap();
     assert_eq!(params, [0.0, 1.0]);
+}
+
+#[test]
+fn a_circle_uses_the_tighter_of_turn_and_sag() {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    assert_eq!(super::circle_segments(1.0, TAU, 0.1, 0.3), Some(32));
+    assert_eq!(super::circle_segments(1.0, -TAU, 0.01, 0.3), Some(32));
+    assert_eq!(super::circle_segments(100.0, TAU, 0.01, 0.3), Some(256));
+    // Half and quarter arcs keep the directions of the whole circle.
+    assert_eq!(super::circle_segments(1.0, PI, 0.1, 0.3), Some(16));
+    assert_eq!(super::circle_segments(2.0, FRAC_PI_2, 0.1, 0.3), Some(8));
+    assert_eq!(super::circle_segments(1.0, 1.4, 0.1, 0.3), Some(8));
 }

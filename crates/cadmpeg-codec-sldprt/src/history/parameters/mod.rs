@@ -123,13 +123,20 @@ pub(crate) fn project_parameters(
                 continue;
             }
             for (ordinal, name) in projected_parameter_names(feature).into_iter().enumerate() {
-                let expression = &feature.parameters[name.as_str()];
-                let display = dimension_display(expression);
                 let properties = feature
                     .dimension_properties
                     .get(&name)
                     .cloned()
                     .unwrap_or_default();
+                let expression = &crate::design_v11::parameters::without_own_name(
+                    &feature.parameters[name.as_str()],
+                    &[
+                        Some(name.as_str()),
+                        properties.get("EquationId").map(String::as_str),
+                    ],
+                )
+                .to_owned();
+                let display = dimension_display(expression);
                 let value = stated_parameter_value(feature, &name, expression, &properties);
                 let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
                     CodecError::malformed("SLDPRT feature parameter ordinal exceeds u32")

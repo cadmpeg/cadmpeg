@@ -6435,46 +6435,37 @@ fn decode_positional_torus_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalTorusFrame> {
-    (body.get(8..19)
-        == Some(&[
-            0x18, 0x94, 0x3f, 0x02, 0x70, 0x16, 0xbe, 0xfc, 0x00, 0x12, 0x20,
-        ])
-        && body.get(44..49) == Some(&[0x21, 0xb1, 0x48, 0x0a, 0xe3]))
-    .then_some(())?;
-    let (slots, frame_end) =
-        scalar::decode_positional_torus_local_system_prefix(body.get(49..)?, cache)?;
-    let mut cursor = 49usize.checked_add(frame_end)?;
-    let (major_radius, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
-    cursor = next;
-    let (signed_minor_radius, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
-    (next == body.len()
-        && major_radius.is_finite()
-        && major_radius > 0.0
-        && signed_minor_radius.is_finite()
-        && signed_minor_radius != 0.0)
-        .then_some(())?;
-    let mut envelope = [0.0; 5];
-    cursor = 19;
-    for coordinate in &mut envelope {
-        let (value, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
-        value.is_finite().then_some(())?;
-        *coordinate = value;
-        cursor = next;
+    let mut candidate = None;
+    for (offset, byte) in body.iter().enumerate() {
+        if *byte != psb::token::COMPOUND_CLOSE {
+            continue;
+        }
+        let Some(frame) = decode_positional_torus_after_envelope(body, offset + 1, cache) else {
+            continue;
+        };
+        if candidate.is_some_and(|existing| existing != frame) {
+            return None;
+        }
+        candidate = Some(frame);
     }
-    (cursor == 44).then_some(())?;
-    let minor_radius = signed_minor_radius.abs();
-    let scale = envelope
-        .into_iter()
-        .chain([major_radius, minor_radius])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let close = |left: f64, right: f64| (left - right).abs() <= EPS_SURFACE_AGREEMENT * scale;
-    let [a1, a2, b0, b1, b2] = envelope;
-    let proves_radii = |outer_delta: f64, minor_delta: f64| {
-        close(outer_delta.abs(), 2.0 * (major_radius + minor_radius))
-            && close(minor_delta.abs(), minor_radius)
-    };
-    (close(a1, b0) && (proves_radii(b1 - a1, b2 - a2) ^ proves_radii(b2 - a1, b1 - a2)))
+    candidate
+}
+
+fn decode_positional_torus_after_envelope(
+    body: &[u8],
+    local_start: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<PositionalTorusFrame> {
+    let (slots, frame_end) =
+        scalar::decode_positional_torus_local_system_prefix(body.get(local_start..)?, cache)?;
+    let cursor = local_start.checked_add(frame_end)?;
+    let (major_radius, next) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
+    let (minor_radius, end) = scalar::decode_type26_radius_slot(body, next, cache)?;
+    (end == body.len()
+        && major_radius.is_finite()
+        && major_radius >= 0.0
+        && minor_radius.is_finite()
+        && minor_radius > 0.0)
         .then_some(())?;
 
     let [first, _, second, origin] = local_system_lanes(slots.get());
@@ -7078,6 +7069,14 @@ fn scalar_surface_body_compound_close(
             if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
                 return Some(cursor);
             }
+        }
+    }
+    if kind == SurfaceKind::TorusOrSphere {
+        if let Some(close) = (0..body.len()).find(|&close| {
+            body[close] == psb::token::COMPOUND_CLOSE
+                && decode_positional_torus_frame(&body[..close], cache).is_some()
+        }) {
+            return Some(close);
         }
     }
     let mut cursor = 0;

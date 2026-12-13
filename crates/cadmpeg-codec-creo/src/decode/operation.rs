@@ -54,6 +54,12 @@ pub(super) enum Operand<I> {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
+    /// Geometry ids in source order, of which the current geometry holds some
+    /// and no producer's result names the others.
+    Partial {
+        ids: Vec<u32>,
+        native: NonBlankString,
+    },
     /// The source's record of a selection whose entities are in no one state.
     Native(String),
     Unread,
@@ -79,7 +85,7 @@ impl<I> Operand<I> {
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
-            Self::Current { .. } | Self::Native(_) | Self::Unread => &[],
+            Self::Current { .. } | Self::Partial { .. } | Self::Native(_) | Self::Unread => &[],
         }
         .iter()
         .map(|(feature, _)| feature)
@@ -356,11 +362,23 @@ pub(super) enum Operation {
         neutral: Faces,
     },
     Thicken(Thicken),
+    Shell {
+        removed: Faces,
+        thickness: Option<PositiveLength>,
+        side: Option<cadmpeg_ir::design::options::WallSide>,
+    },
     /// A surface merge of quilts.
     Merge {
         faces: Faces,
     },
     Fill(FillBoundary),
+    Wall {
+        profile: Profile,
+        thickness: Option<NonZeroLength>,
+    },
+    Flange {
+        angle: Option<Angle>,
+    },
     BoundaryBlend,
     /// The curves where two sets of surfaces meet.
     Intersect,
@@ -402,6 +420,11 @@ impl Operation {
                 }
                 None => {}
             },
+            Self::Wall { thickness, .. } => {
+                if let Some(thickness) = thickness {
+                    scale_nonzero_length(thickness, scale)?;
+                }
+            }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
                     scale_finite_point3(&mut axis.origin, scale)?;
@@ -436,6 +459,10 @@ impl Operation {
                 distance: Some(length),
                 ..
             })
+            | Self::Shell {
+                thickness: Some(length),
+                ..
+            }
             | Self::Thicken(Thicken {
                 offset: Some((length, _)),
                 ..
@@ -464,8 +491,10 @@ impl Operation {
             | Self::Chamfer(_)
             | Self::Draft { .. }
             | Self::Thicken(_)
+            | Self::Shell { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
+            | Self::Flange { .. }
             | Self::BoundaryBlend
             | Self::Intersect
             | Self::Mirror
@@ -484,7 +513,8 @@ impl Operation {
                 entry: Some(faces), ..
             })
             | Self::Thicken(Thicken { faces, .. })
-            | Self::Merge { faces } => Box::new(faces.producers()),
+            | Self::Merge { faces }
+            | Self::Shell { removed: faces, .. } => Box::new(faces.producers()),
             Self::Round(Round { edges, .. }) | Self::Chamfer(Chamfer { edges, .. }) => {
                 Box::new(edges.producers())
             }

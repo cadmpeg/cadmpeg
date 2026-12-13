@@ -335,6 +335,17 @@ pub(in super::super) fn schema_operation(
     if let Some(definition) = reference_named_operation(kind) {
         return Ok(definition);
     }
+    if schema_class == Some(SchemaClass::Shell) {
+        let thickness =
+            crate::feature::dimensions::shell_thickness(&scan.features.dimensions, feature_id)
+                .and_then(|value| PositiveLength::new(value.get()));
+        let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
+        return Ok(Operation::Shell {
+            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            thickness,
+            side,
+        });
+    }
     if schema_class == Some(SchemaClass::Section) {
         let definition = match section_definition_for_history_feature(scan, feature_id) {
             Some(definition) => match definition.section_3d.as_ref() {
@@ -589,16 +600,14 @@ pub(in super::super) fn schema_operation(
     if schema_class == Some(SchemaClass::Chamfer) {
         let measured = chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
             .and_then(PositiveLength::new);
-        let stated = if measured.is_none() {
+        let (distance, distance_from_dimension) = chamfer_setback(measured, || {
             crate::feature::dimensions::chamfer_distance(&scan.features.dimensions, feature_id)
                 .and_then(|distance| PositiveLength::new(distance.get()))
-        } else {
-            None
-        };
+        });
         return Ok(Operation::Chamfer(Chamfer {
             edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
-            distance_from_dimension: stated.is_some(),
-            distance: measured.or(stated),
+            distance_from_dimension,
+            distance,
         }));
     }
     if schema_class == Some(SchemaClass::Draft) {
@@ -728,7 +737,9 @@ pub(in super::super) fn schema_operation(
                 }
             }
         }
-        return Ok(Operation::DatumPlane(None));
+        return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
+            ctx, scan, feature_id,
+        )?));
     }
     if schema_class == Some(SchemaClass::SurfaceMerge) {
         return merge_operation(scan, feature_id);
@@ -785,6 +796,14 @@ pub(in super::super) fn schema_operation(
         );
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
+    if let Some(flange) = super::flange::flange_operation(scan, feature_id) {
+        return Ok(flange);
+    }
+    if schema_class == Some(SchemaClass::Surface) {
+        if let Some(wall) = super::wall::wall_operation(scan, source_carriers, feature_id) {
+            return Ok(wall);
+        }
+    }
     if schema_class == Some(SchemaClass::Surface)
         && class_942_boundary_surface_entity_graph(
             feature_id,
@@ -809,6 +828,38 @@ pub(in super::super) fn schema_operation(
     Ok(Operation::Native {
         kind: kind.to_owned(),
     })
+}
+
+/// The placed plane of a datum feature that owns exactly one plane row of the
+/// nonvisible surface namespace, from the complete local system of that row's
+/// prototype. Several owned plane rows, a duplicate row identifier, a row
+/// without a unique prototype, or an incomplete local system state no plane.
+fn nonvisible_datum_plane_frame(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Result<Option<PlaneFrame>, cadmpeg_core::CodecError> {
+    let Some(row) = exactly_one(scan.surfaces.nonvisible_rows.iter().filter(|row| {
+        row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
+    })) else {
+        return Ok(None);
+    };
+    if crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id) != Some(row) {
+        return Ok(None);
+    }
+    let mut unreported = Vec::new();
+    let frames = super::super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
+        ctx,
+        scan,
+        &mut unreported,
+    )?;
+    Ok(frames.get(&row.id).and_then(|(origin, normal, reference)| {
+        PlaneFrame::new(
+            Point3::from(*origin),
+            Vector3::from(*normal),
+            Vector3::from(*reference),
+        )
+    }))
 }
 
 pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {
@@ -915,6 +966,23 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
         && feature_reference_name(scan, feature_id)
             .and_then(|name| std::str::from_utf8(name).ok())
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
+}
+
+/// A chamfer's setback and whether it comes from the dimension table: the
+/// generated cone measurement takes precedence, and the stated distance is
+/// read only when there is no measurement.
+fn chamfer_setback(
+    measured: Option<PositiveLength>,
+    stated: impl FnOnce() -> Option<PositiveLength>,
+) -> (Option<PositiveLength>, bool) {
+    match measured {
+        Some(distance) => (Some(distance), false),
+        None => {
+            let stated = stated();
+            let from_dimension = stated.is_some();
+            (stated, from_dimension)
+        }
+    }
 }
 
 #[cfg(test)]

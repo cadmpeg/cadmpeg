@@ -157,6 +157,7 @@ pub(crate) fn decode_face_operands(
         }
     }
     let mut out = Vec::new();
+    let mut losses = Vec::new();
     let mut seen = HashSet::new();
     let grouped_members = groups
         .iter()
@@ -417,7 +418,27 @@ pub(crate) fn decode_face_operands(
                 },
                 recipes,
             ) {
-                let operand = operand?;
+                let Some(operand) = crate::design::decode::record::recover(
+                    operand,
+                    &mut losses,
+                    cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    {
+                        let record = crate::design::decode::record::DesignRecord::entity(
+                            &entry.name,
+                            header.record_index,
+                        );
+                        usize::try_from(header.byte_offset)
+                            .ok()
+                            .map_or(record, |offset| record.at(offset))
+                    },
+                    format_args!(
+                        "Face operand record {} in {}",
+                        header.record_index, entry.name
+                    ),
+                )?
+                else {
+                    continue;
+                };
                 if (!is_pattern_face_seed
                     || operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
                     && (!is_surface_trim_tool || operand.is_terminal_face_recipe())
@@ -540,14 +561,32 @@ pub(crate) fn decode_face_operands(
                 },
                 recipes,
             ) {
-                out.push(operand?);
+                if let Some(operand) = crate::design::decode::record::recover(
+                    operand,
+                    &mut losses,
+                    cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    {
+                        let record = crate::design::decode::record::DesignRecord::entity(
+                            &entry.name,
+                            header.record_index,
+                        );
+                        usize::try_from(header.byte_offset)
+                            .ok()
+                            .map_or(record, |offset| record.at(offset))
+                    },
+                    format_args!(
+                        "Face operand record {} in {}",
+                        header.record_index, entry.name
+                    ),
+                )? {
+                    out.push(operand);
+                }
             }
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    let losses = out
-        .iter()
-        .filter_map(|operand| {
+    losses.extend(
+        out.iter().filter_map(|operand| {
             let stream = native_stream(&operand.id)?;
             let scope = scope_index.get(&(stream, operand.scope_record_index))?;
             let record_index = operand.record_index();
@@ -559,7 +598,7 @@ pub(crate) fn decode_face_operands(
                     scope.id,
                 ))
             })
-        })
-        .collect();
+        }),
+    );
     Ok((out, losses))
 }

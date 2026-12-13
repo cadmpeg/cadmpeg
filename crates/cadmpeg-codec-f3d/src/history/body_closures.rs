@@ -4,6 +4,7 @@
 use super::topology_rows::{KeyedRows, ShellRanks};
 use super::{EPS_HISTORY_SAME_AXIS_LINE_E8, EPS_HISTORY_SAME_AXIS_LINE_E9};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTopologyDelta};
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 pub(crate) fn stable_ref(id: &str) -> Option<i64> {
@@ -30,7 +31,7 @@ pub(crate) fn same_axis_line(
 pub(crate) fn changed_topology_family_refs(
     delta: &AsmHistoricalTopologyDelta,
     deleted: bool,
-) -> BTreeSet<i64> {
+) -> Vec<i64> {
     let families = [
         &delta.bodies,
         &delta.regions,
@@ -45,7 +46,7 @@ pub(crate) fn changed_topology_family_refs(
         &delta.curves,
         &delta.pcurves,
     ];
-    let mut changed = BTreeSet::new();
+    let mut changed = Vec::new();
     for family in families {
         let members = if deleted {
             family.deleted.iter().chain([].iter())
@@ -53,9 +54,11 @@ pub(crate) fn changed_topology_family_refs(
             family.inserted.iter().chain(family.updated.iter())
         };
         for &member in members {
-            changed.insert(member);
+            changed.push(member);
         }
     }
+    changed.sort_unstable();
+    changed.dedup();
     changed
 }
 
@@ -64,31 +67,37 @@ pub(super) fn bodies_intersecting(
     topology: &AsmHistoricalTopology,
     changed: &BTreeSet<i64>,
 ) -> Option<BTreeSet<i64>> {
-    bodies_touching(topology, &[changed]).and_then(|touched| touched.into_iter().next())
+    bodies_touching(topology, &[&changed.iter().copied().collect::<Vec<_>>()])
+        .and_then(|touched| touched.into_iter().next())
+        .map(|v| v.into_iter().collect())
 }
 
 /// The bodies whose topological closure contains an entity of each query,
 /// from one walk of the closures.
 pub(super) fn bodies_touching(
     topology: &AsmHistoricalTopology,
-    queries: &[&BTreeSet<i64>],
-) -> Option<Vec<BTreeSet<i64>>> {
-    let mut queried = queries
-        .iter()
-        .enumerate()
-        .flat_map(|(query, entities)| entities.iter().map(move |&entity| (entity, query)))
-        .collect::<Vec<_>>();
-    queried.sort_unstable();
-    let mut touched = vec![BTreeSet::new(); queries.len()];
+    queries: &[&[i64]],
+) -> Option<Vec<Vec<i64>>> {
+    let mut touched = vec![Vec::new(); queries.len()];
+    let mut queried = super::binding::FastMap::<i64, Vec<usize>>::default();
+    for (query, entities) in queries.iter().enumerate() {
+        for &entity in *entities {
+            queried.entry(entity).or_default().push(query);
+        }
+    }
     walk_body_closures(topology, &topology.bodies, |body, entity| {
-        let start = queried.partition_point(|&(queried, _)| queried < entity);
-        for &(_, query) in queried[start..]
-            .iter()
-            .take_while(|&&(queried, _)| queried == entity)
-        {
-            touched[query].insert(body);
+        if let Some(matches) = queried.get(&entity) {
+            for &query in matches {
+                if touched[query].last() != Some(&body) {
+                    touched[query].push(body);
+                }
+            }
         }
     })?;
+    for bodies in &mut touched {
+        bodies.sort_unstable();
+        bodies.dedup();
+    }
     Some(touched)
 }
 
@@ -106,13 +115,13 @@ pub(super) fn walk_body_closures(
     let shell_wire_edges = KeyedRows::new(&topology.shell_wire_edges);
     let shell_free_vertices = KeyedRows::new(&topology.shell_free_vertices);
     let face_loops = KeyedRows::new(&topology.face_loops);
-    let loop_coedges = KeyedRows::new(&topology.loop_coedges);
-    let coedges = KeyedRows::new(&topology.coedge_topology);
-    let edges = KeyedRows::new(&topology.edge_vertices);
-    let face_surfaces = KeyedRows::new(&topology.face_surfaces);
+    let loop_coedges = KeyedRows::indexed(&topology.loop_coedges);
+    let coedges = KeyedRows::indexed(&topology.coedge_topology);
+    let edges = KeyedRows::indexed(&topology.edge_vertices);
+    let face_surfaces = KeyedRows::indexed(&topology.face_surfaces);
     let edge_curves = KeyedRows::new(&topology.edge_curves);
     let coedge_pcurves = KeyedRows::new(&topology.coedge_pcurves);
-    let vertex_points = KeyedRows::new(&topology.vertex_points);
+    let vertex_points = KeyedRows::indexed(&topology.vertex_points);
     let mut shell_edges = ShellRanks::new(&edges);
     let mut shell_vertices = ShellRanks::new(&vertex_points);
     for &body in bodies {
@@ -131,14 +140,16 @@ pub(super) fn walk_body_closures(
                 }
                 for &face in shell_faces.members(shell)? {
                     reach(body, face);
-                    reach(body, face_surfaces.get(face)?.carrier);
-                    for &loop_ in face_loops.members(face)? {
+                    let face_rank = face_surfaces.rank(face)?;
+                    reach(body, face_surfaces.at(face_rank).carrier);
+                    for &loop_ in &face_loops.get_at_rank(face, face_rank)?.member_refs {
                         reach(body, loop_);
                         for &coedge in loop_coedges.members(loop_)? {
                             reach(body, coedge);
-                            shell_edges.visit(edges.rank(coedges.get(coedge)?.edge)?);
+                            let rank = coedges.rank(coedge)?;
+                            shell_edges.visit(edges.rank(coedges.at(rank).edge)?);
                             if let Some(pcurve) = coedge_pcurves
-                                .get(coedge)
+                                .get_at_rank(coedge, rank)
                                 .and_then(|binding| binding.carrier)
                             {
                                 reach(body, pcurve);
@@ -153,7 +164,7 @@ pub(super) fn walk_body_closures(
                         shell_vertices.visit(vertex_points.rank(vertex)?);
                     }
                     if let Some(curve) = edge_curves
-                        .get(edge.edge)
+                        .get_at_rank(edge.edge, rank)
                         .and_then(|binding| binding.carrier)
                     {
                         reach(body, curve);

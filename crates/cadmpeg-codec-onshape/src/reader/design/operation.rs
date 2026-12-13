@@ -52,6 +52,48 @@ mod surface;
 
 use picks::{pick, selection};
 
+/// The side assumption a one-side split makes, or `None` when the split
+/// keeps both sides.
+pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
+    let one_side = crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
+        && source.peek_flag("keepBothSides").is_ok_and(|both| !both);
+    if !one_side {
+        return None;
+    }
+    Some(
+        if crate::reader::features::parameter(source.record, "keepFront").is_err() {
+            "an absent keepFront is read as false; the front side is read as the side the tool's oriented normal points to"
+        } else {
+            "the front side is read as the side the tool's oriented normal points to"
+        },
+    )
+}
+
+pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_>) -> Vec<String> {
+    if source.peek_tag("splitType") != Some("PART") || source.peek_flag("keepTools").unwrap_or(true)
+    {
+        return Vec::new();
+    }
+    let Ok(parameter) = features::parameter(source.record, "tool") else {
+        return Vec::new();
+    };
+    crate::reader::rows(parameter, "queries")
+        .unwrap_or_default()
+        .iter()
+        .filter(|query| matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE")))
+        .filter(|query| {
+            !matches!(
+                query["entityType"].as_str(),
+                Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+            )
+        })
+        .flat_map(|query| query["deterministicIds"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|id| !context.states_sketch(id))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A full turn within this many radians is a full revolve.
 const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
@@ -77,6 +119,12 @@ pub(super) struct Context<'c, 'a> {
 }
 
 impl Context<'_, '_> {
+    /// Whether a stored deterministic id names a sketch the design states.
+    pub(super) fn states_sketch(&self, native: &str) -> bool {
+        self.sketches
+            .contains(crate::reader::id("sketch", native).as_str())
+    }
+
     fn state(&self, source: &Source<'_>) -> Option<Rc<InputState>> {
         self.topology.input_state(source.ordinal, source.record)
     }
@@ -285,7 +333,7 @@ fn read<'a>(
                 Some(planes::project(source, context))
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
-            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
@@ -330,7 +378,7 @@ fn read<'a>(
             Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
-            Some("importDerived") => Some(linked(source)),
+            Some("importDerived" | "derived") => Some(linked(source)),
             _ => None,
         };
         if let Some(typed) = typed {
@@ -679,6 +727,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Limit::Amount(amount) if symmetric => Span::Symmetric {
             amount: Some(amount),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
         end => Span::Between {
             start: Box::new(if second {
@@ -946,6 +995,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }
         }
         end => Span::Between {
@@ -1072,7 +1122,7 @@ fn offset_plane(
         }),
         link: None,
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings: planes::display_settings(source),
     })
 }
 
@@ -1238,8 +1288,14 @@ fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
 }
 
 fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{Link, StoredOrigin};
-    use cadmpeg_ir::design::selection::DefinitionRef;
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{
+        DefinitionRef, Members, PickContext, Picked, Picks, SetSelection,
+    };
 
     let (document, version, element) = crate::reader::derived::reference(source.record)?;
     let part_studio = features::parameter(source.record, "partStudio")?;
@@ -1287,15 +1343,68 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             "mateConnectorIndexInFeature",
         ]);
     }
+    let def_ref = DefinitionRef {
+        definition: super::external_definition_id(document, version, element)?,
+        configuration: None,
+    };
+    let mut source_selection = None;
+    let mut source_settings = NativeOptions::new();
+    if let Some(captured) = &source.derived {
+        let mut picks = Vec::with_capacity(captured.bodies.len());
+        let mut bindings = Vec::with_capacity(captured.bodies.len());
+        for body in &captured.bodies {
+            let picked = Picked {
+                target: match &body.ref_topo_name {
+                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
+                    None => PickTarget::Native { within: None },
+                },
+                context: Some(PickContext::Definition(def_ref.clone())),
+                native: body.ref_native_name.clone(),
+                domain: None,
+                witness: None,
+                resolved: Some(vec![EntityRef::Body(body.ref_body_id.clone())]),
+            };
+            let selection =
+                SetSelection {
+                    at: Anchor::Current,
+                    picks: Picks::Named(Members::new(vec![picked.clone()]).map_err(|_| {
+                        Refusal::new(Cause::Other, "duplicate derived body binding")
+                    })?),
+                    native: None,
+                };
+            let host_native = NonBlankString::new(body.host_native_key.clone())
+                .ok_or_else(|| Refusal::new(Cause::Other, "blank host derived body id"))?;
+            bindings.push(NativeOption::List(vec![
+                NativeOption::Text(Dimension::Literal(host_native)),
+                NativeOption::Selection(selection),
+            ]));
+            picks.push(picked);
+        }
+        if !picks.is_empty() {
+            source_selection = Some(SetSelection {
+                at: Anchor::Current,
+                picks: Picks::Named(
+                    Members::new(picks)
+                        .map_err(|_| Refusal::new(Cause::Other, "duplicate derived body pick"))?,
+                ),
+                native: None,
+            });
+        }
+        if !bindings.is_empty() {
+            if let Some(key) = CodecName::new(
+                &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+                "body_bindings",
+            ) {
+                source_settings.insert(key, NativeOption::List(bindings));
+            }
+        }
+    }
     Ok(FeatureOperation::Stored {
         bodies: None,
         tessellations: Vec::new(),
         origin: StoredOrigin::Linked(Box::new(Link {
-            source: None,
-            document: Some(DefinitionRef {
-                definition: super::external_definition_id(document, version, element)?,
-                configuration: None,
-            }),
+            source: source_selection,
+            document: Some(def_ref),
             transform: None,
             scale: None,
             associative: None,
@@ -1303,7 +1412,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             native_ref: None,
         })),
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings,
     })
 }
 

@@ -172,7 +172,7 @@ pub(super) fn read(
 fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) -> ReadProfile {
     let read = links.profile(owner, properties);
     if let ReadProfile::Unresolved(_) = &read {
-        return ["Profile", "Sketch", "Base", "Source"]
+        return super::operand::PROFILE_CARRIERS
             .iter()
             .find_map(|name| super::property(properties, name))
             .map_or(read, |property| ReadProfile::Native(property.id.clone()));

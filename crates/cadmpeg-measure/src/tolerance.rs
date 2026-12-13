@@ -26,6 +26,13 @@ pub(crate) const INNER_QUADRATURE_RELATIVE_TARGET: f64 = 1.0e-12;
 /// shrink.
 pub(crate) const CANAL_CENTRE_RELATIVE_RESOLUTION: f64 = 1.0e-12;
 
+/// A ball-centre Newton step reads the turn of the section plane, which
+/// takes the supports' second partials, where the spine point lies off the
+/// ball centre across the section axis by more than this fraction of the
+/// smaller support distance times the sine of the contact angle. Below it,
+/// a step without the turn contracts the residual by at least this factor.
+pub(crate) const CANAL_PLANE_TURN_RELATIVE: f64 = 1.0e-8;
+
 /// The difference step of a canal's spine partial, relative to the spine's
 /// domain width.
 pub(crate) const CANAL_DIFFERENCE_RELATIVE_STEP: f64 = 1.0e-4;
@@ -89,6 +96,12 @@ pub(crate) const JACOBI_RELATIVE_RESIDUAL: f64 = f64::EPSILON;
 /// Rounding units of `f64::EPSILON` charged against the magnitude bound of
 /// each triangle term of a mesh flux.
 pub(crate) const MESH_FLUX_ROUNDING_UNITS: f64 = 16.0;
+
+/// Rounding allowance for the affine span mean, relative to the sum of
+/// absolute products before cancellation. The length formula restricts
+/// `z` to keep `atanh(z)` below 3.2 and the slope of the combined shape
+/// factor below 6. Each span addition is charged separately.
+pub(crate) const ANALYTIC_INNER_ROUNDING_UNITS: f64 = 64.0;
 
 /// Largest of the inputs, ignoring absent ones.
 fn largest(values: impl IntoIterator<Item = f64>) -> f64 {

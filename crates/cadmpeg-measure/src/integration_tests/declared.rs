@@ -285,3 +285,167 @@ fn a_declared_volume_stops_at_a_face_that_opens_its_shell() {
     assert!(declared[0].message.contains("volume.shell-open"));
     assert!(declared_work < full_work, "{declared_work} < {full_work}");
 }
+
+#[test]
+fn a_declared_area_reads_the_witnesses_of_the_faces_before_its_decision() {
+    use super::nurbs::{square_patch, square_ring, INNER};
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+    // In ID order: a face whose region rests on its declared orientation and
+    // awaits a witness, a face on a surface the document does not hold, and
+    // two whole patches the area's decision does not read.
+    let mut builder = crate::test_support::builders::Builder::new();
+    let surface = square_patch(&mut builder);
+    let ring = square_ring(&mut builder, INNER);
+    builder.face(&surface, Sense::Forward, &[ring], false);
+    for _ in 0..3 {
+        let surface = square_patch(&mut builder);
+        builder.face(&surface, Sense::Forward, &[], false);
+    }
+    let mut sheet = builder.finish(BodyKind::Solid);
+    let mut ids: Vec<String> = sheet
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    ids.sort();
+    let unresolved = sheet
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id.as_str() == ids[1])
+        .expect("face");
+    unresolved.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    sheet.finalize();
+    let body = sheet.geometry.bodies[0].id.clone();
+    sheet.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(12.0).expect("finite"),
+        },
+    ));
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&sheet);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert!(
+        declared[0].message.contains(&ids[1]),
+        "{}",
+        declared[0].message
+    );
+    assert!(declared_work < full_work, "{declared_work} < {full_work}");
+}
+
+#[test]
+fn a_declared_area_after_a_dome_awaiting_its_witness_on_a_closed_shell_reads_every_face() {
+    // The capsule's flipped top dome awaits a tangent-edge witness and its
+    // shell is closed, so a shell sign could settle it; the bottom dome, on
+    // a surface the document does not hold, comes after it in ID order.
+    let mut capsule = super::witnesses::capsule(cadmpeg_ir::topology::Sense::Reversed);
+    let mut ids: Vec<String> = capsule
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    ids.sort();
+    let bottom = capsule
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id.as_str() == ids[2])
+        .expect("face");
+    bottom.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    capsule.finalize();
+    let body = capsule.geometry.bodies[0].id.clone();
+    capsule.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(600.0).expect("finite"),
+        },
+    ));
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&capsule);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert_eq!(declared_work, full_work);
+}
+
+#[test]
+fn open_solid_area_skips_flux_but_a_sheet_centroid_reads_it() {
+    use super::nurbs::{square_patch, square_ring, INNER};
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+    let mut builder = crate::test_support::builders::Builder::new();
+    let surface = square_patch(&mut builder);
+    let ring = square_ring(&mut builder, INNER);
+    builder.face(&surface, Sense::Forward, &[ring], true);
+    let mut ir = builder.finish(BodyKind::Solid);
+    let target = DeclaredTarget::Bodies {
+        bodies: vec![ir.geometry.bodies[0].id.clone()],
+    };
+    let point =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0)).unwrap();
+    declare(&mut ir, target.clone(), 1.0);
+    ir.model.declared_measures[0].quantity = DeclaredQuantity::SolidCentroid { value: point };
+    ir.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").unwrap(),
+        target,
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(1.0).unwrap(),
+        },
+    ));
+    let ([declared, full], [work, all]) = declared_and_full(&ir);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert!(work < all);
+
+    ir.geometry.bodies[0].kind = BodyKind::Sheet;
+    ir.model.declared_measures.truncate(1);
+    ir.model.declared_measures[0].quantity = DeclaredQuantity::SheetCentroid { value: point };
+    let ([declared, full], [work, all]) = declared_and_full(&ir);
+    assert_eq!(declared, full);
+    assert!(declared.is_empty());
+    assert_eq!(work, all);
+}
+
+#[test]
+fn a_natural_edge_after_a_missing_flux_still_decides_the_volume() {
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+    let mut builder = crate::test_support::builders::Builder::new();
+    let plane = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let patch = super::nurbs::square_patch(&mut builder);
+    for _ in 0..crate::MIN_PARALLEL_ITEMS {
+        builder.face(&plane, Sense::Forward, &[], false);
+    }
+    let mut ir = builder.finish(BodyKind::Solid);
+    let body = ir.geometry.bodies[0].id.clone();
+    declare(&mut ir, DeclaredTarget::Bodies { bodies: vec![body] }, 1.0);
+    let ([missing, full], _) = declared_and_full(&ir);
+    assert_eq!(missing, full);
+
+    ir.geometry.faces.last_mut().unwrap().surface = patch;
+    let ([open, full], _) = declared_and_full(&ir);
+    assert_eq!(open, full);
+    assert_ne!(open, missing);
+
+    // Face ID order now reaches the inner shell first. Volume sums the
+    // outer shell first, so its missing carrier must win.
+    let inner = cadmpeg_ir::ids::ShellId::mint("test:model:shell#inner").unwrap();
+    let region = &mut ir.geometry.regions[0];
+    region.push_shell(inner.clone());
+    ir.geometry.shells.push(cadmpeg_ir::topology::Shell::new(
+        inner.clone(),
+        region.id.clone(),
+    ));
+    let (outer, rest) = ir.geometry.faces.split_last_mut().unwrap();
+    outer.surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#absent").unwrap();
+    for face in rest {
+        face.shell = inner.clone();
+    }
+    ir.finalize();
+    let ([outer_missing, full], _) = declared_and_full(&ir);
+    assert_eq!(outer_missing, full);
+    assert_ne!(outer_missing, missing);
+}

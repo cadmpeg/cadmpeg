@@ -3208,6 +3208,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.source_kind = wire.source_kind;
         admitted.display_name = wire.display_name;
         if wire.companion_suppressed.is_some_and(|flag| {
+            use crate::layout::marked_thread_hole_companion_flags as marked_flags;
             use crate::layout::thread_hole_companion_tail as companion;
             let tail = admitted.feature_ordinal_offset;
             let valid_offset = match admitted.kind() {
@@ -3215,7 +3216,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                     if admitted.paired_byte_offset.checked_sub(tail)
                         == Some(u64_from_index(companion::LEN))
                     {
-                        tail.checked_add(u64_from_index(companion::FLAGS)) == Some(flag.offset)
+                        [0, marked_flags::SUPPRESSION_FLAG]
+                            .into_iter()
+                            .any(|marker| {
+                                tail.checked_add(u64_from_index(companion::FLAGS + marker))
+                                    == Some(flag.offset)
+                            })
                     } else {
                         flag.offset < admitted.byte_offset
                     }
@@ -4091,6 +4097,11 @@ impl DesignParameterScope {
             _ => return None,
         };
         Some((start, member_count, marker))
+    }
+    /// Whether a reciprocal Hole tail is the marked two-member form.
+    pub(crate) fn reciprocal_hole_marked(&self) -> bool {
+        self.reciprocal_hole_tail_start()
+            .is_some_and(|(_, _, marker)| marker == 1)
     }
     /// The number of members of a reciprocal Hole tail, one for the Hole alone
     /// and two when its Thread is a member.

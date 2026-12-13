@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation checks, findings, and reports.
 
+use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions};
 use cadmpeg_core::text::NonBlankString;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cadmpeg_derive::DeserializeName;
@@ -371,8 +372,74 @@ pub struct Finding {
     pub related: Vec<String>,
 }
 
+/// Content outside the scope of a validation run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ValidationCoverage {
+    /// Arena classes the document does not hold.
+    #[serde(default)]
+    pub excluded_classes: Vec<ArenaClass>,
+    /// Products the decoder skipped.
+    #[serde(default)]
+    pub omitted: Omissions,
+    /// Native namespaces the consumer did not request for validation.
+    #[serde(
+        default,
+        deserialize_with = "cadmpeg_core::distinct_keys::set::deserialize"
+    )]
+    pub skipped_native: BTreeSet<String>,
+}
+
+impl Serialize for ValidationCoverage {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct CoverageWire<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            excluded_classes: Option<&'a [ArenaClass]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            omitted: Option<&'a Omissions>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            skipped_native: Option<&'a BTreeSet<String>>,
+        }
+        CoverageWire {
+            excluded_classes: (!self.excluded_classes.is_empty()).then_some(&self.excluded_classes),
+            omitted: (!self.omitted.is_empty()).then_some(&self.omitted),
+            skipped_native: (!self.skipped_native.is_empty()).then_some(&self.skipped_native),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl ValidationCoverage {
+    /// The exclusions stated by the input document. Process data is optional
+    /// at design depth.
+    #[must_use]
+    pub fn for_document(ir: &crate::CadIr) -> Self {
+        let scope = ir.scope();
+        let required = if scope.design {
+            ContentScope::design()
+        } else {
+            ContentScope::full()
+        };
+        Self {
+            excluded_classes: scope.missing_from(required).into_iter().collect(),
+            omitted: ir.omitted().clone(),
+            skipped_native: BTreeSet::new(),
+        }
+    }
+
+    /// Whether the check excluded no classes, products or native namespaces.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.excluded_classes.is_empty()
+            && self.omitted.is_empty()
+            && self.skipped_native.is_empty()
+    }
+}
+
 /// Entity counts and findings for one document.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ValidationReport {
@@ -381,6 +448,27 @@ pub struct ValidationReport {
     pub entity_counts: BTreeMap<CensusKey, usize>,
     /// Findings, in discovery order.
     pub findings: Vec<Finding>,
+    /// The limits of a partial check. Absent for a complete check.
+    #[serde(default)]
+    pub coverage: ValidationCoverage,
+}
+
+impl Serialize for ValidationReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct ReportWire<'a> {
+            entity_counts: &'a BTreeMap<CensusKey, usize>,
+            findings: &'a [Finding],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            coverage: Option<&'a ValidationCoverage>,
+        }
+        ReportWire {
+            entity_counts: &self.entity_counts,
+            findings: &self.findings,
+            coverage: (!self.coverage.is_complete()).then_some(&self.coverage),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl ValidationReport {
@@ -414,6 +502,23 @@ mod tests {
     use super::{Check, Finding};
     use crate::report::Severity;
     use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn only_partial_checks_write_coverage() {
+        let mut wire = cadmpeg_core::json!({"entity_counts": {}, "findings": []});
+        let full: super::ValidationReport = json::from_value(wire.clone()).unwrap();
+        assert!(full.coverage.is_complete());
+        assert_eq!(json::to_value(&full).unwrap(), wire);
+        wire["coverage"] = cadmpeg_core::json!({
+            "omitted": ["modeling_history"],
+            "skipped_native": ["fcstd", "sldprt"]
+        });
+        let partial: super::ValidationReport = json::from_value(wire.clone()).unwrap();
+        assert!(!partial.coverage.is_complete());
+        assert_eq!(json::to_value(&partial).unwrap(), wire);
+        wire["coverage"] = serde_json::Value::Null;
+        assert!(json::from_value::<super::ValidationReport>(wire).is_err());
+    }
 
     #[test]
     fn finding_without_related_writes_an_empty_list() -> Result<(), serde_json::Error> {

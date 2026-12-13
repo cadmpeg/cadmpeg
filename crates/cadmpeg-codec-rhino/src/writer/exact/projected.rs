@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The pcurve of an edge on a cylinder, in the parameters of the cylinder's
-//! NURBS patch.
+//! The pcurve of an edge on a cylinder or a cone of circular section, in the
+//! parameters of the support's NURBS patch.
 //!
 //! Within one arc of the patch's angular direction, the NURBS parameter is
 //! `s = middle + half / tan(half / 2) · tan(φ / 2)`, with `φ` the angle from
 //! the arc's middle direction ([`ArcAxis::parameter`]). A point at `x` along
-//! that direction and `y` across it on a cylinder of radius `r` has
-//! `tan(φ / 2) = y / (r + x)`. For an edge piece with homogeneous Bézier
-//! lanes `X`, `Y`, `Z` and `W` in the cylinder frame, `D = r W + X` gives
+//! that direction and `y` across it, at the distance `ρ` from the axis, has
+//! `tan(φ / 2) = y / (ρ + x)`. At the height `z`, `ρ = r + k z`, with `r` the
+//! radius at height zero and `k` the slope, which is zero on a cylinder. For
+//! an edge piece with homogeneous Bézier lanes `X`, `Y`, `Z` and `W` in the
+//! support frame, `D = r W + k Z + X` gives
 //! `s = (middle · D + half / tan(half / 2) · Y) / D` and `v = Z / W`. Over
 //! the common denominator `D W`, the pcurve is a rational Bézier curve of
 //! twice the edge's degree, at the edge's own parameter. The edge is cut
@@ -35,11 +37,13 @@ const MAX_WEIGHT_HALVINGS: usize = 16;
 /// spans.
 const PIECE_SWEEP: f64 = FRAC_PI_2;
 /// Most halvings of a piece whose control polygon spans more than
-/// [`PIECE_SWEEP`] about the axis.
+/// [`PIECE_SWEEP`] about the axis, or has a control point at or past the
+/// apex of a cone.
 // resource-cap: MAX_SWEEP_HALVINGS = N
 const MAX_SWEEP_HALVINGS: usize = 16;
-/// The distance from the axis, as a fraction of the radius, within which a
-/// control point has no angle about the axis.
+/// The distance from the axis, as a fraction of the support's radius at the
+/// control point, within which the control point has no angle about the
+/// axis.
 const AXIS_CLEARANCE: f64 = 1e-6;
 /// The relative slack within which a piece's pcurve stays in its arc.
 const SPAN_SLACK: f64 = 1e-9;
@@ -49,17 +53,19 @@ const SAMPLES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 // resource-cap: MAX_PROJECTED_PIECES = N
 const MAX_PROJECTED_PIECES: usize = 4096;
 
-/// A cylinder by its origin, its orthonormal frame, and its radius.
+/// A cylinder or a cone of circular section by its origin, its orthonormal
+/// frame, its radius at the origin, and the slope of its radius along `z`.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::writer) struct Cylinder {
+pub(in crate::writer) struct Support {
     pub(in crate::writer) origin: Point3,
     pub(in crate::writer) x: Vector3,
     pub(in crate::writer) y: Vector3,
     pub(in crate::writer) z: Vector3,
     pub(in crate::writer) radius: f64,
+    pub(in crate::writer) slope: f64,
 }
 
-/// One Bézier piece of the edge in the cylinder frame, with homogeneous
+/// One Bézier piece of the edge in the support frame, with homogeneous
 /// lanes `[X, Y, Z, W]`, its angle about the axis at its start, and the
 /// angles of its control points relative to that start.
 #[derive(Clone, Debug)]
@@ -71,13 +77,14 @@ struct Piece {
     end: f64,
 }
 
-/// An edge on a cylinder cut into Bézier pieces whose control polygons
-/// each span at most [`PIECE_SWEEP`] about the axis, with continuous
-/// angles from piece to piece.
+/// An edge on a cylinder or a cone cut into Bézier pieces whose control
+/// polygons each span at most [`PIECE_SWEEP`] about the axis, with
+/// continuous angles from piece to piece.
 #[derive(Clone, Debug)]
 pub(in crate::writer) struct Projection {
     pieces: Vec<Piece>,
     radius: f64,
+    slope: f64,
     tolerance: f64,
 }
 
@@ -220,10 +227,10 @@ fn sign_changes(
 
 impl Projection {
     /// The edge `spline`, a clamped spline over the edge's range, on
-    /// `cylinder`, which its pcurve meets within `tolerance`.
+    /// `support`, which its pcurve meets within `tolerance`.
     pub(in crate::writer) fn new(
         spline: &Spline,
-        cylinder: &Cylinder,
+        support: &Support,
         tolerance: f64,
     ) -> Result<Self, String> {
         if spline
@@ -233,7 +240,7 @@ impl Projection {
         {
             return Err("the edge has a weight that is not positive".into());
         }
-        let origin = cylinder.origin;
+        let origin = support.origin;
         let local = Spline {
             degree: spline.degree,
             knots: spline.knots.clone(),
@@ -248,9 +255,9 @@ impl Projection {
                         pole[2] - weight * origin.z,
                     );
                     [
-                        relative.dot(cylinder.x),
-                        relative.dot(cylinder.y),
-                        relative.dot(cylinder.z),
+                        relative.dot(support.x),
+                        relative.dot(support.y),
+                        relative.dot(support.z),
                         weight,
                     ]
                 })
@@ -273,7 +280,8 @@ impl Projection {
         }
         let mut projection = Self {
             pieces: Vec::new(),
-            radius: cylinder.radius,
+            radius: support.radius,
+            slope: support.slope,
             tolerance,
         };
         let mut start = None;
@@ -290,8 +298,9 @@ impl Projection {
     }
 
     /// Adds the Bézier piece `poles` over `domain`, starting at the angle
-    /// `start`, halved until each part spans at most [`PIECE_SWEEP`]; the
-    /// angle at its end.
+    /// `start`, halved until each part spans at most [`PIECE_SWEEP`] and has
+    /// each control point on the near side of the apex; the angle at its
+    /// end.
     fn fit(
         &mut self,
         poles: Vec<[f64; 4]>,
@@ -299,11 +308,14 @@ impl Projection {
         start: f64,
         depth: usize,
     ) -> Result<f64, String> {
-        let clearance = AXIS_CLEARANCE * self.radius;
+        let local = |pole: &[f64; 4]| self.radius * pole[3] + self.slope * pole[2];
+        let past_apex = poles
+            .iter()
+            .any(|pole| local(pole).partial_cmp(&0.0) != Some(Ordering::Greater));
         let relative = poles
             .iter()
             .map(|pole| {
-                (pole[0].hypot(pole[1]) > clearance * pole[3])
+                (!past_apex && pole[0].hypot(pole[1]) > AXIS_CLEARANCE * local(pole))
                     .then(|| wrapped(pole[1].atan2(pole[0]) - start))
             })
             .collect::<Option<Vec<_>>>();
@@ -332,10 +344,12 @@ impl Projection {
             }
         }
         if depth >= MAX_SWEEP_HALVINGS {
-            return Err(
+            return Err(if past_apex {
+                "the edge has a piece that keeps a control point at or past the apex of its cone"
+            } else {
                 "the edge has a piece that keeps a control polygon about or through the axis"
-                    .into(),
-            );
+            }
+            .into());
         }
         let (left, right) = split(&poles, 0.5);
         let middle = f64::midpoint(domain[0], domain[1]);
@@ -384,7 +398,7 @@ impl Projection {
         }
     }
 
-    /// The pcurve in the parameters of the cylinder's NURBS patch over the
+    /// The pcurve in the parameters of the support's NURBS patch over the
     /// angular interval `angles`, whose height is its own parameter, running
     /// along the edge, or backward when `reversed`.
     pub(in crate::writer) fn pcurve(
@@ -398,6 +412,7 @@ impl Projection {
             .collect::<Result<Vec<_>, String>>()?;
         let mut built = Built {
             radius: self.radius,
+            slope: self.slope,
             tolerance: self.tolerance,
             axis,
             joined: None,
@@ -455,6 +470,7 @@ impl Projection {
 /// The pcurve of a projected edge as its pieces are added.
 struct Built<'a> {
     radius: f64,
+    slope: f64,
     tolerance: f64,
     axis: &'a ArcAxis,
     joined: Option<Spline>,
@@ -477,7 +493,9 @@ impl Built<'_> {
         let (cos, sin) = (middle.portable_cos(), middle.portable_sin());
         let denominator = poles
             .iter()
-            .map(|pole| self.radius * pole[3] + cos * pole[0] + sin * pole[1])
+            .map(|pole| {
+                self.radius * pole[3] + self.slope * pole[2] + cos * pole[0] + sin * pole[1]
+            })
             .collect::<Vec<_>>();
         let weights = poles.iter().map(|pole| pole[3]).collect::<Vec<_>>();
         let common = product(&denominator, &weights);
@@ -533,9 +551,10 @@ impl Built<'_> {
                 ));
             }
             let angle = middle + 2.0 * (ratio * tangent).portable_atan();
+            let radius = self.radius + self.slope * height;
             let miss = Vector3::new(
-                edge[0] / edge[3] - self.radius * angle.portable_cos(),
-                edge[1] / edge[3] - self.radius * angle.portable_sin(),
+                edge[0] / edge[3] - radius * angle.portable_cos(),
+                edge[1] / edge[3] - radius * angle.portable_sin(),
                 edge[2] / edge[3] - height,
             )
             .norm();

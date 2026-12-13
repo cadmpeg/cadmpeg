@@ -101,7 +101,7 @@ pub(super) fn valid_work_point_construction(
 
 /// Whether the inputs of a `WorkPlane` frame are members of its reference
 /// table in table order and of the one form that its placement `refType`
-/// reads: for `refType` 3 entity selections, each registered as an input
+/// reads: for `refType` 2 and 3 entity selections, each registered as an input
 /// selection, with its identity after its record header and, where the record
 /// headers of its identity record and of the next record are stored, between
 /// them and ending at the next; for `refType` 11 recipe selections, each
@@ -141,6 +141,22 @@ fn valid_input_selections(
             };
             match (ref_type, selection) {
                 (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
+                    let offset = entity.primary_identity_offset;
+                    constructions::registered_input_selection(&registrations, record)
+                        && start < offset
+                        && record
+                            .checked_add(3)
+                            .and_then(header)
+                            .is_none_or(|identity| identity.byte_offset < offset)
+                        && record
+                            .checked_add(4)
+                            .and_then(header)
+                            .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
+                }
+                (
+                    crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE,
+                    DesignWorkPlaneInput::Entity(entity),
+                ) => {
                     let offset = entity.primary_identity_offset;
                     constructions::registered_input_selection(&registrations, record)
                         && start < offset
@@ -199,6 +215,7 @@ pub(super) fn valid_work_plane_construction(
     if typed_operand {
         let solved = records::feature::scope::DesignWorkPlaneTransform {
             input_selections: None,
+            work_plane_construction: None,
             ..frame.clone()
         };
         return crate::design::decode::placement_construction::work_planes::solved_frame(
@@ -218,13 +235,52 @@ pub(super) fn valid_work_plane_construction(
                         (placement.fields.ref_type.value, selections),
                     )
                 })
-            });
+            })
+            && frame
+                .work_plane_construction
+                .as_ref()
+                .is_none_or(|construction| {
+                    construction
+                        .inputs()
+                        .iter()
+                        .all(|input| input.resolution.is_some())
+                        && valid_three_point_plane(
+                        ctx,
+                        scope,
+                        native_stream,
+                        construction,
+                        crate::design::decode::operands::work_constructions::placement_reference(
+                            scope, placements,
+                        ),
+                    )
+                });
     }
     if frame.input_selections.is_some() {
         return false;
     }
     let Some(construction) = &frame.work_plane_construction else {
         return true;
+    };
+    valid_three_point_plane(
+        ctx,
+        scope,
+        native_stream,
+        construction,
+        scope.work_plane_reference(),
+    )
+}
+
+/// Whether `construction` is the three-point construction of `scope` whose
+/// construction reference is `reference`.
+fn valid_three_point_plane(
+    ctx: &Ctx,
+    scope: &records::feature::scope::DesignParameterScope,
+    native_stream: &str,
+    construction: &records::feature::work_geometry::DesignWorkPlaneConstruction,
+    reference: Option<u32>,
+) -> bool {
+    let Some(frame) = scope.work_plane_frame() else {
+        return false;
     };
     let placement_record_index = &construction.placement_record_index;
     let inputs = construction.inputs();
@@ -255,11 +311,7 @@ pub(super) fn valid_work_plane_construction(
             inputs[1].record_index(),
             inputs[2].record_index(),
         ] == [*first, *second, *third]
-        && scope.work_plane_reference() == Some(*extra_offset)
-        && scope
-            .work_plane_frame()
-            .and_then(|frame| frame.reference.as_ref())
-            .is_some()
+        && reference == Some(*extra_offset)
         && transform_offset > placement_header.byte_offset
         && inputs.iter().all(|input| {
             valid_vertex_recipe(ctx, scope, native_stream, input.record_index(), input)
@@ -288,11 +340,7 @@ pub(super) fn valid_vertex_recipe(
         vertex.recipe_prefix_offset(),
     );
     for reference in &mut expected_references {
-        design::decode::dimension_frames::bind_recipe_reference_candidates(
-            reference,
-            &native.persistent_subentity_tags,
-            Some(&scope.id),
-        );
+        ctx.recipe_tags.bind(reference, &scope.id);
     }
     let prefix_length = u64::try_from(vertex.recipe_prefix_bytes.len()).ok();
     let family_name_length = u64::try_from(design::construction_recipe_family_name_len(

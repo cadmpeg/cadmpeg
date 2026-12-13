@@ -77,9 +77,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
         let displays = match snapshot.stream(parts_lite::STREAM) {
             Some(entry) => match snapshot.open(ctx, entry) {
-                Ok(stream) => parts_lite::display_states(stream.window()),
+                Ok(stream) => {
+                    if stream.window().is_empty() {
+                        body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
+                            "PartsLiteData is present but empty; body display states are unread",
+                        ));
+                    }
+                    parts_lite::entries(stream.window())
+                }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => std::collections::BTreeMap::new(),
+                Err(_) => {
+                    body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
+                        "PartsLiteData is present but unreadable; body display states are unread",
+                    ));
+                    std::collections::BTreeMap::new()
+                }
             },
             None => std::collections::BTreeMap::new(),
         };
@@ -141,6 +153,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     partition::schema(payload).map_err(CodecError::from)?,
                     cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
                 ));
+                if let Some(assumed) = records.assumed_schema() {
+                    partition_losses.push(SolidEdgeLossCode::KernelSchemaFieldsAssumed.note(
+                        format!(
+                            "partition declares direct schema {}; its nodes frame with the \
+                             field lists of {}",
+                            assumed.schema, assumed.lists
+                        ),
+                    ));
+                }
                 if !records.is_terminated() {
                     partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
                         "partition node framing stopped at {}",
@@ -240,12 +261,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             std::collections::BTreeMap::default(),
         ));
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        features::state_current_bodies(&mut ir);
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
-        body.losses.push(
-            SolidEdgeLossCode::AttributesPending.note("body names and colours remain undecoded"),
-        );
+        body.losses
+            .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
     }
     let mut precisions = Vec::new();
     for held in &ir.geometry.bodies {
