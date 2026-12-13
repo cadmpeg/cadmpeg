@@ -2826,6 +2826,14 @@ fn standalone(
         &std::collections::BTreeSet::new(),
         &mut decoded.body.losses,
     )?;
+    crate::design::assembly::rigid_group_poses::state_member_poses(
+        ctx,
+        &mut decoded.ir,
+        &decoded.joints,
+        &std::collections::BTreeSet::new(),
+        &std::collections::BTreeMap::new(),
+        &mut decoded.body.losses,
+    )?;
     let has_scene = crate::scene::collect(ctx, scan, &mut decoded.ir, &mut decoded.body.losses)?;
     if has_scene {
         let sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
