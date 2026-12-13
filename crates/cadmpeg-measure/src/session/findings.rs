@@ -37,13 +37,12 @@ use super::{faces_by_inverted_boundary, measured_in_order, Measurer};
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
-use crate::canonical::surface::Chart;
 use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::Outcome;
 use crate::reason::CaveatCode;
-use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
+use crate::report::{BodyMeasures, ListedOrder, NormalReading, RegionRule, WitnessKind};
 use crate::traversal::{traverse_counted, TraversalError};
 use crate::witness::WitnessInput;
 
@@ -745,12 +744,8 @@ impl<'ir> Measurer<'ir> {
                         c.reason == crate::reason::UnavailableReason::VolumeClosureFlux
                     })
             {
-                detailed.extend(owners.body_faces(id).filter(|face| {
-                    matches!(
-                        faces.get(face).and_then(|result| result.chart.as_ref()),
-                        Some(Chart::Sphere(_) | Chart::Torus(_) | Chart::Nurbs(_))
-                    )
-                }));
+                detailed.extend(owners.body_faces(id));
+                continue;
             }
             let mut shells = BTreeSet::new();
             for face in owners.body_faces(id) {
@@ -766,16 +761,23 @@ impl<'ir> Measurer<'ir> {
             for shell in shells {
                 let members = owners.stated_shell_faces(shell);
                 if members.iter().all(|face| {
-                    faces
-                        .get(face.id.as_str())
-                        .is_some_and(|result| matches!(result.flux, Some(Ok(_))))
+                    faces.get(face.id.as_str()).is_some_and(|result| {
+                        matches!(result.flux, Some(Ok(_)))
+                            && match result.verdict {
+                                Verdict::Unconfirmed | Verdict::Confirmed => true,
+                                Verdict::Settled => {
+                                    result.row.orientation.consistent == Some(true)
+                                        || result.row.measures.region
+                                            == Some(RegionRule::WholeSurface)
+                                }
+                                Verdict::Conflict | Verdict::Contradicted => false,
+                            }
+                    })
                 }) {
-                    detailed.extend(members.iter().map(|face| face.id.as_str()).filter(|face| {
-                        faces.get(face).is_some_and(|result| {
-                            result.verdict == Verdict::Settled
-                                && result.row.measures.area.measured().is_none()
-                        })
-                    }));
+                    // A witness can establish the last orientation and make
+                    // the body's closure error observable for the first time.
+                    detailed.extend(owners.body_faces(id));
+                    break;
                 }
             }
         }
