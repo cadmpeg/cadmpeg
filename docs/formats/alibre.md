@@ -148,6 +148,8 @@ The reference entities of a primitive are:
 
 A constraint entity other than `CONSTRAINTPAIRUV` charges `alibre/history.sketch-constraint-unmapped`. The sketch and the operations that use it remain readable.
 
+`CONSTRAINTDISTANCEUV` attribute 0 holds two point references. Attribute 2 holds their aligned distance in centimetres. The decoder maps the distance when both points have sketch entities and their separation agrees within 1e-6 mm. An unmapped constraint loss states the record class, pair-kind code, and reader reason.
+
 #### 4.3.1 Spatial sketches
 
 A spatial sketch state has a position in the modeling feature index sequence (§4.2). `DEFINESKETCHXYZOPERATION` attribute 1 references `DESIGNSKETCHXYZ`. The design sketch holds its name at attribute 0 and a `SKETCHXYZ` at attribute 1. `SKETCHXYZ` holds its ordered `FIGUREPRIMITIVEXYZ` list at attribute 1 and a `CONSTRAINTCONTEXTXYZ` at attribute 4. A figure primitive holds its `REFERENCEPOINTXYZ` list at attribute 1 and its geometry at attribute 2. `REFERENCEPOINTXYZ` attribute 2 references a three-coordinate `CARTESIAN_POINT`.
@@ -187,6 +189,8 @@ A part with a parameter named `AD_Thickness` is a sheet-metal part, and a part w
 | `SIMPLEHOLE` | 1: list with the diameter `DOUBLEPARAMETER`; 2: end condition. |
 
 An extrusion starts on the sketch plane and ends at the depth along the sketch normal. A revolution turns the sketch about the revolution axis through the angle. A loft joins its sections in list order. A fillet applies the radius to the edges that its targets name. A variable fillet gives the radius at the start of the edge and the radius at the end of the edge, and the radius changes linearly between them. Attribute 3 is the radius at the end of the edge at the sketch plane: exchanging the two radius parameters between attribute 3 and attribute 4 exchanges the radii at the two ends of the edge.
+
+`COUNTERBOREDHOLE` attribute 1 holds three parameter references. Attribute 2 references the end condition. The decoder reads the parameters as bore diameter, recess diameter, and recess depth, and keeps each reference in its IR dimension. It reports `alibre/history.hole-shape-assumed` for this order (ALB-15).
 
 ### 4.6 Decode
 
