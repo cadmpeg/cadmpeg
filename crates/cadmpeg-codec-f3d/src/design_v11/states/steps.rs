@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
@@ -572,14 +573,14 @@ macro_rules! versions {
         /// current geometry's.
         #[derive(Default)]
         pub(super) struct Versions<'c> {
-            $($field: HashMap<&'c str, (usize, usize)>,)*
+            $($field: FastMap<&'c str, (usize, usize)>,)*
         }
 
         /// Of each id of each arena of the current geometry, the position
         /// of its first record.
         #[derive(Default)]
         struct Firsts<'c> {
-            $($field: HashMap<&'c str, usize>,)*
+            $($field: FastMap<&'c str, usize>,)*
         }
 
         impl<'c> Versions<'c> {
@@ -652,7 +653,7 @@ impl<'c> Current<'c> {
 /// record where the head holds `record` as it is.
 fn version<'t, R: ArenaRecord + PartialEq>(
     record: &'t R,
-    positions: &HashMap<&str, (usize, usize)>,
+    positions: &FastMap<&str, (usize, usize)>,
     head: &[R],
     current: &'t [R],
     revisions: &RevisionDiff,
