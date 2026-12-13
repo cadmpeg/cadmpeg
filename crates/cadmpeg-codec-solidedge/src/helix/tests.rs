@@ -323,7 +323,10 @@ fn plane_limits_keep_the_direct_plane_references() {
             native_options.iter().any(|(key, value)| key.as_str() == name
                 && matches!(value, NativeOption::Integer(Dimension::Literal(id)) if *id == expected)),
             "expected {name} = {expected}; native option keys: {:?}; losses: {:?}",
-            native_options.keys().map(|key| key.as_str()).collect::<Vec<_>>(),
+            native_options
+                .keys()
+                .map(cadmpeg_ir::design::names::CodecName::as_str)
+                .collect::<Vec<_>>(),
             codes(&result)
         );
     }
@@ -555,22 +558,22 @@ fn combined_pitch_options_select_constant_pitch() {
 #[test]
 fn pitch_ratio_matches_quadratic_axial_positions() {
     for (ratio, positions) in [
-        (0.10, &[5.277782, 11.111111][..]),
+        (0.10, &[5.277_782, 11.111_111][..]),
         (
             0.10,
             &[
-                5.357143, 11.428574, 18.214288, 25.714317, 33.928574, 42.857143,
+                5.357_143, 11.428_574, 18.214_288, 25.714_317, 33.928_574, 42.857_143,
             ][..],
         ),
-        (0.05, &[5.138888, 10.555560, 16.249999, 22.222222][..]),
-        (0.10, &[5.312506, 11.250000, 17.812502, 25.000000][..]),
-        (0.20, &[5.833356, 13.333345, 22.500005, 33.333333][..]),
+        (0.05, &[5.138_888, 10.555_560, 16.249_999, 22.222_222][..]),
+        (0.10, &[5.312_506, 11.250_000, 17.812_502, 25.000_000][..]),
+        (0.20, &[5.833_356, 13.333_345, 22.500_005, 33.333_333][..]),
         (0.005, &[5.0126, 10.0505, 15.1136, 20.2020][..]),
         (0.0005, &[5.0013, 10.0050, 15.0113, 20.0200][..]),
     ] {
         let result = helix(&HelixSpec {
             pitch_options: [0.0, ratio],
-            turns: positions.len() as f64,
+            turns: f64::from(u32::try_from(positions.len()).expect("few positions")),
             ..HelixSpec::default()
         });
         let HelixShape::Helix {
@@ -592,7 +595,7 @@ fn pitch_ratio_matches_quadratic_axial_positions() {
             .expect("finite coefficient");
         assert!(!codes(&result).contains(&"feature.helix-pitch-assumed".to_owned()));
         for (index, expected) in positions.iter().copied().enumerate() {
-            let turns = (index + 1) as f64;
+            let turns = f64::from(u32::try_from(index + 1).expect("few positions"));
             let actual = 5.0 * turns + increment * turns * turns / 2.0;
             assert!((actual - expected).abs() <= 1e-4);
         }
