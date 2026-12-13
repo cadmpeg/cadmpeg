@@ -115,6 +115,8 @@ pub(crate) struct PatternSeeds {
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
+    /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
+    pub(crate) mirror_plane: Option<u32>,
 }
 
 /// The seeds of `lists`, named through `positions` and `names`.
@@ -140,6 +142,7 @@ fn pattern_seeds(
             parameters: list.parameters.clone(),
             axis: list.axis,
             other_sources: list.other_sources,
+            mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
         })
         .collect()
 }
