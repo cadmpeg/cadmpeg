@@ -1263,27 +1263,23 @@ fn topology_changes_span_only_complete_acyclic_state_chains() {
         ],
     );
     let result = &history.states()[0];
-    let states = history
-        .states()
-        .iter()
-        .map(|s| (s.state_id, Some(s)))
-        .collect();
     assert_eq!(
-        face_changes_across_state_chain(result, 1, &states),
+        face_changes_across_state_chain(&history, result, 1),
         Some(HashSet::from([10, 11]))
     );
-    let incomplete = HashMap::from([(1, Some(&history.states()[2])), (3, Some(result))]);
+    let mut incomplete = history.clone();
+    incomplete.states_mut().remove(1);
     assert_eq!(
-        face_changes_across_state_chain(result, 1, &incomplete),
+        face_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
         None
     );
     assert_eq!(
-        edge_changes_across_state_chain(result, 1, &states)
+        edge_changes_across_state_chain(&history, result, 1)
             .map(|changes| (changes.deleted, changes.updated)),
         Some((HashSet::from([21]), HashSet::from([20])))
     );
     assert_eq!(
-        edge_changes_across_state_chain(result, 1, &incomplete),
+        edge_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
         None
     );
     let mut cyclic_history = history.clone();
@@ -1292,14 +1288,15 @@ fn topology_changes_span_only_complete_acyclic_state_chains() {
         .as_mut()
         .unwrap()
         .previous_state_id = Some(3);
-    let cyclic = cyclic_history
-        .states()
-        .iter()
-        .map(|s| (s.state_id, Some(s)))
-        .collect();
     let result = &cyclic_history.states()[0];
-    assert_eq!(face_changes_across_state_chain(result, 1, &cyclic), None);
-    assert_eq!(edge_changes_across_state_chain(result, 1, &cyclic), None);
+    assert_eq!(
+        face_changes_across_state_chain(&cyclic_history, result, 1),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&cyclic_history, result, 1),
+        None
+    );
     assert_eq!(
         cyclic_history.check_transitions(),
         Err(crate::history_records::AsmTransitionError::PreviousState)
