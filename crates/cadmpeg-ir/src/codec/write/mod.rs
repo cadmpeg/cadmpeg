@@ -103,6 +103,11 @@ pub trait EncoderBackend {
     /// Whether the wrapper reports stale current states for this target.
     const REPORT_STALE_CURRENT: bool = true;
 
+    /// Whether the writer compares a document that its caller states
+    /// unedited ([`EncodeInput::unedited`]) with the digests its decode
+    /// recorded. Where it does not, the caller's decode records no digest.
+    const COMPARES_UNEDITED: bool = true;
+
     /// Whether the writer writes an instance of a definition that the source
     /// deactivates as it writes a suppressed one (§4, §8.1).
     const APPLIES_DEACTIVATION: bool = false;
@@ -158,6 +163,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// What this encoder plans from, [`EncoderBackend::DEMAND`].
     fn demand(&self) -> DecodeDemand;
 
+    /// [`EncoderBackend::COMPARES_UNEDITED`].
+    fn compares_unedited(&self) -> bool;
+
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
     /// states no root definition. The caller names each one in
@@ -189,6 +197,10 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn demand(&self) -> DecodeDemand {
         E::DEMAND
+    }
+
+    fn compares_unedited(&self) -> bool {
+        E::COMPARES_UNEDITED
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {

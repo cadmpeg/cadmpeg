@@ -964,6 +964,40 @@ fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
     );
 }
 
+/// A `Design` decode of `FCStd` that its caller states unedited needs no
+/// digest: the writer patches it as the decode with its digest, and reports
+/// no unverified edit. A document of another source still needs one.
+#[test]
+fn an_unedited_design_decode_is_patched_without_its_digest() {
+    let (expected, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
+    let mut stripped = CORE_DESIGN.source_fidelity().clone();
+    assert!(stripped.codec_digests.remove(UNCARRIED_DIGEST).is_some());
+    let plan = |ir: &CadIr| {
+        Encoder::plan(
+            &FcstdCodec,
+            EncodeInput::new(ir, Some(&stripped)).unedited(),
+        )
+        .expect("the retained document patches")
+    };
+    let mut bytes = Vec::new();
+    let report = plan(CORE_DESIGN.ir())
+        .write_to(&mut bytes)
+        .expect("the patch writes");
+    assert_eq!(bytes, unedited);
+    assert_eq!(export_losses(&report), export_losses(&expected));
+
+    let mut foreign = CORE_DESIGN.ir().clone();
+    foreign.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("step:ap242"),
+        )),
+        std::collections::BTreeMap::new(),
+    ));
+    let report = plan(&foreign).write_to(&mut Vec::new()).expect("write");
+    assert!(export_losses(&report)
+        .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
+}
+
 /// A held uncarried digest that no longer computes shows an edit of a record
 /// it covers, which the writer has no serializer for. The document is
 /// patched, and `export:edit.dropped` at Error names the document and the
