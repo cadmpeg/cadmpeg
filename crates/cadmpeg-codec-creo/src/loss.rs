@@ -227,6 +227,8 @@ pub(crate) enum CreoLossCode {
     FeatureNeutralSemanticsIncomplete,
     /// Profile sweep history features retain incomplete required operands.
     FeatureSweepIncomplete,
+    /// Datum plane features whose placement the stored bytes do not prove.
+    FeatureDatumPlaneUnplaced,
     /// Extrusion features whose travel direction is unread.
     ExtrudeDirectionUnresolved,
     /// Extrusion features whose start relative to the profile is unread.
@@ -443,6 +445,7 @@ impl CreoLossCode {
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
             Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
+            Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
             Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
             Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
@@ -596,6 +599,7 @@ impl CreoLossCode {
             | Self::SectionSegmentGeometryUnresolved
             | Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
+            | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
@@ -750,6 +754,7 @@ impl CreoLossCode {
             | Self::ExtrusionBodyRejected => LossTaxonomy::TopologyNotTransferred,
             Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
+            | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
@@ -958,6 +963,7 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
+                "feature.datum-plane-unplaced",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
                 "feature.surface-operation-incomplete",

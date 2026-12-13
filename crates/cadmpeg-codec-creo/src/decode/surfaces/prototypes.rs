@@ -477,6 +477,76 @@ pub(in super::super) fn first_instance_plane_frames(
     Ok(frames)
 }
 
+/// Return nonvisible plane frames keyed by unique surface identifier.
+/// A complete counted surface frame bounds each row and its prototype.
+pub(in super::super) fn first_instance_nonvisible_plane_frames(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<BTreeMap<u32, PrototypeLocalFrame>, cadmpeg_core::CodecError> {
+    let mut frames = BTreeMap::new();
+    if scan.framing.layout != crate::container::Layout::Nd {
+        return Ok(frames);
+    }
+    let rows = &scan.surfaces.nonvisible_rows;
+    let mut bound = BTreeMap::<usize, Vec<&crate::surface::SurfacePrototypeRecord>>::new();
+    for record in &scan.surfaces.nonvisible_prototype_records {
+        if record.family != crate::surface::SurfacePrototypeFamily::Plane {
+            continue;
+        }
+        let Some(section) = scan
+            .framing
+            .sections
+            .iter()
+            .find(|section| section.contains(record.offset))
+        else {
+            continue;
+        };
+        let Some(payload) = scan.framing.data.get(section.offset()..section.end()) else {
+            continue;
+        };
+        let complete = crate::surface::counted_row_bounds(payload);
+        let Some(relative) = record.offset.checked_sub(section.offset()) else {
+            continue;
+        };
+        let mut owners = complete.iter().enumerate().filter(|(index, (row, end))| {
+            let next = complete.get(index + 1)
+                .filter(|(_, next_end)| next_end == end)
+                .map_or(*end, |(next, _)| next.offset);
+            row.offset < relative && relative < next
+        });
+        let Some((_, (local_row, _))) = owners.next() else {
+            continue;
+        };
+        if owners.next().is_some() {
+            continue;
+        }
+        let Some(offset) = section.offset().checked_add(local_row.offset) else {
+            continue;
+        };
+        let Some(row) = rows.iter().find(|row| row.offset == offset) else {
+            continue;
+        };
+        if row.kind == crate::surface::SurfaceKind::Plane
+            && crate::surface::unique_surface_row(rows, row.id) == Some(row)
+        {
+            bound.entry(row.offset).or_default().push(record);
+        }
+    }
+    for (offset, records) in bound {
+        let [record] = records.as_slice() else {
+            continue;
+        };
+        let Some(row) = rows.iter().find(|row| row.offset == offset) else {
+            continue;
+        };
+        if let Some(frame) = prototype_analytic_local_frame(ctx, record, row.id, losses)? {
+            frames.insert(row.id, frame);
+        }
+    }
+    Ok(frames)
+}
+
 /// Whether a prototype local frame places the plane through `origin` with
 /// unit `normal`.
 pub(in super::super) fn frame_places_plane(

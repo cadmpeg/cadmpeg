@@ -456,6 +456,21 @@ pub(super) fn push_coverage_drop_losses(
             ),
         );
     }
+    let unplaced_datum_planes = coverage_count(
+        coverage,
+        "transferred_unresolved_datum_plane_feature_count",
+    );
+    if unplaced_datum_planes != 0 {
+        push_report_loss(
+            losses,
+            CreoLossCode::FeatureDatumPlaneUnplaced,
+            format_args!(
+                "{unplaced_datum_planes} datum plane feature(s) state no placed plane: no unique \
+             owned plane row, active datum outline, or complete local system fixes their \
+             origin and normal, so their parent references stay unread."
+            ),
+        );
+    }
     let incomplete_surface_operations = coverage_count(
         coverage,
         "transferred_incomplete_surface_operation_feature_count",
@@ -696,6 +711,16 @@ pub(super) fn push_coverage_drop_losses(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unresolved_datum_plane_emits_named_loss() {
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        coverage.record(crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT, 1);
+        let mut losses = Vec::new();
+        super::push_coverage_drop_losses(&mut losses, &coverage, &[])
+            .expect("valid coverage");
+        assert!(losses.iter().any(|loss| loss.code == "feature.datum-plane-unplaced"));
+    }
+
     use super::{give_up_unread_section_rows, push_coverage_drop_losses};
     use crate::feature::definitions::{
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,

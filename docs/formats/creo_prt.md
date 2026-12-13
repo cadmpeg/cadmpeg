@@ -5260,6 +5260,21 @@ nonzero and perpendicular. The local z axis is the datum normal, the local x
 axis is its in-plane reference direction, and the stored origin is the datum
 origin. Incomplete sibling `local_sys` fields do not compete with the complete
 frame.
+A class-923 feature that no rule above places instead uses its owned plane row
+of the `NovisGeom` namespace. The feature owns exactly one `NovisGeom` plane row
+whose identifier is unique in that namespace. A complete counted `srf_array`
+frame bounds the prototype's owning row.
+The prototype lies within that row's span, before the next row or frame end.
+A binding requires a complete counted frame and exactly one prototype in the row. The complete plane
+`local_sys` of the bound prototype supplies the datum origin, normal, and
+in-plane reference direction by the same rule as a visible first-instance
+plane row; a local system that this rule does not admit states no plane. A
+`NovisGeom` plane row without a prototype states only two scalar slots and no
+frame; the feature then states no plane. A `parent_table` of the feature, with
+its `creo:parents` option, names the parent features. It does not state how the plane depends on
+them, so the picks of the datum input stay unread.
+A class-923 feature that states no plane by these rules carries the loss
+`feature.datum-plane-unplaced`.
 
 For a linear section sweep, generated plane carriers parallel to the section normal bound the sweep axially. Their signed offsets are measured from the section origin along the section normal. The extreme nonzero offset on one side defines a blind extrusion from offset zero to that offset; its sign determines the sweep direction. Extreme offsets on opposite sides define a two-sided extrusion. Equal magnitudes select the symmetric form with total length equal to the sum of the magnitudes. Interior axis-normal planes do not shorten the sweep. When no complete section transform or ordered cap equations are available, a rectilinear plane-family carrier chart uses the uniquely owned `gsec3d_ptr` record with a resolved sketch-plane identifier. Its start-cap `orient` reversal is the parity of set `plane_flip` and set section `flip`; each field independently negates the sketch normal. `flip_flag` and the feature Boolean operation do not select cap polarity. Without that section flag witness, the direction and extent remain unresolved. The section-definition identifier is the profile reference; it denotes a neutral sketch profile only when the sketch contains a resolved profile chain. The first resolved section sweep in feature-definition order forms the base body. Feature-definition order is increasing absolute byte offset of the bounded definition record, not current operation-state order. A material feature enters this resolved sweep order only when exactly one section transform joins exactly one bounded definition; a duplicate or missing join cannot select the base body. A later sweep requires its Boolean operation before it can be committed as an independent body. A section-sweep definition is solid when its evaluated closed-profile topology produces a solid body. An absent evaluated body does not define a nonsolid sweep.
 One or more uniquely decoded positional cylinder frames joined from section arcs
