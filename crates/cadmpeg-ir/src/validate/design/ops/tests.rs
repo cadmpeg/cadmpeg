@@ -318,6 +318,7 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
             e.span = Some(Span::Symmetric {
                 amount: Some(Dimension::Literal(length(0.0))),
                 measure: None,
+                limit: None,
             });
         }),
         "symmetric span of zero",
@@ -344,6 +345,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
             e.span = Some(Span::Symmetric {
                 amount: Some(Dimension::Literal(length(2.0))),
                 measure: None,
+                limit: None,
             });
             e.draft = Some(draft(Some(angle())));
         }),
@@ -1439,6 +1441,7 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
     let symmetric = Span::Symmetric {
         amount: Some(Dimension::Literal(length(5.0))),
         measure: None,
+        limit: None,
     };
     assert_no_finding_containing(&with(flange(symmetric)), "ContourFlange.extent");
     let negative = Span::Between {
@@ -1470,6 +1473,7 @@ fn a_contour_flange_extent_follows_the_span_rules() {
     let zero = Span::Symmetric {
         amount: Some(Dimension::Literal(length(0.0))),
         measure: None,
+        limit: None,
     };
     assert_finding(
         &with(flange(zero)),
@@ -1629,6 +1633,7 @@ mod chain_links;
 mod drivers;
 mod forms;
 mod generators;
+mod hem_span_hole;
 mod options;
 mod own_sketches;
 mod partly_read;

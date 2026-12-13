@@ -297,6 +297,7 @@ fn project(
                         Angle::new(angle.get()).ok_or("the angle is invalid")?,
                     )),
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 }
             } else {
                 Span::Between {
@@ -533,6 +534,7 @@ fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
             Limit::Amount(amount) => Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             },
             Limit::ThroughAll => Span::Between {
                 start: Box::new(Limit::ThroughAll),

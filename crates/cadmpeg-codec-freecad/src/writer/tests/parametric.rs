@@ -691,6 +691,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
     design::extrude(&mut symmetric, "Pad").span = Some(Span::Symmetric {
         amount: Some(Dimension::Literal(Length::new(10.0).unwrap())),
         measure: None,
+        limit: None,
     });
     expect_refusal(&symmetric, "symmetric Extrude span");
 

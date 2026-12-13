@@ -230,6 +230,7 @@ fn a_symmetric_depth_is_the_total() {
         Some(Span::Symmetric {
             amount: Some(length(6.0)),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
