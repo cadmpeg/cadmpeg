@@ -563,6 +563,39 @@ fn sliced_inversion(
     )
 }
 
+#[test]
+fn surface_inversion_with_its_point_answers_as_inversion_then_evaluation() {
+    let standard = || crate::eval::admission::EvaluationAdmission::Standard;
+    for surface in [quarter_cylinder(), cubic_patch()] {
+        for point in [Point3::new(1.3, 1.1, 0.7), Point3::new(2.5, 0.4, 2.0)] {
+            for seed in [None, Some(Point2::new(0.9, 0.1))] {
+                let parameters =
+                    nurbs_surface_parameter_near_point(standard(), &surface, point, seed)
+                        .expect("an unlimited inversion")
+                        .expect("a candidate");
+                let (with_point, position) =
+                    crate::eval::nurbs_surface_parameter_and_point_near_point(
+                        standard(),
+                        &surface,
+                        point,
+                        seed,
+                    )
+                    .expect("an unlimited inversion")
+                    .expect("a candidate");
+                let evaluated = crate::eval::decode::nurbs_surface_point(
+                    standard(),
+                    &surface,
+                    parameters.u,
+                    parameters.v,
+                )
+                .expect("surface point");
+                assert_eq!(with_point, parameters);
+                assert_eq!(position, evaluated);
+            }
+        }
+    }
+}
+
 /// Reusing a kept evaluation answers and charges as evaluating again does,
 /// under every budget up to the complete run.
 fn reuse_answers_and_charges_as_recomputation(
@@ -660,6 +693,17 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
                                 nurbs_surface_parameter_near_point(
+                                    admission, &surface, point, seed,
+                                ),
+                            )
+                        });
+                    format!("{answer:?}")
+                });
+                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                    let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                        .within_work_slice(budget, |admission| {
+                            Ok::<_, crate::eval::EvaluationFailure<()>>(
+                                crate::eval::nurbs_surface_parameter_and_point_near_point(
                                     admission, &surface, point, seed,
                                 ),
                             )

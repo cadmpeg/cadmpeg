@@ -5,7 +5,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result as AnyResult};
-use cadmpeg_core::decode::{DecodeDemand, ResourceLimits};
+use cadmpeg_core::decode::{DecodeDemand, NativeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
     target::TargetRequest, EncodeError, Encoder, ExportPlan, MissingStateForm, OutputNames, Outputs,
 };
@@ -23,7 +23,7 @@ use crate::application::artifact_store::{
 };
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
-use crate::application::validators::validate_loaded;
+use crate::application::validators::validate_loaded_with_demand;
 use crate::loader;
 
 /// Input path and decode options for one conversion.
@@ -50,7 +50,13 @@ impl ExportTarget {
     /// What the selected encoder plans from.
     #[must_use]
     pub(crate) fn demand(&self) -> DecodeDemand {
-        self.encoder.demand()
+        let demand = self.encoder.demand();
+        match demand.native() {
+            NativeDemand::All if self.selection.format != Format::Cadir => {
+                demand.with_native(NativeDemand::Format(self.encoder.id().static_codec_id()))
+            }
+            _ => demand,
+        }
     }
 }
 
@@ -267,13 +273,10 @@ impl StrictnessFlags {
         strictness
     }
 
-    /// Whether the conversion decodes the whole source. A `--reject-lossy`
-    /// scope judges the source's design intent too, and a decode cut to the
-    /// depth the output needs reports no loss for the design records it
-    /// skips.
+    /// Loss and error policies need the findings of a full decode.
     #[must_use]
     pub(crate) const fn needs_full_decode(self) -> bool {
-        self.reject_lossy.is_some()
+        self.reject_lossy.is_some() || self.reject_errors
     }
 }
 
@@ -481,12 +484,13 @@ pub(crate) fn prepare(
         readers,
     )?;
 
-    let validation = match validate_loaded(
+    let validation = match validate_loaded_with_demand(
         inputs,
         &loaded,
         &source.options.policy,
         source.work,
         source.geometry,
+        source.options.demand,
     ) {
         Ok(report) => Validation::Complete(report),
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {

@@ -2,7 +2,7 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -174,61 +174,22 @@ fn read_kinds(
         return Ok(());
     };
     let states = history.states();
-    let mut archive = None;
-    let mut archive_attempted = false;
-    let mut archive_refusal = None;
-    let Some(active_count) = super::archived_active_record_count(states)?
-        .or_else(|| super::insert_only_active_record_count(states))
-        .and_then(|count| i64::try_from(count).ok())
-    else {
+    let Some(cached) = history.cached_record_archive() else {
         return Ok(());
     };
-    let archived_ids = states
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter_map(|record| record.revision_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let cached = history.cached_record_archive();
+    let archive = &cached.archive;
     let mut subtypes_charged = false;
-    let mut subtypes = None;
     let mut failure = None;
-    super::walk_entity_versions_hashed(
-        states,
-        active_count,
-        &archived_ids,
+    cadmpeg_asm::history::walk_entity_versions_hashed::<super::binding::FastBuildHasher>(
+        &history.changes,
+        cached.active_count,
+        &cached.archived_ids,
         |state_index, versions| {
             if failure.is_some() {
                 return;
             }
             let state_id = states[state_index].state_id;
             for want in wants.iter().filter(|want| want.state == state_id) {
-                if cached.is_none() && !archive_attempted {
-                    archive_attempted = true;
-                    match ctx.scratch(bytes.len(), |scratch| {
-                        super::decode_record_archive(scratch, states, bytes, header.width)
-                    }) {
-                        Ok(Ok(records)) => archive = records,
-                        Ok(Err(limit)) => archive_refusal = Some(limit),
-                        Err(error) => {
-                            failure = Some(error);
-                            break;
-                        }
-                    }
-                }
-                if let Some(limit) = archive_refusal {
-                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                        "{} state {state_id} record archive: {}",
-                        want.feature,
-                        CodecError::ResourceLimit(limit)
-                    )));
-                    continue;
-                }
-                let archive_ref = cached.map(|c| &c.archive).or(archive.as_ref());
-                let Some(archive) = archive_ref else {
-                    continue;
-                };
                 if kinds.len() >= MAX_HISTORY_BODIES
                     || !work.charge_by(work_units(versions.len()))
                     || (!subtypes_charged && !work.charge_by(work_units(archive.len())))
@@ -240,16 +201,10 @@ fn read_kinds(
                     continue;
                 }
                 subtypes_charged = true;
-                let subtypes = match cached {
-                    Some(cached) => &cached.subtypes,
-                    None => subtypes.get_or_insert_with(|| {
-                        archive_subtypes(archive, header.metadata.save_format_version)
-                    }),
-                };
                 match read_kind(
                     ctx,
                     (archive, versions),
-                    (&header.metadata, subtypes, bytes.len()),
+                    (&header.metadata, &cached.subtypes, bytes.len()),
                     want.slot,
                 ) {
                     Ok(Ok(kind)) => kinds.push((want.feature.clone(), kind)),

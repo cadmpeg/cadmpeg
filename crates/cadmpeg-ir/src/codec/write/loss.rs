@@ -22,6 +22,8 @@ const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("export");
 pub(crate) enum ExportLossCode {
     /// The write path does not represent a non-empty model arena.
     ArenaOmitted(EntityKind),
+    /// The writer does not represent a product the decode skipped.
+    ProductOmitted,
     /// The output holds a record of this kind as the source file stores it,
     /// without the document's edit (§3.4, Paths item 4).
     EditDropped(EntityKind),
@@ -102,6 +104,7 @@ impl ExportLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::ArenaOmitted(_) => "arena.omitted",
+            Self::ProductOmitted => "product.omitted",
             Self::EditDropped(_) => "edit.dropped",
             Self::NativeRecordsOmitted => "native.records-omitted",
             Self::OutputEmpty => "output.empty",
@@ -134,6 +137,7 @@ impl ExportLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::ArenaOmitted(_)
+            | Self::ProductOmitted
             | Self::NativeRecordsOmitted
             | Self::OutputEmpty
             | Self::FacePartial
@@ -180,7 +184,8 @@ impl ExportLossCode {
             Self::FacePartial | Self::SolidPartial => {
                 return LossTaxonomy::TopologyNotTransferred;
             }
-            Self::EvaluationMissing
+            Self::ProductOmitted
+            | Self::EvaluationMissing
             | Self::EvaluationStale
             | Self::ParameterFlattened
             | Self::ParameterRenamed
@@ -278,7 +283,8 @@ impl ExportLossCode {
 
 /// `export:native.records-omitted`: the writer dropped these records of its
 /// own native namespace. The message gives the count and then every id,
-/// sorted (§3.2). `None` when `ids` is empty.
+/// sorted, and the note's `count` states the count (§3.2). `None` when
+/// `ids` is empty.
 #[must_use]
 pub fn native_records_omitted<I, S>(format: &str, reason: &str, ids: I) -> Option<LossNote>
 where
@@ -291,11 +297,15 @@ where
     }
     ids.sort_unstable();
     ids.dedup();
-    Some(ExportLossCode::NativeRecordsOmitted.note(format!(
-        "the {format} write omits {} native record(s) {reason}: {}",
-        ids.len(),
-        ids.join(", ")
-    )))
+    Some(
+        ExportLossCode::NativeRecordsOmitted
+            .note(format!(
+                "the {format} write omits {} native record(s) {reason}: {}",
+                ids.len(),
+                ids.join(", ")
+            ))
+            .with_count(cadmpeg_core::decode::u64_from_index(ids.len())),
+    )
 }
 
 /// `export:evaluation.missing`: the writer writes no item for these

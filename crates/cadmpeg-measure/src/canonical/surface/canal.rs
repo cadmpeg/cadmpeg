@@ -11,6 +11,8 @@
 //! `B(t, s) = C + r(cos(sα)·E0 + sin(sα)·T × E0)`, and the carrier normal is
 //! the radial direction `(B − C)/r`.
 
+use std::sync::Arc;
+
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -116,6 +118,10 @@ pub(crate) struct CanalChart<'ir> {
     /// opposite `B_t × B_s`.
     pub(crate) normal_reversed: bool,
 }
+
+/// The parameters of a support's foot grid, each with the support point
+/// there where it has one.
+pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
 
 /// The nearest point of a support to a ball centre.
 #[derive(Debug, Clone, Copy)]
@@ -548,7 +554,7 @@ impl<'ir> CanalChart<'ir> {
                 }
                 let start = match chart.closed_invert(x).or(seed) {
                     Some(start) => start,
-                    None => grid_start(eval, &chart, x)?,
+                    None => self.grid_start(eval, index, &chart, x)?,
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
@@ -563,6 +569,74 @@ impl<'ir> CanalChart<'ir> {
                 })
             }
         }
+    }
+
+    /// The nearest point of the parameter grid of support `index` to
+    /// `point`. The item slice keeps the grid once evaluated.
+    fn grid_start(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        chart: &Chart<'_>,
+        point: Point3,
+    ) -> Measure<[f64; 2]> {
+        let canal = (self.blend, self.placement);
+        let grid = match eval.work.known_foot_grid(eval.ctx, canal, index) {
+            Some(grid) => grid,
+            None => {
+                let (grid, units) = eval.work.charged(eval.ctx, || foot_grid(eval, chart));
+                let grid = grid?;
+                if let Some(units) = units {
+                    eval.work
+                        .keep_foot_grid(canal, index, Arc::clone(&grid), units);
+                }
+                grid
+            }
+        };
+        nearest_on_grid(&grid, point)
+    }
+
+    /// The support chart of support `index`.
+    #[cfg(test)]
+    fn support_chart(&self, index: usize) -> Chart<'ir> {
+        let CanalSupport::Surface(chart) = &self.supports[index] else {
+            panic!("a surface support");
+        };
+        (**chart).chart()
+    }
+
+    /// [`Self::grid_start`] on support `index`.
+    #[cfg(test)]
+    pub(crate) fn kept_grid_start(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        point: Point3,
+    ) -> Measure<[f64; 2]> {
+        self.grid_start(eval, index, &self.support_chart(index), point)
+    }
+
+    /// [`Self::grid_start`] on support `index` with the grid evaluated
+    /// afresh, never reused.
+    #[cfg(test)]
+    pub(crate) fn evaluated_grid_start(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        point: Point3,
+    ) -> Measure<[f64; 2]> {
+        nearest_on_grid(&foot_grid(eval, &self.support_chart(index))?, point)
+    }
+
+    /// The sections of the spine grid an inversion falls back to.
+    #[cfg(test)]
+    pub(crate) fn spine_grid_frames(&self, eval: &Eval<'_, '_>) -> Measure<()> {
+        let [low, high] = self.spine()?.domain().expect("a bounded spine");
+        for index in 0..=CANAL_INVERSION_SPINE_GRID {
+            let t = low + (high - low) * f64::from(index) / f64::from(CANAL_INVERSION_SPINE_GRID);
+            self.frame(eval, t, [None, None])?;
+        }
+        Ok(())
     }
 
     /// `foot`, the foot point of support `index` from `centre`, moved by one
@@ -1132,6 +1206,14 @@ impl<'ir> CanalChart<'ir> {
             Err(failure) if skipped(&failure) => {}
             Err(failure) => return Err(failure),
         }
+        // The start at the nearest spine parameter runs before the spine
+        // grid is evaluated.
+        let nearest = starts.first().map(|&(_, start)| start);
+        if let Some(start) = nearest {
+            if let Some(uv) = attempt(start)? {
+                return Ok(Some(uv));
+            }
+        }
         let interval = period
             .map(|period| {
                 let low = domain.map_or(0.0, |[low, _]| low);
@@ -1153,12 +1235,21 @@ impl<'ir> CanalChart<'ir> {
                 }
             }
         }
-        let first = starts.first().copied();
-        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, start) in first
-            .into_iter()
-            .chain(starts.into_iter().take(MAX_CANAL_INVERSION_STARTS))
-        {
+        if nearest.is_none() {
+            if let Some(&(_, start)) = starts.first() {
+                if let Some(uv) = attempt(start)? {
+                    return Ok(Some(uv));
+                }
+            }
+        }
+        // The first start keeps its place among the closest starts, so that
+        // it takes one of their attempts.
+        let mut starts: Vec<(usize, (f64, [f64; 2]))> = starts.into_iter().enumerate().collect();
+        starts.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        for (position, (_, start)) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
+            if position == 0 {
+                continue;
+            }
             if let Some(uv) = attempt(start)? {
                 return Ok(Some(uv));
             }
@@ -1167,9 +1258,24 @@ impl<'ir> CanalChart<'ir> {
     }
 }
 
-/// The nearest point of a grid over the domain of a NURBS or procedural
-/// support to `point`.
-fn grid_start(eval: &Eval<'_, '_>, chart: &Chart<'_>, point: Point3) -> Measure<[f64; 2]> {
+/// The parameters of the point of `grid` nearest `point`.
+fn nearest_on_grid(grid: &FootGrid, point: Point3) -> Measure<[f64; 2]> {
+    let mut best = (f64::INFINITY, None);
+    for &(uv, at) in grid.iter() {
+        if let Some(at) = at {
+            let distance = at.distance(point);
+            if distance < best.0 {
+                best = (distance, Some(uv));
+            }
+        }
+    }
+    best.1
+        .ok_or_else(|| no_value("a blend support has no value on its parameter grid"))
+}
+
+/// The parameters of a grid over the domain of a NURBS or procedural
+/// support, each with the support point there where it has one.
+fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
     let (box_, counts) = match chart {
         Chart::Nurbs(nurbs) => (
             nurbs.domain,
@@ -1178,7 +1284,7 @@ fn grid_start(eval: &Eval<'_, '_>, chart: &Chart<'_>, point: Point3) -> Measure<
         Chart::Procedural(procedural) => (procedural.seeds, procedural.seed_counts),
         _ => return Err(no_value("a blend support has no parameter grid")),
     };
-    let mut best = (f64::INFINITY, None);
+    let mut grid = Vec::new();
     for i in 0..=counts[0] {
         for j in 0..=counts[1] {
             let uv = [(0, i), (1, j)].map(|(axis, index)| {
@@ -1189,18 +1295,13 @@ fn grid_start(eval: &Eval<'_, '_>, chart: &Chart<'_>, point: Point3) -> Measure<
                     low + (high - low) * f64::from(index) / f64::from(counts[axis])
                 }
             });
-            match chart.partials(eval, uv[0], uv[1]) {
-                Ok(partials) => {
-                    let distance = partials.point.distance(point);
-                    if distance < best.0 {
-                        best = (distance, Some(uv));
-                    }
-                }
-                Err(failure) if skipped(&failure) => {}
+            let point = match chart.partials(eval, uv[0], uv[1]) {
+                Ok(partials) => Some(partials.point),
+                Err(failure) if skipped(&failure) => None,
                 Err(failure) => return Err(failure),
-            }
+            };
+            grid.push((uv, point));
         }
     }
-    best.1
-        .ok_or_else(|| no_value("a blend support has no value on its parameter grid"))
+    Ok(grid.into())
 }

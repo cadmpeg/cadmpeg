@@ -60,10 +60,7 @@ pub(crate) struct Parsed {
 
 /// Reads every POLYLINE record of one primary stream.
 #[must_use]
-pub(crate) fn parse(stream: &[u8]) -> Parsed {
-    let Some(records) = PrimaryRecords::read(stream).ok().flatten() else {
-        return Parsed::default();
-    };
+pub(crate) fn parse(records: &PrimaryRecords<'_>) -> Parsed {
     let mut parsed = Parsed::default();
     if !records.nodes().any(|node| node.kind() == POLYLINE) {
         return parsed;

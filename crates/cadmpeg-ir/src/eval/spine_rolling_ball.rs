@@ -236,12 +236,20 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
     fn closest_foot(&mut self, point: Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
         match self.geometry.solved() {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                let found = closest_nurbs_point(
+                let found = super::nurbs_projection::foot(
                     self.admission,
-                    self.geometry,
                     nurbs,
                     point,
                     self.parameters,
+                    || {
+                        closest_nurbs_point(
+                            self.admission,
+                            self.geometry,
+                            nurbs,
+                            point,
+                            self.parameters,
+                        )
+                    },
                 )?;
                 self.parameters = found.map(|(_, uv)| uv);
                 Ok(found.map(|(foot, _)| foot))
@@ -1327,6 +1335,58 @@ mod tests {
         assert!((section.center.x - 10.0).abs() < 1.0e-7);
         assert!(section.center.y.abs() < 1.0e-7);
         assert!((section.center.z - 1.0).abs() < 1.0e-7);
+    }
+
+    #[test]
+    fn shared_support_feet_keep_the_point_seed_and_work_of_each_slice() {
+        use crate::eval::nurbs_projection::SupportFeet;
+        use cadmpeg_core::decode::WorkBudget;
+        use std::sync::Arc;
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let [_, wall] = plane_and_nurbs_wall();
+        let shared = Arc::new(SupportFeet::default());
+        let project = |limit, point, start| {
+            let budget = WorkBudget::new(limit);
+            let result =
+                EvaluationAdmission::Decode(&ctx).within_work_slice(&budget, |admission| {
+                    let mut support = Support::new(admission, &wall);
+                    support.parameters = start;
+                    let contact = support.closest_foot(point)?;
+                    Ok((contact, support.parameters))
+                });
+            (result, budget.consumed(), budget.exhausted())
+        };
+        let point = Point3::new(1.0, 0.0, 0.0);
+        let direct = project(100_000, point, None);
+        assert_eq!(direct.0.unwrap().0, Some(Point3::new(0.0, 0.0, 0.0)));
+        let work = direct.1;
+        assert!(work > 0);
+        assert_eq!(shared.scope(|| project(work, point, None)), direct);
+        let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = wall.solved() else {
+            unreachable!()
+        };
+        let budget = WorkBudget::new(work);
+        let hit = shared.scope(|| {
+            EvaluationAdmission::Decode(&ctx).within_work_slice(&budget, |admission| {
+                crate::eval::nurbs_projection::foot(admission, nurbs, point, None, || {
+                    panic!("equal support query ran twice")
+                })
+            })
+        });
+        let (contact, seed) = direct.0.unwrap();
+        assert_eq!(hit.unwrap(), contact.zip(seed));
+        assert_eq!(budget.consumed(), work);
+        for (target, start) in [
+            (point, None),
+            (point, Some([50.0, 50.0])),
+            (Point3::new(1.0, 2.0, 3.0), None),
+        ] {
+            for limit in [work - 1, work, work + 1, 0, 100_000] {
+                let baseline = project(limit, target, start);
+                assert_eq!(shared.scope(|| project(limit, target, start)), baseline);
+            }
+        }
     }
 
     #[test]

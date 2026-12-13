@@ -31,6 +31,7 @@
 //! ```
 
 mod aggregate;
+mod ahead;
 mod area;
 mod body;
 mod boundary;

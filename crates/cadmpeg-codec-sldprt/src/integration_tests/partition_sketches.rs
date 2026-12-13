@@ -8,6 +8,8 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::{
     owned_triangle_with_kind, parasolid_with_body, triangle_body, triangle_sheet,
 };
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_test_support::EditableDecodeResult;
 
 #[test]
 fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
@@ -126,4 +128,65 @@ fn stock_body_partition_retains_inputs_and_current_partition_membership() {
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_valid(&result);
+}
+
+#[test]
+fn geometry_depth_keeps_no_annotation_of_an_unstated_sketch() {
+    let description = ": TRANSMIT FILE created by modeller version 2400000";
+    let schema = "SCH_2400000_20000_13006";
+    let sheet = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 3)]).stream_body();
+    let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
+    payload.extend(parasolid_with_body(description, schema, &sheet));
+    let solid = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 1)]).stream_body();
+    let mut bytes = sldprt_with_body(&solid);
+    bytes.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    assert!(!decode(bytes.clone()).ir().design.sketches.is_empty());
+    let options = DecodeOptions {
+        demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
+        ..DecodeOptions::default()
+    };
+    let result = EditableDecodeResult::from(
+        crate::SldprtCodec
+            .decode(&mut std::io::Cursor::new(bytes), &options)
+            .unwrap(),
+    );
+    assert!(result.ir().design.sketches.is_empty());
+    assert!(result.ir().design.sketch_entities.is_empty());
+    assert!(!result.ir().geometry.faces.is_empty());
+    let validation =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+}
+
+#[test]
+fn an_assembly_keeps_no_annotation_of_a_sketch_that_it_does_not_state() {
+    use crate::test_support::mirror::{assembly, configuration, tree};
+
+    let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
+    let sheet = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 3)]).stream_body();
+    payload.extend(parasolid_with_body(
+        ": TRANSMIT FILE created by modeller version 2400000",
+        "SCH_2400000_20000_13006",
+        &sheet,
+    ));
+    let source = assembly(
+        &tree("8", "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"),
+        &payload,
+        &configuration(26, 25, 25),
+    );
+    let result = EditableDecodeResult::from(
+        crate::SldprtCodec
+            .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
+            .unwrap(),
+    );
+    assert!(result.ir().design.sketches.is_empty());
+    let validation =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
 }
