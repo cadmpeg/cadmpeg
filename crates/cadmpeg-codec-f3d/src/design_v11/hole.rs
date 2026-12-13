@@ -426,8 +426,8 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     }
 }
 
-/// A hole with extent control 0 and a saved depth ends on the face of its
-/// sole group of role 0x5 where it has no depth of its own.
+/// The extent control is `0` for Distance and Extents To and `1` for Through
+/// All.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -446,9 +446,31 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
-        (Some(1), None) if saved && through_all(source) => Limit::ThroughAll,
-        (Some(1), _) => Limit::Native(cadmpeg_core::nonblank_literal!("f3d:hole_extent")),
+        (Some(1), None) if saved => {
+            if !through_all(source) {
+                source.assume(
+                    F3dLossCode::HoleThroughAllAssumed,
+                    "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-467)",
+                );
+            }
+            Limit::ThroughAll
+        }
+        (Some(1), depth) => {
+            source.assume(
+                F3dLossCode::HoleTerminationUnresolved,
+                if depth.is_some() {
+                    "extent control 1 is a non-distance extent, but its parameter table holds a HoleDepth and it stores no saved depth (DR-470)"
+                } else {
+                    "extent control 1 is a non-distance extent, but it stores no saved depth (DR-470)"
+                },
+            );
+            Limit::Native(cadmpeg_core::nonblank_literal!("f3d:hole_extent"))
+        }
         _ => {
+            source.assume(
+                F3dLossCode::HoleTerminationUnresolved,
+                "it has no HoleDepth parameter and no saved depth of a non-distance extent",
+            );
             source.unread.push("the extent");
             Limit::Unread
         }
