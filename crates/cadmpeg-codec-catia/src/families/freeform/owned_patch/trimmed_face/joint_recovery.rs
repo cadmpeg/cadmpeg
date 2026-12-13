@@ -376,8 +376,19 @@ pub(super) fn primary_spline_join(
         _ => return None,
     };
     let other = 1 - primary;
-    if sides[other].stations[endpoints[other]].is_some() {
-        return None;
+    // An indirect station may select the same endpoint of both the full
+    // spline and its mapped interval. Keep that endpoint; do not project an
+    // interior station or replace a second primary station.
+    let indirect = sides[other].stations[endpoints[other]];
+    if let Some(station) = indirect {
+        let side = sides[other];
+        if !side.range.contains(&station)
+            || !side
+                .mapped_range
+                .is_some_and(|range| range.contains(&station))
+        {
+            return None;
+        }
     }
     let anchor = sides[primary].primary_stations[endpoints[primary]]?;
     if !(sides[primary].range[0]..=sides[primary].range[1]).contains(&anchor) {
@@ -388,15 +399,18 @@ pub(super) fn primary_spline_join(
         .range
         .into_iter()
         .filter(|&t| {
-            sides[other]
-                .uv(t)
-                .and_then(&world)
-                .is_some_and(|other| point.distance(other) <= PAIRED_ENDPOINT_JOIN_MM)
+            indirect.is_none_or(|station| t == station)
+                && sides[other]
+                    .uv(t)
+                    .and_then(&world)
+                    .is_some_and(|other| point.distance(other) <= PAIRED_ENDPOINT_JOIN_MM)
         })
         .collect::<Vec<_>>();
     let projected = match endpoints.as_slice() {
         [endpoint] => *endpoint,
-        [] => world_projection(sides[other], point, &world, PAIRED_ENDPOINT_JOIN_MM)?,
+        [] if indirect.is_none() => {
+            world_projection(sides[other], point, &world, PAIRED_ENDPOINT_JOIN_MM)?
+        }
         _ => return None,
     };
     let mut pair = [anchor; 2];

@@ -66,6 +66,107 @@ fn intersection_construction_rejects_missing_term_without_topology_endpoint_matc
     assert_eq!(scan.rejected.missing_start_term, 1);
 }
 
+/// The scan of `stream` under the host reading that keeps the chart endpoint
+/// of an absent LIMIT.
+fn scan_keeping_chart_ends(stream: &[u8]) -> super::CurveScan {
+    let graph = crate::xt::topology::Graph::parse(stream, &FixtureLayout);
+    super::scan_with_graph(
+        &FixtureLayout,
+        stream,
+        &graph,
+        XtKind::Partition,
+        super::ChartPointLayout::Xyz3,
+        super::AbsentLimit::ChartEnd,
+    )
+    .unwrap()
+}
+
+/// Remove the `len`-byte record that starts with `marker`.
+fn remove_record(stream: &mut Vec<u8>, marker: &[u8], len: usize) {
+    let start = stream
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("record");
+    stream.drain(start..start + len);
+}
+
+/// `stream` without its two LIMIT records.
+fn without_limit_records(mut stream: Vec<u8>) -> Vec<u8> {
+    remove_record(&mut stream, &[0, 41, 0, 0, 0, 1, 0, 21], 34);
+    remove_record(&mut stream, &[0, 41, 0, 0, 0, 1, 0, 22], 34);
+    stream
+}
+
+#[test]
+fn an_absent_terminator_keeps_the_chart_endpoint_and_is_a_loss() {
+    let mut stream = charted_intersection_curve_topology_partition_stream();
+    let intersection = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .expect("intersection record");
+    put_ref(&mut stream, intersection + 27, 99);
+
+    let scan = scan_keeping_chart_ends(&stream);
+    let [curve] = &scan.curves[..] else {
+        panic!("one intersection curve");
+    };
+    assert_eq!(curve.samples.len(), 2);
+    assert_eq!(curve.samples.endpoints()[1], Point3::new(10.0, 0.0, 0.0));
+    assert!(curve.limit_absent);
+    assert_eq!(scan.rejected, super::RejectionCounts::default());
+
+    let refused = super::scan(
+        &FixtureLayout,
+        &stream,
+        XtKind::Partition,
+        super::ChartPointLayout::Xyz3,
+    )
+    .unwrap();
+    assert!(refused.curves.is_empty());
+    assert_eq!(refused.rejected.missing_end_term, 1);
+}
+
+#[test]
+fn a_chart_with_no_terminator_records_keeps_both_chart_endpoints() {
+    let stream = without_limit_records(charted_intersection_curve_topology_partition_stream());
+    let scan = scan_keeping_chart_ends(&stream);
+    let [curve] = &scan.curves[..] else {
+        panic!("one intersection curve");
+    };
+    assert_eq!(curve.samples.endpoints()[0], Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(
+        scan.curves
+            .iter()
+            .filter(|curve| curve.limit_absent)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn resolved_terminators_give_no_terminator_loss() {
+    let scan = scan_keeping_chart_ends(&charted_intersection_curve_topology_partition_stream());
+    assert_eq!(scan.curves.len(), 1);
+    assert!(scan.curves.iter().all(|curve| !curve.limit_absent));
+}
+
+#[test]
+fn absent_terminators_do_not_select_a_chart_stride() {
+    let mut stream = without_limit_records(charted_intersection_curve_topology_partition_stream());
+    let chart_marker = [0, 40, 0, 0, 0, 2, 0, 20];
+    let chart = stream
+        .windows(chart_marker.len())
+        .position(|window| window == chart_marker)
+        .expect("chart record");
+    let mut second = stream[chart..chart + 108].to_vec();
+    put_vec3(&mut second, 84, [0.0105, 0.0, 0.0]);
+    stream.extend(second);
+
+    let scan = scan_keeping_chart_ends(&stream);
+    assert!(scan.curves.is_empty());
+    assert_eq!(scan.rejected.missing_chart, 1);
+}
+
 #[test]
 fn intersection_auxiliaries_reject_duplicate_identities() {
     fn append_record(stream: &mut Vec<u8>, marker: &[u8], len: usize) {
@@ -273,6 +374,7 @@ fn intersection_rejects_duplicate_xmt_states_atomically() {
             },
             &crate::xt::topology::Graph::default(),
             vec![construction(10), construction(20)],
+            super::AbsentLimit::Refused,
         )
     })
     .unwrap();
@@ -304,6 +406,7 @@ fn intersection_keeps_one_record_framed_twice_at_one_offset() {
             },
             &crate::xt::topology::Graph::default(),
             vec![construction, construction],
+            super::AbsentLimit::Refused,
         )
     })
     .unwrap();
@@ -982,6 +1085,45 @@ fn terminator_singularity_beyond_the_chart_extends_it_by_the_chord() {
 }
 
 #[test]
+fn a_terminator_within_the_chart_allowance_replaces_its_endpoint() {
+    let mut stream = charted_intersection_curve_topology_partition_stream();
+    let end = stream
+        .windows(8)
+        .position(|window| window == [0, 41, 0, 0, 0, 1, 0, 22])
+        .expect("end LIMIT");
+    let mut terminator = record(41, 58);
+    terminator[2..6].copy_from_slice(&2u32.to_be_bytes());
+    put_ref(&mut terminator, 6, 22);
+    terminator[8..10].copy_from_slice(b"TF");
+    put_vec3(&mut terminator, 10, [0.01, 1.0e-9, 0.0]);
+    put_vec3(&mut terminator, 34, [0.01, 1.0e-9, 0.0]);
+    stream.splice(end..end + 34, terminator);
+    let stored = super::scan(
+        &FixtureLayout,
+        &charted_intersection_curve_topology_partition_stream(),
+        XtKind::Partition,
+        super::ChartPointLayout::Xyz3,
+    )
+    .unwrap();
+    let scan = super::scan(
+        &FixtureLayout,
+        &stream,
+        XtKind::Partition,
+        super::ChartPointLayout::Xyz3,
+    )
+    .unwrap();
+    let ([stored], [curve]) = (stored.curves.as_slice(), scan.curves.as_slice()) else {
+        panic!("one charted intersection")
+    };
+    assert_eq!(curve.terminator_extended, [false, false]);
+    let points = curve.samples.points();
+    assert_eq!(points.len(), stored.samples.points().len());
+    let last = points.last().copied().unwrap();
+    assert!(Point3::distance(last, Point3::new(10.0, 1.0e-6, 0.0)) <= 1e-15);
+    assert_eq!(curve.samples.parameters(), stored.samples.parameters());
+}
+
+#[test]
 fn terminator_branch_point_off_the_chart_rejects_the_endpoint() {
     let mut stream = charted_intersection_curve_topology_partition_stream();
     let end = stream
@@ -1046,6 +1188,7 @@ fn blend_bound_in_the_first_support_slot_resolves_to_its_blend_surface() {
         &graph,
         XtKind::Partition,
         super::ChartPointLayout::Xyz3,
+        super::AbsentLimit::Refused,
     )
     .unwrap();
 

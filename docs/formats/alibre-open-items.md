@@ -20,11 +20,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-01. Skinning surface construction
 
-**Question.** What are the fields of the `skinsur` construction of a lofted solid?
+**Question.** What do the leading integer, flags, four doubles, and vector after the curve bounds of `skinsur` state, and how do they select section matching and end conditions?
 
-**Known.** The subtype stores an integer, two flags, an integer 2, four doubles of `-1`, and a double 0. The two section curves follow; each stores a curve, a support surface, a double 0, a law name, and a pcurve slot, and four doubles of `-1` with a section parameter precede the second curve. The solved `nubs` block and its fit tolerance close the subtype, followed by six zero counts. The decoder reads the solved block and its fit tolerance as the face carrier and keeps the construction as an unknown procedural surface with that tolerance (`alibre/geometry.procedural-surface-untyped`). The edges between a loft face and a planar cap have `intcurve` curves with `exppc` pcurves, and the decoder emits no pcurve for any of the loft's coedges (`alibre/geometry.pcurve-undecoded`).
+**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`). The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
 
-**Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the construction fields compared against the controls.
+**Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the leading integer, section flags, four doubles, vector, and law name compared against the controls.
 
 ## 2. Feature history
 
@@ -36,7 +36,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
 
-### ALB-13. Chamfer side and controls
+### ALB-14. Chamfer side and controls
 
 **Question.** What do the chamfer side and control fields select?
 
@@ -64,25 +64,25 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the loft attributes after the section list state, and which kinds of `CONSTRAINTPAIRUV` besides 2, 4, and 6 exist?
 
-**Known.** `CONSTRAINTDISTANCEUV` holds two point references at attribute 0 and a real distance at attribute 2. The decoder maps the aligned distance when the point separation agrees with that distance. A constraint of another class keeps a named loss and the sketch state reads. `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
+**Known.** `CONSTRAINTDISTANCEUV` holds two point references at attribute 0 and an aligned distance at attribute 2. The decoder maps it when the decoded point separation agrees. Unmapped constraint losses state the class, pair-kind code, and reader reason. `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
 
 **Need.** A loft with tangent end conditions and a changed section count, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
 
-### ALB-14. Counterbore parameter order
+### ALB-15. Counterbore parameter order
 
-**Question.** Which parameter-list positions name the bore diameter, recess diameter, and recess depth of `COUNTERBOREDHOLE`?
+**Question.** Which roles do the three counterbore parameters have?
 
-**Known.** `COUNTERBOREDHOLE` attribute 1 holds three length parameter references and attribute 2 names the end condition. The decoder reads the list as bore diameter, recess diameter, and recess depth and charges `history.hole-shape-assumed`.
+**Known.** `COUNTERBOREDHOLE` attribute 1 holds three parameter references. Attribute 2 references the end condition. The decoder reads the list as bore diameter, recess diameter, and recess depth with `alibre/history.hole-shape-assumed`.
 
-**Need.** Save a counterbore with each diameter and depth changed in turn and compare the parameter references.
+**Need.** Save a counterbore with each diameter and depth changed in turn. Compare the parameter references.
 
-### ALB-15. Spatial sweep paths
+### ALB-13. Spatial sketch curves and constraints
 
-**Question.** How does a `DESIGNSKETCHXYZ` define the entities and constraints of a spatial sweep path?
+**Question.** Which records store spatial sketch arcs and splines, and which kinds of spatial constraint exist?
 
-**Known.** `SWEEPSKETCHOPERATION` attribute 3 can reference a `DESIGNSKETCHXYZ`. Spatial constraint records include `CONSTRAINTCONTEXTXYZ` and `CONSTRAINTPAIRXYZ`. The planar sketch state map has no entry for the spatial sketch. The decoder reports the path class and missing reader in `history.state-unread`.
+**Known.** `DEFINESKETCHXYZOPERATION` attribute 1 references `DESIGNSKETCHXYZ`, whose attribute 1 references `SKETCHXYZ`. The sketch lists `FIGUREPRIMITIVEXYZ` records at attribute 1 and its `CONSTRAINTCONTEXTXYZ` at attribute 4. A primitive references geometry at attribute 2 and reference points at attribute 1. `LINEXYZ` holds a three-coordinate start point and a vector. `CONSTRAINTCONTEXTXYZ` lists `CONSTRAINTPAIRXYZ` records at attribute 0. The decoder retains lines and reference points; other geometry and each constraint carry a loss with the record class.
 
-**Need.** Save a spatial path with one line, then add one arc and one constraint in separate saves. Compare the sketch, geometry, and constraint records.
+**Need.** A spatial sketch with one arc, one spline, and one constraint of each kind, saved after each addition; compare the new geometry and constraint records.
 
 ### ALB-03. Other streams
 
@@ -134,10 +134,10 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** An assembly with a second configuration that suppresses and moves one occurrence, with the lists and the placement compared; a component with a second configuration that an inclusion selects.
 
-### ALB-12. Flexible subassemblies and the state of nested occurrences
+### ALB-12. Suppressed nested components and placed components of a flexible subassembly
 
-**Question.** How does an inclusion of a subassembly state the hidden, suppressed, and placed state of the components below it, and which attribute makes a subassembly flexible?
+**Question.** How does an inclusion of a subassembly state a suppressed component below it, and a component of a flexible subassembly that the top assembly moves?
 
-**Known.** An inclusion of a subassembly lists `DESIGNMEMBER` entities whose attribute 6 names a member of the subassembly. A visible nested member stores false at attribute 3. The decoder reports a hidden nested member as `alibre/assembly.nested-member-state-unread`. An inclusion of a subassembly lists no member of its own, so the decoder reads no hidden state for the occurrence itself. Attribute 10 of the inclusion holds false and may state flexibility.
+**Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both. The API could not suppress a nested component, and it could not move a child of a flexible instance.
 
-**Need.** A subassembly with one hidden component and one suppressed component, and a flexible subassembly with a moved component, with the members and the attribute 10 compared.
+**Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.

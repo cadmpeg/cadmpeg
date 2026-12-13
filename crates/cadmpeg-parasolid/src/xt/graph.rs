@@ -15,8 +15,8 @@ use std::rc::Rc;
 
 use cadmpeg_core::CodecError;
 
-use crate::records::DeltasRecords;
-use crate::xt::carrier::intersection::{self, ChartPointLayout, CurveScan};
+use crate::records::{DeltasRecords, PrimaryRecords};
+use crate::xt::carrier::intersection::{self, AbsentLimit, ChartPointLayout, CurveScan};
 use crate::xt::carrier::nurbs;
 use crate::xt::issue::XtLoss;
 use crate::xt::record::FixedLayout;
@@ -98,6 +98,8 @@ pub fn pair_stream_indices(
 pub struct StreamView<'a> {
     /// Original stream bytes; empty for Deltas streams.
     pub source: &'a [u8],
+    /// Source records shared by the graph, geometry and topology readers.
+    pub(crate) primary: Option<PrimaryRecords<'a>>,
     /// Topology record graph.
     pub graph: Rc<Graph>,
     /// Type-60 offset surfaces.
@@ -120,6 +122,7 @@ impl<'a> StreamView<'a> {
     fn without_geometry(source: &'a [u8], graph: Graph) -> Self {
         StreamView {
             source,
+            primary: None,
             graph: Rc::new(graph),
             offset_surfaces: Vec::new(),
             blend_surfaces: Vec::new(),
@@ -136,10 +139,13 @@ impl<'a> StreamView<'a> {
         bytes: &'a [u8],
         kind: XtKind,
         layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
     ) -> Result<Self, CodecError> {
-        let graph = Rc::new(Graph::parse_source(bytes, layout)?);
+        let (graph, primary) = Graph::parse_with_primary(bytes, layout)?;
+        let graph = Rc::new(graph);
         Ok(StreamView {
             source: bytes,
+            primary,
             offset_surfaces: graph.offset_surfaces(),
             blend_surfaces: graph.blend_surfaces(),
             swept_surfaces: graph.swept_surfaces(),
@@ -147,9 +153,14 @@ impl<'a> StreamView<'a> {
             trimmed_curves: graph.trimmed_curves(),
             surface_curves: graph.surface_curves(),
             intersections: match chart_point_layout(kind) {
-                Some(point_layout) => {
-                    intersection::scan_with_graph(layout, bytes, &graph, kind, point_layout)?
-                }
+                Some(point_layout) => intersection::scan_with_graph(
+                    layout,
+                    bytes,
+                    &graph,
+                    kind,
+                    point_layout,
+                    absent_limit,
+                )?,
                 None => CurveScan::default(),
             },
             graph,
@@ -160,7 +171,6 @@ impl<'a> StreamView<'a> {
 /// One stream's shared parses, raw source, and deferred geometry inputs.
 struct StreamParse<'a> {
     view: StreamView<'a>,
-    primary: Option<crate::records::PrimaryRecords<'a>>,
     deltas: Option<DeltasRecords<'a>>,
 }
 
@@ -173,22 +183,32 @@ pub struct ParsedStreams<'a> {
 impl<'a> ParsedStreams<'a> {
     /// Parse primary geometry once and retain the Deltas owner for native consumers.
     ///
-    /// `layout` is the fixed-record profile the topology graph reads.
+    /// `layout` is the fixed-record profile the topology graph reads. An
+    /// intersection end whose LIMIT is absent is read as
+    /// [`AbsentLimit::Refused`].
     ///
     /// # Errors
     ///
     /// Returns the host resource refusal when a bounded stream read fails.
     pub fn parse(streams: &[XtStream<'a>], layout: &dyn FixedLayout) -> Result<Self, CodecError> {
+        Self::parse_reading(streams, layout, AbsentLimit::Refused)
+    }
+
+    /// Parse as [`Self::parse`] does, with `absent_limit` as the host reading
+    /// of an intersection end whose LIMIT is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host resource refusal when a bounded stream read fails.
+    pub fn parse_reading(
+        streams: &[XtStream<'a>],
+        layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
+    ) -> Result<Self, CodecError> {
         let mut topology = prepare_topology_streams(streams)?;
         let mut parsed = Vec::new();
         for (ordinal, stream) in streams.iter().enumerate() {
             let source = topology[ordinal].source;
-            let primary = match stream.kind {
-                XtKind::Partition | XtKind::Plain | XtKind::Unresolved => {
-                    crate::records::PrimaryRecords::read(stream.bytes)?
-                }
-                XtKind::Deltas | XtKind::Preview => None,
-            };
             let view = match stream.kind {
                 XtKind::Deltas => {
                     let graph = topology[ordinal]
@@ -202,12 +222,11 @@ impl<'a> ParsedStreams<'a> {
                 }
                 XtKind::Preview => StreamView::without_geometry(source, Graph::default()),
                 XtKind::Partition | XtKind::Plain | XtKind::Unresolved => {
-                    StreamView::parse_uniform(stream.bytes, stream.kind, layout)?
+                    StreamView::parse_uniform(stream.bytes, stream.kind, layout, absent_limit)?
                 }
             };
             parsed.push(StreamParse {
                 view,
-                primary,
                 deltas: topology[ordinal].deltas.take(),
             });
         }
@@ -255,7 +274,7 @@ impl<'a> ParsedStreams<'a> {
     /// The framed primary records of the stream at `ordinal`, read once.
     #[must_use]
     pub fn primary(&self, ordinal: usize) -> Option<&crate::records::PrimaryRecords<'a>> {
-        self.streams.get(ordinal)?.primary.as_ref()
+        self.streams.get(ordinal)?.view.primary.as_ref()
     }
 
     /// The retained Deltas record owner of the stream at `ordinal`.
@@ -291,8 +310,8 @@ impl<'a> ParsedStreams<'a> {
     /// `layout` is the fixed-record profile the NURBS descriptors read.
     #[must_use]
     pub fn parse_nurbs(&self, ordinal: usize, layout: &dyn FixedLayout) -> nurbs::Parsed {
-        let stream = &self.streams[ordinal];
-        nurbs::parse_with_graph(layout, stream.view.source, &stream.view.graph)
+        let view = self.stream(ordinal);
+        nurbs::parse_records(layout, view.source, &view.graph, view.primary.as_ref())
     }
 }
 

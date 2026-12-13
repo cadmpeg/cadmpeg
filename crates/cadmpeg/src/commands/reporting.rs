@@ -257,7 +257,7 @@ pub(super) fn write_command_report(
     command: &'static str,
     body: CommandReportBody<'_>,
 ) -> Result<()> {
-    write_serialized_report(input, output, &body.command_report(command))
+    write_serialized_report(input, output, command, &body.command_report(command))
 }
 
 pub(super) fn command_body_json(
@@ -427,20 +427,40 @@ pub(crate) fn write_json_report<P: ReportBody>(
     write_serialized_report(
         input,
         output,
+        command,
         &CommandReport::new(command, Payload::Ok(payload)),
     )
 }
 
+/// Persist the report `report` of `command`. A check report goes through
+/// [`write_report_text`], which attaches the input locator; any other report
+/// streams its canonical JSON to the file.
 fn write_serialized_report(
     input: &Path,
     output: Option<&FileDestination>,
+    command: &str,
     report: &impl Serialize,
 ) -> Result<()> {
     let Some(output) = output else {
         return Ok(());
     };
-    let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(report)?;
-    write_report_text(input, Some(output), &text)
+    if command == "check" {
+        let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(report)?;
+        return write_report_text(input, Some(output), &text);
+    }
+    output.write_with(input, |writer| {
+        cadmpeg_core::finite_json::write_pretty_json_erased(
+            None,
+            cadmpeg_core::finite_json::JsonFloats::Canonical,
+            None,
+            &mut *writer,
+            &|serializer| report.serialize(serializer),
+        )
+        .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
+        Ok(writer.write_all(b"\n")?)
+    })?;
+    eprintln!("wrote report {}", output.path.display());
+    Ok(())
 }
 
 /// Persist an envelope and attach the input locator to check reports.

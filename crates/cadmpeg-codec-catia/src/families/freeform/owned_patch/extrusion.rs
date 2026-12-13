@@ -82,6 +82,7 @@ impl Extrusion {
                 from,
                 result,
                 distance,
+                identity_continuation: false,
             },
         ))
     }
@@ -157,16 +158,26 @@ impl Extrusion {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct DirectrixOffset {
     pub(super) from: [f64; 2],
     pub(super) result: [f64; 2],
     distance: f64,
+    identity_continuation: bool,
 }
 
 impl DirectrixOffset {
     pub(super) fn maps_result(&self) -> bool {
-        self.result[0] < self.from[0] - BOUND_AGREEMENT
-            || self.result[1] > self.from[1] + BOUND_AGREEMENT
+        !self.identity_continuation
+            && (self.result[0] < self.from[0] - BOUND_AGREEMENT
+                || self.result[1] > self.from[1] + BOUND_AGREEMENT)
+    }
+
+    pub(super) fn identity_continuation(&self) -> Self {
+        Self {
+            identity_continuation: true,
+            ..*self
+        }
     }
 
     fn source_parameter(&self, result_parameter: f64) -> f64 {

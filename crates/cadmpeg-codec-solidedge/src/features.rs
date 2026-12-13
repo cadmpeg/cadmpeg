@@ -10,16 +10,17 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::layout::{folder_object, group_feature_object, part_feature_object};
+use crate::layout::{folder_object, function_object, group_feature_object, navigator_prefix};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
 
@@ -37,8 +38,6 @@ const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 const NAVIGATOR_GUID: [u8; 16] = [
     0x50, 0x6D, 0xF6, 0x44, 0xD1, 0x4D, 0xCE, 0x11, 0xBF, 0x4E, 0x08, 0x00, 0x36, 0x01, 0xC7, 0x2A,
 ];
-/// Object offset of the navigator GUID.
-const NAVIGATOR_GUID_AT: usize = 12;
 /// The bytes of each constant block of the navigator, before and after the
 /// navigator name.
 const BLOCK_BEFORE_NAME: usize = 147;
@@ -51,9 +50,6 @@ const NAVIGATOR_NAME: &[u8] = b"JMFeatureNavigatorPartModified\0";
 const WORDS_BEFORE_COUNT: usize = 24;
 /// The entries that are the three base reference planes.
 const BASE_PLANES: usize = 3;
-/// Object offset of the `u32` byte count that precedes a part function's
-/// stored block.
-const FUNCTION_BLOCK_AT: usize = 132;
 
 /// The result of reading the feature navigator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +111,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     for object in cluster.objects() {
         if object
             .bytes
-            .get(NAVIGATOR_GUID_AT..NAVIGATOR_GUID_AT + NAVIGATOR_GUID.len())
+            .get(navigator_prefix::GUID..navigator_prefix::GUID + NAVIGATOR_GUID.len())
             != Some(&NAVIGATOR_GUID[..])
         {
             continue;
@@ -180,7 +176,7 @@ fn skip(bytes: &[u8], at: &mut usize, count: usize) -> Option<()> {
 /// An object with the navigator GUID and another name, such as an
 /// assembly's, is not a part navigator.
 fn names_navigator(bytes: &[u8]) -> bool {
-    let mut at = NAVIGATOR_GUID_AT + NAVIGATOR_GUID.len();
+    let mut at = navigator_prefix::GUID + NAVIGATOR_GUID.len();
     skip_list(bytes, &mut at)
         .and_then(|()| skip_list(bytes, &mut at))
         .and_then(|()| skip(bytes, &mut at, BLOCK_BEFORE_NAME))
@@ -194,7 +190,7 @@ fn names_navigator(bytes: &[u8]) -> bool {
 /// The last-feature identifier and the object identifiers of the navigator's
 /// entries after the three base planes, in feature-tree order (§4.1).
 fn entries(bytes: &[u8]) -> Option<Entries> {
-    let mut at = NAVIGATOR_GUID_AT.checked_add(NAVIGATOR_GUID.len())?;
+    let mut at = navigator_prefix::GUID.checked_add(NAVIGATOR_GUID.len())?;
     skip_list(bytes, &mut at)?;
     skip_list(bytes, &mut at)?;
     skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
@@ -261,7 +257,7 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<V
             other => Kind::Other(other.to_owned()),
         };
         let suppressed = match class {
-            PART_CLASS => View::u32_le_at(object.bytes, part_feature_object::STATE)
+            PART_CLASS => View::u32_le_at(object.bytes, function_object::STATE)
                 .map(|state| state & SUPPRESSED_BIT != 0),
             GROUP_CLASS => View::u32_le_at(object.bytes, group_feature_object::SUPPRESSED)
                 .and_then(|state| match state {
@@ -309,8 +305,10 @@ fn function_name(object: &Object<'_>) -> Option<String> {
 /// its counted name, including the zero byte (§4.2).
 pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     let bytes = object.bytes;
-    let block = usize::try_from(View::u32_le_at(bytes, FUNCTION_BLOCK_AT)?).ok()?;
-    let count_at = FUNCTION_BLOCK_AT.checked_add(4)?.checked_add(block)?;
+    let block = usize::try_from(View::u32_le_at(bytes, function_object::BLOCK_COUNT)?).ok()?;
+    let count_at = function_object::BLOCK_COUNT
+        .checked_add(4)?
+        .checked_add(block)?;
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let start = count_at.checked_add(4)?;
     let end = start.checked_add(count)?;
@@ -382,6 +380,7 @@ fn container_id() -> ContainerId {
 struct Timeline {
     features: Vec<Feature>,
     folders: Vec<Folder>,
+    objects: Vec<u32>,
 }
 
 /// The index run of a folder's members among the timeline features: every
@@ -416,6 +415,7 @@ fn timeline(
     losses: &mut Vec<LossNote>,
 ) -> Option<Timeline> {
     let mut features = Vec::new();
+    let mut objects = Vec::new();
     let mut index = BTreeMap::new();
     let mut unread_state = 0_usize;
     for entry in listed
@@ -440,6 +440,7 @@ fn timeline(
         if entry.suppressed.is_none() {
             unread_state += 1;
         }
+        objects.push(entry.object);
         index.insert(entry.object, u32::try_from(features.len()).ok()?);
         features.push(Feature {
             id: feature_id(entry.object),
@@ -495,7 +496,11 @@ fn timeline(
             "the suppressed state of {unread_state} feature(s) is not read"
         )));
     }
-    Some(Timeline { features, folders })
+    Some(Timeline {
+        features,
+        folders,
+        objects,
+    })
 }
 
 /// The names of the feature-tree items that the `PartsLiteData` stream states
@@ -571,11 +576,13 @@ fn crosses(first: &Folder, second: &Folder) -> bool {
 }
 
 /// The rollback position that the navigator's last-feature identifier states
-/// over the timeline `members`. An identifier that names no member states no
-/// position and adds `feature.rollback-unread`.
+/// over the timeline `members`. An unreadable listed object uses the next
+/// decoded member and adds `feature.rollback-unread`. An absent identifier
+/// states no position and adds the same loss.
 fn rollback(
     last: u32,
     objects: &[u32],
+    listed: &[Listed],
     members: &[Member],
     losses: &mut Vec<LossNote>,
 ) -> Option<Rollback> {
@@ -585,11 +592,65 @@ fn rollback(
             None => Some(Rollback::End),
         },
         None => {
+            if let Some(at) = listed
+                .iter()
+                .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
+            {
+                losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+                    "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
+                )));
+                return Some(
+                    listed[at + 1..]
+                        .iter()
+                        .find_map(|entry| objects.iter().position(|object| *object == entry.object))
+                        .map_or(Rollback::End, |next| {
+                            Rollback::Before(members[next].clone())
+                        }),
+                );
+            }
             losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-                "the navigator's last feature {last:#x} is not a listed feature; the timeline \
+                "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
                  states no rollback position"
             )));
             None
+        }
+    }
+}
+
+/// The position of the document's current state: the timeline's rollback
+/// position. A timeline with no rollback position has none.
+fn current_position(
+    container: &ContainerId,
+    rollback: Option<&Rollback>,
+    members: &[Member],
+) -> Option<Position> {
+    let end = match rollback? {
+        Rollback::End => members.len(),
+        Rollback::Before(next) => members.iter().position(|member| member == next)?,
+    };
+    Some(
+        match end.checked_sub(1).and_then(|last| members.get(last)) {
+            Some(member) => Position::After(member.clone()),
+            None => Position::Start(container.clone()),
+        },
+    )
+}
+
+/// Give each current state of the document the bodies of the root
+/// definition: the stored bodies are the state at the rollback position.
+pub(crate) fn state_current_bodies(ir: &mut CadIr) {
+    let Some(root) = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+    else {
+        return;
+    };
+    let bodies = root.bodies.clone();
+    for scope in &mut ir.design.scopes {
+        for current in &mut scope.current {
+            current.bodies.clone_from(&bodies);
         }
     }
 }
@@ -682,7 +743,12 @@ pub(crate) fn project<'a>(
             }
         }
     }
-    let Some(Timeline { features, folders }) = timeline(&listed, &names, &mut notes) else {
+    let Some(Timeline {
+        features,
+        folders,
+        objects,
+    }) = timeline(&listed, &names, &mut notes)
+    else {
         losses.push(
             SolidEdgeLossCode::FeatureStorageUnread.note(
                 "a listed feature has no readable kind; the feature order is not transferred",
@@ -690,25 +756,32 @@ pub(crate) fn project<'a>(
         );
         return Ok(());
     };
+    losses.extend(notes);
     if features.is_empty() {
+        if !listed.is_empty() {
+            losses.push(
+                SolidEdgeLossCode::FeatureStorageUnread
+                    .note("the navigator lists items, but the listed items state no feature"),
+            );
+        }
         return Ok(());
     }
-    losses.extend(notes);
-    losses.push(SolidEdgeLossCode::FeatureOperandsPending.note(
-        "the operands of the features are not decoded; each feature states its operation family \
-         only",
-    ));
     let members: Vec<Member> = features
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let objects: Vec<u32> = listed
-        .iter()
-        .filter(|entry| !matches!(entry.kind, Kind::Folder(_)))
-        .map(|entry| entry.object)
-        .collect();
-    let rollback = rollback(last, &objects, &members, losses);
+    let rollback = rollback(last, &objects, &listed, &members, losses);
     let id = container_id();
+    let current = current_position(&id, rollback.as_ref(), &members).map(|at| CurrentState {
+        at,
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    let unstated = current
+        .is_none()
+        .then_some(cadmpeg_ir::topology::Unstated::Members);
     let container = Container::Ordered {
         id: id.clone(),
         name: None,
@@ -724,13 +797,33 @@ pub(crate) fn project<'a>(
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: Vec::new(),
+        current: current.into_iter().collect(),
         unproduced: BTreeSet::new(),
-        unstated: None,
+        unstated,
     });
     ir.design.containers.push(container);
     ir.design.features.extend(features);
-    crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)
+    crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
+    crate::extents::project(&cluster, &types, &listed, ir, losses);
+    crate::sketches::name_untyped_profiles(&listed, ir);
+    let pending = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
+            )
+        })
+        .count();
+    if pending > 0 {
+        losses.push(SolidEdgeLossCode::FeatureOperandsPending.note(format!(
+            "the operands of {pending} feature(s) are not decoded; each states its operation \
+             family only"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

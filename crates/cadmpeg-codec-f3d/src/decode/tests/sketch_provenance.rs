@@ -97,6 +97,63 @@ fn relation() -> SketchRelation {
     .unwrap()
 }
 
+/// The Fixed relation that a fixed point states has the provenance of the
+/// point record.
+#[test]
+fn a_fixed_point_relation_has_the_provenance_of_its_point() {
+    let native = F3dNative {
+        design_sketch_placements: vec![placement(20)],
+        sketch_points: vec![point()],
+        ..F3dNative::default()
+    };
+    let planar = crate::ids::neutral_sketch_id(&native.design_sketch_placements[0]);
+    let point = &native.sketch_points[0];
+    let entity = SketchEntityId::mint("f3d:model:sketch-entity#30").unwrap();
+    let constraint = crate::ids::neutral_sketch_constraint_id(&point.id, point.record_index);
+    let sketches = Sketches {
+        planar: vec![Sketch {
+            id: planar.clone(),
+            name: None,
+            visible: None,
+            frame: crate::design::test_support::sketch_frame(),
+            profiles: Vec::new(),
+            native_ref: None,
+        }],
+        entities: vec![SketchEntity::new(
+            entity.clone(),
+            planar.clone(),
+            SketchGeometry::Curve(PlanarCurve::Point(FinitePoint2::ZERO)),
+        )
+        .with_native_ref(Some(point.id.clone()))],
+        constraints: vec![SketchConstraint {
+            id: constraint.clone(),
+            sketch: planar,
+            definition: SketchConstraintDefinition::Fixed {
+                entity: entity.clone(),
+            },
+            driving: None,
+            native_ref: Some(point.id.clone()),
+        }],
+        ..Sketches::default()
+    };
+    let archive = crate::test_support::zip_fixture::synthetic_f3d(true);
+    let provenance = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::decode::populate_annotations(&CadIr::empty(), &sketches, scan, &native, None, &[])
+    })
+    .unwrap()
+    .provenance;
+    for (id, tag) in [
+        (entity.as_str(), "sketch_entity"),
+        (constraint.as_str(), "sketch_constraint"),
+    ] {
+        assert_eq!(
+            provenance.get(id).and_then(|note| note.tag.as_deref()),
+            Some(tag),
+            "{id}"
+        );
+    }
+}
+
 /// The sketches, entities, and constraints that the read states have the
 /// provenance of their records. A document whose read states none has none.
 #[test]

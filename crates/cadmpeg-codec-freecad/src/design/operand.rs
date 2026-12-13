@@ -14,6 +14,30 @@ use super::shape_copy::ReadMirror;
 use super::PropertyRecord;
 use crate::native::LinkTarget;
 
+const SKETCH_CARRIERS: [&str; 8] = [
+    "Profile",
+    "Sketch",
+    "Base",
+    "Source",
+    "Sections",
+    "Spine",
+    "Path",
+    "AuxiliarySpine",
+];
+pub(super) const PROFILE_CARRIERS: [&str; 4] = [
+    SKETCH_CARRIERS[0],
+    SKETCH_CARRIERS[1],
+    SKETCH_CARRIERS[2],
+    SKETCH_CARRIERS[3],
+];
+pub(super) const SECTION_CARRIERS: [&str; 2] = [SKETCH_CARRIERS[0], SKETCH_CARRIERS[4]];
+pub(super) const PATH_CARRIERS: [&str; 2] = [SKETCH_CARRIERS[5], SKETCH_CARRIERS[6]];
+pub(super) const AUXILIARY_CARRIER: &str = SKETCH_CARRIERS[7];
+
+pub(super) fn is_sketch_carrier(name: &str) -> bool {
+    SKETCH_CARRIERS.contains(&name)
+}
+
 /// The profile link, resolved to the sketch or feature it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadProfile {
@@ -298,9 +322,9 @@ impl Links<'_> {
     /// The `Profile` and `Sections` links, in property order then link order.
     pub(super) fn sections(&self, owner: &str, properties: &[&PropertyRecord]) -> Vec<ReadProfile> {
         let mut profiles = Vec::new();
-        for property in super::property(properties, "Profile")
-            .into_iter()
-            .chain(super::property(properties, "Sections"))
+        for property in SECTION_CARRIERS
+            .iter()
+            .filter_map(|name| super::property(properties, name))
         {
             for link in property.links().iter().flatten() {
                 if link.document().is_some() {

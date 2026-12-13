@@ -4727,7 +4727,6 @@ fn decode_sketch_curve_identities_with_frames(
         if conic_construction == Some(None) {
             conics += 1;
         }
-        let elliptical_construction = elliptical_construction.or(conic_construction);
         let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Conic { .. }) => false,
@@ -4754,12 +4753,14 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let construction = elliptical_construction.unwrap_or_else(|| {
-            analytic
-                .then_some(planar_tail)
-                .flatten()
-                .and_then(|tail| tail.construction)
-        });
+        let construction = elliptical_construction
+            .or(conic_construction)
+            .unwrap_or_else(|| {
+                analytic
+                    .then_some(planar_tail)
+                    .flatten()
+                    .and_then(|tail| tail.construction)
+            });
         let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
         let fixed = planar_tail.and_then(|tail| tail.fixed);
         if !unit_line && fixed == Some(true) {

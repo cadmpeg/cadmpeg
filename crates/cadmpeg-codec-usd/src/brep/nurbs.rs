@@ -21,6 +21,7 @@ pub(crate) struct Seeds<'c, const N: usize> {
     domain: [f64; 2],
     step: f64,
     points: Vec<(f64, [f64; N])>,
+    infallible: bool,
 }
 
 impl<const N: usize> Seeds<'_, N> {
@@ -37,6 +38,17 @@ impl<const N: usize> Seeds<'_, N> {
         }
         let step = self.step;
         (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
+    }
+
+    /// Whether an evaluated curve point proves the distance is within `limit`.
+    pub(crate) fn within(&self, target: [f64; N], limit: f64) -> bool {
+        let bracket = self.bracket(target);
+        let ((_, least), _) = bracket;
+        if self.infallible && least.sqrt() <= limit {
+            return true;
+        }
+        self.distance_from_bracket(target, bracket, self.infallible.then_some(limit))
+            .is_some_and(|gap| gap <= limit)
     }
 
     /// The parameter of the curve's domain whose point is nearest `target`.
@@ -65,18 +77,30 @@ impl<const N: usize> Seeds<'_, N> {
     /// curve, so the bound holds wherever the search ends. Where the
     /// distance has one minimum in the bracket, the bound exceeds it by at
     /// most the curve's movement over 1e-9 of the bracket.
+    #[cfg(test)]
     pub(crate) fn distance(&self, target: [f64; N]) -> Option<f64> {
+        self.distance_from_bracket(target, self.bracket(target), None)
+    }
+
+    fn distance_from_bracket(
+        &self,
+        target: [f64; N],
+        ((_, mut least), [mut left, mut right]): ((f64, f64), [f64; 2]),
+        limit: Option<f64>,
+    ) -> Option<f64> {
         let distance = |t: f64| {
             self.curve
                 .point_at(t)
                 .map(|point| squared_distance(point, target))
         };
-        let ((_, mut least), [mut left, mut right]) = self.bracket(target);
         let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
         let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
         let (mut at_first, mut at_second) = (distance(first)?, distance(second)?);
         for _ in 0..DISTANCE_ITERATIONS {
             least = least.min(at_first).min(at_second);
+            if limit.is_some_and(|limit| least.sqrt() <= limit) {
+                return Some(least.sqrt());
+            }
             if at_first <= at_second {
                 (right, second, at_second) = (second, first, at_first);
                 first = right - INVERSE_GOLDEN_RATIO * (right - left);
@@ -519,7 +543,36 @@ impl<const N: usize> Nurbs<N> {
             domain: [low, high],
             step,
             points,
+            infallible: self.infallible_points(),
         })
+    }
+
+    /// A conservative proof that de Boor evaluation cannot lack a weight or
+    /// index, or produce a zero denominator weight anywhere in the domain.
+    /// Sorted finite knots keep every blend between zero and one. Normal,
+    /// positive weights stay positive under those blends; the upper bound
+    /// also leaves room for rounding without overflowing the weight lane.
+    fn infallible_points(&self) -> bool {
+        let Some(required_knots) = self
+            .degree
+            .checked_add(1)
+            .and_then(|order| self.points.len().checked_add(order))
+        else {
+            return false;
+        };
+        if self.points.len() <= self.degree
+            || self.knots.len() < required_knots
+            || self.weights.len() < self.points.len()
+            || !self.knots.iter().all(|knot| knot.is_finite())
+            || !self.knots.windows(2).all(|pair| pair[0] <= pair[1])
+            || !(self.knots[self.knots.len() - 1] - self.knots[0]).is_finite()
+        {
+            return false;
+        }
+        self.weights
+            .iter()
+            .take(self.points.len())
+            .all(|weight| *weight >= f64::MIN_POSITIVE && *weight <= f64::MAX / 4.0)
     }
 
     /// Maps each control point; weights and knots are unchanged.

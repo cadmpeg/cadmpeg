@@ -2,8 +2,11 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use std::cell::Cell;
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -13,7 +16,7 @@ use super::surface::canal::CanalColumn;
 use super::surface::{Chart, Partials};
 use crate::context::Eval;
 use crate::failure::Measure;
-use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
+use crate::tolerance::{ANALYTIC_INNER_ROUNDING_UNITS, DOMAIN_ROUNDOFF_RELATIVE};
 
 /// The highest degree a column evaluates with stack basis buffers.
 // resource-cap: MAX_COLUMN_DEGREE = N
@@ -44,12 +47,38 @@ struct Isoline<'a> {
     across: Vec<[f64; 4]>,
     /// Whether the isoline runs along `u`.
     along_u: bool,
-    /// Whether the source surface carries non-unit pole weights.
-    rational: bool,
+    kind: ControlKind,
     twice_across: Option<Vec<[f64; 4]>>,
     offset_distance: Option<f64>,
     periodic: bool,
     placement: Placement,
+    last_span: Cell<Option<usize>>,
+}
+
+/// How the contracted controls are evaluated and whether their point sum is bounded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlKind {
+    Rational,
+    PolynomialBounded,
+    PolynomialUnbounded,
+}
+
+impl ControlKind {
+    fn new(rational: bool, degree: usize, controls: &[[f64; 4]]) -> Self {
+        if rational {
+            Self::Rational
+        } else if degree <= 3
+            && controls.iter().all(|control| {
+                control[..3]
+                    .iter()
+                    .all(|value| value.abs() <= f64::MAX / 16.0)
+            })
+        {
+            Self::PolynomialBounded
+        } else {
+            Self::PolynomialUnbounded
+        }
+    }
 }
 
 impl<'a, 'ir> Column<'a, 'ir> {
@@ -100,11 +129,22 @@ impl<'a, 'ir> Column<'a, 'ir> {
 
     /// The point and first partials at `(u, s)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
+        self.sample::<true>(eval, s)
+    }
+
+    /// The unnormalized surface normal at `(u, s)`.
+    pub(crate) fn normal(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Vector3> {
+        let partials = self.sample::<false>(eval, s)?;
+        Ok(partials.du.cross(partials.dv))
+    }
+
+    // With POINT false, only the returned derivatives are meaningful.
+    fn sample<const POINT: bool>(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
         if let (Some(column), Chart::Canal(canal)) = (&self.canal, self.chart) {
             return Ok(column.partials(canal, s));
         }
         if let Some(isoline) = &self.isoline {
-            if let Some(partials) = isoline.partials(eval, s)? {
+            if let Some(partials) = isoline.partials::<POINT>(eval, s)? {
                 return Ok(partials);
             }
         }
@@ -113,6 +153,23 @@ impl<'a, 'ir> Column<'a, 'ir> {
         } else {
             self.chart.partials(eval, self.at, s)
         }
+    }
+
+    /// The isoline as affine spans, when it is a degree-one NURBS isoline
+    /// whose weight lane does not vary along it.
+    pub(crate) fn affine(&self, eval: &Eval<'_, '_>) -> Measure<Option<AffineColumn<'_, '_>>> {
+        let Some(isoline) = &self.isoline else {
+            return Ok(None);
+        };
+        if isoline.degree != 1
+            || isoline.twice_across.is_some()
+            || isoline.offset_distance.is_some()
+        {
+            return Ok(None);
+        }
+        // Account for the span scan even when a later span requires quadrature.
+        eval.charge(isoline.controls.len())?;
+        Ok(Some(AffineColumn { isoline }))
     }
 }
 
@@ -256,6 +313,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         }
+        let kind = ControlKind::new(rational, v_degree, &controls);
         Ok(Some(Self {
             knots: surface.v_knots().as_slice(),
             degree: v_degree,
@@ -263,11 +321,12 @@ impl<'a> Isoline<'a> {
             controls,
             across,
             along_u: false,
-            rational,
+            kind,
             twice_across,
             offset_distance,
             periodic: surface.v_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
@@ -357,6 +416,7 @@ impl<'a> Isoline<'a> {
                 across.push(partial);
             }
         }
+        let kind = ControlKind::new(rational, u_degree, &controls);
         Ok(Some(Self {
             knots: surface.u_knots().as_slice(),
             degree: u_degree,
@@ -364,17 +424,22 @@ impl<'a> Isoline<'a> {
             controls,
             across,
             along_u: true,
-            rational,
+            kind,
             twice_across: None,
             offset_distance: None,
             periodic: surface.u_periodic(),
             placement,
+            last_span: Cell::new(None),
         }))
     }
 
     /// The point and first partials at `s`, or `None` outside the domain or
     /// where the isoline has no finite value.
-    fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Option<Partials>> {
+    fn partials<const POINT: bool>(
+        &self,
+        eval: &Eval<'_, '_>,
+        s: f64,
+    ) -> Measure<Option<Partials>> {
         let [v0, v1] = self.domain;
         let s = if self.periodic && !(v0..=v1).contains(&s) {
             v0 + (s - v0).rem_euclid(v1 - v0)
@@ -384,17 +449,34 @@ impl<'a> Isoline<'a> {
         let Some(s) = in_domain(s, [v0, v1]) else {
             return Ok(None);
         };
-        let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
-            return Ok(None);
+        let cached = self.last_span.get().filter(|&i| {
+            self.knots
+                .get(i)
+                .zip(self.knots.get(i + 1))
+                .is_some_and(|(&low, &high)| low <= s && s < high)
+        });
+        let span = if let Some(span) = cached {
+            span
+        } else {
+            let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
+                return Ok(None);
+            };
+            self.last_span.set(Some(span));
+            span
         };
         if self.twice_across.is_none() && self.degree <= 3 {
             let mut values = [0.0; 4];
             let mut slopes = [0.0; 4];
-            if !basis_sized::<4>(self.knots, self.degree, span, s, &mut values, &mut slopes) {
+            if !basis(self.knots, self.degree, span, s, &mut values, &mut slopes) {
                 return Ok(None);
             }
             eval.charge((self.degree + 1) * (self.degree + 2))?;
-            if !self.rational {
+            if self.kind != ControlKind::Rational {
+                // Four basis terms, each at most two in magnitude, cannot
+                // overflow a sum of controls bounded by MAX/16.
+                let need_point = POINT
+                    || self.kind != ControlKind::PolynomialBounded
+                    || values[..=self.degree].iter().any(|value| value.abs() > 2.0);
                 let mut point = [0.0; 3];
                 let mut along = [0.0; 3];
                 let mut across = [0.0; 3];
@@ -404,9 +486,11 @@ impl<'a> Isoline<'a> {
                     let partial = self.across[base + r];
                     let val = values[r];
                     let slp = slopes[r];
-                    point[0] += val * control[0];
-                    point[1] += val * control[1];
-                    point[2] += val * control[2];
+                    if need_point {
+                        point[0] += val * control[0];
+                        point[1] += val * control[1];
+                        point[2] += val * control[2];
+                    }
                     along[0] += slp * control[0];
                     along[1] += slp * control[1];
                     along[2] += slp * control[2];
@@ -426,7 +510,7 @@ impl<'a> Isoline<'a> {
                     return Ok(None);
                 }
                 return Ok(Some(Partials {
-                    point: self.placement.point(at),
+                    point: if POINT { self.placement.point(at) } else { at },
                     du: self.placement.vector(du),
                     dv: self.placement.vector(dv),
                 }));
@@ -467,7 +551,7 @@ impl<'a> Isoline<'a> {
                 return Ok(None);
             }
             return Ok(Some(Partials {
-                point: self.placement.point(at),
+                point: if POINT { self.placement.point(at) } else { at },
                 du: self.placement.vector(du),
                 dv: self.placement.vector(dv),
             }));
@@ -594,11 +678,258 @@ impl<'a> Isoline<'a> {
             return Ok(None);
         }
         Ok(Some(Partials {
-            point: self.placement.point(at),
+            point: if POINT { self.placement.point(at) } else { at },
             du: self.placement.vector(du),
             dv: self.placement.vector(dv),
         }))
     }
+}
+
+/// A degree-one NURBS isoline whose weight lane is constant in each of its
+/// knot spans, on those spans: the placed point and the placed partial
+/// across the isoline are affine in the span's parameter fraction, and the
+/// placed partial along it is constant.
+pub(crate) struct AffineColumn<'a, 'b> {
+    isoline: &'b Isoline<'a>,
+}
+
+/// One knot span of an affine isoline.
+struct AffineSpan {
+    /// The placed point at `low` and its increment over the span.
+    point: Point3,
+    rise: Vector3,
+    /// The placed partial across the isoline at `low` and its increment.
+    across: Vector3,
+    turn: Vector3,
+    /// The placed partial along the isoline, which does not vary.
+    along: Vector3,
+    /// Whether the isoline runs along `u`.
+    along_u: bool,
+    normal_scale: f64,
+    point_scale: f64,
+}
+
+impl AffineColumn<'_, '_> {
+    /// Integrate only if contiguous knot spans cover the entire interval.
+    /// Fractions refer to the original knot span, even on a trimmed domain.
+    /// Keep the integration width in parameter units to avoid subtracting
+    /// nearly equal fractions on a short subinterval.
+    fn integrate<const K: usize>(
+        &self,
+        from: f64,
+        to: f64,
+        mean: impl Fn(&AffineSpan, f64, f64) -> Option<([f64; K], [f64; K])>,
+    ) -> Option<([f64; K], [f64; K])> {
+        let iso = self.isoline;
+        let [lo, hi] = iso.domain;
+        if !(lo..=hi).contains(&from) || !(lo..=hi).contains(&to) {
+            return None;
+        }
+        let (mut at, end, sign) = if to < from {
+            (to, from, -1.0)
+        } else {
+            (from, to, 1.0)
+        };
+        let mut value = [0.0_f64; K];
+        let mut error = [0.0; K];
+        for i in 1..iso.controls.len() {
+            if at == end {
+                break;
+            }
+            let (low, high) = (*iso.knots.get(i)?, *iso.knots.get(i + 1)?);
+            if high <= at {
+                continue;
+            }
+            if low > at {
+                return None;
+            }
+            let span = AffineSpan::of(
+                iso,
+                &[iso.controls[i - 1], iso.controls[i]],
+                &[iso.across[i - 1], iso.across[i]],
+                [low, high],
+            )?;
+            let next = high.min(end);
+            let (density, scale) = mean(
+                &span,
+                (at - low) / (high - low),
+                (next - low) / (high - low),
+            )?;
+            for k in 0..K {
+                let width = next - at;
+                value[k] += sign * width * density[k];
+                error[k] += f64::EPSILON
+                    * (ANALYTIC_INNER_ROUNDING_UNITS * width * scale[k] + value[k].abs());
+                if !value[k].is_finite() || !error[k].is_finite() {
+                    return None;
+                }
+            }
+            at = next;
+        }
+        (at == end).then_some((value, error))
+    }
+
+    pub(crate) fn area(&self, from: f64, to: f64) -> Option<(f64, f64)> {
+        let ([value], [error]) = self.integrate(from, to, |span, first, last| {
+            let (start, increment) = span.normal();
+            let a = start + increment.scale(first);
+            let b = start + increment.scale(last);
+            let mean = mean_length(a, b)?;
+            Some(([mean], [span.normal_scale]))
+        })?;
+        Some((value, error))
+    }
+
+    /// The normal is affine. The point moves along the ruling, perpendicular
+    /// to every normal, so its displacement contributes zero to the volume
+    /// density. The midpoint thus integrates all four components exactly.
+    pub(crate) fn orientation(
+        &self,
+        from: f64,
+        to: f64,
+        origin: Point3,
+    ) -> Option<([f64; 4], [f64; 4])> {
+        self.integrate(from, to, |span, first, last| {
+            let partials = span.partials(first.midpoint(last));
+            let n = partials.du.cross(partials.dv);
+            let d = partials.point.vector_from(origin);
+            let scale = span.normal_scale;
+            let reach = l1(d) + span.point_scale;
+            Some((
+                [d.dot(n) / 3.0, n.x, n.y, n.z],
+                [scale * reach / 3.0, scale, scale, scale],
+            ))
+        })
+    }
+}
+
+fn l1(v: Vector3) -> f64 {
+    v.x.abs() + v.y.abs() + v.z.abs()
+}
+
+impl AffineSpan {
+    /// The span's affine pieces, from the two homogeneous controls of the
+    /// isoline and their `u` partials. `None` when a weight lane differs
+    /// across the span or a value is not finite.
+    fn of(
+        isoline: &Isoline<'_>,
+        controls: &[[f64; 4]; 2],
+        across: &[[f64; 4]; 2],
+        [low, high]: [f64; 2],
+    ) -> Option<Self> {
+        let [control, next] = controls;
+        let [near, far] = across;
+        if control[3].to_bits() != next[3].to_bits() || near[3].to_bits() != far[3].to_bits() {
+            return None;
+        }
+        let weight = control[3];
+        let partial_weight = near[3];
+        let wide = high - low;
+        if !(weight.is_normal() && partial_weight.is_finite() && wide.is_finite() && wide > 0.0) {
+            return None;
+        }
+        let point = Point3::new(
+            control[0] / weight,
+            control[1] / weight,
+            control[2] / weight,
+        );
+        let rise = Vector3::new(
+            (next[0] - control[0]) / weight,
+            (next[1] - control[1]) / weight,
+            (next[2] - control[2]) / weight,
+        );
+        let across_at = Vector3::new(
+            (near[0] - point.x * partial_weight) / weight,
+            (near[1] - point.y * partial_weight) / weight,
+            (near[2] - point.z * partial_weight) / weight,
+        );
+        let turn = Vector3::new(
+            (far[0] - near[0] - rise.x * partial_weight) / weight,
+            (far[1] - near[1] - rise.y * partial_weight) / weight,
+            (far[2] - near[2] - rise.z * partial_weight) / weight,
+        );
+        let along = Vector3::new(rise.x / wide, rise.y / wide, rise.z / wide);
+        let placed = isoline.placement;
+        // Bound the products before cancellation in the rational derivative
+        // and the cross product. The squared Frobenius norm of the linear
+        // placement is 3 scale². The point bound includes translation.
+        let local = point.x.abs() + point.y.abs() + point.z.abs() + l1(rise);
+        let derivative = l1(across_at) + l1(turn) + local * (partial_weight / weight).abs();
+        let normal_scale = 3.0 * placed.scale * placed.scale * l1(along) * derivative;
+        let point = placed.point(point);
+        let point_scale =
+            point.x.abs() + point.y.abs() + point.z.abs() + 3.0 * placed.scale * local;
+        let span = Self {
+            normal_scale,
+            point_scale,
+            point,
+            rise: placed.vector(rise),
+            across: placed.vector(across_at),
+            turn: placed.vector(turn),
+            along: placed.vector(along),
+            along_u: isoline.along_u,
+        };
+        (span.normal_scale.is_normal()
+            && span.point.is_finite()
+            && span.rise.is_finite()
+            && span.across.is_finite()
+            && span.turn.is_finite()
+            && span.along.is_finite())
+        .then_some(span)
+    }
+
+    /// The placed point and partials at a fraction of the span.
+    fn partials(&self, fraction: f64) -> Partials {
+        let across = self.across + self.turn.scale(fraction);
+        let (du, dv) = if self.along_u {
+            (self.along, across)
+        } else {
+            (across, self.along)
+        };
+        Partials {
+            point: self.point.translated(self.rise, fraction),
+            du,
+            dv,
+        }
+    }
+
+    /// `S_u × S_v` at fraction `0` and its increment per unit of the
+    /// fraction.
+    fn normal(&self) -> (Vector3, Vector3) {
+        if self.along_u {
+            (self.along.cross(self.across), self.along.cross(self.turn))
+        } else {
+            (self.across.cross(self.along), self.turn.cross(self.along))
+        }
+    }
+}
+
+/// Mean length of the segment from `a` to `b`. Project onto its direction:
+/// the primitive of `sqrt(x² + h²)` is `(x r + h² asinh(x/h))/2`, with
+/// `r = sqrt(x² + h²)`. Set `s = |a| + |b|`, `d = |b-a|`, `z = d/s` and
+/// `k = (|b|-|a|)/d`. The asinh difference is `2 atanh(z)`, the difference
+/// of `x r` is `d s (1+k²)/2`, and `4 h² = s² (1-z²)(1-k²)`.
+/// This avoids subtracting nearly equal primitives. For small z the error
+/// in k is attenuated by `1 - (1-z²) atanh(z)/z = O(z²)`. Near a reversal
+/// the derivative of atanh grows without bound. Leave that case to the
+/// adaptive rule, which also handles a collapsed ruling or an apex.
+fn mean_length(start: Vector3, end: Vector3) -> Option<f64> {
+    let (r0, r1) = (start.norm(), end.norm());
+    let s = r0 + r1;
+    if !s.is_normal() {
+        return None;
+    }
+    let d = (end - start).norm();
+    let z = d / s;
+    if z == 0.0 {
+        return Some(0.5 * s);
+    }
+    if z >= 1.0 - 1.0 / 256.0 {
+        return None;
+    }
+    let k = ((r1 - r0) / d).clamp(-1.0, 1.0);
+    let shape = (1.0 - z) * (1.0 + z) * (z.portable_atanh() / z);
+    Some(0.25 * s * (1.0 + k * k + (1.0 - k * k) * shape))
 }
 
 /// The knot span of `t` in a clamped knot vector, or `None` outside the
@@ -870,43 +1201,10 @@ fn basis(
     degree: usize,
     span: usize,
     t: f64,
-    values: &mut Basis,
-    slopes: &mut Basis,
+    values: &mut [f64],
+    slopes: &mut [f64],
 ) -> bool {
-    if degree <= 3 {
-        let mut v4 = [0.0; 4];
-        let mut s4 = [0.0; 4];
-        if !basis_sized::<4>(knots, degree, span, t, &mut v4, &mut s4) {
-            return false;
-        }
-        values[..=degree].copy_from_slice(&v4[..=degree]);
-        slopes[..=degree].copy_from_slice(&s4[..=degree]);
-        true
-    } else if degree <= 7 {
-        let mut v8 = [0.0; 8];
-        let mut s8 = [0.0; 8];
-        if !basis_sized::<8>(knots, degree, span, t, &mut v8, &mut s8) {
-            return false;
-        }
-        values[..=degree].copy_from_slice(&v8[..=degree]);
-        slopes[..=degree].copy_from_slice(&s8[..=degree]);
-        true
-    } else {
-        basis_sized::<{ MAX_COLUMN_DEGREE + 1 }>(knots, degree, span, t, values, slopes)
-    }
-}
-
-#[inline]
-fn basis_sized<const N: usize>(
-    knots: &[f64],
-    degree: usize,
-    span: usize,
-    t: f64,
-    values: &mut [f64; N],
-    slopes: &mut [f64; N],
-) -> bool {
-    let p = degree;
-    if p == 1 {
+    if degree == 1 {
         let left1 = t - knots[span];
         let right1 = knots[span + 1] - t;
         let denom = right1 + left1;
@@ -920,53 +1218,57 @@ fn basis_sized<const N: usize>(
             && slopes[0].is_finite()
             && slopes[1].is_finite();
     }
+    // Give the quadratic and cubic recurrences fixed loop bounds.
+    match degree {
+        2 => basis_sized::<3>(knots, 2, span, t, values, slopes),
+        3 => basis_sized::<4>(knots, 3, span, t, values, slopes),
+        _ => basis_sized::<{ MAX_COLUMN_DEGREE + 1 }>(knots, degree, span, t, values, slopes),
+    }
+}
+
+fn basis_sized<const N: usize>(
+    knots: &[f64],
+    p: usize,
+    span: usize,
+    t: f64,
+    values: &mut [f64],
+    slopes: &mut [f64],
+) -> bool {
     let mut left = [0.0; N];
     let mut right = [0.0; N];
-    // `table[j][r]` for `r <= j` holds knot differences; above it, basis
-    // values of each degree.
-    let mut table = [[0.0; N]; N];
-    table[0][0] = 1.0;
+    let mut last_ratios = [0.0; N];
+    // Each entry of the previous degree has one reader. Replace it in place.
+    let mut row = [0.0; N];
+    row[0] = 1.0;
     for j in 1..=p {
         left[j] = t - knots[span + 1 - j];
         right[j] = knots[span + j] - t;
         let mut saved = 0.0;
         for r in 0..j {
-            table[j][r] = right[r + 1] + left[j - r];
-            let ratio = if table[j][r] == 0.0 {
+            let denominator = right[r + 1] + left[j - r];
+            let ratio = if denominator == 0.0 {
                 0.0
             } else {
-                table[r][j - 1] / table[j][r]
+                row[r] / denominator
             };
-            table[r][j] = saved + right[r + 1] * ratio;
+            if j == p {
+                last_ratios[r] = ratio;
+            }
+            row[r] = saved + right[r + 1] * ratio;
             saved = left[j - r] * ratio;
         }
-        table[j][j] = saved;
+        row[j] = saved;
     }
-    let quotient = |numerator: f64, denominator: f64| {
-        if denominator == 0.0 {
-            0.0
-        } else {
-            numerator / denominator
-        }
-    };
     let Some(scale) = f64_from_index(p) else {
         return false;
     };
     for r in 0..=p {
-        values[r] = table[r][p];
+        values[r] = row[r];
         slopes[r] = if p == 0 {
             0.0
         } else {
-            let rising = if r >= 1 {
-                quotient(table[r - 1][p - 1], table[p][r - 1])
-            } else {
-                0.0
-            };
-            let falling = if r < p {
-                quotient(table[r][p - 1], table[p][r])
-            } else {
-                0.0
-            };
+            let rising = if r >= 1 { last_ratios[r - 1] } else { 0.0 };
+            let falling = if r < p { last_ratios[r] } else { 0.0 };
             scale * (rising - falling)
         };
         if !(values[r].is_finite() && slopes[r].is_finite()) {
@@ -1022,6 +1324,70 @@ mod tests {
     use crate::context::Eval;
     use crate::test_support::builders::{service_context, Builder};
 
+    #[test]
+    fn bezier_basis_values_and_slopes() {
+        let mut values = [0.0; 4];
+        let mut slopes = [0.0; 4];
+        assert!(super::basis(
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            2,
+            2,
+            0.25,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[0.5625, 0.375, 0.0625]);
+        assert_eq!(&slopes[..3], &[-1.5, 1.0, 0.5]);
+
+        assert!(super::basis(
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            3,
+            3,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(values, [0.125, 0.375, 0.375, 0.125]);
+        assert_eq!(slopes, [-0.75, -0.75, 0.75, 0.75]);
+
+        assert!(super::basis(
+            &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            2,
+            4,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[1.0, 0.0, 0.0]);
+        assert_eq!(&slopes[..3], &[-4.0, 4.0, 0.0]);
+    }
+
+    #[test]
+    fn clamped_midpoint_matches_bernstein_coefficients() {
+        for degree in 0..=super::MAX_COLUMN_DEGREE {
+            let mut knots = vec![0.0; degree + 1];
+            knots.resize(2 * (degree + 1), 1.0);
+            let mut values = [0.0; super::MAX_COLUMN_DEGREE + 1];
+            let mut slopes = values;
+            assert!(super::basis(
+                &knots,
+                degree,
+                degree,
+                0.5,
+                &mut values,
+                &mut slopes,
+            ));
+            let p = super::f64_from_index(degree).unwrap();
+            let mut value = 1.0 / super::f64_from_index(1 << degree).unwrap();
+            for r in 0..=degree {
+                let i = super::f64_from_index(r).unwrap();
+                assert_eq!(values[r], value);
+                assert_eq!(slopes[r], 2.0 * (2.0 * i - p) * value);
+                value = value * (p - i) / (i + 1.0);
+            }
+        }
+    }
+
     /// A rational patch of degree two by three with an interior knot in each
     /// direction, sampled at its domain ends, its knots and between them.
     #[test]
@@ -1067,8 +1433,32 @@ mod tests {
             for u in [0.0, 0.17, 0.4, 0.83, 1.0] {
                 let column = Column::new(&eval, &chart, u).unwrap();
                 assert!(column.isoline.is_some());
-                for s in [0.0, 0.31, 0.6, 0.94, 1.0] {
+                for s in [0.0, 0.31, 0.6, 0.94, 0.9, 0.6, 0.59, 0.31, 1.0] {
+                    let before = slice.remaining();
                     let fast = column.partials(&eval, s).unwrap();
+                    let used = before - slice.remaining();
+                    column.isoline.as_ref().unwrap().last_span.set(None);
+                    let before = slice.remaining();
+                    let fresh = column.partials(&eval, s).unwrap();
+                    assert_eq!(used, before - slice.remaining());
+                    for (a, b) in [
+                        (fast.point.x, fresh.point.x),
+                        (fast.point.y, fresh.point.y),
+                        (fast.point.z, fresh.point.z),
+                        (fast.du.x, fresh.du.x),
+                        (fast.du.y, fresh.du.y),
+                        (fast.du.z, fresh.du.z),
+                        (fast.dv.x, fresh.dv.x),
+                        (fast.dv.y, fresh.dv.y),
+                        (fast.dv.z, fresh.dv.z),
+                    ] {
+                        assert_eq!(a.to_bits(), b.to_bits(), "{u} {s}");
+                    }
+                    let normal = column.normal(&eval, s).unwrap();
+                    let expected_normal = fast.du.cross(fast.dv);
+                    assert_eq!(normal.x.to_bits(), expected_normal.x.to_bits());
+                    assert_eq!(normal.y.to_bits(), expected_normal.y.to_bits());
+                    assert_eq!(normal.z.to_bits(), expected_normal.z.to_bits());
                     let exact = match distance {
                         None => chart.partials(&eval, u, s).unwrap(),
                         Some(distance) => {
@@ -1092,6 +1482,253 @@ mod tests {
                     assert!(fast.point.distance(exact.point) < 1.0e-13, "{u} {s}");
                     assert!((fast.du - exact.du).norm() < 1.0e-12, "{u} {s}");
                     assert!((fast.dv - exact.dv).norm() < 1.0e-12, "{u} {s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn perpendicular_turn_and_short_intervals_keep_their_area() {
+        use super::{mean_length, Portable, Vector3};
+        let a = Vector3::new(1.0, 0.0, 0.0);
+        for turn in [0.125, 1.0e-8, 1.0e-15] {
+            let b = Vector3::new(1.0, turn, 0.0);
+            let expected = 0.5 * (b.norm() + turn.portable_asinh() / turn);
+            for (p, q) in [(a, b), (b, a)] {
+                assert!((mean_length(p, q).unwrap() - expected).abs() <= 4.0 * f64::EPSILON);
+            }
+        }
+        assert_eq!(mean_length(a, a), Some(1.0));
+        assert!(mean_length(a, a.scale(-1.0)).is_none());
+        assert!(mean_length(a, a.scale(0.0)).is_none());
+        assert!(mean_length(a.scale(0.0), a.scale(0.0)).is_none());
+    }
+
+    #[test]
+    fn affine_errors_cover_trimmed_spans_and_signed_flux_in_both_directions() {
+        use super::{AffineColumn, ControlKind, Isoline, Point3, Portable};
+        // S(t, u) = (t, u, t u/8 + 3) at u = 0, with a repeated knot.
+        let mut iso = Isoline {
+            knots: &[0.0, 0.0, 0.5, 0.5, 1.0, 1.0],
+            degree: 1,
+            domain: [0.25, 1.0],
+            controls: [0.0, 0.5, 0.5, 1.0].map(|t| [t, 0.0, 3.0, 1.0]).to_vec(),
+            across: [0.0, 0.5, 0.5, 1.0]
+                .map(|t| [0.0, 1.0, t / 8.0, 0.0])
+                .to_vec(),
+            along_u: true,
+            kind: ControlKind::PolynomialBounded,
+            twice_across: None,
+            offset_distance: None,
+            periodic: false,
+            placement: Placement::identity(),
+            last_span: std::cell::Cell::new(None),
+        };
+        let primitive =
+            |t: f64| 0.5 * (t * (1.0 + t * t / 64.0).sqrt() + 8.0 * (t / 8.0).portable_asinh());
+        for along_u in [true, false] {
+            iso.along_u = along_u;
+            let column = AffineColumn { isoline: &iso };
+            for (a, b) in [(0.25, 1.0), (1.0, 0.25), (0.5, 0.75)] {
+                let (area, error) = column.area(a, b).unwrap();
+                assert!((area - (primitive(b) - primitive(a))).abs() <= error);
+                assert!(error <= 1.0e-12 * area.abs());
+                let (flux, error) = column
+                    .orientation(a, b, Point3::new(0.0, 0.0, 0.0))
+                    .unwrap();
+                let width = if along_u { b - a } else { a - b };
+                for (k, expected) in [width, 0.0, -width * (a + b) / 16.0, width]
+                    .into_iter()
+                    .enumerate()
+                {
+                    assert!((flux[k] - expected).abs() <= error[k]);
+                }
+            }
+            assert!(column
+                .orientation(0.0, 1.0, Point3::new(0.0, 0.0, 0.0))
+                .is_none());
+        }
+        iso.across[3][3] = 1.0;
+        assert!(AffineColumn { isoline: &iso }.area(0.25, 1.0).is_none());
+    }
+
+    /// The placed partials of a degree-one affine isoline follow the
+    /// chart's own, and its closed forms of the area density and of a
+    /// polynomial density follow a fine quadrature of them, whether the
+    /// density barely turns along the isoline or turns a lot.
+    #[test]
+    fn an_affine_isoline_integrates_in_closed_form() {
+        for weights_vary in [false, true] {
+            for ruling_varies in [false, true] {
+                let mut builder = Builder::new();
+                let rows: Vec<Vec<([f64; 3], f64)>> = (0..3)
+                    .map(|i| {
+                        (0..2)
+                            .map(|j| {
+                                let (i, j) = (f64::from(i), f64::from(j));
+                                let spread = if ruling_varies { i * i } else { 1.0 };
+                                let point = [
+                                    1.7 * i + 0.4 * i * i + (0.3 + 0.5 * spread) * j,
+                                    0.6 * i - (1.2 + 0.7 * spread) * j,
+                                    (0.9 * i).sin() + (0.8 + 0.3 * spread) * j,
+                                ];
+                                let weight = if weights_vary {
+                                    1.0 + 0.25 * j
+                                } else {
+                                    1.0 + 0.5 * i
+                                };
+                                (point, weight)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let patch = builder.nurbs(
+                    (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+                    (1, vec![0.0, 0.0, 1.0, 1.0]),
+                    &rows,
+                );
+                builder.face(&patch, Sense::Forward, &[], false);
+                let ir = builder.finish(BodyKind::Sheet);
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                    &ir.geometry.surfaces[0].geometry
+                else {
+                    panic!("a NURBS surface");
+                };
+                let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+                let ctx = service_context();
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+                let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &slice,
+                };
+                let reference = |from: f64, to: f64, density: &dyn Fn(f64) -> f64| {
+                    let count: i32 = 20_000;
+                    let width = (to - from) / f64::from(count);
+                    let mut sum = density(from) + density(to);
+                    for index in 1..count {
+                        let weight = if index % 2 == 0 { 2.0 } else { 4.0 };
+                        sum += weight * density(from + width * f64::from(index));
+                    }
+                    sum * width / 3.0
+                };
+                for u in [0.0, 0.3, 1.0] {
+                    let column = Column::new(&eval, &chart, u).unwrap();
+                    let affine = column
+                        .affine(&eval)
+                        .unwrap()
+                        .expect("an isoline of degree one");
+                    if weights_vary {
+                        assert!(affine.area(0.0, 1.0).is_none());
+                        continue;
+                    }
+                    assert!(affine.area(-f64::EPSILON, 1.0).is_none());
+                    assert!(affine.area(1.0 + f64::EPSILON, 0.0).is_none());
+                    let iso = affine.isoline;
+                    let span = super::AffineSpan::of(
+                        iso,
+                        &[iso.controls[0], iso.controls[1]],
+                        &[iso.across[0], iso.across[1]],
+                        [0.0, 1.0],
+                    )
+                    .unwrap();
+                    for fraction in [0.0, 0.25, 0.6, 1.0] {
+                        let full = column.partials(&eval, fraction).unwrap();
+                        let fast = span.partials(fraction);
+                        assert!(full.point.distance(fast.point) < 1.0e-13);
+                        assert!((full.du - fast.du).norm() < 1.0e-12);
+                        assert!((full.dv - fast.dv).norm() < 1.0e-12);
+                    }
+                    for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.25, 0.75), (0.0, 0.4)] {
+                        let area = |s: f64| column.normal(&eval, s).unwrap().norm();
+                        let expected = reference(from, to, &area);
+                        let (value, error) = affine.area(from, to).expect("a closed form");
+                        assert!(
+                            (value - expected).abs() <= 1.0e-10 * expected.abs().max(1.0),
+                            "{value} against {expected}"
+                        );
+                        assert!(error.is_finite() && error >= 0.0);
+                        assert!(error <= 1.0e-12 * expected.abs().max(1.0));
+                        let component = |s: f64| {
+                            let partials = column.partials(&eval, s).unwrap();
+                            partials.du.cross(partials.dv)
+                        };
+                        let expected = [
+                            reference(from, to, &|s| component(s).x),
+                            reference(from, to, &|s| component(s).y),
+                            reference(from, to, &|s| component(s).z),
+                        ];
+                        let (value, error) = affine
+                            .orientation(from, to, super::Point3::new(0.0, 0.0, 0.0))
+                            .unwrap();
+                        for axis in 0..3 {
+                            assert!(
+                                (value[axis + 1] - expected[axis]).abs()
+                                    <= 1.0e-10 * expected[axis].abs().max(1.0)
+                            );
+                            assert!(error[axis + 1].is_finite() && error[axis + 1] >= 0.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn normal_matches_full_polynomial_partials_in_both_directions() {
+        let mut builder = Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        let x = f64::from(i);
+                        let y = f64::from(j);
+                        ([x, y, (x + y).sin()], 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = builder.nurbs(
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        builder.face(&patch, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("a NURBS surface")
+        };
+        let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+        let ctx = service_context();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        for fixed in [0.0, 0.35, 1.0] {
+            for column in [
+                Column::new(&eval, &chart, fixed).unwrap(),
+                Column::across(&eval, &chart, fixed).unwrap(),
+            ] {
+                for s in [0.0, 0.47, 1.0] {
+                    let full = column.partials(&eval, s).unwrap();
+                    let expected = full.du.cross(full.dv);
+                    let actual = column.normal(&eval, s).unwrap();
+                    assert_eq!(
+                        [actual.x.to_bits(), actual.y.to_bits(), actual.z.to_bits()],
+                        [
+                            expected.x.to_bits(),
+                            expected.y.to_bits(),
+                            expected.z.to_bits()
+                        ]
+                    );
                 }
             }
         }

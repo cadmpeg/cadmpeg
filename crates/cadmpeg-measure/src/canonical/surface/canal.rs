@@ -11,6 +11,8 @@
 //! `B(t, s) = C + r(cos(sα)·E0 + sin(sα)·T × E0)`, and the carrier normal is
 //! the radial direction `(B − C)/r`.
 
+use std::sync::Arc;
+
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -26,7 +28,7 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};
 use crate::reason::UnavailableReason;
 use crate::tolerance::{
-    CANAL_CENTRE_RELATIVE_RESOLUTION, CANAL_DIFFERENCE_RELATIVE_STEP,
+    CANAL_CENTRE_RELATIVE_RESOLUTION, CANAL_DIFFERENCE_RELATIVE_STEP, CANAL_PLANE_TURN_RELATIVE,
     INVERSION_PARAMETER_RESOLUTION,
 };
 
@@ -116,6 +118,10 @@ pub(crate) struct CanalChart<'ir> {
     /// opposite `B_t × B_s`.
     pub(crate) normal_reversed: bool,
 }
+
+/// The parameters of a support's foot grid, each with the support point
+/// there where it has one.
+pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
 
 /// The nearest point of a support to a ball centre.
 #[derive(Debug, Clone, Copy)]
@@ -345,6 +351,29 @@ fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
     )
 }
 
+/// The rows of a 3×3 matrix.
+type Rows = [Vector3; 3];
+
+/// The gradient in the ball centre `C` of `(C − A)·T`, for the section axis
+/// `T = N·scale` with `N = g0 × g1` and `|T| = 1`, at `offset = C − A`. The
+/// term in `dT/dC` reads the distance Hessians `hessians`; it is of the
+/// order of the offset across `T` over `|N|`, which does not vanish where
+/// the contact directions turn parallel.
+fn plane_row(
+    offset: Vector3,
+    axis: Vector3,
+    scale: f64,
+    [g0, g1]: [Vector3; 2],
+    hessians: &[Rows; 2],
+) -> Vector3 {
+    let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(scale);
+    combine(&[
+        (1.0, axis),
+        (1.0, apply(&hessians[0], g1.cross(lever))),
+        (1.0, apply(&hessians[1], lever.cross(g0))),
+    ])
+}
+
 /// `result` with a failure that only states no value taken as no value.
 fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
     match result {
@@ -442,6 +471,41 @@ impl<'ir> CanalChart<'ir> {
         Ok(Self::resolution(&self.spine()?))
     }
 
+    /// The uncertainty of the parameters `(t, s)` of the surface point with
+    /// partials `partials`; infinite for a parameter the point does not
+    /// determine, and for either once it exceeds the parameter's span.
+    ///
+    /// The ball centre solves its distances to the resolution `ε` of a centre
+    /// within `r` of the point, which fixes it in the section plane only to
+    /// `δ = 2ε / |sin β|` for the contact angle `β`, `|B_s| = r·|β|`. A centre
+    /// moved by `δ` turns the directions to the point and to both feet by up
+    /// to `δ/r` each, so `s` moves by up to `2(1 + |s|)·δ / |B_s|`. It turns
+    /// the section axis by up to `2δ / (r·|sin β|)` about the spine point `A`,
+    /// which moves the section plane at the point by that times `|P − A|`
+    /// along the axis, where the section advances at `|B_t × B_s| / |B_s|`
+    /// per unit `t`.
+    pub(crate) fn parameter_uncertainty(
+        &self,
+        eval: &Eval<'_, '_>,
+        [t, s]: [f64; 2],
+        partials: &Partials,
+    ) -> Measure<[f64; 2]> {
+        let spine_chart = self.spine()?;
+        let anchor = spine_chart.point(eval, t)?;
+        let speed = partials.dv.norm();
+        let r = self.radius;
+        let sine = (speed / r).sin().abs();
+        let point = partials.point;
+        let magnitude = point.x.abs().max(point.y.abs()).max(point.z.abs());
+        let resolution = CANAL_CENTRE_RELATIVE_RESOLUTION * (2.0 * r + magnitude);
+        let spread = 2.0 * resolution / sine;
+        let section = 2.0 * (1.0 + s.abs()) * spread / speed;
+        let advance = partials.du.cross(partials.dv).norm() / speed;
+        let spine = point.distance(anchor) * 2.0 * spread / (r * sine) / advance;
+        let bound = |value: f64, span: f64| if value <= span { value } else { f64::INFINITY };
+        Ok([bound(spine, Self::span(&spine_chart)), bound(section, 1.0)])
+    }
+
     /// Whether the foot point on support `index` reads its seed.
     fn seeded(&self, index: usize) -> bool {
         match &self.supports[index] {
@@ -490,11 +554,12 @@ impl<'ir> CanalChart<'ir> {
                 }
                 let start = match chart.closed_invert(x).or(seed) {
                     Some(start) => start,
-                    None => grid_start(eval, &chart, x)?,
+                    None => self.grid_start(eval, index, &chart, x)?,
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, partials)) = refine(&chart, eval, x, start, |uv| uv, resolution)?
+                let Some((uv, partials)) =
+                    refine(&chart, eval, x, start, |uv| uv, resolution, None)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -504,6 +569,74 @@ impl<'ir> CanalChart<'ir> {
                 })
             }
         }
+    }
+
+    /// The nearest point of the parameter grid of support `index` to
+    /// `point`. The item slice keeps the grid once evaluated.
+    fn grid_start(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        chart: &Chart<'_>,
+        point: Point3,
+    ) -> Measure<[f64; 2]> {
+        let canal = (self.blend, self.placement);
+        let grid = match eval.work.known_foot_grid(eval.ctx, canal, index) {
+            Some(grid) => grid,
+            None => {
+                let (grid, units) = eval.work.charged(eval.ctx, || foot_grid(eval, chart));
+                let grid = grid?;
+                if let Some(units) = units {
+                    eval.work
+                        .keep_foot_grid(canal, index, Arc::clone(&grid), units);
+                }
+                grid
+            }
+        };
+        nearest_on_grid(&grid, point)
+    }
+
+    /// The support chart of support `index`.
+    #[cfg(test)]
+    fn support_chart(&self, index: usize) -> Chart<'ir> {
+        let CanalSupport::Surface(chart) = &self.supports[index] else {
+            panic!("a surface support");
+        };
+        (**chart).chart()
+    }
+
+    /// [`Self::grid_start`] on support `index`.
+    #[cfg(test)]
+    pub(crate) fn kept_grid_start(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        point: Point3,
+    ) -> Measure<[f64; 2]> {
+        self.grid_start(eval, index, &self.support_chart(index), point)
+    }
+
+    /// [`Self::grid_start`] on support `index` with the grid evaluated
+    /// afresh, never reused.
+    #[cfg(test)]
+    pub(crate) fn evaluated_grid_start(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        point: Point3,
+    ) -> Measure<[f64; 2]> {
+        nearest_on_grid(&foot_grid(eval, &self.support_chart(index))?, point)
+    }
+
+    /// The sections of the spine grid an inversion falls back to.
+    #[cfg(test)]
+    pub(crate) fn spine_grid_frames(&self, eval: &Eval<'_, '_>) -> Measure<()> {
+        let [low, high] = self.spine()?.domain().expect("a bounded spine");
+        for index in 0..=CANAL_INVERSION_SPINE_GRID {
+            let t = low + (high - low) * f64::from(index) / f64::from(CANAL_INVERSION_SPINE_GRID);
+            self.frame(eval, t, [None, None])?;
+        }
+        Ok(())
     }
 
     /// `foot`, the foot point of support `index` from `centre`, moved by one
@@ -573,6 +706,12 @@ impl<'ir> CanalChart<'ir> {
         })
     }
 
+    /// The distance to which a ball centre near `point` is solved.
+    fn point_resolution(&self, point: Point3) -> f64 {
+        let magnitude = point.x.abs().max(point.y.abs()).max(point.z.abs());
+        CANAL_CENTRE_RELATIVE_RESOLUTION * (self.radius + magnitude)
+    }
+
     /// The section circle at `t`, with the support feet seeded by `seeds`.
     fn frame(&self, eval: &Eval<'_, '_>, t: f64, seeds: [Option<[f64; 2]>; 2]) -> Measure<Frame> {
         let spine = self.spine()?;
@@ -582,8 +721,7 @@ impl<'ir> CanalChart<'ir> {
             .unit()
             .ok_or_else(|| no_value("the blend spine has no tangent"))?;
         let r = self.radius;
-        let magnitude = anchor.x.abs().max(anchor.y.abs()).max(anchor.z.abs());
-        let resolution = CANAL_CENTRE_RELATIVE_RESOLUTION * (r + magnitude);
+        let resolution = self.point_resolution(anchor);
         let mut centre = anchor;
         let mut seeds = seeds;
         let mut converged = None;
@@ -620,9 +758,40 @@ impl<'ir> CanalChart<'ir> {
                 distances[1] - r,
                 centre.vector_from(anchor).dot(tangent),
             ];
-            let solved = residual.iter().all(|value| value.abs() <= resolution);
+            let length = contact_cross.norm();
+            let reach = centre.vector_from(anchor);
+            let across = combine(&[(1.0, reach), (-reach.dot(tangent), tangent)]).norm();
+            let turns = length > 0.0
+                && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
+            let hessians = if turns {
+                self.distance_hessians(eval, centre, feet.map(|foot| foot.seed))?
+            } else {
+                None
+            };
+            let row = match hessians {
+                Some((_, hessians)) => {
+                    let sign = if contact_cross.dot(tangent) < 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    plane_row(reach, tangent, sign / length, gradients, &hessians)
+                }
+                None => tangent,
+            };
+            // The moves in the section plane that change one distance by one;
+            // the distances fix the centre along them to `resolution` only.
+            let det = tangent.dot(contact_cross);
+            let duals = [
+                gradients[1].cross(tangent).scale(1.0 / det),
+                tangent.cross(gradients[0]).scale(1.0 / det),
+            ];
+            let band = resolution * (1.0 + row.dot(duals[0]).abs() + row.dot(duals[1]).abs());
+            let solved = residual[0].abs() <= resolution
+                && residual[1].abs() <= resolution
+                && residual[2].abs() <= band;
             converged = solved.then_some((feet, centre));
-            let rows = [gradients[0], gradients[1], tangent];
+            let rows = [gradients[0], gradients[1], row];
             let step = solve3(rows, contact_cross, residual.map(|value| -value))
                 .ok_or_else(|| no_value("the ball centre is not determined"))?;
             let length = step.norm();
@@ -838,36 +1007,16 @@ impl<'ir> CanalChart<'ir> {
     /// the support's second partials at the foot. `None` where a support
     /// has no exact second partials there or the equations are singular.
     fn exact_rates(&self, eval: &Eval<'_, '_>, t: f64, frame: &Frame) -> Measure<Option<Rates>> {
-        let zero = Vector3::new(0.0, 0.0, 0.0);
         let spine = self.spine()?;
         let (anchor, anchor_rate) = spine.point_and_tangent(eval, t)?;
-        let centre = frame.centre;
-        let mut normals = [zero; 2];
-        let mut hessians = [[zero; 3]; 2];
-        for index in 0..2 {
-            let Some(seed) = frame.seeds[index] else {
-                return Ok(None);
-            };
-            let Some((foot, follow)) = self.follow(eval, index, centre, seed)? else {
-                return Ok(None);
-            };
-            let away = centre.vector_from(foot);
-            let distance = away.norm();
-            if !distance.is_finite() || distance <= 0.0 {
-                return Ok(None);
-            }
-            let normal = away.scale(1.0 / distance);
-            let along = components(normal);
-            hessians[index] = std::array::from_fn(|row| {
-                combine(&[
-                    (1.0, axis_unit(row)),
-                    (-1.0, follow[row]),
-                    (-along[row], normal),
-                ])
-                .scale(1.0 / distance)
-            });
-            normals[index] = normal;
-        }
+        let [Some(first), Some(second)] = frame.seeds else {
+            return Ok(None);
+        };
+        let Some((normals, hessians)) =
+            self.distance_hessians(eval, frame.centre, [first, second])?
+        else {
+            return Ok(None);
+        };
         let [g0, g1] = normals;
         let cross = g0.cross(g1);
         let length = cross.norm();
@@ -876,19 +1025,15 @@ impl<'ir> CanalChart<'ir> {
         }
         let axis = frame.axis;
         let sign = if cross.dot(axis) < 0.0 { -1.0 } else { 1.0 };
-        // `(C − A)·dT/dC·δ = lever·dN·δ` for `N = g0 × g1`, `T = sign·N/|N|`.
-        let offset = centre.vector_from(anchor);
-        let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(sign / length);
-        let plane_row = combine(&[
-            (1.0, axis),
-            (1.0, apply(&hessians[0], g1.cross(lever))),
-            (1.0, apply(&hessians[1], lever.cross(g0))),
-        ]);
-        let Some(centre_rate) = solve3(
-            [g0, g1, plane_row],
-            cross,
-            [0.0, 0.0, anchor_rate.dot(axis)],
-        ) else {
+        let row = plane_row(
+            frame.centre.vector_from(anchor),
+            axis,
+            sign / length,
+            normals,
+            &hessians,
+        );
+        let Some(centre_rate) = solve3([g0, g1, row], cross, [0.0, 0.0, anchor_rate.dot(axis)])
+        else {
             return Ok(None);
         };
         let turns = [
@@ -909,6 +1054,44 @@ impl<'ir> CanalChart<'ir> {
             beta: (x * y_rate - y * x_rate) / (x * x + y * y),
         };
         Ok(rates.is_finite().then_some(rates))
+    }
+
+    /// The unit normals `g_i = (C − P_i)/d_i` of the distances to the
+    /// supports at the ball centre `centre`, from the foot points with
+    /// parameters `seeds`, and the Hessians `(I − dP_i/dC − g_i g_iᵀ)/d_i`
+    /// of the distances; `None` where a support has no exact second partials
+    /// there.
+    fn distance_hessians(
+        &self,
+        eval: &Eval<'_, '_>,
+        centre: Point3,
+        seeds: [[f64; 2]; 2],
+    ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
+        let zero = Vector3::new(0.0, 0.0, 0.0);
+        let mut normals = [zero; 2];
+        let mut hessians: [Rows; 2] = [[zero; 3]; 2];
+        for index in 0..2 {
+            let Some((foot, follow)) = self.follow(eval, index, centre, seeds[index])? else {
+                return Ok(None);
+            };
+            let away = centre.vector_from(foot);
+            let distance = away.norm();
+            if !distance.is_finite() || distance <= 0.0 {
+                return Ok(None);
+            }
+            let normal = away.scale(1.0 / distance);
+            let along = components(normal);
+            hessians[index] = std::array::from_fn(|row| {
+                combine(&[
+                    (1.0, axis_unit(row)),
+                    (-1.0, follow[row]),
+                    (-along[row], normal),
+                ])
+                .scale(1.0 / distance)
+            });
+            normals[index] = normal;
+        }
+        Ok(Some((normals, hessians)))
     }
 
     /// The foot point of support `index` with parameters `seed`, and the
@@ -991,8 +1174,9 @@ impl<'ir> CanalChart<'ir> {
             (None, None) => [t, s],
         };
         let resolution = Self::resolution(&spine);
+        let slack = Some(self.point_resolution(point));
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let found = refine(chart, eval, point, start, normalize, resolution)?;
+            let found = refine(chart, eval, point, start, normalize, resolution, slack)?;
             Ok(found.and_then(|(uv, partials)| {
                 (partials.point.distance(point) <= tolerance).then_some(uv)
             }))
@@ -1022,6 +1206,14 @@ impl<'ir> CanalChart<'ir> {
             Err(failure) if skipped(&failure) => {}
             Err(failure) => return Err(failure),
         }
+        // The start at the nearest spine parameter runs before the spine
+        // grid is evaluated.
+        let nearest = starts.first().map(|&(_, start)| start);
+        if let Some(start) = nearest {
+            if let Some(uv) = attempt(start)? {
+                return Ok(Some(uv));
+            }
+        }
         let interval = period
             .map(|period| {
                 let low = domain.map_or(0.0, |[low, _]| low);
@@ -1043,12 +1235,21 @@ impl<'ir> CanalChart<'ir> {
                 }
             }
         }
-        let first = starts.first().copied();
-        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, start) in first
-            .into_iter()
-            .chain(starts.into_iter().take(MAX_CANAL_INVERSION_STARTS))
-        {
+        if nearest.is_none() {
+            if let Some(&(_, start)) = starts.first() {
+                if let Some(uv) = attempt(start)? {
+                    return Ok(Some(uv));
+                }
+            }
+        }
+        // The first start keeps its place among the closest starts, so that
+        // it takes one of their attempts.
+        let mut starts: Vec<(usize, (f64, [f64; 2]))> = starts.into_iter().enumerate().collect();
+        starts.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        for (position, (_, start)) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
+            if position == 0 {
+                continue;
+            }
             if let Some(uv) = attempt(start)? {
                 return Ok(Some(uv));
             }
@@ -1057,9 +1258,24 @@ impl<'ir> CanalChart<'ir> {
     }
 }
 
-/// The nearest point of a grid over the domain of a NURBS or procedural
-/// support to `point`.
-fn grid_start(eval: &Eval<'_, '_>, chart: &Chart<'_>, point: Point3) -> Measure<[f64; 2]> {
+/// The parameters of the point of `grid` nearest `point`.
+fn nearest_on_grid(grid: &FootGrid, point: Point3) -> Measure<[f64; 2]> {
+    let mut best = (f64::INFINITY, None);
+    for &(uv, at) in grid.iter() {
+        if let Some(at) = at {
+            let distance = at.distance(point);
+            if distance < best.0 {
+                best = (distance, Some(uv));
+            }
+        }
+    }
+    best.1
+        .ok_or_else(|| no_value("a blend support has no value on its parameter grid"))
+}
+
+/// The parameters of a grid over the domain of a NURBS or procedural
+/// support, each with the support point there where it has one.
+fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
     let (box_, counts) = match chart {
         Chart::Nurbs(nurbs) => (
             nurbs.domain,
@@ -1068,7 +1284,7 @@ fn grid_start(eval: &Eval<'_, '_>, chart: &Chart<'_>, point: Point3) -> Measure<
         Chart::Procedural(procedural) => (procedural.seeds, procedural.seed_counts),
         _ => return Err(no_value("a blend support has no parameter grid")),
     };
-    let mut best = (f64::INFINITY, None);
+    let mut grid = Vec::new();
     for i in 0..=counts[0] {
         for j in 0..=counts[1] {
             let uv = [(0, i), (1, j)].map(|(axis, index)| {
@@ -1079,18 +1295,13 @@ fn grid_start(eval: &Eval<'_, '_>, chart: &Chart<'_>, point: Point3) -> Measure<
                     low + (high - low) * f64::from(index) / f64::from(counts[axis])
                 }
             });
-            match chart.partials(eval, uv[0], uv[1]) {
-                Ok(partials) => {
-                    let distance = partials.point.distance(point);
-                    if distance < best.0 {
-                        best = (distance, Some(uv));
-                    }
-                }
-                Err(failure) if skipped(&failure) => {}
+            let point = match chart.partials(eval, uv[0], uv[1]) {
+                Ok(partials) => Some(partials.point),
+                Err(failure) if skipped(&failure) => None,
                 Err(failure) => return Err(failure),
-            }
+            };
+            grid.push((uv, point));
         }
     }
-    best.1
-        .ok_or_else(|| no_value("a blend support has no value on its parameter grid"))
+    Ok(grid.into())
 }

@@ -2,6 +2,7 @@
 //! Exact thread construction scopes and thread payloads.
 
 use crate::bytes::lp_utf16_bounded;
+use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_compact_construction_tail as thread_compact_tail;
 use crate::layout::thread_compact_hole_owners_prefix as hole_owners;
 use crate::layout::thread_compact_legacy_construction_tail as thread_compact_legacy_tail;
@@ -28,6 +29,8 @@ use cadmpeg_ir::report::loss::LossNote;
 pub(super) struct HoleCompanionTail {
     /// Tail offset of the preceding history-state identity.
     pub(super) previous_history_state: usize,
+    /// Tail offset of the suppression flag.
+    pub(super) flag: usize,
     /// The suppression flag.
     pub(super) suppressed: bool,
 }
@@ -37,6 +40,13 @@ pub(super) fn hole_companion_tail(tail: &[u8], thread: u32) -> Option<HoleCompan
     let first = reference(companion_tail::FIRST_COMPANION)?;
     let hole = reference(companion_tail::HOLE)?;
     let duration = View::f64_le_at(tail, companion_tail::EVALUATION_DURATION)?;
+    let flag = match tail.get(companion_tail::FLAGS..companion_tail::THIRD_COMPANION)? {
+        [0 | 1, 0, 0] => companion_tail::FLAGS,
+        [marked_flags::MARKER_VALUE, 1, marked_flags::ZERO_VALUE] => {
+            companion_tail::FLAGS + marked_flags::SUPPRESSION_FLAG
+        }
+        _ => return None,
+    };
     (tail.len() == companion_tail::LEN
         && tail.get(companion_tail::ZERO_PREFIX..companion_tail::FIRST_COMPANION)? == [0; 15]
         && tail.get(companion_tail::NULL_REFERENCE) == Some(&0)
@@ -44,19 +54,29 @@ pub(super) fn hole_companion_tail(tail: &[u8], thread: u32) -> Option<HoleCompan
         && duration.is_finite()
         && duration >= 0.0
         && reference(companion_tail::SECOND_COMPANION)? == first.checked_sub(1)?
-        && matches!(
-            tail.get(companion_tail::FLAGS..companion_tail::THIRD_COMPANION)?,
-            [0 | 1, 0, 0]
-        )
         && reference(companion_tail::THIRD_COMPANION)? == first.checked_sub(2)?
         && hole != 0
         && hole < thread
         && tail.get(companion_tail::ZERO_SUFFIX) == Some(&0))
     .then_some(HoleCompanionTail {
         previous_history_state: companion_tail::PREVIOUS_HISTORY_STATE,
-        suppressed: tail.get(companion_tail::FLAGS) == Some(&1),
+        flag,
+        suppressed: tail.get(flag) == Some(&1),
     })
 }
+
+/// The Hole that a Thread companion tail names when the tail stores
+/// `01 00 00`, which is either form (f3d.md §3.1).
+pub(super) fn ambiguous_companion_hole(tail: &[u8]) -> Option<u32> {
+    let flags = [marked_flags::MARKER_VALUE, 0, marked_flags::ZERO_VALUE];
+    (tail.get(companion_tail::FLAGS..companion_tail::THIRD_COMPANION)? == flags)
+        .then(|| super::shared_frames::marked_record_reference(tail, companion_tail::HOLE))
+        .flatten()
+}
+
+/// Tail offset of the cleared flag of a marked companion tail that stores
+/// `01 00 00`.
+pub(super) const MARKED_ACTIVE_FLAG: usize = companion_tail::FLAGS + marked_flags::SUPPRESSION_FLAG;
 
 pub(super) fn exact_thread_construction(
     bytes: &[u8],

@@ -60,6 +60,8 @@ pub(crate) enum AlibreLossCode {
     HistoryHoleShapeAssumed,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
+    HistorySpatialGeometryUnmapped,
+    HistorySpatialConstraintUnmapped,
     /// A driving dimension holds annotation geometry that the history does not map.
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
@@ -114,7 +116,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
-    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it.
+    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
+    /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
     /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,
@@ -151,6 +154,8 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceStreamsUndecoded => "source.streams-undecoded",
+            Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
+            Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
             Self::HistoryHoleShapeAssumed => "history.hole-shape-assumed",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
@@ -215,6 +220,8 @@ impl AlibreLossCode {
             | Self::HistoryOperationUnmapped
             | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
@@ -278,6 +285,8 @@ impl AlibreLossCode {
             Self::HistoryOperationUnmapped
             | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
@@ -360,6 +369,8 @@ mod tests {
                 "history.sketch-constraint-unmapped",
                 "history.hole-shape-assumed",
                 "history.sketch-geometry-unmapped",
+                "history.spatial-sketch-geometry-unmapped",
+                "history.spatial-sketch-constraint-unmapped",
                 "history.dimension-annotation-unmapped",
                 "history.edge-selection-unresolved",
                 "history.face-selection-unresolved",

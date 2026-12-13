@@ -9,6 +9,7 @@
 mod args;
 pub(crate) mod geometry_diff;
 mod render;
+mod surface_diff;
 
 use std::io::{self, Write};
 use std::path::Path;

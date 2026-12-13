@@ -647,3 +647,76 @@ fn configuration_table_folder_uses_its_class_for_the_tables_role() {
         Some(TreeNodeRole::Tables)
     );
 }
+
+/// A mate-reference group: an entry, the opener `MateReferences`, and the folder that closes it.
+fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
+    let mut entry = feature("entry", Some("36"), 0);
+    entry.kind = entry_kind.into();
+    entry.name = "entry-name".into();
+    let mut opener = feature("opener", Some("37"), 1);
+    opener.kind = opener_kind.into();
+    opener.name = "group".into();
+    let mut closer = feature("closer", Some("38"), 2);
+    closer.kind = "Folder".into();
+    closer.name = "group___EndTag___".into();
+    vec![entry, opener, closer]
+}
+
+#[test]
+fn a_mate_reference_group_has_the_mate_references_role_in_each_node() {
+    let group = mate_reference_group("any token", "MateReferences");
+    for node in &group {
+        assert_eq!(
+            feature_tree_node_role(node, &group),
+            Some(TreeNodeRole::MateReferences),
+            "{}",
+            node.id
+        );
+    }
+}
+
+#[test]
+fn a_node_outside_a_mate_reference_group_has_no_role() {
+    let mut roster = mate_reference_group("any token", "MateReferences");
+    let mut before = feature("before", Some("30"), 0);
+    before.kind = "Other".into();
+    for node in &mut roster {
+        node.ordinal += 1;
+    }
+    roster.insert(0, before.clone());
+    assert_eq!(feature_tree_node_role(&before, &roster), None);
+    let mut after = feature("after", Some("39"), 4);
+    after.kind = "Other".into();
+    roster.push(after.clone());
+    assert_eq!(feature_tree_node_role(&after, &roster), None);
+}
+
+#[test]
+fn a_group_opener_without_its_end_tag_folder_has_no_role() {
+    let mut roster = mate_reference_group("any token", "MateReferences");
+    roster[2].name = "other___EndTag___".into();
+    for node in &roster {
+        assert_eq!(feature_tree_node_role(node, &roster), None, "{}", node.id);
+    }
+    let mut renamed = mate_reference_group("any token", "Other");
+    renamed[2].name = "group___EndTag___".into();
+    for node in &renamed {
+        assert_eq!(feature_tree_node_role(node, &renamed), None, "{}", node.id);
+    }
+}
+
+#[test]
+fn a_mate_reference_node_with_a_class_or_a_parameter_has_no_role() {
+    let mut roster = mate_reference_group("any token", "MateReferences");
+    roster[0].input_class = Some("moRefPlane_c".into());
+    assert_eq!(feature_tree_node_role(&roster[0], &roster), None);
+    assert_eq!(
+        feature_tree_node_role(&roster[1], &roster),
+        Some(TreeNodeRole::MateReferences)
+    );
+    roster[0].input_class = None;
+    roster[0]
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D1"), "1".to_owned());
+    assert_eq!(feature_tree_node_role(&roster[0], &roster), None);
+}

@@ -263,18 +263,6 @@ impl<'r> Delta<'r> {
         &self.content.restored
     }
 
-    /// Node indices of the GROUP nodes the change from the target to the mark
-    /// creates.
-    pub fn created_groups(&self) -> impl Iterator<Item = u32> + '_ {
-        self.content
-            .removed
-            .iter()
-            .filter(|entry| entry.kind() == GROUP)
-            .map(|entry| entry.index())
-    }
-}
-
-impl<'r> Delta<'r> {
     /// Images, at the target, of nodes present at both marks.
     #[must_use]
     pub fn older(&self) -> &[DeltasNode<'r>] {
@@ -288,6 +276,18 @@ impl<'r> Delta<'r> {
         &self.content.removed
     }
 
+    /// Node indices of the GROUP nodes the change from the target to the mark
+    /// creates.
+    pub fn created_groups(&self) -> impl Iterator<Item = u32> + '_ {
+        self.content
+            .removed
+            .iter()
+            .filter(|entry| entry.kind() == GROUP)
+            .map(|entry| entry.index())
+    }
+}
+
+impl Delta<'_> {
     /// The preceding mark; the step ends at its state.
     #[must_use]
     pub const fn target(&self) -> PmarkState {

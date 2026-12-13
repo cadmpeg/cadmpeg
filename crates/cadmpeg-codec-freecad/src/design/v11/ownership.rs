@@ -6,6 +6,9 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::products::ProductDefinition;
 
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, ProductNodeRecord, PropertyRecord};
 use crate::product::ParentMap;
 
@@ -15,6 +18,7 @@ pub(super) fn assign(
     properties: &[PropertyRecord],
     products: &[ProductNodeRecord],
     definitions: &[ProductDefinition],
+    losses: &mut Vec<LossNote>,
 ) {
     let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
@@ -52,27 +56,72 @@ pub(super) fn assign(
             owners.entry(member).or_default().insert(body.id().as_str());
         }
     }
+    let mut candidates = HashMap::<&str, BTreeSet<&str>>::new();
+    let mut sources = HashMap::<&str, BTreeSet<String>>::new();
     for object in objects {
         let Some(&body) = members.get(object.id().as_str()) else {
             continue;
         };
-        let linked = properties_by_owner
+        for property in properties_by_owner
             .get(object.id().as_str())
             .into_iter()
             .flatten()
-            .flat_map(|property| property.links())
-            .flatten()
-            .filter(|link| link.document().is_none() && link.document_attribute().is_none())
-            .filter_map(crate::native::LinkTarget::object);
+        {
+            for sketch in property
+                .links()
+                .iter()
+                .flatten()
+                .filter(|link| link.document().is_none() && link.document_attribute().is_none())
+                .filter_map(crate::native::LinkTarget::object)
+                .filter(|target| sketches.contains(target))
+            {
+                candidates.entry(sketch).or_default().insert(body);
+                if !owners.contains_key(sketch) {
+                    let kind = if super::super::operand::is_sketch_carrier(&property.name) {
+                        "operand"
+                    } else {
+                        "fallback"
+                    };
+                    sources.entry(sketch).or_default().insert(format!(
+                        "{kind} {}.{}",
+                        object.id().as_str(),
+                        property.name
+                    ));
+                }
+            }
+        }
         for sketch in object
             .dependencies
             .iter()
             .map(String::as_str)
-            .chain(linked)
             .filter(|target| sketches.contains(target))
         {
-            owners.entry(sketch).or_default().insert(body);
+            candidates.entry(sketch).or_default().insert(body);
+            if !owners.contains_key(sketch) {
+                sources
+                    .entry(sketch)
+                    .or_default()
+                    .insert(format!("fallback {}.ObjectDeps", object.id().as_str()));
+            }
         }
+    }
+    for sketch in sketches {
+        if owners.contains_key(sketch) {
+            continue;
+        }
+        let Some(bodies) = candidates.remove(sketch) else {
+            continue;
+        };
+        let action = if bodies.len() == 1 {
+            "inferred"
+        } else {
+            "withheld"
+        };
+        losses.push(FreecadLossCode::DesignComponentUnstated.note(format!(
+            "sketch {sketch:?}: component {action}; candidate Bodies {bodies:?}; links {:?}",
+            sources.get(sketch)
+        )));
+        owners.insert(sketch, bodies);
     }
     let definitions = definitions
         .iter()

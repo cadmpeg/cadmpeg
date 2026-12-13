@@ -178,6 +178,42 @@ fn pcurve_containment_finds_a_point_on_a_linear_pcurve() {
 }
 
 #[test]
+fn pcurve_containment_keeps_the_midpoint_when_the_inverse_span_overflows() {
+    use crate::eval::nurbs_pcurve_contains_point;
+    use crate::math::Point2;
+
+    let width = f64::MIN_POSITIVE / 16.0;
+    let knots = [0.0, 0.0, width, width];
+    let poles = [Point2::new(0.0, 0.0), Point2::new(width, 0.0)];
+    let middle = Point2::new(width / 2.0, 0.0);
+    assert_eq!(
+        nurbs_pcurve_contains_point(1, &knots, &poles, None, middle, 0.0),
+        Some(true)
+    );
+}
+
+#[test]
+fn pcurve_containment_leaves_an_exhausted_search_undecided() {
+    use crate::eval::nurbs_pcurve_contains_point;
+    use crate::math::Point2;
+
+    // The first span sets a speed bound too large to reject the constant tail.
+    let origin = Point2::new(0.0, 0.0);
+    let poles = [Point2::new(1.0e20, 0.0), origin, origin];
+    assert_eq!(
+        nurbs_pcurve_contains_point(
+            1,
+            &[0.0, 0.0, 1.0, 2.0, 2.0],
+            &poles,
+            None,
+            Point2::new(0.0, 1.0),
+            0.0,
+        ),
+        None
+    );
+}
+
+#[test]
 fn nearest_interval_heap_preserves_descending_order() {
     use crate::scalar::FiniteReal;
     let boundaries =

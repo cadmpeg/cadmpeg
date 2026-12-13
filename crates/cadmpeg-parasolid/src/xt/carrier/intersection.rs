@@ -295,6 +295,17 @@ pub struct SupportUvRecord {
     pub pos: usize,
 }
 
+/// The reading of an open chart end whose LIMIT reference names no LIMIT
+/// record and that no unique EDGE endpoint pair witnesses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbsentLimit {
+    /// The construction stores no curve.
+    Refused,
+    /// The chart endpoint, which lies on both supports, stands for the exact
+    /// end within `chordal_error`.
+    ChartEnd,
+}
+
 /// A decoded surface-intersection construction and its solved chart cache.
 #[derive(Debug, Clone)]
 pub struct IntersectionCurve {
@@ -319,6 +330,8 @@ pub struct IntersectionCurve {
     pub(crate) ext_support_uv: SupportUv,
     /// The start and end that a terminator singularity extends past the chart.
     pub(crate) terminator_extended: [bool; 2],
+    /// Whether a chart endpoint stands for an end by [`AbsentLimit::ChartEnd`].
+    pub(crate) limit_absent: bool,
     /// Whether the chart Hvec array holds rows after its `chart_count` rows.
     pub(crate) rows_after_chart: bool,
 }
@@ -493,12 +506,20 @@ fn scan(
     point_layout: ChartPointLayout,
 ) -> Result<CurveScan, CodecError> {
     let graph = topology::Graph::parse(stream, layout);
-    scan_with_graph(layout, stream, &graph, kind, point_layout)
+    scan_with_graph(
+        layout,
+        stream,
+        &graph,
+        kind,
+        point_layout,
+        AbsentLimit::Refused,
+    )
 }
 
 /// Decode chart-backed constructions from an already parsed topology graph.
 ///
 /// The graph and `layout` must come from the same stream and host profile.
+/// `absent_limit` is the host reading of an end whose LIMIT is absent.
 ///
 /// # Errors
 ///
@@ -509,6 +530,7 @@ pub(crate) fn scan_with_graph(
     graph: &topology::Graph,
     kind: XtKind,
     point_layout: ChartPointLayout,
+    absent_limit: AbsentLimit,
 ) -> Result<CurveScan, CodecError> {
     let starts = graph.record_starts();
     let uv = uv_records(stream, starts);
@@ -532,6 +554,7 @@ pub(crate) fn scan_with_graph(
         },
         graph,
         constructions,
+        absent_limit,
     )?;
     scan.unread = unread;
     Ok(scan)
@@ -580,12 +603,10 @@ fn scan_with_auxiliaries(
     maps: AuxiliaryMaps<'_>,
     graph: &topology::Graph,
     constructions: Vec<CompositeCurve>,
+    absent_limit: AbsentLimit,
 ) -> Result<CurveScan, CodecError> {
     let AuxiliaryMaps {
-        charts,
-        terms,
-        uv,
-        bridges,
+        terms, uv, bridges, ..
     } = maps;
     let referenced_curves = graph.referenced_curve_xmts();
     let mut result = CurveScan::default();
@@ -614,7 +635,7 @@ fn scan_with_auxiliaries(
         }
     }
     for construction in constructions.iter().copied() {
-        match enrich(construction, charts, terms, uv, bridges, graph) {
+        match enrich(construction, maps, graph, absent_limit) {
             Ok(curve) => {
                 result.constructions.push(construction);
                 result.curves.push(curve);
@@ -664,12 +685,16 @@ fn scan_with_auxiliaries(
 
 fn enrich(
     construction: CompositeCurve,
-    charts: &BTreeMap<u32, Chart>,
-    terms: &BTreeMap<u32, TermWitness>,
-    uv: &BTreeMap<u32, SupportUvValues>,
-    bridges: &BTreeMap<u32, u32>,
+    maps: AuxiliaryMaps<'_>,
     graph: &topology::Graph,
+    absent_limit: AbsentLimit,
 ) -> Result<IntersectionCurve, EnrichError> {
+    let AuxiliaryMaps {
+        charts,
+        terms,
+        uv,
+        bridges,
+    } = maps;
     let chart = construction.references[2]
         .and_then(|target| charts.get(&u32::from(target)))
         .ok_or(Rejection::MissingChart)?;
@@ -687,35 +712,35 @@ fn enrich(
     let closed_chart = serialized_terms.iter().all(Option::is_none)
         && Point3::distance(chart_endpoints[0], chart_endpoints[1])
             <= chart_allowance(chart.fit_tolerance);
+    let mut limit_absent = false;
     if !closed_chart && serialized_terms.iter().any(Option::is_none) {
-        let topology_endpoints = graph
+        let witnessed = graph
             .unique_curve_edge_witness(construction.xmt)
-            .map(|witness| witness.endpoints)
-            .ok_or_else(|| {
-                if serialized_terms[0].is_none() {
+            .is_some_and(|witness| {
+                [[0usize, 1usize], [1usize, 0usize]]
+                    .into_iter()
+                    .filter(|permutation| {
+                        permutation.iter().enumerate().all(|(ordinal, topology)| {
+                            Point3::distance(
+                                chart_endpoints[ordinal],
+                                witness.endpoints[*topology].get(),
+                            ) <= chart_allowance(chart.fit_tolerance)
+                        })
+                    })
+                    .count()
+                    == 1
+            });
+        match (witnessed, absent_limit) {
+            (true, _) => {}
+            (false, AbsentLimit::ChartEnd) => limit_absent = true,
+            (false, AbsentLimit::Refused) => {
+                return Err((if serialized_terms[0].is_none() {
                     Rejection::MissingStartTerm
                 } else {
                     Rejection::MissingEndTerm
-                }
-            })?;
-        let matching_permutations = [[0usize, 1usize], [1usize, 0usize]]
-            .into_iter()
-            .filter(|permutation| {
-                permutation.iter().enumerate().all(|(ordinal, topology)| {
-                    Point3::distance(
-                        chart_endpoints[ordinal],
-                        topology_endpoints[*topology].get(),
-                    ) <= chart_allowance(chart.fit_tolerance)
                 })
-            })
-            .count();
-        if matching_permutations != 1 {
-            return Err((if serialized_terms[0].is_none() {
-                Rejection::MissingStartTerm
-            } else {
-                Rejection::MissingEndTerm
-            })
-            .into());
+                .into());
+            }
         }
     }
     let (primary_support, secondary_support) =
@@ -752,14 +777,17 @@ fn enrich(
         support_uv,
         ext_support_uv,
         terminator_extended,
+        limit_absent,
         rows_after_chart: chart.rows_after_count,
     })
 }
 
 /// The chart samples bounded by the serialized hard limits.
 ///
-/// A terminator whose singularity misses its chart endpoint but whose branch
-/// point lies on it extends a chord-parameterized chart by the singularity.
+/// A terminator within the chart's allowance of its chart endpoint replaces
+/// that approximate endpoint at the endpoint's parameter. A terminator whose
+/// singularity misses its chart endpoint but whose branch point lies on it
+/// extends a chord-parameterized chart by the singularity.
 fn terminated_samples(
     chart: &Chart,
     witnesses: [Option<TermWitness>; 2],
@@ -773,6 +801,9 @@ fn terminated_samples(
             continue;
         };
         if Point3::distance(witness.point, endpoints[end]) <= tolerance {
+            samples = samples
+                .with_endpoint(end, witness.point)
+                .ok_or(Rejection::EndpointMismatch)?;
             continue;
         }
         samples = witness

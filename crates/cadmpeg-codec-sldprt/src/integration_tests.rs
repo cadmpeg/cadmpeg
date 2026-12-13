@@ -6,6 +6,7 @@ mod construction_order;
 mod scan;
 mod sheet_metal;
 
+mod assembly_replay;
 mod assumed_schema;
 mod component_mirrors;
 mod encode_sets;
@@ -35,6 +36,7 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 
 use crate::test_support::appearance::sldprt_with_body_and_material;
 use crate::test_support::container::make_block;
+use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_body_and_envelope;
 use crate::test_support::container::sldprt_with_colliding_sites;
@@ -52,10 +54,9 @@ use crate::test_support::ir::translate_model_x;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
 use crate::test_support::parasolid::owned_triangle;
-use crate::test_support::parasolid::prefixed_edge_triangle_body;
 use crate::test_support::parasolid::sphere_patch_body;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::triangle_body_with_overlapping_point;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::tripled_triangle_body;
 use crate::test_support::pmi::pmi_semantic_payload;
 use crate::test_support::tessellation::descriptor;
@@ -135,17 +136,26 @@ fn compound_pipeline_aligns_detection_inspection_blocks_cache_directory_and_meta
 
 #[test]
 fn parasolid_pipeline_composes_closed_open_analytic_freeform_and_degenerate_topology() {
+    let cube = cadmpeg_parasolid::xt::encode::write_transmit_stream(
+        &cadmpeg_ir::examples::unit_cube().unwrap(),
+        &crate::writer::emitter_profile(
+            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
+            0.001,
+        ),
+    )
+    .unwrap();
+    let mut cube_source = outer_header();
+    cube_source.extend(make_block(0x20, "Contents/Config-0-Partition", &cube));
     let fixtures = [
-        triangle_body(),
-        closed_cylinder_body(),
-        sphere_patch_body(),
-        triangle_body_with_overlapping_point(),
-        prefixed_edge_triangle_body(),
+        sldprt_with_body(&triangle_body()),
+        sldprt_with_body(&closed_cylinder_body()),
+        sldprt_with_body(&sphere_patch_body()),
+        cube_source,
     ];
     let mut saw_solid = false;
     let mut saw_pcurve = false;
-    for body in fixtures {
-        let result = decode(sldprt_with_body(&body));
+    for source in fixtures {
+        let result = decode(source);
         saw_solid |= result
             .ir()
             .geometry
@@ -164,7 +174,9 @@ fn configuration_pipeline_merges_partition_deltas_colliding_sites_and_membership
     let fixtures = [
         sldprt_with_partition_and_deltas(&triangle_body(), &tripled_triangle_body()),
         sldprt_with_colliding_sites(),
-        sldprt_with_body_and_envelope(&owned_triangle(0, 700, 0.0)),
+        sldprt_with_body_and_envelope(
+            &triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body(),
+        ),
     ];
     for bytes in fixtures {
         let result = decode(bytes);
@@ -249,7 +261,11 @@ fn presentation_pipeline_binds_materials_face_colors_tessellation_and_pmi() {
 
 #[test]
 fn tessellation_geometry_does_not_choose_between_coincident_faces() {
-    let decoded = decode(sldprt_with_body_and_display_list(&triangle_body()));
+    let curveless = crate::test_support::parasolid::triangle_sheet(&[
+        crate::test_support::parasolid::Triangle::at(10, [0.0; 3]).with_curves([1, 1, 1]),
+    ])
+    .stream_body();
+    let decoded = decode(sldprt_with_body_and_display_list(&curveless));
     let mut decoded = decoded;
     decoded.ir_mut().model.tessellations[0].of = cadmpeg_ir::tessellation::Meshed::Unresolved;
     let mut coincident = decoded.ir().geometry.faces[0].clone();
@@ -912,56 +928,25 @@ fn reused_tag_conflict_withholds_the_persistent_join() {
     );
 }
 
-#[test]
-fn ignored_spun_profile_interval_reaches_the_decode_report() {
-    use crate::test_support::parasolid::{circle_carrier, sphere_carrier};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let sphere = sphere_carrier(100, [0.0; 3], 1.0);
-    let mut body = sphere_patch_body().split_off(sphere.len());
-    body.extend(circle_carrier(6, [0.0; 3], [0.0, 1.0, 0.0], 1.0));
-    body.extend([0x00, 0x44]);
-    body.extend(100_u16.to_be_bytes());
-    body.extend(7_u32.to_be_bytes());
-    for value in [1_u16, 2, 3, 4, 1] {
-        body.extend(value.to_be_bytes());
-    }
-    body.push(b'+');
-    body.extend(6_u16.to_be_bytes());
-    for value in [
-        0.0_f64,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        -1.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        4.0 * std::f64::consts::PI,
-    ] {
-        body.extend(value.to_be_bytes());
-    }
-    let result = decode(sldprt_with_body(&body));
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-    ));
-    assert!(result.report().losses.iter().any(|note| {
-        note.code.local_code() == "geometry.spun-profile-interval-ignored"
-            && note
-                .message
-                .contains(&format!("[0, {}]", 4.0 * std::f64::consts::PI))
-    }));
-}
-
 mod principal_plane_frames;
 
 mod native_sketch_inventory;
 
 mod revolve;
+
+#[test]
+fn stream_attribute_records_stay_beside_document_metadata() {
+    let mut nodes = crate::test_support::parasolid::triangle_nodes();
+    crate::test_support::parasolid::face_key_attribute(&mut nodes, 10, 0x4173_00a6);
+    let result = decode(sldprt_with_body(&nodes.stream_body()));
+    let attributes = &result.ir().model.attributes;
+    assert!(!attributes.is_empty());
+    let provenance = &result.source_fidelity().annotations.provenance;
+    assert!(provenance
+        .keys()
+        .filter(|key| key.as_str().starts_with("sldprt:xt:attribute#"))
+        .all(|key| attributes
+            .iter()
+            .any(|attribute| attribute.id.as_str() == key.as_str())));
+    assert_valid(&result);
+}

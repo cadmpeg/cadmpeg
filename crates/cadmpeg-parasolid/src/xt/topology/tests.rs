@@ -1545,6 +1545,52 @@ fn fin_followed_by_an_attribute_name_survives_overlapping_tag_matches() {
         .is_some());
 }
 
+#[test]
+fn face_frames_preserve_each_stored_sense() {
+    for (marker, expected) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
+        let mut stream = topology_partition_stream();
+        let face = stream
+            .windows(4)
+            .position(|window| window == [0, 14, 0, 4])
+            .expect("face record");
+        stream[face + 28] = marker;
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        let fields = graph
+            .get(NodeKind::Face, 4)
+            .and_then(Node::face_fields)
+            .expect("FACE 4");
+        assert_eq!(fields.sense, expected);
+        assert!(fields.sense_stated);
+    }
+}
+
+#[test]
+fn ownership_faces_preserve_each_stored_sense() {
+    for (marker, expected) in [
+        (b'+', Sense::Forward),
+        (b'-', Sense::Reversed),
+        (0, Sense::Forward),
+        (b'?', Sense::Forward),
+    ] {
+        let mut bytes = vec![0; 39];
+        for offset in [8, 18, 20, 22, 24, 26] {
+            put_ref(&mut bytes, offset, 2);
+        }
+        bytes[28] = marker;
+        let node = Node {
+            kind: NodeKind::Face,
+            xmt: crate::xmt::NonNullXmt::try_from(5).unwrap(),
+            pos: 0,
+            end: bytes.len(),
+            shift: 0,
+            bytes,
+        };
+        let fields = node.face_fields().expect("FACE fields");
+        assert_eq!(fields.sense, expected);
+        assert_eq!(fields.sense_stated, matches!(marker, b'+' | b'-'));
+    }
+}
+
 mod child_lists {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1687,4 +1733,64 @@ mod child_lists {
         links.0.get_mut(&2).unwrap().child = Some(NULL);
         assert!(parts(&links, &[2], &all_selected()).is_empty());
     }
+}
+
+/// A triangle loop of FINs 30, 31, and 32 on edges 40, 41, and 42. Every FIN
+/// states a forward and a backward link; `forward_of_30` is FIN 30's forward
+/// link.
+fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
+    let mut stream = topology_partition_stream();
+    let loop_ = stream
+        .windows(4)
+        .position(|window| window == [0, 15, 0, 5])
+        .expect("loop record");
+    put_ref(&mut stream, loop_ + 10, 30);
+    for (fin_xmt, forward, backward, edge) in [
+        (30u16, forward_of_30, 32u16, 40u16),
+        (31, 32, 30, 41),
+        (32, 30, 31, 42),
+    ] {
+        let mut fin = record(17, 23);
+        put_ref(&mut fin, 2, fin_xmt);
+        put_ref(&mut fin, 6, 5); // loop
+        put_ref(&mut fin, 8, forward);
+        put_ref(&mut fin, 10, backward);
+        put_ref(&mut fin, 12, 10); // vertex
+        put_ref(&mut fin, 14, 1); // no partner fin
+        put_ref(&mut fin, 16, edge);
+        put_ref(&mut fin, 18, 1); // no fin curve
+        fin[22] = b'+';
+        stream.extend_from_slice(&fin);
+        let mut edge_record = record(16, 32);
+        put_ref(&mut edge_record, 2, edge);
+        put_f64(&mut edge_record, 10, 0.000_3);
+        put_ref(&mut edge_record, 18, fin_xmt);
+        put_ref(&mut edge_record, 24, 9); // curve
+        stream.extend_from_slice(&edge_record);
+    }
+    stream
+}
+
+/// Every FIN of a doubly linked triangle stores a forward link, and the
+/// forward link of FIN 30 names FIN 32, whose backward link names FIN 31.
+/// The ring follows the closed backward links, in forward order.
+#[test]
+fn an_unpaired_forward_link_among_forward_links_keeps_the_forward_ring() {
+    let stream = doubly_linked_triangle_stream(32);
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert!(graph.face_loop_rings(4).is_err());
+    let rings = graph
+        .face_loop_rings_reading(4, super::UnpairedFinLink::BackwardRing)
+        .expect("the ring closes");
+    assert_eq!(rings, vec![(5, vec![30, 31, 32])]);
+    assert!(graph.ring_forward_link_unpaired(5, &rings[0].1));
+}
+
+#[test]
+fn a_reciprocal_ring_has_no_unpaired_forward_link() {
+    let stream = doubly_linked_triangle_stream(31);
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    let rings = graph.face_loop_rings(4).expect("the ring closes");
+    assert_eq!(rings, vec![(5, vec![30, 31, 32])]);
+    assert!(!graph.ring_forward_link_unpaired(5, &rings[0].1));
 }

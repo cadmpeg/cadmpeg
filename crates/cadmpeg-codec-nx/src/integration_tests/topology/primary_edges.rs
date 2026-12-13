@@ -681,11 +681,11 @@ fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
 fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
     [
         ("lattice", 36, 35),
-        ("mesh", 34, 34),
-        ("polyline", 34, 34),
+        ("mesh", 34, 33),
+        ("polyline", 34, 33),
         ("boundary_lattice", 36, 36),
-        ("boundary_mesh", 34, 34),
-        ("boundary_polyline", 34, 34),
+        ("boundary_mesh", 34, 33),
+        ("boundary_polyline", 34, 33),
         ("mesh_offset_data", 34, 34),
         ("child", 12, 29),
         ("lowest_node_id", 5, 29),
@@ -699,7 +699,7 @@ fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
 #[test]
 fn terminated_declared_body_that_a_shell_names_is_admitted_with_its_unprojected_fields() {
     use crate::test_support::test_streams::primary_terminated_declared_body_stream;
-    for form in [27, 29, 34, 35, 36] {
+    for form in [27, 29, 33, 34, 35, 36] {
         let all = unprojected_fields(form);
         for set in [&[][..], &all[..]] {
             let bytes = primary_terminated_declared_body_stream(form, set);
@@ -720,14 +720,14 @@ fn terminated_declared_body_that_a_shell_names_is_admitted_with_its_unprojected_
 #[test]
 fn terminated_declared_body_that_no_shell_names_keeps_the_base_layout_rule() {
     use crate::test_support::test_streams::declared_body;
-    for form in [27, 29, 34, 35, 36] {
+    for form in [27, 29, 33, 34, 35, 36] {
         let mut bytes = header(13006, true);
         let start = bytes.len();
         bytes.extend(declared_body(form, 3, &[]));
         bytes.extend(END);
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
-            let refused = form >= 34;
+            let refused = form >= 33;
             assert_eq!(
                 graph.kind_count(NodeKind::Body),
                 usize::from(!refused),

@@ -13,13 +13,12 @@ use crate::test_support::container::add_solidworks_version;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::parasolid::bridge_owned;
 use crate::test_support::parasolid::entity51;
 use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
-use crate::test_support::parasolid::plane_carrier;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::test_support::tessellation::descriptor;
 use crate::SldprtCodec;
@@ -431,17 +430,16 @@ fn decode_preserves_ambiguous_materials_without_fabricating_ownership() {
 #[test]
 fn decode_binds_entity53_color_to_face() {
     use cadmpeg_ir::appearance::AppearanceTarget;
-    let mut body = Vec::new();
-    body.extend(face_color_definition());
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(
+    let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
+    face_color_definition(&mut body_nodes);
+    body_nodes.record(&entity51(
         1,
         700,
         FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
+        &[10, 0, 0, 0, 0, 900],
     ));
-    body.extend(entity53_color(900, [0.25, 0.5, 0.75]));
-    body.extend(owned_triangle(0, 700, 0.0));
+    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    let body = body_nodes.stream_body();
     // The fixture declares a `swVersion` so the exact loss count below stays a
     // statement about appearance binding. Without one the part classifies as
     // `sldprt:unknown` and picks up `source.dialect-unverified`, which has
@@ -484,30 +482,29 @@ fn decode_binds_entity53_color_to_face() {
 fn decode_does_not_bind_color_to_an_unemitted_face() {
     use cadmpeg_ir::appearance::AppearanceTarget;
 
-    let mut body = Vec::new();
-    body.extend(face_color_definition());
-    body.extend(entity51(
+    let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
+    face_color_definition(&mut body_nodes);
+    body_nodes.record(&entity51(
         1,
         700,
         FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
+        &[10, 0, 0, 0, 0, 900],
     ));
-    body.extend(entity53_color(900, [0.25, 0.5, 0.75]));
-    body.extend(entity51(
+
+    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    body_nodes.record(&entity51(
         1,
         701,
         FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 901],
+        &[110, 0, 0, 0, 0, 901],
     ));
-    body.extend(entity53_color(901, [0.75, 0.5, 0.25]));
-    body.extend(owned_triangle(0, 700, 0.0));
-    body.extend(plane_carrier(
-        200,
-        [2.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    body.extend(bridge_owned(110, 1, 200, 701));
+
+    body_nodes.record(&entity53_color(901, [0.75, 0.5, 0.25]));
+    body_nodes
+        .plane(200, [2.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .face(110, 901, 1, 200, true, (1, 1), 701);
+
+    let body = body_nodes.stream_body();
 
     let result = SldprtCodec
         .decode(
@@ -527,25 +524,23 @@ fn decode_does_not_bind_color_to_an_unemitted_face() {
             .count(),
         1
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    assert!(report.is_ok(), "{:?}", report.findings);
 }
 
 #[test]
 fn decode_binds_adjacent_entity53_color_to_disc14_face() {
     use cadmpeg_ir::appearance::AppearanceTarget;
-    let mut body = Vec::new();
-    body.extend(face_color_definition());
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(
+    let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
+    face_color_definition(&mut body_nodes);
+    body_nodes.record(&entity51(
         1,
         700,
         FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 0],
+        &[10, 0, 0, 0, 0, 0],
     ));
-    body.extend(entity53_color(901, [1.0, 0.125, 0.0]));
-    body.extend(owned_triangle(0, 700, 0.0));
+    body_nodes.record(&entity53_color(901, [1.0, 0.125, 0.0]));
+    let body = body_nodes.stream_body();
     let mut cur = Cursor::new(sldprt_with_body(&body));
     let result = SldprtCodec
         .decode(&mut cur, &DecodeOptions::default())

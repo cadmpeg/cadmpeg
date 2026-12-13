@@ -6552,6 +6552,158 @@ anchor = "upper:f64[3]"
 
 
 [[record]]
+name = "pm_dc_sheet_metal_cut_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "identifies a sheet-metal Cut with 20 or 34 property slots"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs"
+
+[[record.field]]
+name = "operation"
+type = "u32"
+source = "spec"
+anchor = "Slot 0 references the part-operation enumeration `(5, 2)`"
+
+[[record.field]]
+name = "extent"
+type = "u32"
+source = "spec"
+anchor = "Slot 6 references an extent enumeration of type 11"
+
+[[record]]
+name = "pm_dc_sheet_metal_cut_compact_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "The 20-property Cut"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature.rs"
+note = "The result collection is slot 19. Other operand roles use the extrusion reading with a layout-assumption loss."
+
+[[record.field]]
+name = "result_collection"
+type = "u32"
+source = "spec"
+anchor = "a result object collection in slot 19"
+
+
+[[record.field]]
+name = "distance"
+type = "u32"
+source = "spec"
+anchor = "Slot 4 references the distance parameter"
+
+[[record.field]]
+name = "taper"
+type = "u32"
+source = "spec"
+anchor = "Slot 5 references the taper parameter"
+
+[[record.field]]
+name = "cut_across_bends"
+type = "u32"
+source = "spec"
+anchor = "Slot 16 is the cut-across-bends Boolean"
+
+[[record.field]]
+name = "cut_normal_to_flat"
+type = "u32"
+source = "spec"
+anchor = "Slot 18 is the cut-normal-to-flat Boolean"
+
+[[record]]
+name = "pm_dc_sheet_metal_cut_long_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "The 34-property Cut"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs"
+note = "Slots 0 through 7 and 15 have the 20-property roles. The result collection is slot 26; the extrusion slot-23 copy is null."
+
+[[record.field]]
+name = "result_collection"
+type = "u32"
+source = "spec"
+anchor = "Slot 26 is its result object collection"
+
+[[record.field]]
+name = "cut_across_bends"
+type = "u32"
+source = "spec"
+anchor = "reads slot 31 as the cut-across-bends Boolean"
+
+[[record.field]]
+name = "cut_normal_to_flat"
+type = "u32"
+source = "spec"
+anchor = "slot 33 as the cut-normal-to-flat Boolean"
+
+[[record]]
+name = "pm_dc_sheet_metal_seam_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "The Corner Seam slots are:"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/corner.rs"
+
+[[record.field]]
+name = "slot_0"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_1"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_2"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_3"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_4"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_5"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_12"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_13"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_18"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_19"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+
+[[record]]
 name = "pm_dc_member_curve_weight_lane"
 kind = "slot"
 section = "12"

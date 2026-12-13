@@ -89,6 +89,9 @@ cadmpeg_ir::loss_codes! {
     IntersectionTerminatorChordAssumed => ("intersection.terminator-chord-assumed", Warning, ObjectRecordsUntransferred),
     /// An intersection chart reads the first `chart_count` rows of a longer Hvec array.
     IntersectionChartCountAssumed => ("intersection.chart-count-assumed", Warning, ObjectRecordsUntransferred),
+    /// An open intersection chart end whose LIMIT is absent keeps the chart
+    /// endpoint as the exact end.
+    IntersectionLimitAbsentAssumed => ("intersection.limit-absent-assumed", Warning, ObjectRecordsUntransferred),
     /// A trimmed curve whose stored parameters leave the knot domain of its
     /// intersection chart takes the chart between those parameters.
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
@@ -181,6 +184,10 @@ cadmpeg_ir::loss_codes! {
     /// A face loop states no resolvable coedge ring: it is omitted, and its face
     /// is stated partial.
     TopologyLoopRingUnresolved => ("topology.loop-ring-unresolved", Warning, TopologyNotTransferred),
+    /// A face loop's FIN ring follows its closed backward links because a FIN
+    /// forward link names no reciprocal backward link of the loop: the
+    /// unpaired forward link is not read.
+    TopologyFinLinkUnpairedAssumed => ("topology.fin-link-unpaired-assumed", Warning, TopologyGaugeSubstituted),
     /// A face's linked loop boundary cannot be admitted: it is omitted, and the
     /// face is stated partial.
     TopologyFaceLoopUnresolved => ("topology.face-loop-unresolved", Warning, TopologyNotTransferred),
@@ -190,6 +197,8 @@ cadmpeg_ir::loss_codes! {
     /// A face states no loop on a plane, cylinder, or cone, which no face
     /// covers whole: its boundary is unstated, and the face is stated partial.
     TopologyFaceBoundaryUnstated => ("topology.face-boundary-unstated", Warning, TopologyNotTransferred),
+    /// A FACE whose sense byte is neither `+` nor `-` keeps the forward sense.
+    TopologyFaceSenseInvalid => ("topology.face-sense-invalid", Warning, DecodeDiagnostic),
     /// A BODY that a SHELL names, that has no emitted SHELL, and that the
     /// stream graph does not hold as a node is withheld.
     TopologyShellWithheld => ("topology.shell-withheld", Warning, TopologyNotTransferred),
@@ -297,6 +306,13 @@ pub(crate) fn project_issue_loss(
         } => NxLossCode::TopologyLoopRingUnresolved.note(format!(
             "parasolid#{stream} LOOP {loop_xmt} of {face} states no resolvable coedge ring: loop {loop_id} is omitted, and face {face} is stated partial"
         )),
+        XtProjectIssue::FinForwardLinkUnpaired {
+            stream,
+            loop_xmt,
+            face_xmt,
+        } => NxLossCode::TopologyFinLinkUnpairedAssumed.note(format!(
+            "parasolid#{stream} LOOP {loop_xmt} of FACE {face_xmt} holds a FIN forward link that names no reciprocal backward link of the loop: the ring follows its closed backward links, and the unpaired forward link is not read"
+        )),
         XtProjectIssue::FaceLoopUnresolved {
             stream,
             face_xmt,
@@ -324,6 +340,13 @@ pub(crate) fn project_issue_loss(
             surface,
         } => NxLossCode::TopologyFaceBoundaryUnstated.note(format!(
             "parasolid#{stream} FACE {face_xmt} states no loop on a {surface}, which no face covers whole: face {face} is stated partial"
+        )),
+        XtProjectIssue::FaceSenseUnstated {
+            stream,
+            face_xmt,
+            face,
+        } => NxLossCode::TopologyFaceSenseInvalid.note(format!(
+            "parasolid#{stream} FACE {face_xmt} stores a sense byte that is neither `+` nor `-`: face {face} keeps the forward sense"
         )),
         XtProjectIssue::BodyWithheld { stream, body_xmt } => NxLossCode::TopologyShellWithheld
             .note(format!(
@@ -480,6 +503,11 @@ pub(crate) fn xt_loss(
         XtLoss::IntersectionChartCountAssumed { stream, offset } => {
             NxLossCode::IntersectionChartCountAssumed.note(format!(
                 "parasolid#{stream} intersection at byte {offset} reads the first chart_count rows of a longer chart Hvec array."
+            ))
+        }
+        XtLoss::IntersectionLimitAbsent { stream, offset } => {
+            NxLossCode::IntersectionLimitAbsentAssumed.note(format!(
+                "parasolid#{stream} intersection at byte {offset} names a LIMIT record that the stream does not hold; the chart endpoint stands for the exact curve end within the chart's chordal_error."
             ))
         }
         XtLoss::IntersectionTerminatorChordAssumed { stream, offset } => {
@@ -659,6 +687,7 @@ mod tests {
                 "carrier.polyline-parameter-assumed",
                 "intersection.terminator-chord-assumed",
                 "intersection.chart-count-assumed",
+                "intersection.limit-absent-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
                 "intersection.cache-tolerance-unverified",
@@ -700,9 +729,11 @@ mod tests {
                 "carrier.polyline-not-transferred",
                 "geometry.not-transferred",
                 "topology.loop-ring-unresolved",
+                "topology.fin-link-unpaired-assumed",
                 "topology.face-loop-unresolved",
                 "topology.vertex-loop-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.face-sense-invalid",
                 "topology.shell-withheld",
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",

@@ -219,9 +219,9 @@ struct WriteOutcome {
 /// offset of a local header the physical ledger states for its name, then
 /// those the ledger places nowhere, in arena order.
 fn entry_order<'e>(
-    entries: &'e [EntryRecord],
+    entries: &'e [EntryRecord<'e>],
     physical_ledger: &[ArchiveSpan],
-) -> Vec<&'e EntryRecord> {
+) -> Vec<&'e EntryRecord<'e>> {
     let mut offsets = HashMap::new();
     for span in physical_ledger {
         if let ArchiveSpanRole::LocalSignature(name) = &span.role {

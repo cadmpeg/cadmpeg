@@ -129,12 +129,11 @@ pub(crate) fn write_step_outcome(
     }
     b.drop_non_finite();
     b.note_written();
-    let outcome = b.finish_outcome();
-    let lines = b.emitter.into_lines();
+    let (outcome, emitter) = b.finish();
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    for line in &lines {
+    for line in emitter.into_lines() {
         writeln!(w, "{line}")?;
     }
     writeln!(w, "ENDSEC;")?;
@@ -481,6 +480,7 @@ pub(crate) struct Builder<'a> {
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
     construction_supports: BTreeSet<String>,
+    construction_only: ownership::ConstructionOnly,
     approximations: approximation::Approximator<'a>,
 }
 
@@ -521,6 +521,7 @@ impl<'a> Builder<'a> {
         context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let construction_supports = ownership::construction_supports(ir, context)?;
+        let construction_only = ownership::ConstructionOnly::new(ir, context)?;
         let loop_faces = ir
             .geometry
             .faces
@@ -739,6 +740,7 @@ impl<'a> Builder<'a> {
             ratio_unit: None,
             geometry_emission_depth: 0,
             construction_supports,
+            construction_only,
         };
         builder.pcurve_period_shifts = builder.loop_pcurve_period_shifts()?;
         builder.implicit_outer_bounds = builder.implicit_outer_bounds()?;
@@ -5245,36 +5247,9 @@ impl<'a> Builder<'a> {
         result
     }
 
-    /// Whether `curve` has a STEP carrier: a supported solved carrier, a
-    /// helix construction the writer fits, a procedural curve the writer
-    /// samples, or a subset of a writable source, which [`Self::emit_curve`]
-    /// writes as a `TRIMMED_CURVE` whatever its cache.
     fn curve_is_writable(&mut self, curve: &Curve) -> bool {
-        let mut visited = BTreeSet::new();
-        let mut current = curve;
-        loop {
-            if geometry::curve_is_supported(&current.geometry)
-                || self.unsolved_helix(current.id.as_str()).is_some()
-                || self.approximations.curve(current.id.as_str()).is_some()
-            {
-                return true;
-            }
-            let Some(ProceduralCurveDefinition::Subset(subset)) = self
-                .procedural_curves
-                .get(current.id.as_str())
-                .copied()
-                .map(ProceduralCurve::definition)
-            else {
-                return false;
-            };
-            if !visited.insert(current.id.clone()) {
-                return false;
-            }
-            let Some(source) = self.curves.get(subset.source().as_str()).copied() else {
-                return false;
-            };
-            current = source;
-        }
+        geometry::curve_is_supported(&curve.geometry)
+            || self.emit_curve(curve.id.as_str()).is_some()
     }
 
     /// The construction id and helix of a curve whose helix construction
@@ -5613,6 +5588,44 @@ impl<'a> Builder<'a> {
                 && !self.curve_refs.contains_key(id.as_str())
                 && !self.point_refs.contains_key(id.as_str())
         });
+        let edge_curves: FastMap<&str, &str> = self
+            .ir
+            .geometry
+            .edges
+            .iter()
+            .filter_map(|edge| Some((edge.id.as_str(), edge.carrier.curve()?.as_str())))
+            .collect();
+        let (construction_only, unwritten): (BTreeSet<String>, BTreeSet<String>) =
+            std::mem::take(&mut self.unwritten_geometry_carriers)
+                .into_iter()
+                .partition(|id| {
+                    self.construction_only.is_written_around(
+                        id,
+                        |curve| self.curve_refs.contains_key(curve),
+                        |edge| {
+                            self.edge_refs
+                                .contains_key(edge)
+                                .then(|| edge_curves.get(edge).map(|curve| (*curve).to_owned()))
+                                .flatten()
+                        },
+                    )
+                });
+        self.unwritten_geometry_carriers = unwritten;
+        if !construction_only.is_empty() {
+            let carriers = construction_only
+                .iter()
+                .map(|id| format!("'{id}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.loss(
+                StepLossCode::GeometryConstructionCarrierNotWritten,
+                format!(
+                    "{} construction-only geometry carrier(s) were not written; the written \
+                     geometry does not depend on them: {carriers}",
+                    construction_only.len()
+                ),
+            );
+        }
         if !self.unwritten_geometry_carriers.is_empty() {
             let carriers = self
                 .unwritten_geometry_carriers
@@ -6421,15 +6434,16 @@ impl<'a> Builder<'a> {
             ));
     }
 
-    fn finish_outcome(&self) -> StepWriteOutcome {
-        StepWriteOutcome {
+    fn finish(self) -> (StepWriteOutcome, Emitter) {
+        let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
                 basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
             },
-            losses: self.losses.clone(),
+            losses: self.losses,
             notes: Vec::new(),
-        }
+        };
+        (outcome, self.emitter)
     }
 }
 

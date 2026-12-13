@@ -5,10 +5,10 @@
       "configurations": [
         {
           "active_arrangements": [],
-          "id": "sldprt:model:configuration#968:0",
+          "id": "sldprt:model:configuration#386:0",
           "materials": [],
           "name": "Default",
-          "native_ref": "sldprt:history:configuration#968:0",
+          "native_ref": "sldprt:history:configuration#386:0",
           "overrides": {
             "definitions": {},
             "features": {},
@@ -28,11 +28,11 @@
             "members": [
               {
                 "kind": "feature",
-                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0"
+                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A0%3A0"
               },
               {
                 "kind": "feature",
-                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0"
+                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A1%3A0"
               }
             ]
           }
@@ -44,20 +44,20 @@
           "definition": {
             "operation": {
               "kind": "sketch",
-              "value": "sldprt:model:sketch#348:0:0"
+              "value": "sldprt:model:sketch#511:0:0"
             }
           },
-          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
+          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A0%3A0",
           "name": "feature input spline sketch"
         },
         {
           "definition": {
             "operation": {
               "kind": "sketch",
-              "value": "sldprt:model:sketch#348:1:0"
+              "value": "sldprt:model:sketch#511:1:0"
             }
           },
-          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0",
+          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A1%3A0",
           "name": "feature input rational spline sketch"
         }
       ],
@@ -68,7 +68,7 @@
       "scopes": [
         {
           "active_arrangements": [],
-          "active_configuration": "sldprt:model:configuration#968:0",
+          "active_configuration": "sldprt:model:configuration#386:0",
           "current": [],
           "definition": "sldprt:model:product-definition#root",
           "occurrences": {},
@@ -76,13 +76,104 @@
             "sldprt:model:container#sketches"
           ],
           "unproduced": [
-            "sldprt:brep:body#900"
+            "sldprt:brep:body#2"
           ]
         }
       ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 1000.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#511:0:0:0",
+          "native_options": {
+            "sldprt:profile_edge": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0:sldprt:brep:edge#40"
+              }
+            }
+          },
+          "roles": [],
+          "sketch": "sldprt:model:sketch#511:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#511:0:0:0/end-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#511:0:0:0",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#511:0:0:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#511:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 1000.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#511:0:0:0/start-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#511:0:0:0",
+              "role": {
+                "kind": "start"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#511:0:0:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#511:0:0",
+          "source_settings": {}
+        },
         {
           "definition": {
             "kind": "free",
@@ -119,18 +210,18 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:0:0:0",
+          "id": "sldprt:model:sketch-entity#511:0:0:1",
           "native_options": {
             "sldprt:profile_edge": {
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "0:sldprt:brep:edge#40"
+                "value": "0:sldprt:brep:edge#41"
               }
             }
           },
           "roles": [],
-          "sketch": "sldprt:model:sketch#348:0:0",
+          "sketch": "sldprt:model:sketch#511:0:0",
           "source_settings": {}
         },
         {
@@ -144,53 +235,23 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:0:0:0/end-point",
+          "id": "sldprt:model:sketch-entity#511:0:0:1/end-point",
           "native_options": {},
           "roles": [
             {
-              "of": "sldprt:model:sketch-entity#348:0:0:0",
+              "of": "sldprt:model:sketch-entity#511:0:0:1",
               "role": {
                 "kind": "end"
               }
             },
             {
-              "of": "sldprt:model:sketch-entity#348:0:0:1",
+              "of": "sldprt:model:sketch-entity#511:0:0:2",
               "role": {
                 "kind": "start"
               }
             }
           ],
-          "sketch": "sldprt:model:sketch#348:0:0",
-          "source_settings": {}
-        },
-        {
-          "definition": {
-            "kind": "free",
-            "value": {
-              "kind": "point",
-              "value": {
-                "u": 0.0,
-                "v": 0.0
-              }
-            }
-          },
-          "id": "sldprt:model:sketch-entity#348:0:0:0/start-point",
-          "native_options": {},
-          "roles": [
-            {
-              "of": "sldprt:model:sketch-entity#348:0:0:0",
-              "role": {
-                "kind": "start"
-              }
-            },
-            {
-              "of": "sldprt:model:sketch-entity#348:0:0:2",
-              "role": {
-                "kind": "end"
-              }
-            }
-          ],
-          "sketch": "sldprt:model:sketch#348:0:0",
+          "sketch": "sldprt:model:sketch#511:0:0",
           "source_settings": {}
         },
         {
@@ -210,48 +271,18 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:0:0:1",
+          "id": "sldprt:model:sketch-entity#511:0:0:2",
           "native_options": {
             "sldprt:profile_edge": {
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "0:sldprt:brep:edge#41"
+                "value": "0:sldprt:brep:edge#42"
               }
             }
           },
           "roles": [],
-          "sketch": "sldprt:model:sketch#348:0:0",
-          "source_settings": {}
-        },
-        {
-          "definition": {
-            "kind": "free",
-            "value": {
-              "kind": "point",
-              "value": {
-                "u": 0.0,
-                "v": 1000.0
-              }
-            }
-          },
-          "id": "sldprt:model:sketch-entity#348:0:0:1/end-point",
-          "native_options": {},
-          "roles": [
-            {
-              "of": "sldprt:model:sketch-entity#348:0:0:1",
-              "role": {
-                "kind": "end"
-              }
-            },
-            {
-              "of": "sldprt:model:sketch-entity#348:0:0:2",
-              "role": {
-                "kind": "start"
-              }
-            }
-          ],
-          "sketch": "sldprt:model:sketch#348:0:0",
+          "sketch": "sldprt:model:sketch#511:0:0",
           "source_settings": {}
         },
         {
@@ -271,18 +302,78 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:0:0:2",
+          "id": "sldprt:model:sketch-entity#511:1:0:0",
           "native_options": {
             "sldprt:profile_edge": {
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "0:sldprt:brep:edge#42"
+                "value": "1:sldprt:brep:edge#40"
               }
             }
           },
           "roles": [],
-          "sketch": "sldprt:model:sketch#348:0:0",
+          "sketch": "sldprt:model:sketch#511:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#511:1:0:0/end-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#511:1:0:0",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#511:1:0:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#511:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 1000.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#511:1:0:0/start-point",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#511:1:0:0",
+              "role": {
+                "kind": "start"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#511:1:0:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#511:1:0",
           "source_settings": {}
         },
         {
@@ -330,18 +421,18 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:1:0:0",
+          "id": "sldprt:model:sketch-entity#511:1:0:1",
           "native_options": {
             "sldprt:profile_edge": {
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "1:sldprt:brep:edge#40"
+                "value": "1:sldprt:brep:edge#41"
               }
             }
           },
           "roles": [],
-          "sketch": "sldprt:model:sketch#348:1:0",
+          "sketch": "sldprt:model:sketch#511:1:0",
           "source_settings": {}
         },
         {
@@ -355,53 +446,23 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:1:0:0/end-point",
+          "id": "sldprt:model:sketch-entity#511:1:0:1/end-point",
           "native_options": {},
           "roles": [
             {
-              "of": "sldprt:model:sketch-entity#348:1:0:0",
+              "of": "sldprt:model:sketch-entity#511:1:0:1",
               "role": {
                 "kind": "end"
               }
             },
             {
-              "of": "sldprt:model:sketch-entity#348:1:0:1",
+              "of": "sldprt:model:sketch-entity#511:1:0:2",
               "role": {
                 "kind": "start"
               }
             }
           ],
-          "sketch": "sldprt:model:sketch#348:1:0",
-          "source_settings": {}
-        },
-        {
-          "definition": {
-            "kind": "free",
-            "value": {
-              "kind": "point",
-              "value": {
-                "u": 0.0,
-                "v": 0.0
-              }
-            }
-          },
-          "id": "sldprt:model:sketch-entity#348:1:0:0/start-point",
-          "native_options": {},
-          "roles": [
-            {
-              "of": "sldprt:model:sketch-entity#348:1:0:0",
-              "role": {
-                "kind": "start"
-              }
-            },
-            {
-              "of": "sldprt:model:sketch-entity#348:1:0:2",
-              "role": {
-                "kind": "end"
-              }
-            }
-          ],
-          "sketch": "sldprt:model:sketch#348:1:0",
+          "sketch": "sldprt:model:sketch#511:1:0",
           "source_settings": {}
         },
         {
@@ -421,68 +482,7 @@
               }
             }
           },
-          "id": "sldprt:model:sketch-entity#348:1:0:1",
-          "native_options": {
-            "sldprt:profile_edge": {
-              "kind": "text",
-              "value": {
-                "kind": "literal",
-                "value": "1:sldprt:brep:edge#41"
-              }
-            }
-          },
-          "roles": [],
-          "sketch": "sldprt:model:sketch#348:1:0",
-          "source_settings": {}
-        },
-        {
-          "definition": {
-            "kind": "free",
-            "value": {
-              "kind": "point",
-              "value": {
-                "u": 0.0,
-                "v": 1000.0
-              }
-            }
-          },
-          "id": "sldprt:model:sketch-entity#348:1:0:1/end-point",
-          "native_options": {},
-          "roles": [
-            {
-              "of": "sldprt:model:sketch-entity#348:1:0:1",
-              "role": {
-                "kind": "end"
-              }
-            },
-            {
-              "of": "sldprt:model:sketch-entity#348:1:0:2",
-              "role": {
-                "kind": "start"
-              }
-            }
-          ],
-          "sketch": "sldprt:model:sketch#348:1:0",
-          "source_settings": {}
-        },
-        {
-          "definition": {
-            "kind": "free",
-            "value": {
-              "kind": "line",
-              "value": {
-                "end": {
-                  "u": 0.0,
-                  "v": 0.0
-                },
-                "start": {
-                  "u": 0.0,
-                  "v": 1000.0
-                }
-              }
-            }
-          },
-          "id": "sldprt:model:sketch-entity#348:1:0:2",
+          "id": "sldprt:model:sketch-entity#511:1:0:2",
           "native_options": {
             "sldprt:profile_edge": {
               "kind": "text",
@@ -493,16 +493,16 @@
             }
           },
           "roles": [],
-          "sketch": "sldprt:model:sketch#348:1:0",
+          "sketch": "sldprt:model:sketch#511:1:0",
           "source_settings": {}
         }
       ],
       "sketches": [
         {
-          "id": "sldprt:model:sketch#348:0:0",
+          "id": "sldprt:model:sketch#511:0:0",
           "native_options": {},
-          "native_ref": "sldprt:feature-input:resolved-features#348",
-          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
+          "native_ref": "sldprt:feature-input:resolved-features#511",
+          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A0%3A0",
           "plane": {
             "after": [],
             "inputs": [
@@ -551,10 +551,10 @@
           "source_settings": {}
         },
         {
-          "id": "sldprt:model:sketch#348:1:0",
+          "id": "sldprt:model:sketch#511:1:0",
           "native_options": {},
-          "native_ref": "sldprt:feature-input:resolved-features#348",
-          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0",
+          "native_ref": "sldprt:feature-input:resolved-features#511",
+          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A1%3A0",
           "plane": {
             "after": [],
             "inputs": [
@@ -612,33 +612,33 @@
     "geometry": {
       "bodies": [
         {
-          "id": "sldprt:brep:body#900",
+          "id": "sldprt:brep:body#2",
           "kind": "solid"
         }
       ],
       "coedges": [
         {
-          "edge": "sldprt:brep:edge#40",
-          "id": "sldprt:brep:coedge#30",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#10",
+          "id": "sldprt:brep:coedge#20",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [],
-          "radial_next": "sldprt:brep:coedge#30",
+          "radial_next": "sldprt:brep:coedge#20",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#41",
-          "id": "sldprt:brep:coedge#31",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#11",
+          "id": "sldprt:brep:coedge#21",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [],
-          "radial_next": "sldprt:brep:coedge#31",
+          "radial_next": "sldprt:brep:coedge#21",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#42",
-          "id": "sldprt:brep:coedge#32",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#12",
+          "id": "sldprt:brep:coedge#22",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [],
-          "radial_next": "sldprt:brep:coedge#32",
+          "radial_next": "sldprt:brep:coedge#22",
           "sense": "forward"
         }
       ],
@@ -647,61 +647,61 @@
         {
           "carrier": {},
           "ends": {
-            "end": "sldprt:brep:vertex#51",
-            "start": "sldprt:brep:vertex#50"
+            "end": "sldprt:brep:vertex#14",
+            "start": "sldprt:brep:vertex#13"
           },
-          "id": "sldprt:brep:edge#40"
+          "id": "sldprt:brep:edge#10"
         },
         {
           "carrier": {},
           "ends": {
-            "end": "sldprt:brep:vertex#52",
-            "start": "sldprt:brep:vertex#51"
+            "end": "sldprt:brep:vertex#15",
+            "start": "sldprt:brep:vertex#14"
           },
-          "id": "sldprt:brep:edge#41"
+          "id": "sldprt:brep:edge#11"
         },
         {
           "carrier": {},
           "ends": {
-            "end": "sldprt:brep:vertex#50",
-            "start": "sldprt:brep:vertex#52"
+            "end": "sldprt:brep:vertex#13",
+            "start": "sldprt:brep:vertex#15"
           },
-          "id": "sldprt:brep:edge#42"
+          "id": "sldprt:brep:edge#12"
         }
       ],
       "faces": [
         {
-          "id": "sldprt:brep:face#10",
+          "id": "sldprt:brep:face#5",
           "loops": {
             "kind": "unspecified",
             "loops": [
-              "sldprt:brep:loop#20"
+              "sldprt:brep:loop#6"
             ]
           },
           "sense": "forward",
-          "shell": "sldprt:brep:shell#901",
-          "surface": "sldprt:brep:surf#10"
+          "shell": "sldprt:brep:shell#4",
+          "surface": "sldprt:brep:surf#0"
         }
       ],
       "loops": [
         {
           "boundary": {
             "coedges": [
-              "sldprt:brep:coedge#30",
-              "sldprt:brep:coedge#31",
-              "sldprt:brep:coedge#32"
+              "sldprt:brep:coedge#20",
+              "sldprt:brep:coedge#21",
+              "sldprt:brep:coedge#22"
             ],
             "kind": "ring",
             "vertex_uses": []
           },
-          "face": "sldprt:brep:face#10",
-          "id": "sldprt:brep:loop#20"
+          "face": "sldprt:brep:face#5",
+          "id": "sldprt:brep:loop#6"
         }
       ],
       "pcurves": [],
       "points": [
         {
-          "id": "sldprt:brep:point#60",
+          "id": "sldprt:brep:pt#0",
           "position": {
             "x": 0.0,
             "y": 0.0,
@@ -709,7 +709,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#61",
+          "id": "sldprt:brep:pt#1",
           "position": {
             "x": 1000.0,
             "y": 0.0,
@@ -717,7 +717,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#62",
+          "id": "sldprt:brep:pt#2",
           "position": {
             "x": 0.0,
             "y": 1000.0,
@@ -729,18 +729,18 @@
       "procedural_surfaces": [],
       "regions": [
         {
-          "body": "sldprt:brep:body#900",
-          "id": "sldprt:brep:region#902",
+          "body": "sldprt:brep:body#2",
+          "id": "sldprt:brep:region#3",
           "shells": [
-            "sldprt:brep:shell#901"
+            "sldprt:brep:shell#4"
           ]
         }
       ],
       "shells": [
         {
-          "id": "sldprt:brep:shell#901",
+          "id": "sldprt:brep:shell#4",
           "members": [],
-          "region": "sldprt:brep:region#902"
+          "region": "sldprt:brep:region#3"
         }
       ],
       "subds": [],
@@ -767,21 +767,21 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10"
+          "id": "sldprt:brep:surf#0"
         }
       ],
       "vertices": [
         {
-          "id": "sldprt:brep:vertex#50",
-          "point": "sldprt:brep:point#60"
+          "id": "sldprt:brep:vertex#13",
+          "point": "sldprt:brep:pt#0"
         },
         {
-          "id": "sldprt:brep:vertex#51",
-          "point": "sldprt:brep:point#61"
+          "id": "sldprt:brep:vertex#14",
+          "point": "sldprt:brep:pt#1"
         },
         {
-          "id": "sldprt:brep:vertex#52",
-          "point": "sldprt:brep:point#62"
+          "id": "sldprt:brep:vertex#15",
+          "point": "sldprt:brep:pt#2"
         }
       ]
     },
@@ -805,7 +805,7 @@
       "product_definitions": [
         {
           "bodies": [
-            "sldprt:brep:body#900"
+            "sldprt:brep:body#2"
           ],
           "bom_properties": {},
           "id": "sldprt:model:product-definition#root",
@@ -826,10 +826,10 @@
       "sldprt": {
         "configurations": [
           {
-            "id": "sldprt:history:configuration#968:0",
+            "id": "sldprt:history:configuration#386:0",
             "name": "Default",
             "ordinal": 0,
-            "parent": "sldprt:history:feature-history#968",
+            "parent": "sldprt:history:feature-history#386",
             "properties": {},
             "source_index": 0
           }
@@ -840,45 +840,45 @@
             "content": [
               {
                 "kind": "configuration",
-                "value": "sldprt:history:configuration#968:0"
+                "value": "sldprt:history:configuration#386:0"
               }
             ],
             "features": [],
-            "id": "sldprt:history:feature-history#968"
+            "id": "sldprt:history:feature-history#386"
           }
         ],
         "feature_input_body_selections": [],
         "feature_input_classes": [
           {
-            "id": "sldprt:feature-input:class#348:0",
+            "id": "sldprt:feature-input:class#511:0",
             "name": "sgPointHandle",
             "offset": 0,
             "ordinal": 0,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "role": "sketch_entity"
           },
           {
-            "id": "sldprt:feature-input:class#348:106",
+            "id": "sldprt:feature-input:class#511:106",
             "name": "sgPntPntDist",
             "offset": 106,
             "ordinal": 3,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "role": "sketch_constraint"
           },
           {
-            "id": "sldprt:feature-input:class#348:19",
+            "id": "sldprt:feature-input:class#511:19",
             "name": "sgLineHandle",
             "offset": 19,
             "ordinal": 1,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "role": "sketch_entity"
           },
           {
-            "id": "sldprt:feature-input:class#348:37",
+            "id": "sldprt:feature-input:class#511:37",
             "name": "sgArcHandle",
             "offset": 37,
             "ordinal": 2,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "role": "sketch_entity"
           }
         ],
@@ -891,9 +891,9 @@
             "configuration": "0",
             "edge_selections": [],
             "generated_surface_identities": [],
-            "id": "sldprt:feature-input:resolved-features#348",
+            "id": "sldprt:feature-input:resolved-features#511",
             "names": [],
-            "native_payload": "ffff01000d007367506f696e7448616e646c65ffff01000c0073674c696e6548616e646c65ffff01000b00736741726348616e646c650480fffeff0753006b00650074006300680031000480fffeff0d42006f00730073002d0045007800740072007500640065003100ffff01000c007367506e74506e74446973740480fffeff02440031000000000000000040ffffffff00000000fffeff0000009a9999999999993f0000000100000000000000000000000000000000000000010000000200000000000000d6800000ffffffff00000000d6800200ffffffff00000000ffff1f0003ffffffffffffffff000080bf0100000000000400020001000000000080bf00000400000000000000000000000000000000f03f00000000000000000000000000000000000000000000f0bf000000000000000001000000ffff1f0003ffffffffffffffff000080bf0100000000000400020001000000000080bf00000400000000000000000000000000000000004000000000000000000000000000000000000000000000f0bf00000000000000000200000050530000001b6665617475726520696e7075742073706c696e6520736b657463680000125343485f53575f33333130335f31313030300032006400000000000000000000000000002b000000000000000000000000000000000000000000000000000000000000000000000000000000003ff00000000000003ff000000000000000000000000000000000000000000000000e000a000000000000c2bc928f996e0000000000000014000000642b00000000000000000000000f0014000000000000001e000a00000011001e00000014001f0020003300000028000000002b0011001f000000140020001e003400000029000000002b0011002000000014001e001f00320000002a000000002b00100028000000000000c2bc928f996e0000000000000000000000000000038400100029000000000000c2bc928f996e000000000000000000000000000003840010002a000000000000c2bc928f996e0000000000000000000000000000038400120032000000000000000000000000003cc2bc928f996e0000038400120033000000000000000000000000003dc2bc928f996e0000038400120034000000000000000000000000003ec2bc928f996e00000384001d003c000000000000000000000000000000000000000000000000000000000000000000000000001d003d0000000000000000000000003ff000000000000000000000000000000000000000000000001d003e00000000000000000000000000000000000000003ff00000000000000000000000000000000cff038400018a24000500060001000100010001408f4000000000003e45798ee2308c3a000100010001010002010103850001000100010001000100010386000100010001000dff0385000310c5000103840001000100010001038600010013ff0386000497660001038400010001038553000eff000a00061a8a0001c2bc928f996e0000000100010000038500642b0086004600500000000000000000008800500002000000030003000000020000000000005100520053002d2b0000000900510000000000000000000000000000000000000000000000003fe00000000000003ff000000000000000000000000000003ff000000000000000000000000000000000000000000000007f2b0000000200520003000300802b00000002005300000000000000003ff000000000000000100028000000000000c2bc928f996e000000000000000000460000000003845053000000246665617475726520696e70757420726174696f6e616c2073706c696e6520736b657463680000125343485f53575f33333130335f31313030300032006400000000000000000000000000002b000000000000000000000000000000000000000000000000000000000000000000000000000000003ff00000000000003ff000000000000000000000000000000000000000000000000e000a000000000000c2bc928f996e0000000000000014000000642b00000000000000000000000f0014000000000000001e000a00000011001e00000014001f0020003300000028000000002b0011001f000000140020001e003400000029000000002b0011002000000014001e001f00320000002a000000002b00100028000000000000c2bc928f996e0000000000000000000000000000038400100029000000000000c2bc928f996e000000000000000000000000000003840010002a000000000000c2bc928f996e0000000000000000000000000000038400120032000000000000000000000000003cc2bc928f996e0000038400120033000000000000000000000000003dc2bc928f996e0000038400120034000000000000000000000000003ec2bc928f996e00000384001d003c000000000000000000000000000000000000000000000000000000000000000000000000001d003d0000000000000000000000003ff000000000000000000000000000000000000000000000001d003e00000000000000000000000000000000000000003ff00000000000000000000000000000000cff038400018a24000500060001000100010001408f4000000000003e45798ee2308c3a000100010001010002010103850001000100010001000100010386000100010001000dff0385000310c5000103840001000100010001038600010013ff0386000497660001038400010001038553000eff000a00061a8a0001c2bc928f996e0000000100010000038500642b0086004600500000000000000000008800500002000000030004000000020000000000005100520053002d2b0000000c00510000000000000000000000000000000000000000000000003ff00000000000003fd00000000000003fe000000000000000000000000000003fe00000000000003ff0000000000000000000000000000000000000000000003ff0000000000000007f2b0000000200520003000300802b00000002005300000000000000003ff000000000000000100028000000000000c2bc928f996e00000000000000000046000000000384",
+            "native_payload": "ffff01000d007367506f696e7448616e646c65ffff01000c0073674c696e6548616e646c65ffff01000b00736741726348616e646c650480fffeff0753006b00650074006300680031000480fffeff0d42006f00730073002d0045007800740072007500640065003100ffff01000c007367506e74506e74446973740480fffeff02440031000000000000000040ffffffff00000000fffeff0000009a9999999999993f0000000100000000000000000000000000000000000000010000000200000000000000d6800000ffffffff00000000d6800200ffffffff00000000ffff1f0003ffffffffffffffff000080bf0100000000000400020001000000000080bf00000400000000000000000000000000000000f03f00000000000000000000000000000000000000000000f0bf000000000000000001000000ffff1f0003ffffffffffffffff000080bf0100000000000400020001000000000080bf00000400000000000000000000000000000000004000000000000000000000000000000000000000000000f0bf00000000000000000200000050530000001b6665617475726520696e7075742073706c696e6520736b65746368000000175343485f333530313235315f33353130325f313330303600fa00000000000cff038400000000000100010001000100010001408f4000000000003e45798ee2308c3a000100010001010001030003850001000100010386000100010013ff0386000000000001038400010001038553000dff038500000000000103840001000a0001000103860001000eff000a000000000001c2bc928f996e0000000100010014038500642b00010001000100010001000fff0014000000000001001e000a00010011ff001e00010014001f0020003200010028000100012b0011001f000100140020001e003300010029000100012b0011002000010014001e001f00340001002a000100012b0010ff0028000000000001c2bc928f996e0000001e00010001004600010001000100100029000000000001c2bc928f996e0000001f0001000100c80001000100010010002a000000000001c2bc928f996e000000200001000100480001000100010012ff0032000000000001001e00010001003cc2bc928f996e0000000100120033000000000001001f00010001003dc2bc928f996e0000000100120034000000000001002000010001003ec2bc928f996e00000001001dff003c000000000001000100010001000000000000000000000000000000000000000000000000001d003d0000000000010001000100013ff000000000000000000000000000000000000000000000001d003e00000000000100010001000100000000000000003ff000000000000000000000000000000032ff006400000000000100010001000100012b000000000000000000000000000000000000000000000000000000000000000000000000000000003ff00000000000003ff000000000000000000000000000000000000000000000001eff004600000000000100010001000100012b00000000000000003ff000000000000000000000000000000000000000000000bff00000000000000000000000000000001e004800000000000100010001000100012b3ff000000000000000000000000000000000000000000000bfe6a09e667f3bcd3fe6a09e667f3bcd00000000000000000086ff00c800000000000100010001000100012b00d200010088ff00d2000200000003000300000002020000000000d300d400d5002dff0000000900d30000000000000000000000000000000000000000000000003fe00000000000003ff000000000000000000000000000003ff000000000000000000000000000000000000000000000007fff0000000200d4000300030080ff0000000200d500000000000000003ff0000000000000000100015053000000246665617475726520696e70757420726174696f6e616c2073706c696e6520736b65746368000000175343485f333530313235315f33353130325f313330303600fa00000000000cff038400000000000100010001000100010001408f4000000000003e45798ee2308c3a000100010001010001030003850001000100010386000100010013ff0386000000000001038400010001038553000dff038500000000000103840001000a0001000103860001000eff000a000000000001c2bc928f996e0000000100010014038500642b00010001000100010001000fff0014000000000001001e000a00010011ff001e00010014001f0020003200010028000100012b0011001f000100140020001e003300010029000100012b0011002000010014001e001f00340001002a000100012b0010ff0028000000000001c2bc928f996e0000001e00010001004600010001000100100029000000000001c2bc928f996e0000001f0001000100c80001000100010010002a000000000001c2bc928f996e000000200001000100480001000100010012ff0032000000000001001e00010001003cc2bc928f996e0000000100120033000000000001001f00010001003dc2bc928f996e0000000100120034000000000001002000010001003ec2bc928f996e00000001001dff003c000000000001000100010001000000000000000000000000000000000000000000000000001d003d0000000000010001000100013ff000000000000000000000000000000000000000000000001d003e00000000000100010001000100000000000000003ff000000000000000000000000000000032ff006400000000000100010001000100012b000000000000000000000000000000000000000000000000000000000000000000000000000000003ff00000000000003ff000000000000000000000000000000000000000000000001eff004600000000000100010001000100012b00000000000000003ff000000000000000000000000000000000000000000000bff00000000000000000000000000000001e004800000000000100010001000100012b3ff000000000000000000000000000000000000000000000bfe6a09e667f3bcd3fe6a09e667f3bcd00000000000000000086ff00c800000000000100010001000100012b00d200010088ff00d2000200000003000400000002020000010000d300d400d5002dff0000000c00d30000000000000000000000000000000000000000000000003ff00000000000003fd00000000000003fe000000000000000000000000000003fe00000000000003ff0000000000000000000000000000000000000000000003ff0000000000000007fff0000000200d4000300030080ff0000000200d500000000000000003ff000000000000000010001",
             "references": [],
             "relation_bindings": [],
             "relation_instances": [],
@@ -904,57 +904,57 @@
         ],
         "feature_input_names": [
           {
-            "id": "sldprt:feature-input:name#348:124",
+            "id": "sldprt:feature-input:name#511:124",
             "object_id": 4294967295,
             "offset": 124,
             "ordinal": 2,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "value": "D1"
           },
           {
-            "id": "sldprt:feature-input:name#348:54",
+            "id": "sldprt:feature-input:name#511:54",
             "object_id": 7536751,
             "offset": 54,
             "ordinal": 0,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "value": "Sketch1"
           },
           {
-            "id": "sldprt:feature-input:name#348:74",
+            "id": "sldprt:feature-input:name#511:74",
             "object_id": 1349807696,
             "offset": 74,
             "ordinal": 1,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "value": "Boss-Extrude1"
           }
         ],
         "feature_input_references": [
           {
-            "id": "sldprt:feature-input:reference#348:199",
+            "id": "sldprt:feature-input:reference#511:199",
             "kind": "d6",
             "object_index": 0,
             "offset": 199,
             "ordinal": 0,
-            "parent": "sldprt:feature-input:resolved-features#348"
+            "parent": "sldprt:feature-input:resolved-features#511"
           },
           {
-            "id": "sldprt:feature-input:reference#348:211",
+            "id": "sldprt:feature-input:reference#511:211",
             "kind": "d6",
             "object_index": 2,
             "offset": 211,
             "ordinal": 1,
-            "parent": "sldprt:feature-input:resolved-features#348"
+            "parent": "sldprt:feature-input:resolved-features#511"
           }
         ],
         "feature_input_relation_bindings": [
           {
-            "class_ref": "sldprt:feature-input:class#348:106",
+            "class_ref": "sldprt:feature-input:class#511:106",
             "family": "point_point_distance",
-            "id": "sldprt:feature-input:relation-binding#348:106",
+            "id": "sldprt:feature-input:relation-binding#511:106",
             "offset": 106,
             "ordinal": 0,
-            "parent": "sldprt:feature-input:resolved-features#348",
-            "scalar_ref": "sldprt:feature-input:scalar#348:156"
+            "parent": "sldprt:feature-input:resolved-features#511",
+            "scalar_ref": "sldprt:feature-input:scalar#511:156"
           }
         ],
         "feature_input_relation_instances": [],
@@ -964,8 +964,8 @@
               0,
               2
             ],
-            "id": "sldprt:feature-input:scalar#348:156",
-            "name": "sldprt:feature-input:name#348:124",
+            "id": "sldprt:feature-input:scalar#511:156",
+            "name": "sldprt:feature-input:name#511:124",
             "object_id": 1,
             "offset": 156,
             "operands": [
@@ -973,17 +973,17 @@
                 "entity_index": 0,
                 "kind": "d6",
                 "offset": 199,
-                "reference_ref": "sldprt:feature-input:reference#348:199"
+                "reference_ref": "sldprt:feature-input:reference#511:199"
               },
               {
                 "entity_index": 2,
                 "kind": "d6",
                 "offset": 211,
-                "reference_ref": "sldprt:feature-input:reference#348:211"
+                "reference_ref": "sldprt:feature-input:reference#511:211"
               }
             ],
             "ordinal": 0,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "role": "driving",
             "value": 0.025
           }
@@ -993,7 +993,7 @@
         "pmi_dimensions": [],
         "sketch_input_entities": [
           {
-            "id": "sldprt:feature-input:sketch-entity#348:223",
+            "id": "sldprt:feature-input:sketch-entity#511:223",
             "kind": {
               "relation": "distance"
             },
@@ -1005,11 +1005,11 @@
             "object_index": 0,
             "offset": 223,
             "ordinal": 0,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "state_value": 1.0
           },
           {
-            "id": "sldprt:feature-input:sketch-entity#348:315",
+            "id": "sldprt:feature-input:sketch-entity#511:315",
             "kind": {
               "relation": "distance"
             },
@@ -1017,13 +1017,13 @@
             "object_index": 1,
             "offset": 315,
             "ordinal": 1,
-            "parent": "sldprt:feature-input:resolved-features#348",
+            "parent": "sldprt:feature-input:resolved-features#511",
             "state_value": 2.0
           }
         ],
         "unknowns": [
           {
-            "id": "sldprt:file:block#1093",
+            "id": "sldprt:file:block#1177",
             "links": []
           },
           {
@@ -1031,11 +1031,11 @@
             "links": []
           },
           {
-            "id": "sldprt:file:block#348",
+            "id": "sldprt:file:block#386",
             "links": []
           },
           {
-            "id": "sldprt:file:block#968",
+            "id": "sldprt:file:block#511",
             "links": []
           }
         ]
@@ -1063,8 +1063,8 @@
       "attributes": {
         "active_parasolid_block": "Contents/Config-0-Partition",
         "outer_version": "0x00000004",
-        "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
+        "parasolid_description": ": TRANSMIT FILE (partition)",
+        "parasolid_schema": "SCH_999_13006",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
@@ -1077,9 +1077,9 @@
               },
               "declared": {
                 "carrier": "block@12:Contents/Config-0-Partition+0",
-                "schema": "SCH_SW_33103_11000"
+                "schema": "SCH_999_13006"
               },
-              "dialect": "parasolid:sch-sw-33103",
+              "dialect": "parasolid:format-13006",
               "instance": "block@12:Contents/Config-0-Partition+0"
             },
             {
@@ -1087,22 +1087,22 @@
                 "kind": "admitted"
               },
               "declared": {
-                "carrier": "block@348:Contents/Config-0-ResolvedFeatures+407",
-                "schema": "SCH_SW_33103_11000"
+                "carrier": "block@511:Contents/Config-0-ResolvedFeatures+407",
+                "schema": "SCH_3501251_35102_13006"
               },
-              "dialect": "parasolid:sch-sw-33103",
-              "instance": "block@348:Contents/Config-0-ResolvedFeatures+407"
+              "dialect": "parasolid:format-13006",
+              "instance": "block@511:Contents/Config-0-ResolvedFeatures+407"
             },
             {
               "admission": {
                 "kind": "admitted"
               },
               "declared": {
-                "carrier": "block@348:Contents/Config-0-ResolvedFeatures+1313",
-                "schema": "SCH_SW_33103_11000"
+                "carrier": "block@511:Contents/Config-0-ResolvedFeatures+1412",
+                "schema": "SCH_3501251_35102_13006"
               },
-              "dialect": "parasolid:sch-sw-33103",
-              "instance": "block@348:Contents/Config-0-ResolvedFeatures+1313"
+              "dialect": "parasolid:format-13006",
+              "instance": "block@511:Contents/Config-0-ResolvedFeatures+1412"
             }
           ],
           "primary": {
@@ -1138,9 +1138,9 @@
             },
             "declared": {
               "carrier": "block@12:Contents/Config-0-Partition+0",
-              "schema": "SCH_SW_33103_11000"
+              "schema": "SCH_999_13006"
             },
-            "dialect": "parasolid:sch-sw-33103",
+            "dialect": "parasolid:format-13006",
             "instance": "block@12:Contents/Config-0-Partition+0"
           },
           {
@@ -1148,22 +1148,22 @@
               "kind": "admitted"
             },
             "declared": {
-              "carrier": "block@348:Contents/Config-0-ResolvedFeatures+407",
-              "schema": "SCH_SW_33103_11000"
+              "carrier": "block@511:Contents/Config-0-ResolvedFeatures+407",
+              "schema": "SCH_3501251_35102_13006"
             },
-            "dialect": "parasolid:sch-sw-33103",
-            "instance": "block@348:Contents/Config-0-ResolvedFeatures+407"
+            "dialect": "parasolid:format-13006",
+            "instance": "block@511:Contents/Config-0-ResolvedFeatures+407"
           },
           {
             "admission": {
               "kind": "admitted"
             },
             "declared": {
-              "carrier": "block@348:Contents/Config-0-ResolvedFeatures+1313",
-              "schema": "SCH_SW_33103_11000"
+              "carrier": "block@511:Contents/Config-0-ResolvedFeatures+1412",
+              "schema": "SCH_3501251_35102_13006"
             },
-            "dialect": "parasolid:sch-sw-33103",
-            "instance": "block@348:Contents/Config-0-ResolvedFeatures+1313"
+            "dialect": "parasolid:format-13006",
+            "instance": "block@511:Contents/Config-0-ResolvedFeatures+1412"
           }
         ],
         "primary": {
@@ -1198,13 +1198,13 @@
             "namespace": "sldprt"
           }
         },
-        "message": "6 sketch relations name one point entity for both operands of a coincidence; the point states the coincidence, and the design holds no relation record for them: sldprt:model:sketch-constraint#348:0:0:0, sldprt:model:sketch-constraint#348:0:0:1, sldprt:model:sketch-constraint#348:0:0:2, sldprt:model:sketch-constraint#348:1:0:3, sldprt:model:sketch-constraint#348:1:0:4, sldprt:model:sketch-constraint#348:1:0:5",
+        "message": "6 sketch relations name one point entity for both operands of a coincidence; the point states the coincidence, and the design holds no relation record for them: sldprt:model:sketch-constraint#511:0:0:0, sldprt:model:sketch-constraint#511:0:0:1, sldprt:model:sketch-constraint#511:0:0:2, sldprt:model:sketch-constraint#511:1:0:3, sldprt:model:sketch-constraint#511:1:0:4, sldprt:model:sketch-constraint#511:1:0:5",
         "severity": "warning"
       }
     ],
     "notes": [
       "outer version word: 0x00000004; 4 CRC-validated block(s), 4 tail-directory entry/entries, 0 cache-cell(s), 0 compound stream(s)",
-      "active Parasolid B-rep candidate: Contents/Config-0-Partition (701 bytes, schema SCH_SW_33103_11000)",
+      "active Parasolid B-rep candidate: Contents/Config-0-Partition (746 bytes, schema SCH_999_13006)",
       "Parasolid body streams supply the typed topology and analytic carriers used by decode"
     ],
     "transfer": {
@@ -1218,161 +1218,185 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "sldprt:brep:surf#10": {
+        "sldprt:brep:pt#0": {
           "fields": {
-            "geometry.value.u_axis": "derived"
+            "position": "derived"
           },
           "kind": "fields"
         },
-        "sldprt:model:sketch#348:0:0": {
+        "sldprt:brep:pt#1": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:pt#2": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:region#3": {
+          "fields": {
+            "body": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:surf#0": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:model:sketch#511:0:0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch#348:1:0": {
+        "sldprt:model:sketch#511:1:0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch-entity#348:0:0:0": {
+        "sldprt:model:sketch-entity#511:0:0:0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch-entity#348:0:0:1": {
+        "sldprt:model:sketch-entity#511:0:0:1": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch-entity#348:0:0:2": {
+        "sldprt:model:sketch-entity#511:0:0:2": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch-entity#348:1:0:0": {
+        "sldprt:model:sketch-entity#511:1:0:0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch-entity#348:1:0:1": {
+        "sldprt:model:sketch-entity#511:1:0:1": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:model:sketch-entity#348:1:0:2": {
+        "sldprt:model:sketch-entity#511:1:0:2": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         }
       },
       "provenance": {
-        "sldprt:brep:body#900": {
-          "offset": 515,
+        "sldprt:brep:body#2": {
+          "offset": 590,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_body"
+          "tag": "BODY"
         },
-        "sldprt:brep:coedge#30": {
-          "offset": 146,
+        "sldprt:brep:coedge#20": {
+          "offset": 258,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:coedge#31": {
-          "offset": 169,
+        "sldprt:brep:coedge#21": {
+          "offset": 281,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:coedge#32": {
-          "offset": 192,
+        "sldprt:brep:coedge#22": {
+          "offset": 304,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:edge#40": {
-          "offset": 215,
+        "sldprt:brep:edge#10": {
+          "offset": 396,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
-        "sldprt:brep:edge#41": {
-          "offset": 247,
+        "sldprt:brep:edge#11": {
+          "offset": 428,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
-        "sldprt:brep:edge#42": {
-          "offset": 279,
+        "sldprt:brep:edge#12": {
+          "offset": 460,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "EDGE"
         },
-        "sldprt:brep:face#10": {
-          "offset": 91,
+        "sldprt:brep:face#5": {
+          "offset": 508,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "FACE"
         },
-        "sldprt:brep:loop#20": {
-          "offset": 130,
+        "sldprt:brep:loop#6": {
+          "offset": 492,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0f"
+          "tag": "LOOP"
         },
-        "sldprt:brep:point#60": {
-          "offset": 395,
+        "sldprt:brep:pt#0": {
+          "offset": 54,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "POINT"
         },
-        "sldprt:brep:point#61": {
-          "offset": 435,
+        "sldprt:brep:pt#1": {
+          "offset": 94,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "POINT"
         },
-        "sldprt:brep:point#62": {
-          "offset": 475,
+        "sldprt:brep:pt#2": {
+          "offset": 134,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "POINT"
         },
-        "sldprt:brep:region#902": {
-          "offset": 610,
+        "sldprt:brep:region#3": {
+          "offset": 571,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_region"
+          "tag": "REGION"
         },
-        "sldprt:brep:shell#901": {
-          "offset": 585,
+        "sldprt:brep:shell#4": {
+          "offset": 547,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_shell"
+          "tag": "SHELL"
         },
-        "sldprt:brep:surf#10": {
-          "offset": 0,
+        "sldprt:brep:surf#0": {
+          "offset": 651,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_surface"
         },
-        "sldprt:brep:vertex#50": {
-          "offset": 311,
+        "sldprt:brep:vertex#13": {
+          "offset": 174,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:brep:vertex#51": {
-          "offset": 339,
+        "sldprt:brep:vertex#14": {
+          "offset": 202,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:brep:vertex#52": {
-          "offset": 367,
+        "sldprt:brep:vertex#15": {
+          "offset": 230,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:feature-input:resolved-features#348": {
+        "sldprt:feature-input:resolved-features#511": {
           "offset": 0,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "ResolvedFeatures"
         },
-        "sldprt:feature-input:sketch-entity#348:223": {
+        "sldprt:feature-input:sketch-entity#511:223": {
           "offset": 223,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "ff_ff_1f_00_03"
         },
-        "sldprt:feature-input:sketch-entity#348:315": {
+        "sldprt:feature-input:sketch-entity#511:315": {
           "offset": 315,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "ff_ff_1f_00_03"
         },
-        "sldprt:file:block#1093": {
-          "offset": 1093,
+        "sldprt:file:block#1177": {
+          "offset": 1177,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -1381,38 +1405,38 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
-        "sldprt:file:block#348": {
-          "offset": 348,
-          "stream": "Contents/Config-0-ResolvedFeatures",
-          "tag": "parasolid"
-        },
-        "sldprt:file:block#968": {
-          "offset": 968,
+        "sldprt:file:block#386": {
+          "offset": 386,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
+        },
+        "sldprt:file:block#511": {
+          "offset": 511,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "parasolid"
         },
         "sldprt:file:source-image#0": {
           "offset": 0,
           "stream": "source",
           "tag": "source_image"
         },
-        "sldprt:history:configuration#968:0": {
+        "sldprt:history:configuration#386:0": {
           "offset": 10,
           "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
-        "sldprt:history:feature-history#968": {
+        "sldprt:history:feature-history#386": {
           "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
         },
-        "sldprt:model:sketch#348:0:0": {
+        "sldprt:model:sketch#511:0:0": {
           "offset": 407,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "feature_input_profile"
         },
-        "sldprt:model:sketch#348:1:0": {
-          "offset": 1313,
+        "sldprt:model:sketch#511:1:0": {
+          "offset": 1412,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "feature_input_profile"
         }
@@ -1423,10 +1447,10 @@
       "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "9cb74f783d0ae64eefc7da819ebb2567f9aa955a1aaa89366410c6f411194219",
+    "decode_digest": "a1900669b9d74e0fc3de9722775739ce8856bed27caa6d9e00cf9daaeca2d4f4",
     "file_digests": {},
     "retained_records": {
-      "sldprt:file:block#1093": {
+      "sldprt:file:block#1177": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -1440,23 +1464,14 @@
       },
       "sldprt:file:block#12": {
         "bytes": {
-          "data": "UFMAAAAOcGFydGl0aW9uIGJvZHkAABJTQ0hfU1dfMzMxMDNfMTEwMDAAMgBkAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4ACgAAAAAAAMK8ko+ZbgAAAAAAAAAUAAAAZCsAAAAAAAAAAAAAAA8AFAAAAAAAAAAeAAoAAAARAB4AAAAUAB8AIAAzAAAAKAAAAAArABEAHwAAABQAIAAeADQAAAApAAAAACsAEQAgAAAAFAAeAB8AMgAAACoAAAAAKwAQACgAAAAAAADCvJKPmW4AAAAAAAAAAAAAAAAAAAOEABAAKQAAAAAAAMK8ko+ZbgAAAAAAAAAAAAAAAAAAA4QAEAAqAAAAAAAAwrySj5luAAAAAAAAAAAAAAAAAAADhAASADIAAAAAAAAAAAAAAAAAPMK8ko+ZbgAAA4QAEgAzAAAAAAAAAAAAAAAAAD3CvJKPmW4AAAOEABIANAAAAAAAAAAAAAAAAAA+wrySj5luAAADhAAdADwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHQA9AAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB0APgAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAM/wOEAAGKJAAFAAYAAQABAAEAAUCPQAAAAAAAPkV5juIwjDoAAQABAAEBAAIBAQOFAAEAAQABAAEAAQABA4YAAQABAAEADf8DhQADEMUAAQOEAAEAAQABAAEDhgABABP/A4YABJdmAAEDhAABAAEDhVMADv8ACgAGGooAAcK8ko+ZbgAAAAEAAQAAA4UAZCs=",
+          "data": "UFMAAAAbOiBUUkFOU01JVCBGSUxFIChwYXJ0aXRpb24pAAAADVNDSF85OTlfMTMwMDYAAAAAAB0AEAAAABAAAQANAAEAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdABEAAAARAAEADgABAAE/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHQASAAAAEgABAA8AAQABAAAAAAAAAAA/8AAAAAAAAAAAAAAAAAAAABIADQAAAA0AAQAUAAEAAQAQAAAAAAAAAAAAAQASAA4AAAAOAAEAFAABAAEAEQAAAAAAAAAAAAEAEgAPAAAADwABABUAAQABABIAAAAAAAAAAAABABEAFAABAAYAFQAWAA4AFwAKAAEAASsAEQAVAAEABgAWABQADwAYAAsAAQABKwARABYAAQAGABQAFQANABkADAABAAErABEAFwABAAEAFwAXAA0AFAAKAAEAAS0AEQAYAAEAAQAYABgADgAVAAsAAQABLQARABkAAQABABkAGQAPABYADAABAAEtABAACgAAAAoAAQAAAAAAAAAAABQAAQABAAEAAQABAAEAEAALAAAACwABAAAAAAAAAAAAFQABAAEAAQABAAEAAQAQAAwAAAAMAAEAAAAAAAAAAAAWAAEAAQABAAEAAQABAA8ABgAAAAYAAQAUAAUAAQAOAAUAAAAFAAEAAAAAAAAAAAABAAEABgAEABMrAAEAAQABAAEAAQANAAQAAAAEAAEAAgABAAUAAQABAAMAAQATAAMAAAADAAEAAgABAAEABFMADAACAAAAGQABAAEAAQABAAEAAUCPQAAAAAAAPkV5juIwjDoAAQABAAEAAAEBAAAEAAEAAQABAAMAAQABADIAEwAAABMAAQAFAAEAAQABKwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAE=",
           "kind": "inline"
         },
         "offset": 0,
         "stream": "Contents/Config-0-Partition",
         "untyped": []
       },
-      "sldprt:file:block#348": {
-        "bytes": {
-          "data": "//8BAA0Ac2dQb2ludEhhbmRsZf//AQAMAHNnTGluZUhhbmRsZf//AQALAHNnQXJjSGFuZGxlBID//v8HUwBrAGUAdABjAGgAMQAEgP/+/w1CAG8AcwBzAC0ARQB4AHQAcgB1AGQAZQAxAP//AQAMAHNnUG50UG50RGlzdASA//7/AkQAMQAAAAAAAAAAQP////8AAAAA//7/AAAAmpmZmZmZmT8AAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAACAAAAAAAAANaAAAD/////AAAAANaAAgD/////AAAAAP//HwAD//////////8AAIC/AQAAAAAABAACAAEAAAAAAIC/AAAEAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAABAAAA//8fAAP//////////wAAgL8BAAAAAAAEAAIAAQAAAAAAgL8AAAQAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAIAAABQUwAAABtmZWF0dXJlIGlucHV0IHNwbGluZSBza2V0Y2gAABJTQ0hfU1dfMzMxMDNfMTEwMDAAMgBkAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4ACgAAAAAAAMK8ko+ZbgAAAAAAAAAUAAAAZCsAAAAAAAAAAAAAAA8AFAAAAAAAAAAeAAoAAAARAB4AAAAUAB8AIAAzAAAAKAAAAAArABEAHwAAABQAIAAeADQAAAApAAAAACsAEQAgAAAAFAAeAB8AMgAAACoAAAAAKwAQACgAAAAAAADCvJKPmW4AAAAAAAAAAAAAAAAAAAOEABAAKQAAAAAAAMK8ko+ZbgAAAAAAAAAAAAAAAAAAA4QAEAAqAAAAAAAAwrySj5luAAAAAAAAAAAAAAAAAAADhAASADIAAAAAAAAAAAAAAAAAPMK8ko+ZbgAAA4QAEgAzAAAAAAAAAAAAAAAAAD3CvJKPmW4AAAOEABIANAAAAAAAAAAAAAAAAAA+wrySj5luAAADhAAdADwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHQA9AAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB0APgAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAM/wOEAAGKJAAFAAYAAQABAAEAAUCPQAAAAAAAPkV5juIwjDoAAQABAAEBAAIBAQOFAAEAAQABAAEAAQABA4YAAQABAAEADf8DhQADEMUAAQOEAAEAAQABAAEDhgABABP/A4YABJdmAAEDhAABAAEDhVMADv8ACgAGGooAAcK8ko+ZbgAAAAEAAQAAA4UAZCsAhgBGAFAAAAAAAAAAAACIAFAAAgAAAAMAAwAAAAIAAAAAAABRAFIAUwAtKwAAAAkAUQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/gAAAAAAAAP/AAAAAAAAAAAAAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/KwAAAAIAUgADAAMAgCsAAAACAFMAAAAAAAAAAD/wAAAAAAAAABAAKAAAAAAAAMK8ko+ZbgAAAAAAAAAAAEYAAAAAA4RQUwAAACRmZWF0dXJlIGlucHV0IHJhdGlvbmFsIHNwbGluZSBza2V0Y2gAABJTQ0hfU1dfMzMxMDNfMTEwMDAAMgBkAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4ACgAAAAAAAMK8ko+ZbgAAAAAAAAAUAAAAZCsAAAAAAAAAAAAAAA8AFAAAAAAAAAAeAAoAAAARAB4AAAAUAB8AIAAzAAAAKAAAAAArABEAHwAAABQAIAAeADQAAAApAAAAACsAEQAgAAAAFAAeAB8AMgAAACoAAAAAKwAQACgAAAAAAADCvJKPmW4AAAAAAAAAAAAAAAAAAAOEABAAKQAAAAAAAMK8ko+ZbgAAAAAAAAAAAAAAAAAAA4QAEAAqAAAAAAAAwrySj5luAAAAAAAAAAAAAAAAAAADhAASADIAAAAAAAAAAAAAAAAAPMK8ko+ZbgAAA4QAEgAzAAAAAAAAAAAAAAAAAD3CvJKPmW4AAAOEABIANAAAAAAAAAAAAAAAAAA+wrySj5luAAADhAAdADwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHQA9AAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB0APgAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAM/wOEAAGKJAAFAAYAAQABAAEAAUCPQAAAAAAAPkV5juIwjDoAAQABAAEBAAIBAQOFAAEAAQABAAEAAQABA4YAAQABAAEADf8DhQADEMUAAQOEAAEAAQABAAEDhgABABP/A4YABJdmAAEDhAABAAEDhVMADv8ACgAGGooAAcK8ko+ZbgAAAAEAAQAAA4UAZCsAhgBGAFAAAAAAAAAAAACIAFAAAgAAAAMABAAAAAIAAAAAAABRAFIAUwAtKwAAAAwAUQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP9AAAAAAAAA/4AAAAAAAAAAAAAAAAAAAP+AAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAB/KwAAAAIAUgADAAMAgCsAAAACAFMAAAAAAAAAAD/wAAAAAAAAABAAKAAAAAAAAMK8ko+ZbgAAAAAAAAAAAEYAAAAAA4Q=",
-          "kind": "inline"
-        },
-        "offset": 0,
-        "stream": "Contents/Config-0-ResolvedFeatures",
-        "untyped": []
-      },
-      "sldprt:file:block#968": {
+      "sldprt:file:block#386": {
         "bytes": {
           "data": "PEtleXdvcmRzPjxDb25maWd1cmF0aW9uIE5hbWU9IkRlZmF1bHQiIFNvdXJjZUluZGV4PSIwIi8+PC9LZXl3b3Jkcz4=",
           "kind": "inline"
@@ -1465,9 +1480,18 @@
         "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
+      "sldprt:file:block#511": {
+        "bytes": {
+          "data": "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",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "Contents/Config-0-ResolvedFeatures",
+        "untyped": []
+      },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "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",
+          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAAiEMqw9AQAA6gIAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uaNUstKw0AUPVMbFzbvNi+kkKVShKggpAutSMWCipjui8tuVKQb/0H0H/0CP8GTG6dMlYB3uDPJOeeem5nMXQVgd5zP789vq5vZPL+cXU/zveeHl9VytXx63CftVBdXi7IsF4fHRXGCOobwOftQcJgKbTFEwDmgwq11Z1+tupBzSI1n+v3Rh+wH6TkQnb9mFDmXq7vmgg3O41p7R8KFBheIfptMzOoEO7ViRDgSOCbtIUVPw7HAA9IOMtgaTsQ44XBIiskB4VTglMNlRU/DmcAZh0dDu4F9lkFKdTQ70cNnPcRDR/SLt4nZBh9v8B6/G8z6hCz5JxbfLUOvZG9d9EdGmUMATIUO0xJsi9nnDHnqCNat2LtDKDO7Tj4mYn06fX3/LN7GPziUajy1m8IRHcHUPXis/wx9T1rvF82+AWZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEUAAAAuX4mqWgIAAJIJAAAiAAAANPbmR1bmRzfyNPbmZpZ20gPSJVY39sZnVkZkVhZHVydWN+1VTW8SYRAeoIlRQdvaxIMp7MGDljRhofWgLaC2hoMHEn5AQ2BrScnSwJLoqXuwjQdjE2/1YPwhJiSevJgYtT0TD545e3B83g/o7sJqo1eGzb7zPs/MM7MfszBHKEGdJ+VWw3ZKVbvetBhQHNDjhm2dIZeB3G/XFDDj8i++UKFdssihGu2QSRJLPKAWdfBbpk16Cq5NXaojyqShbNl2cGw0Oo7MiG6A01ZkmHCA4/zmWFoBboTGTWBR7Z+6SNLJp2505DOnKMbaiNyeEppBovLcntgFbFCgiTboeWv/mzYV/6YtrqlcwenGtlV1um3LaNh7Xcfo7DXxRIzOruXUdkBfrzwsbeVWM2Z21cRqZrJbZi6TuUM/pUycY891r6Nf8UhVz28+e/U98/KuQnHEKHagNrFDuV5jODIbKgI+qFCCEXSGXRqFX2FsJPHh/eujY1sXXUB4Pe2pf5VpQbeUlOlzDAeBlCKDsvBuibg0zQEQsAE6B+/2EDYknAS9Am9JwbOMPH/5pKz3SNedhYCfT0n844hfCvCGxEuan2c0N+xbAGue65xHh4pTous+bkVzSjDv4RaZ1nzPJ8wWad0bVxiExuUn6Y3FZxkT6Xsx0nROG2qF9pBk3PTJ2mE5vSCexH33S4Sm/nj3dnv/3qeCXkfEIePZBtr4guUFYxHzhfcd56j6fHylb3RCy+KDcRGbECv0J19H6L3YF4JRaItirtqcjGWhNznsN/3D3q46jZZdbU6nfjr106n3p/7H1Iu/YzH1Ed/Ux/8w9cNr/6zXfoDv++PC8s//NfgNZlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAACIQyrD0BAADqAgAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABYAAAAAAAAAAQAAAAAAdgEAADd3hdbGNPbmR1bmRzfytFaXdfYnRjeT/61HAAAUAAYACABFAAAALl+JqloCAACSCQAAIgAAAAAAAAABAAAAAADzAQAANPbmR1bmRzfyNPbmZpZ20gPSJVY39sZnVkZkVhZHVydWN5P/rUcAABQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAAAAAAAAEAAAAAAI0EAAA09uZHVuZHN/JkVhZHVydWNyw1BzEAAAAABAAEABwBAABVBQAAAAA=",
           "kind": "inline"
         },
         "offset": 0,

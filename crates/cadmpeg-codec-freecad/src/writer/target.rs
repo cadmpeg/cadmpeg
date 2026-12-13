@@ -51,7 +51,7 @@ pub(super) struct Resolution<'a> {
     target: DialectId,
     document_xml: String,
     /// The other retained entries that read, each name once, in arena order.
-    entries: Vec<EntryRecord>,
+    entries: Vec<EntryRecord<'static>>,
     omitted: Omissions,
     /// Names of the archive members `omitted` already names by their entry
     /// record.
@@ -87,7 +87,7 @@ impl<'a> Resolution<'a> {
         &self.document_xml
     }
 
-    pub(super) fn entries(&self) -> &[EntryRecord] {
+    pub(super) fn entries(&self) -> &[EntryRecord<'static>] {
         &self.entries
     }
 

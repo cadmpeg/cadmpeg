@@ -19,6 +19,7 @@ mod findings;
 mod mass;
 mod meshes;
 mod nurbs;
+mod nurbs_bands;
 mod occurrences;
 mod offsets;
 mod pcurves;

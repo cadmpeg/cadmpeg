@@ -1656,7 +1656,10 @@ fn prepare_write(
                 )));
             }
         }
-        let written_edges = if scope_findings.split.is_empty() {
+        let written_edges = if scope_findings.split.is_empty()
+            && scope_findings.seams.is_empty()
+            && scope_findings.apexes.is_empty()
+        {
             BTreeSet::new()
         } else {
             scope_pieces
@@ -1683,6 +1686,43 @@ fn prepare_write(
                     split.gap,
                     split.tolerance
                 )));
+            }
+        }
+        for seam in &scope_findings.seams {
+            if written_edges.contains(seam.edge.as_str()) {
+                losses.push(RhinoLossCode::WriterSeamEdgeAdded.note(format!(
+                    "face {} of {} is written with the seam edge {}, the generator line between \
+                     its ring vertices {} and {}, used twice in the one loop that its two \
+                     loops become",
+                    seam.face, scope.identity, seam.edge, seam.vertices[0], seam.vertices[1]
+                )));
+            }
+        }
+        for apex in &scope_findings.apexes {
+            if written_edges.contains(apex.edge.as_str()) {
+                losses.push(RhinoLossCode::WriterApexTrimAdded.note(format!(
+                    "face {} of {} is written with the singular trim {} at its apex vertex {}, \
+                     which joins the two generator lines that meet there in the parameters of \
+                     its cone",
+                    apex.face, scope.identity, apex.edge, apex.vertex
+                )));
+            }
+        }
+        if !scope_findings.assumed_bands.is_empty() {
+            let written_faces = scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.faces)
+                .map(|face| face.id.as_str())
+                .collect::<BTreeSet<_>>();
+            for band in &scope_findings.assumed_bands {
+                if written_faces.contains(band.face.as_str()) {
+                    losses.push(RhinoLossCode::WriterTorusBandAssumed.note(format!(
+                        "face {} of {} is written on the band of its torus between the stated v \
+                         values of its rings, as the directions of its rings {} and {} along \
+                         their coedges are not decided",
+                        band.face, scope.identity, band.rings[0], band.rings[1]
+                    )));
+                }
             }
         }
         losses.extend(range_losses(

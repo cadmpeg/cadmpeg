@@ -11,12 +11,14 @@
 //! charge are those of running the items in order on the session.
 
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use crate::parallelism::{Schedule, WORKER_STACK_BYTES};
+use crate::parallelism::pool::WorkerPool;
+use crate::parallelism::Schedule;
 
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
@@ -111,6 +113,21 @@ impl ForkAccount {
         self.abandoned.set(true);
         self.fan_out.end.fetch_min(self.item, Ordering::Relaxed);
         false
+    }
+
+    /// Whether this fork cannot commit.
+    pub(super) fn abandoned(&self) -> bool {
+        self.abandoned.get()
+    }
+
+    /// Returns to the pool what this fork drew for charges that no context
+    /// keeps, per pooled dimension.
+    pub(super) fn refund(&self, amounts: [u64; 3]) {
+        for (amount, remaining) in amounts.into_iter().zip(&self.fan_out.pool.remaining) {
+            if amount > 0 {
+                remaining.fetch_add(amount, Ordering::Relaxed);
+            }
+        }
     }
 
     /// The refusal that fuses an abandoned fork. The fork's operations are
@@ -246,7 +263,42 @@ impl DecodeContext<'_> {
         fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
         beside: Option<impl FnOnce(&DecodeContext<'_>) -> Option<B>>,
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
-        let workers = workers.min(items.len());
+        let options = ForkOptions {
+            workers,
+            max_inflight_weight: None,
+        };
+        self.fan_out(WorkerPool::global(), options, items, |_| 0, fork, beside)
+    }
+
+    /// [`Self::fork_each`] under `options`, with `weigh` giving the weight
+    /// of each item. Items start in order of decreasing weight, items of
+    /// equal weight in item order, and the forks return in item order.
+    /// Where `options` bounds the weight in flight, an item starts only
+    /// when its weight and that of the running items stay within the bound,
+    /// or when no other item runs.
+    pub fn fork_each_with<'i, I: Sync, T: Send>(
+        &self,
+        options: ForkOptions,
+        items: &'i [I],
+        weigh: impl Fn(&I) -> u64,
+        fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
+    ) -> Vec<Forked<T>> {
+        let no_task = None::<fn(&DecodeContext<'_>) -> Option<()>>;
+        self.fan_out(WorkerPool::global(), options, items, weigh, fork, no_task)
+            .0
+    }
+
+    /// Runs the fan-out of [`Self::fork_each_with`] and `beside` on `pool`.
+    fn fan_out<'i, I: Sync, T: Send, B>(
+        &self,
+        workers_pool: &WorkerPool,
+        options: ForkOptions,
+        items: &'i [I],
+        weigh: impl Fn(&I) -> u64,
+        fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
+        beside: Option<impl FnOnce(&DecodeContext<'_>) -> Option<B>>,
+    ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
+        let workers = options.workers.min(items.len());
         if workers < 2 || self.resource_refusal().is_some() {
             return (Vec::new(), None);
         }
@@ -271,44 +323,41 @@ impl DecodeContext<'_> {
             companions: self.companions.is_some() || account.is_some_and(ForkAccount::companions),
             spool: self.spool.is_some() || account.is_some_and(ForkAccount::spool),
         };
+        let weights: Vec<u64> = items.iter().map(weigh).collect();
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        order.sort_by_key(|&item| Reverse(weights[item]));
+        let inflight = options.max_inflight_weight.map(Inflight::new);
         let items_fan_out = fan_out(items.len());
         let next = AtomicUsize::new(0);
-        let (origin, next, fork) = (&origin, &next, &fork);
-        let (ran, beside): (Vec<Forked<T>>, _) = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..workers)
-                .filter_map(|_| {
-                    let fan_out = Arc::clone(&items_fan_out);
-                    std::thread::Builder::new()
-                        .stack_size(WORKER_STACK_BYTES)
-                        .spawn_scoped(scope, move || {
-                            let mut ran = Vec::new();
-                            loop {
-                                let item = next.fetch_add(1, Ordering::Relaxed);
-                                if item >= fan_out.end.load(Ordering::Relaxed) {
-                                    break ran;
-                                }
-                                ran.extend(
-                                    origin.run(&fan_out, item, |ctx| fork(ctx, &items[item])),
-                                );
-                            }
-                        })
-                        .ok()
-                })
-                .collect();
+        let ran = Mutex::new(Vec::new());
+        let work = || {
+            let mut forks = Vec::new();
+            while let Some(&item) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let gone = || items_fan_out.end.load(Ordering::Relaxed) <= item;
+                if gone() {
+                    continue;
+                }
+                let admitted = match &inflight {
+                    Some(inflight) => match inflight.admit(weights[item], gone) {
+                        Some(admitted) => Some(admitted),
+                        None => continue,
+                    },
+                    None => None,
+                };
+                forks.extend(origin.run(&items_fan_out, item, |ctx| fork(ctx, &items[item])));
+                drop(admitted);
+            }
+            lock(&ran).append(&mut forks);
+        };
+        let helpers = workers - usize::from(beside.is_none());
+        let beside = workers_pool.join(helpers, &work, || {
             let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
-            let ran = handles
-                .into_iter()
-                .flat_map(|handle| {
-                    handle
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                })
-                .collect();
-            (ran, beside)
+            work();
+            beside
         });
         let end = items_fan_out.end.load(Ordering::Relaxed);
         let mut slots: Vec<Option<Forked<T>>> = std::iter::repeat_with(|| None).take(end).collect();
-        for forked in ran {
+        for forked in ran.into_inner().unwrap_or_else(PoisonError::into_inner) {
             if let Some(slot) = slots.get_mut(forked.item) {
                 *slot = Some(forked);
             }
@@ -322,6 +371,84 @@ impl DecodeContext<'_> {
     /// one on this context.
     pub fn commit_fork<T>(&self, forked: &Forked<T>) -> bool {
         self.accept_fork(&forked.trace)
+    }
+}
+
+/// How [`DecodeContext::fork_each_with`] runs the items of one fan-out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForkOptions {
+    /// Most items that run at once.
+    pub workers: usize,
+    /// Most summed weight of the items that run at once, or `None` for no
+    /// bound. An item that alone weighs more runs only while no other item
+    /// runs.
+    pub max_inflight_weight: Option<u64>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The weight of the items of one fan-out that run, and its bound.
+struct Inflight {
+    limit: u64,
+    running: Mutex<(u64, usize)>,
+    released: Condvar,
+}
+
+/// One running item's share of an [`Inflight`] bound, given back on drop,
+/// also when the item unwinds.
+struct Admitted<'a> {
+    inflight: &'a Inflight,
+    weight: u64,
+}
+
+impl Inflight {
+    fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            running: Mutex::new((0, 0)),
+            released: Condvar::new(),
+        }
+    }
+
+    /// Waits until an item of `weight` fits beside the running items, or
+    /// none runs. `None` where `gone` holds first: the item no longer runs.
+    fn admit(&self, weight: u64, gone: impl Fn() -> bool) -> Option<Admitted<'_>> {
+        let mut running = lock(&self.running);
+        loop {
+            if gone() {
+                return None;
+            }
+            let (held, count) = *running;
+            let total = match count {
+                0 => Some(weight),
+                _ => held
+                    .checked_add(weight)
+                    .filter(|total| *total <= self.limit),
+            };
+            if let Some(total) = total {
+                *running = (total, count + 1);
+                return Some(Admitted {
+                    inflight: self,
+                    weight,
+                });
+            }
+            running = self
+                .released
+                .wait(running)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        let mut running = lock(&self.inflight.running);
+        running.0 -= self.weight;
+        running.1 -= 1;
+        drop(running);
+        self.inflight.released.notify_all();
     }
 }
 

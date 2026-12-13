@@ -442,15 +442,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     for reference in &mut operand.recipe_references {
         bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
     }
-    let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-    let mut recipe_face = recipe_index.resolve(operand);
+    let reads_index = super::face_recipe::FaceRecipeIndex::reads(operand);
+    let mut recipe_face = None;
     let mut prior_feature_assumed = false;
-    if recipe_face.is_none()
-        && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
-        && is_profile_operand(operand, scope, operand_groups)
-    {
-        recipe_face = recipe_index.resolve_prior_feature(operand);
-        prior_feature_assumed = recipe_face.is_some();
+    if reads_index {
+        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        recipe_face = recipe_index.resolve(operand);
+        if recipe_face.is_none()
+            && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
+            && is_profile_operand(operand, scope, operand_groups)
+        {
+            recipe_face = recipe_index.resolve_prior_feature(operand);
+            prior_feature_assumed = recipe_face.is_some();
+        }
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         operand.resolved_face_slots = recipe_face.into_iter().collect();
@@ -830,6 +834,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         && operand.resolved_face_slots.is_empty()
         && operand.resolved_active_face.is_none()
         && has_extrude_face_group
+        && reads_index
     {
         if let Some(face) = face_recipes
             .get(topology, super::face_recipe::FaceRecipeIndex::new)

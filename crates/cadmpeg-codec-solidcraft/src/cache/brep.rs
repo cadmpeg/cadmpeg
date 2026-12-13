@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The records of a native body slice: the envelope and B-rep schema 4.
+//! The records of a native body slice: the envelope and B-rep schemas 4 and 5.
 //!
 //! The types mirror `SolidCraft`'s `solidcore_record::brep` field for field
 //! (`docs/native-brep.md` in the `SolidCraft` repository). References are
@@ -10,8 +10,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The B-rep schema this decoder reads.
-pub(super) const SCHEMA: u32 = 4;
+/// The B-rep schemas this decoder reads.
+pub(super) const SCHEMAS: std::ops::RangeInclusive<u32> = 4..=5;
 
 /// One body slice: the solid, its metadata, and its runtime measures.
 #[derive(Debug, Deserialize)]
@@ -355,6 +355,12 @@ pub(super) enum Surface {
     },
     /// A round by its definition; the face's `nurbs` is its net.
     Blend {
+        /// The definition.
+        #[serde(rename = "definition")]
+        _definition: Value,
+    },
+    /// A screw-swept wall; the face's `nurbs` is its net.
+    Sweep {
         /// The definition.
         #[serde(rename = "definition")]
         _definition: Value,

@@ -107,7 +107,7 @@ fn face_node(node: &Node) -> Option<FaceNode> {
     pointer::read_at(&node.bytes, &mut at)?;
     at += 8;
     let refs = read_sequence_at::<5>(&node.bytes, &mut at)?;
-    matches!(node.bytes.get(at)?, b'+' | b'-').then_some(())?;
+    node.bytes.get(at)?;
     at += 1;
     let front = read_sequence_at::<5>(&node.bytes, &mut at)
         .map(|[_, _, next, previous, shell]| [next, previous, shell]);

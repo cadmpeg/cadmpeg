@@ -301,6 +301,9 @@ pub(crate) enum Operation {
     },
     Bend(Box<Bend>),
     /// A corner of a bend that changes no body.
+    CornerSeam {
+        edges: EdgeRead,
+    },
     Corner {
         bend: FeatureId,
     },
@@ -458,6 +461,7 @@ impl Operation {
             | Self::Wall { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
+            | Self::CornerSeam { .. }
             | Self::Corner { .. }
             | Self::Unfold { .. }
             | Self::Refold => {}
@@ -494,6 +498,7 @@ impl Operation {
             Self::Wall { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
+            | Self::CornerSeam { .. }
             | Self::Corner { .. }
             | Self::Unfold { .. }
             | Self::Refold => OperationFamily::SheetMetal,
@@ -605,6 +610,7 @@ impl Operation {
             Self::Wall { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
             Self::Bend(_) => "sheet_metal_bend",
+            Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",
             Self::Refold => "sheet_metal_refold",
