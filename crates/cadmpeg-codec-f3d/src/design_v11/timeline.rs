@@ -182,7 +182,7 @@ pub(super) fn project(
                 .or_default();
             let mut members = Vec::with_capacity(items.len());
             let mut rolled_back = Vec::with_capacity(items.len());
-            let mut positions = HashMap::<u64, u32>::new();
+            let mut positions = HashMap::<u64, usize>::new();
             let entries = order.entries(&items.iter().map(|item| item.value).collect::<Vec<_>>());
             for entry in entries {
                 ctx.charge_entities(1, "project F3D v11 timeline item")?;
@@ -213,7 +213,7 @@ pub(super) fn project(
                         .map(|flags| flags.rolled_back),
                 );
                 if let Entry::Item(record) = entry {
-                    positions.insert(record, u32::try_from(members.len()).unwrap_or(u32::MAX));
+                    positions.insert(record, members.len());
                 }
                 members.push(Member::Feature(feature.id.clone()));
                 let tail_key = stored.map_or_else(
@@ -308,7 +308,7 @@ fn rollback(
 fn folders(
     id: &ContainerId,
     groups: &[&DesignTimelineGroup],
-    positions: &HashMap<u64, u32>,
+    positions: &HashMap<u64, usize>,
     listed: &HashSet<u64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Folder> {
@@ -320,6 +320,9 @@ fn folders(
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
         let (Some(&first), Some(&last)) = (placed.iter().min(), placed.iter().max()) else {
+            continue;
+        };
+        let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
         if placed.len() != group.members.len()

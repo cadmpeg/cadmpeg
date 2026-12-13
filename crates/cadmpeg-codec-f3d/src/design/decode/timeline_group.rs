@@ -21,13 +21,14 @@ pub(crate) const GROUP_TYPE: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
 const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
 
-/// The number of flag bytes between the member references and the label.
+/// The number of flag bytes between the member references and the label of
+/// a group of the registration `row`, `None` for a registration that the
+/// group grammar does not cover.
 fn trailing_flags(row: &SegmentTypeData) -> Option<usize> {
-    let registered = row.type_guid.as_str().eq_ignore_ascii_case(GROUP_TYPE)
-        && row
-            .base_type_guid
-            .value()
-            .is_some_and(|value| value.as_str().eq_ignore_ascii_case(GROUP_BASE))
+    let registered = row
+        .base_type_guid
+        .value()
+        .is_some_and(|value| value.as_str().eq_ignore_ascii_case(GROUP_BASE))
         && row.module == DESIGN_MODULE_FUSION;
     match (registered, row.version) {
         (true, 1) => Some(1),
@@ -81,8 +82,8 @@ fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
 }
 
 /// Read every timeline group record of every Design stream. A registered
-/// group whose primary record does not match the group grammar charges a
-/// loss to `losses`.
+/// group whose registration or primary record the group grammar does not
+/// cover charges a loss to `losses`.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -102,7 +103,7 @@ pub(crate) fn decode(
             .types
             .iter()
             .enumerate()
-            .filter_map(|(tag, row)| Some((tag, row, trailing_flags(row)?)))
+            .filter(|(_, row)| row.type_guid.as_str().eq_ignore_ascii_case(GROUP_TYPE))
             .collect::<Vec<_>>();
         if rows.is_empty() {
             continue;
@@ -124,29 +125,32 @@ pub(crate) fn decode(
             .iter()
             .map(|frame| (frame.entity_id, frame))
             .collect::<HashMap<_, _>>();
-        for (tag, row, flags) in rows {
+        for (tag, row) in rows {
+            let flags = trailing_flags(row);
             for &entity in row.entities.values() {
-                let group = by_record.get(&entity).and_then(|frame| {
-                    let record = bytes.get(frame.start..frame.member_end)?;
-                    if !crate::metastream::indexed_header_selects(record, tag, entity) {
-                        return None;
-                    }
-                    let (ordinal, members, label) = parse(record, flags)?;
-                    let offset = u64::try_from(frame.start).ok()?;
-                    DesignTimelineGroup::try_new(
-                        super::text::design_record_id(
-                            &bulk_entry.name,
-                            ":design-timeline-group#",
+                let group = flags
+                    .zip(by_record.get(&entity))
+                    .and_then(|(flags, frame)| {
+                        let record = bytes.get(frame.start..frame.member_end)?;
+                        if !crate::metastream::indexed_header_selects(record, tag, entity) {
+                            return None;
+                        }
+                        let (ordinal, members, label) = parse(record, flags)?;
+                        let offset = u64::try_from(frame.start).ok()?;
+                        DesignTimelineGroup::try_new(
+                            super::text::design_record_id(
+                                &bulk_entry.name,
+                                ":design-timeline-group#",
+                                offset,
+                            ),
                             offset,
-                        ),
-                        offset,
-                        u32::try_from(entity).ok()?,
-                        ordinal,
-                        members,
-                        label,
-                    )
-                    .ok()
-                });
+                            u32::try_from(entity).ok()?,
+                            ordinal,
+                            members,
+                            label,
+                        )
+                        .ok()
+                    });
                 let Some(group) = group else {
                     losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                         "{}: timeline group {entity} (type {GROUP_TYPE}) does not match the group grammar; its items stand in no folder",
