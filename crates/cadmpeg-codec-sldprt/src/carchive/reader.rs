@@ -324,6 +324,12 @@ const PROFILE_FAMILY: [&str; 3] = [
     "moSketchBlockDef_c",
 ];
 
+/// The class of the object an `sgSketch` tail's plane pointer names (§2.3).
+const PLANE_CLASS: &str = "moCompRefPlane_c";
+
+/// The feature number of a plane written in place (§2.3).
+const IN_PLACE_PLANE: u32 = u32::MAX;
+
 /// The word that opens a class declaration (`ff ff`).
 const NEW_CLASS_WORD: u16 = 0xffff;
 
@@ -374,6 +380,32 @@ fn skipped_declaration_end(bytes: &[u8], at: usize, to: usize) -> Option<usize> 
         .then_some(end)
 }
 
+/// The object pointer that ends an `sgSketch` tail and names the sketch's
+/// plane (`docs/formats/sldprt.md` §2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SketchPlanePointer {
+    /// Where the pointer's tag word starts.
+    pub(crate) site: usize,
+    /// The `moCompRefPlane_c` object it names: written in place at the
+    /// pointer, or read earlier in the stream for a back-reference. `None`
+    /// for a null pointer, an object of another class, and a back-reference to
+    /// an object the walk of this stream did not read to its end.
+    pub(crate) plane: Option<PlaneObject>,
+}
+
+/// A `moCompRefPlane_c` object the walk read to its end (§2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlaneObject {
+    /// Where its tag starts.
+    pub(crate) start: usize,
+    /// Where it ends.
+    pub(crate) end: usize,
+    /// The feature number of the plane it names. `None` for a plane written
+    /// in place (feature number `-1`) and for a form whose feature number the
+    /// rule does not read.
+    pub(crate) feature: Option<u32>,
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -422,6 +454,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) ends: HashMap<usize, usize>,
     /// The sketch profile bodies read.
     pub(crate) profile_bodies: Vec<ProfileBody>,
+    /// The plane pointers of the `sgSketch` tails read, in stream order.
+    pub(crate) sketch_planes: Vec<SketchPlanePointer>,
+    /// The `moCompRefPlane_c` objects read, by their tag position.
+    plane_objects: HashMap<usize, PlaneObject>,
     /// The name each named object's header gave, by the object's tag position.
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
@@ -514,6 +550,8 @@ pub(crate) struct Snapshot {
     open: Vec<(Arc<str>, usize)>,
     ends: HashMap<usize, usize>,
     profile_bodies: Vec<ProfileBody>,
+    sketch_planes: usize,
+    plane_objects: HashMap<usize, PlaneObject>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
@@ -555,6 +593,8 @@ impl<'b> Reader<'b> {
             open: Vec::new(),
             ends: HashMap::new(),
             profile_bodies: Vec::new(),
+            sketch_planes: Vec::new(),
+            plane_objects: HashMap::new(),
             names: HashMap::new(),
             marks: Vec::new(),
             native_body_lists: Vec::new(),
@@ -609,6 +649,8 @@ impl<'b> Reader<'b> {
             open: self.open.clone(),
             ends: self.ends.clone(),
             profile_bodies: self.profile_bodies.clone(),
+            sketch_planes: self.sketch_planes.len(),
+            plane_objects: self.plane_objects.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
@@ -639,6 +681,8 @@ impl<'b> Reader<'b> {
         self.open = snapshot.open;
         self.ends = snapshot.ends;
         self.profile_bodies = snapshot.profile_bodies;
+        self.sketch_planes.truncate(snapshot.sketch_planes);
+        self.plane_objects = snapshot.plane_objects;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
         self.native_body_lists = snapshot.native_body_lists;
@@ -1168,6 +1212,21 @@ impl<'b> Reader<'b> {
         if PROFILE_FAMILY.contains(&&*class) {
             self.ends.insert(at, self.p);
         }
+        if &*class == PLANE_CLASS {
+            let feature = value
+                .get("fid")
+                .as_int()
+                .and_then(|fid| u32::try_from(fid).ok())
+                .filter(|fid| *fid != IN_PLACE_PLANE);
+            self.plane_objects.insert(
+                at,
+                PlaneObject {
+                    start: at,
+                    end: self.p,
+                    feature,
+                },
+            );
+        }
         let retained = retained_value_bytes(&value)?;
         self.ctx
             .retain_bytes(retained, "retain SLDPRT CArchive object value")
@@ -1195,6 +1254,21 @@ impl<'b> Reader<'b> {
         {
             self.profile_bodies.push(ProfileBody { stream, owner });
         }
+    }
+
+    /// Record the plane pointer `plane` that an `sgSketch` tail read at
+    /// `site`.
+    pub(crate) fn note_sketch_plane(&mut self, site: usize, plane: &Ptr) {
+        let start = match plane {
+            Ptr::Obj { class, .. } if &**class == PLANE_CLASS => Some(site),
+            Ptr::Ref {
+                index,
+                class: Some(class),
+            } if &**class == PLANE_CLASS => self.positions.get(index).copied(),
+            _ => None,
+        };
+        let plane = start.and_then(|start| self.plane_objects.get(&start).copied());
+        self.sketch_planes.push(SketchPlanePointer { site, plane });
     }
 
     /// The name of the innermost open named object other than the object

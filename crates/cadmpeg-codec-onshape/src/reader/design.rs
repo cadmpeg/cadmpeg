@@ -85,6 +85,7 @@ pub(super) struct Source<'a> {
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
     pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
+    pub(super) derived: Option<super::derived::Captured>,
 }
 
 /// The feature records of a Part Studio, in history order.
@@ -127,6 +128,7 @@ impl<'a> Source<'a> {
             legacy: None,
             parameters: Vec::new(),
             dependencies: BTreeMap::new(),
+            derived: None,
         };
         for &(key, _, dimension) in quantity_roles(record) {
             let Ok(row) = features::parameter(record, source.hole_key(key)) else {
@@ -772,17 +774,24 @@ pub(super) fn project<'a>(
         );
     }
     for source in sources.features.iter().filter(|source| {
-        source.kind() == Some("importDerived") && !features::is_custom(source.record)
+        super::derived::is_derived(source.record) && !features::is_custom(source.record)
     }) {
         let Ok((document, version, element)) = super::derived::reference(source.record) else {
             continue;
         };
         let id = external_definition_id(document, version, element).map_err(malformed)?;
-        if ir
-            .model
-            .product_definitions
-            .iter()
-            .any(|definition| definition.id == id)
+        let retained = sources.features.iter().any(|candidate| {
+            candidate
+                .derived
+                .as_ref()
+                .is_some_and(|captured| captured.definition == id)
+        });
+        if retained
+            || ir
+                .model
+                .product_definitions
+                .iter()
+                .any(|definition| definition.id == id)
         {
             continue;
         }
@@ -802,7 +811,7 @@ pub(super) fn project<'a>(
     Ok(thin_refused)
 }
 
-fn external_definition_id(
+pub(super) fn external_definition_id(
     document: &str,
     version: &str,
     element: &str,

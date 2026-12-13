@@ -251,7 +251,8 @@ fn run(
             }
             Err(
                 error @ (MeasureError::UnknownEntity { .. }
-                | MeasureError::OutsideOccurrence { .. }),
+                | MeasureError::OutsideOccurrence { .. }
+                | MeasureError::ConflictingSelection),
             ) => return Err(anyhow!("{error}").into()),
         };
         finished.map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;

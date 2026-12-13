@@ -47,6 +47,8 @@ pub(crate) struct Walk {
     /// The sketch profile bodies read, each with the extent of the
     /// profile-family object that holds it.
     pub(crate) sketch_profiles: Vec<SketchProfile>,
+    /// The plane pointers of the `sgSketch` tails read, in stream order.
+    pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -239,6 +241,7 @@ fn read<'b>(
         stop_site,
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
+        sketch_planes: r.sketch_planes,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
