@@ -457,7 +457,7 @@ pub(crate) struct Reader<'b> {
     /// The plane pointers of the `sgSketch` tails read, in stream order.
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     /// The `moCompRefPlane_c` objects read, by their tag position.
-    plane_objects: HashMap<usize, PlaneObject>,
+    pub(crate) plane_objects: HashMap<usize, PlaneObject>,
     /// The name each named object's header gave, by the object's tag position.
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
@@ -506,6 +506,8 @@ pub(crate) struct PatternSeedList {
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
+    /// The `moCompRefPlane_c` object that a mirror pattern names.
+    pub(crate) mirror_plane: Option<PlaneObject>,
 }
 
 /// A `moPMarkRecord_c` object the walk read and the named object that holds it.
@@ -803,6 +805,7 @@ impl<'b> Reader<'b> {
             parameters: Vec::new(),
             axis: None,
             other_sources: false,
+            mirror_plane: None,
         });
     }
 
@@ -855,6 +858,23 @@ impl<'b> Reader<'b> {
         };
         list.parameters = self.parameters.get(from..).unwrap_or_default().to_vec();
         list.other_sources = other_sources;
+    }
+
+    /// Record the `moCompRefPlane_c` object that the mirror pattern being read
+    /// names at `site`, whether written in place or referenced earlier.
+    pub(crate) fn note_pattern_mirror_plane(&mut self, site: usize, plane: &Ptr) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        let plane = self.resolve_plane_object(site, plane);
+        if let Some(list) = self
+            .pattern_seeds
+            .iter_mut()
+            .rev()
+            .find(|list| list.at == at)
+        {
+            list.mirror_plane = plane;
+        }
     }
 
     fn take<const N: usize>(&mut self) -> Res<[u8; N]> {
@@ -1256,9 +1276,7 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// Record the plane pointer `plane` that an `sgSketch` tail read at
-    /// `site`.
-    pub(crate) fn note_sketch_plane(&mut self, site: usize, plane: &Ptr) {
+    fn resolve_plane_object(&self, site: usize, plane: &Ptr) -> Option<PlaneObject> {
         let start = match plane {
             Ptr::Obj { class, .. } if &**class == PLANE_CLASS => Some(site),
             Ptr::Ref {
@@ -1267,7 +1285,13 @@ impl<'b> Reader<'b> {
             } if &**class == PLANE_CLASS => self.positions.get(index).copied(),
             _ => None,
         };
-        let plane = start.and_then(|start| self.plane_objects.get(&start).copied());
+        start.and_then(|start| self.plane_objects.get(&start).copied())
+    }
+
+    /// Record the plane pointer `plane` that an `sgSketch` tail read at
+    /// `site`.
+    pub(crate) fn note_sketch_plane(&mut self, site: usize, plane: &Ptr) {
+        let plane = self.resolve_plane_object(site, plane);
         self.sketch_planes.push(SketchPlanePointer { site, plane });
     }
 
