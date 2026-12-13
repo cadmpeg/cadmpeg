@@ -18,10 +18,10 @@ use super::eval::{
     cache_value, check_types, evaluate, kind_type, kind_value, EvalError, ExpressionSite, Type,
     Value,
 };
-use super::history::{currents, Context, Currents, Dependents, Graph, History, Node};
+use super::history::{currents, Context, Currents, Dependents, Graph, History};
 use super::resolve::ParameterOverrides;
 use super::wire::{clear_measures, clear_transformations, reads, rewrite};
-use super::{EditError, Literal, ParameterDrivers};
+use super::{DependencyNode, EditError, Literal, ParameterDrivers};
 use crate::design::configuration::{
     ArrangementRef, DesignConfiguration, Overrides, ParameterOverride, Stated,
 };
@@ -30,10 +30,8 @@ use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{print, Expression, ExpressionToken, Neutral, Node as ExprNode, UnaryOp};
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use crate::design::parameter::{
-    FitDeviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
-};
-use crate::design::refs::{ConfigurationRef, Evaluated, Member};
+use crate::design::parameter::{FitDeviations, ParameterDefinition, ParameterValue, Tolerance};
+use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
@@ -362,7 +360,7 @@ impl CadIr {
         })?;
         let at = self.parameter_index()[parameter];
         self.design.parameters[at].definition = ParameterDefinition::Expression(expression);
-        self.after_edit([Node::Parameter(parameter.clone())])
+        self.after_edit([DependencyNode::Parameter(parameter.clone())])
     }
 
     /// [`Editor::set_feature_definition`](super::Editor::set_feature_definition)
@@ -380,13 +378,13 @@ impl CadIr {
             .ok_or_else(|| EditError::UnknownFeature(feature.clone()))?;
         record.definition = definition;
         record.unstated = None;
-        self.after_edit([Node::Feature(feature.clone())])
+        self.after_edit([DependencyNode::Feature(feature.clone())])
     }
 
     /// Marks and refreshes what depends on the seeds.
     pub(super) fn after_edit(
         &mut self,
-        seeds: impl IntoIterator<Item = Node>,
+        seeds: impl IntoIterator<Item = DependencyNode>,
     ) -> Result<(), EditError> {
         let history = History::new(&self.design);
         let graph = Graph::new(&self.design, &history)?;
@@ -402,11 +400,7 @@ impl CadIr {
     /// of `features`.
     pub(super) fn mark_states_stale(&mut self, history: &History, features: &BTreeSet<FeatureId>) {
         for evaluation in &mut self.design.evaluations {
-            let stale = match &evaluation.of {
-                Evaluated::State(at) => history.state_depends(at, features),
-                Evaluated::Tool(feature) => features.contains(feature),
-            };
-            if stale {
+            if history.evaluation_depends(&evaluation.of, features) {
                 evaluation.status = EvaluationStatus::Stale;
             }
         }
@@ -481,17 +475,10 @@ impl CadIr {
             .design
             .parameters
             .iter()
-            .map(|parameter| (parameter.id.clone(), parameter_context(parameter)))
+            .map(|parameter| (parameter.id.clone(), Context::parameter(parameter)))
             .collect();
-        let feature_context = |feature: &FeatureId| {
-            let member = Member::Feature(feature.clone());
-            Context {
-                scope: history.scope_of(&member).cloned(),
-                feature: Some(member),
-            }
-        };
         for parameter in &mut self.design.parameters {
-            let context = parameter_context(parameter);
+            let context = Context::parameter(parameter);
             rewrite(&mut parameter.definition, |json| {
                 Ok(check.clear(json, &context))
             })?;
@@ -513,7 +500,7 @@ impl CadIr {
                 rewrite(value, |json| Ok(check.clear(json, &context)))?;
             }
             for (feature, state) in &mut overrides.features {
-                let context = feature_context(feature);
+                let context = Context::feature(history, feature);
                 rewrite(state, |json| Ok(check.clear(json, &context)))?;
             }
         }
@@ -533,7 +520,7 @@ impl CadIr {
             rewrite(&mut program.body, |json| Ok(check.clear(json, &context)))?;
         }
         for feature in &mut self.design.features {
-            let context = feature_context(&feature.id);
+            let context = Context::feature(history, &feature.id);
             rewrite(&mut feature.definition, |json| {
                 Ok(check.clear(json, &context))
             })?;
@@ -782,15 +769,5 @@ impl MeasureCheck<'_> {
             let states = reads(measure, &is_container).states;
             context.reads_depend(&states, self.history, self.currents, self.features)
         })
-    }
-}
-
-fn parameter_context(parameter: &crate::design::parameter::DesignParameter) -> Context {
-    Context {
-        feature: match &parameter.owner {
-            Some(ParameterOwner::Feature(feature)) => Some(Member::Feature(feature.clone())),
-            _ => None,
-        },
-        scope: Some(parameter.scope.clone()),
     }
 }
