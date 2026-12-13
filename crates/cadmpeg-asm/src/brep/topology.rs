@@ -15,7 +15,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::Sense;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::{FastMap, FastSet};
 
@@ -30,12 +30,12 @@ use super::{count_kind, id, AsmBrep, Carriers, DecodePurpose, Reachable, WireShe
 /// Pass 1: classify carriers and decode analytic geometry. Returns the seeded
 /// carrier maps and the set of carriers whose native normal is inward.
 pub(super) fn decode_analytic_carriers(
-    records: &[Record],
-) -> Result<(Carriers, HashSet<i64>), cadmpeg_core::CodecError> {
+    records: &[impl AsRef<Record>],
+) -> Result<(Carriers, FastSet<i64>), cadmpeg_core::CodecError> {
     let mut surface_geo: FastMap<i64, SurfaceGeometry> = FastMap::default();
-    let mut inward_normal_surfaces = HashSet::new();
+    let mut inward_normal_surfaces = FastSet::default();
     let mut curve_geo: FastMap<i64, CurveGeometry> = FastMap::default();
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         if is_analytic_surface(r.head()) {
             if let Some((geometry, inward)) = decode_surface(r) {
                 if inward {
@@ -79,7 +79,7 @@ pub(super) fn decode_analytic_carriers(
 #[derive(Clone, Copy)]
 pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
-    pub(super) by_index: &'a HashMap<i64, &'record Record>,
+    pub(super) by_index: &'a FastMap<i64, &'record Record>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     /// The decoded carriers of the stream that the decode shares.
     pub(super) shared: Option<&'a super::carriers::StreamCarriers<'a>>,
@@ -92,7 +92,7 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
 pub(super) fn keep_faces_and_carriers(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     carriers: &mut Carriers,
     reach: &mut Reachable,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -114,6 +114,7 @@ pub(super) fn keep_faces_and_carriers(
         ..
     } = &mut *carriers;
     let Reachable {
+        neutral,
         faces: kept_faces,
         surfaces: kept_surfaces,
         unknown_surface_records,
@@ -121,7 +122,7 @@ pub(super) fn keep_faces_and_carriers(
         undecoded_carriers,
         ..
     } = &mut *reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         if r.head() != "face" {
             continue;
         }
@@ -251,9 +252,11 @@ pub(super) fn keep_faces_and_carriers(
             unknown_surface_records.insert(surf_ref);
             undecoded_carriers.insert(surf_ref);
             if surf_rec.head() == "mesh_surface" && surf_rec.chunks().next().is_none() {
-                if !out.mesh_surface_sentinels.iter().any(|sentinel| {
-                    usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
-                }) {
+                if !*neutral
+                    && !out.mesh_surface_sentinels.iter().any(|sentinel| {
+                        usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
+                    })
+                {
                     out.mesh_surface_sentinels.push(MeshSurfaceSentinel {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -603,7 +606,7 @@ pub(super) fn walk_reachable_topology(
 pub(super) fn collect_wire_topology(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     saved_entity_limit: Option<i64>,
     carriers: &mut Carriers,
     reach: &mut Reachable,
@@ -615,7 +618,7 @@ pub(super) fn collect_wire_topology(
     let mut free_vertices_by_shell = FastMap::<i64, Vec<i64>>::default();
     let mut saved_free_edges = Vec::new();
     if let Some(limit) = saved_entity_limit {
-        for edge in records {
+        for edge in records.iter().map(AsRef::as_ref) {
             let edge_index = i64::try_from(edge.index).map_err(|_| {
                 cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
             })?;
@@ -632,7 +635,11 @@ pub(super) fn collect_wire_topology(
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
     // A coedge has one owner, so each is walked by at most one wire.
     let mut walked_coedges = FastSet::default();
-    for shell in records.iter().filter(|record| record.head() == "shell") {
+    for shell in records
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|record| record.head() == "shell")
+    {
         out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = i64::try_from(shell.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -716,7 +723,7 @@ pub(super) fn collect_wire_topology(
                         reach.points.insert(point);
                     }
                 }
-                if let Some(side) = side {
+                if let Some(side) = side.filter(|_| !reach.neutral) {
                     out.wire_topologies.push(WireTopology {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -878,13 +885,14 @@ fn keep_wire_edge(
 /// [`carrier_cache_reversed`](super::geometry::carrier_cache_reversed), so the patch
 /// path reaches the same reversal without the topology walk.
 pub(super) fn classify_edge_curve_senses(
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     reach: &Reachable,
-) -> (HashSet<i64>, HashSet<i64>) {
-    let mut reversed_curve_refs: HashSet<i64> = HashSet::new();
-    let mut forward_curve_refs: HashSet<i64> = HashSet::new();
+) -> (FastSet<i64>, FastSet<i64>) {
+    let mut reversed_curve_refs: FastSet<i64> = FastSet::default();
+    let mut forward_curve_refs: FastSet<i64> = FastSet::default();
     for (curve, sense) in records
         .iter()
+        .map(AsRef::as_ref)
         .filter_map(edge_curve_sense)
         .filter(|(curve, _)| reach.curves.contains(curve))
     {
@@ -898,7 +906,7 @@ pub(super) fn classify_edge_curve_senses(
 
 pub(super) fn ring_coedges(
     loop_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     kept: &FastSet<i64>,
     format: IdFormat,
 ) -> Vec<CoedgeId> {
@@ -927,7 +935,7 @@ pub(super) fn ring_coedges(
 
 pub(super) fn loop_chain(
     face_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     kept: &FastSet<i64>,
     format: IdFormat,
 ) -> Vec<LoopId> {
@@ -956,7 +964,7 @@ pub(super) fn loop_chain(
 fn face_chain(
     first: Option<i64>,
     owned: impl Fn(&Record) -> bool,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     kept: &FastSet<i64>,
     format: IdFormat,
     guard: &mut FastSet<i64>,
@@ -981,14 +989,18 @@ fn face_chain(
 }
 
 pub(super) fn subshell_ancestor_shells(
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
 ) -> Result<FastMap<i64, i64>, cadmpeg_core::CodecError> {
     let mut out = FastMap::default();
     // A subshell's owner chain ends where its owning subshell's chain ends:
     // at the same shell, or at none when the chain breaks or cycles.
     let mut resolved: FastMap<i64, Option<i64>> = FastMap::default();
-    for record in records.iter().filter(|record| record.head() == "subshell") {
+    for record in records
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|record| record.head() == "subshell")
+    {
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -1027,7 +1039,7 @@ pub(super) fn subshell_ancestor_shells(
 /// matching the shell emission assigns each face.
 pub(super) fn shell_faces(
     shell: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     subshell_shells: &FastMap<i64, i64>,
     kept: &FastSet<i64>,
     format: IdFormat,
@@ -1086,7 +1098,7 @@ fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &FastMap<i64, i64>
 /// First wires of `shell` and of the subshells whose ancestor is `shell`.
 pub(super) fn shell_wire_roots(
     shell: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     subshell_shells: &FastMap<i64, i64>,
 ) -> Vec<i64> {
     let mut out = shell.ref_at(6).into_iter().collect::<Vec<_>>();
@@ -1121,7 +1133,7 @@ pub(super) fn shell_wire_roots(
 /// back to `parent`. Emission writes exactly these records, so a parent lists
 /// only children that exist in the output.
 pub(super) fn owned_child<'a>(
-    by_index: &HashMap<i64, &'a Record>,
+    by_index: &FastMap<i64, &'a Record>,
     index: i64,
     heads: &[&str],
     owner_slot: usize,
@@ -1135,7 +1147,7 @@ pub(super) fn owned_child<'a>(
 
 pub(super) fn shell_chain<S: std::hash::BuildHasher>(
     region_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     emitted_shells: &HashSet<i64, S>,
     format: IdFormat,
 ) -> Vec<ShellId> {
@@ -1160,7 +1172,7 @@ pub(super) fn shell_chain<S: std::hash::BuildHasher>(
 
 pub(super) fn region_chain(
     body_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     format: IdFormat,
 ) -> Vec<RegionId> {
     let id = |i: i64| RegionId::from(super::id(format, i));

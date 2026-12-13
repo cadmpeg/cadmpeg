@@ -678,7 +678,7 @@ impl SubtypeTable {
 /// its path, so the deepest walk any record can take must fit the policy.
 pub(crate) fn admit_subtype_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[crate::sab::Record],
+    records: &[impl AsRef<crate::sab::Record>],
     table: &SubtypeTable,
 ) -> Result<(), cadmpeg_core::CodecError> {
     admit_subtype_references_with(ctx, records, table, &mut ReferenceReach::new(table))
@@ -688,12 +688,12 @@ pub(crate) fn admit_subtype_references(
 /// `table` that `reach` has walked.
 pub(crate) fn admit_subtype_references_with(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[crate::sab::Record],
+    records: &[impl AsRef<crate::sab::Record>],
     table: &SubtypeTable,
     reach: &mut ReferenceReach,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut guards = Vec::new();
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         for index in subtype_refs(&record.tokens) {
             let depth = reach.of(table, index);
             while guards.len() < depth {

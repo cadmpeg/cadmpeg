@@ -15,10 +15,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face};
 use cadmpeg_ir::units::Tolerances;
-use std::sync::{
-    atomic::{AtomicU64, AtomicUsize, Ordering},
-    Arc,
-};
+use std::sync::{atomic::AtomicU64, Arc};
 
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
@@ -474,12 +471,7 @@ fn decode_asm_history(
         history_ref_width(history_brep),
         budget,
     ) {
-        Ok(mut history) => {
-            if let Some(history) = &mut history {
-                history.retain_state_headers();
-            }
-            Ok(history)
-        }
+        Ok(history) => Ok(history),
         Err(failure) => {
             given_up.push(scan.give_up_entry_span(
                 ctx,
@@ -541,7 +533,6 @@ impl Histories {
         snapshots: &std::collections::HashSet<&str>,
         workers: usize,
     ) -> Result<(), CodecError> {
-        let inner_permits = AtomicUsize::new(workers.max(1) - 1);
         for brep in breps {
             let work = WorkBudget::new(budget.work);
             self.read_one(
@@ -552,7 +543,7 @@ impl Histories {
                     retained: &mut budget.retained,
                     work: &work,
                     pool: None,
-                    inner_permits: &inner_permits,
+                    workers,
                 },
                 snapshots,
             )?;
@@ -578,22 +569,15 @@ fn decode_histories(
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
-    // A trailing history larger than the window runs alone. Read it after
-    // the prefix commits, with all helpers available for binding its steps.
-    let end = breps
-        .iter()
-        .rposition(|brep| brep.uncompressed_len <= WINDOW)
-        .map_or(0, |last| last + 1);
-    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
+    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(breps.len())));
     let retained_pool = AtomicU64::new(budget.retained);
-    let remaining = AtomicUsize::new(end);
-    let inner_permits = AtomicUsize::new(workers - workers.min(end));
     let runs = ctx.fork_each_with(
         ForkOptions {
             workers,
             max_inflight_weight: Some(WINDOW),
-        },
-        &breps[..end],
+        }
+        .with_heavy_weight(8 << 20),
+        &breps,
         |brep| brep.uncompressed_len,
         |local, brep| {
             let work = WorkBudget::drawing_from(&work_pool, budget.work);
@@ -607,13 +591,10 @@ fn decode_histories(
                     retained: &mut retained,
                     work: &work,
                     pool: Some(&retained_pool),
-                    inner_permits: &inner_permits,
+                    workers: (workers / 2).max(1),
                 },
                 &snapshots,
             );
-            if remaining.fetch_sub(1, Ordering::Relaxed) <= workers {
-                inner_permits.fetch_add(1, Ordering::Relaxed);
-            }
             result.ok()?;
             if run.unbound != 0
                 || run
