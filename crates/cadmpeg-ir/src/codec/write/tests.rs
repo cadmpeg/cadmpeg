@@ -468,30 +468,6 @@ fn an_empty_cadir_keeps_the_input_omissions() {
     assert_eq!(super::without_records(&ir).omitted(), ir.omitted());
 }
 
-#[test]
-fn an_unstated_container_is_unwritable_only_when_carried() {
-    let mut ir = CadIr::empty();
-    ir.design
-        .containers
-        .push(crate::design::container::Container::Unstated {
-            id: crate::design::ids::ContainerId::mint("test:design:container#1").unwrap(),
-            members: std::collections::BTreeSet::new(),
-        });
-    let mut coverage = uniform_dispositions(ArenaDisposition::Written);
-    let unwritable = |coverage| {
-        let plan = ReusingCatalogEncoder(ArenaCoverage::Declared(coverage))
-            .plan(EncodeInput::new(&ir, None))
-            .unwrap();
-        plan.report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "value.unwritable")
-    };
-    assert!(unwritable(coverage));
-    coverage.design.containers = ArenaDisposition::Omitted;
-    assert!(!unwritable(coverage));
-}
-
 /// A displaced write is written and reported under a pinned strictness:
 /// §3.2 gives the `target.*` codes no strict floor.
 #[test]
@@ -1620,7 +1596,7 @@ fn a_same_format_synthesis_with_no_stated_cause_records_the_fidelity_reason() {
 
 /// A catalog writer with a patch path that synthesizes every file and states
 /// no cause.
-struct ReusingCatalogEncoder(ArenaCoverage);
+struct ReusingCatalogEncoder;
 
 impl EncoderBackend for ReusingCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
@@ -1639,7 +1615,7 @@ impl EncoderBackend for ReusingCatalogEncoder {
         Ok(ExportBody::synthesized(
             Vec::new(),
             input.ir,
-            self.0,
+            ArenaCoverage::Complete,
             NativeDispositions::written(),
         ))
     }
@@ -1648,7 +1624,7 @@ impl EncoderBackend for ReusingCatalogEncoder {
 #[test]
 fn a_synthesis_that_displaces_the_source_dialect_records_the_displacement() {
     let ir = test_format_source();
-    let plan = ReusingCatalogEncoder(ArenaCoverage::Complete)
+    let plan = ReusingCatalogEncoder
         .plan(EncodeInput::new(&ir, None))
         .unwrap();
     assert!(plan

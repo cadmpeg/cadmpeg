@@ -281,10 +281,11 @@ fn decode_site(
             "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
         )));
     }
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves(
         ctx,
         &mut decode.ir,
         &decode.completed_rail_orders,
+        solves,
     )?;
     let facts = &decode.losses;
     extras
@@ -611,6 +612,11 @@ impl XtHostHooks for SldprtXtHost {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let proven = if proven.is_empty() {
+            "no shell role".to_owned()
+        } else {
+            proven
+        };
         self.notes.push(
             crate::loss::SldprtLossCode::TopologyShellRoleUnstated.note(format!(
                 "{region} keeps its shells in source order with unresolved roles. Stored face chains prove {proven}."

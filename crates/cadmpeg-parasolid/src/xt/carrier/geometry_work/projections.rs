@@ -410,6 +410,37 @@ mod tests {
     }
 
     #[test]
+    fn forked_rail_reads_share_the_state_projection_and_keep_item_order() {
+        use crate::xt::emitted::replay_solves::ReplaySolves;
+
+        crate::test_support::with_decode_context(|ctx| {
+            let solves = ReplaySolves::default();
+            let surface = surface();
+            let point = Point3::new(0.2, 0.3, 0.0);
+            let budget = WorkBudget::new(100);
+            let expected = solves
+                .with_projections(|| {
+                    solve(ctx, &surface, point, None, 0.01, &budget, |work| {
+                        assert!(work.charge_by(5));
+                        Ok(FinitePoint2::new(Point2::new(point.x, point.y)))
+                    })
+                })
+                .unwrap();
+            let starts = ReplaySolves::rail_starts(Some(&solves), ctx, 2, &[1, 0], |ctx, start| {
+                let budget = WorkBudget::new(100);
+                let value = solve(ctx, &surface, point, None, 0.01, &budget, |_| {
+                    panic!("the state already projected this point")
+                })?;
+                assert_eq!(value, expected);
+                assert_eq!(budget.consumed(), 5);
+                Ok(Some(*start))
+            })
+            .unwrap();
+            assert_eq!(starts, [Some(1), Some(0)]);
+        });
+    }
+
+    #[test]
     fn concurrent_identical_queries_share_the_result_and_charge_each_caller() {
         let shared = Arc::new(Projections::default());
         let calls = AtomicUsize::new(0);

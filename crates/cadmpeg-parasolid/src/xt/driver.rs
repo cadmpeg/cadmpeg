@@ -452,6 +452,7 @@ fn classify_shell_roles(
             evidence.push((scope, shell_evidence(graph, &kinds)));
         }
     }
+    let mut reported = BTreeSet::new();
     for (scope, evidence) in evidence {
         let unresolved = classify_native_shells(
             &mut ir.geometry.regions,
@@ -462,6 +463,16 @@ fn classify_shell_roles(
         )?;
         for (region, proven) in unresolved {
             host.hooks.shell_roles_unresolved(&region, &proven);
+            reported.insert(region);
+        }
+    }
+    for region in &ir.geometry.regions {
+        if matches!(
+            region.unstated,
+            Some(cadmpeg_ir::topology::RegionUnstated::Unclassified { .. })
+        ) && !reported.contains(&region.id)
+        {
+            host.hooks.shell_roles_unresolved(&region.id, &[]);
         }
     }
     Ok(())
