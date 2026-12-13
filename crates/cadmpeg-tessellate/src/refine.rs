@@ -319,41 +319,51 @@ impl Mesh {
                 matches!((self.normals[from], self.normals[to]),
                     (Some(first), Some(second)) if angle < std::f64::consts::PI && dot(first, second) < cosine)
             };
-            if sides.iter().all(|&(from, to)| {
-                dist_sq(self.points[from], self.points[to]) <= chord_sq && !turned(from, to)
-            }) && !self.faces_away([a, b, c])
-            {
+            // A triangle with every side within the chord limit sags less
+            // than it on a smooth surface. A normal that still turns past
+            // the angle limit across so short a side comes from a crease or
+            // singular point, which no split removes.
+            let short = sides
+                .iter()
+                .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= chord_sq);
+            if short && !self.faces_away([a, b, c]) {
                 continue;
             }
             let mut missing = 0_u8;
-            for (k, (from, to)) in sides.into_iter().enumerate() {
-                if tri.fixed(k) || tri.passed & (1 << k) != 0 {
-                    continue;
-                }
-                if turned(from, to)
-                    || carrier
-                        .point(midpoint(self.uv[from], self.uv[to]))?
-                        .is_some_and(|point| {
-                            dist_sq(point, mid3(self.points[from], self.points[to])) > limit_sq
-                        })
-                {
-                    missing |= 1 << k;
-                } else {
-                    self.triangles[at].passed |= 1 << k;
-                    if let Some(twin) = tri.twin(k) {
-                        self.triangles[twin.at()].passed |= 1 << twin.slot();
+            if !short {
+                for (k, (from, to)) in sides.into_iter().enumerate() {
+                    if tri.fixed(k) || tri.passed & (1 << k) != 0 {
+                        continue;
+                    }
+                    if turned(from, to)
+                        || carrier
+                            .point(midpoint(self.uv[from], self.uv[to]))?
+                            .is_some_and(|point| {
+                                dist_sq(point, mid3(self.points[from], self.points[to])) > limit_sq
+                            })
+                    {
+                        missing |= 1 << k;
+                    } else {
+                        self.triangles[at].passed |= 1 << k;
+                        if let Some(twin) = tri.twin(k) {
+                            self.triangles[twin.at()].passed |= 1 << twin.slot();
+                        }
                     }
                 }
             }
             let centre = [0, 1].map(|i| (self.uv[a][i] + self.uv[b][i] + self.uv[c][i]) / 3.0);
-            if missing == 0
-                && carrier.point_uncached(centre)?.is_none_or(|on| {
-                    dist_sq(
-                        on,
-                        centroid3(self.points[a], self.points[b], self.points[c]),
-                    ) <= limit_sq
-                })
-            {
+            // A short triangle that faces away is only repaired: a flip or
+            // a split of a pole diameter. Splitting it further cannot unfold
+            // a fold of the surface's own parameterization.
+            let within = short
+                || (missing == 0
+                    && carrier.point_uncached(centre)?.is_none_or(|on| {
+                        dist_sq(
+                            on,
+                            centroid3(self.points[a], self.points[b], self.points[c]),
+                        ) <= limit_sq
+                    }));
+            if within {
                 if !self.faces_away([a, b, c]) {
                     continue;
                 }
