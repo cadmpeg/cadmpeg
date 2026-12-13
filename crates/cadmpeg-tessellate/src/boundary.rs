@@ -136,16 +136,21 @@ fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
 }
 
 fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usize> {
-    let step = 2.0 * (1.0 - chord / radius).clamp(-1.0, 1.0).portable_acos();
-    let count = ceil_count(span.abs() / step.min(angle).min(std::f64::consts::PI))?.max(2);
-    // Concentric trims can start on opposite sides of a narrow annulus.
-    // Opposite seams must yield aligned polygons, or a vertex of the hole
-    // can project outside the chord of the outer ring.
-    let count = if cadmpeg_ir::compare::floats_agree(span.abs(), TAU) {
-        count.checked_next_multiple_of(2)?
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let sag_step = 2.0 * (1.0 - chord / radius).clamp(-1.0, 1.0).portable_acos();
+    let step = sag_step.min(angle).min(PI);
+    // The trims of a narrow annulus can start a quarter or half turn apart.
+    // A step that divides a quarter turn puts the vertices of both rings in
+    // the same directions, so no vertex of the hole falls outside a chord of
+    // the outer ring.
+    let quarters = span.abs() / FRAC_PI_2;
+    let whole = quarters.round();
+    let count = if whole >= 1.0 && cadmpeg_ir::compare::floats_agree(quarters, whole) {
+        ceil_count(whole)?.checked_mul(ceil_count(FRAC_PI_2 / step)?)?
     } else {
-        count
+        ceil_count(span.abs() / step)?
     };
+    let count = count.max(2);
     (count < MAX_EDGE_SAMPLES).then_some(count)
 }
 
