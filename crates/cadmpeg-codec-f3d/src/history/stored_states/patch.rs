@@ -712,8 +712,11 @@ macro_rules! patch {
                 asm: &AsmBrep,
             ) -> Result<(), CodecError> {
                 within(ctx, &ASM_ROW, || {
-                    $(for &row in &self.$native.rows {
-                        qualify.check(ctx, &asm.$native[row])?;
+                    // A reused row already qualified in this namespace.
+                    $(for (&row, &prior) in self.$native.rows.iter().zip(&self.$native.reused) {
+                        if prior == NONE {
+                            qualify.check(ctx, &asm.$native[row])?;
+                        }
                     })*
                     Ok(())
                 })

@@ -153,7 +153,15 @@ pub(super) fn bind_with_views(
         .as_ref()
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    if states.len() > 1 {
+    // Each step can decode at most one record table and one container
+    // subset. When even that upper bound fits, a serial walk needs no
+    // separate planning pass to predict budget exhaustion.
+    let parallel = workers > 1 && states.len() >= 16 && bytes.len() >= 4 << 20;
+    let upper = states
+        .len()
+        .saturating_mul(work_units(archive.0.len()))
+        .saturating_mul(2);
+    if states.len() > 1 && (parallel || upper > work.remaining()) {
         let env = ParallelBindEnv {
             archive,
             active_count,
@@ -600,7 +608,6 @@ impl<'a> Live<'a> {
     }
 
     fn insert(&mut self, slot: i64, record: &'a Record, references: Vec<Option<usize>>) {
-        self.remove(slot);
         self.table.insert(slot, record);
         self.kinds.entry(record.head()).or_default().insert(slot);
         if record.name.ends_with("-attrib") {
@@ -814,32 +821,24 @@ fn close_carriers(table: &Table<'_>, unit: &mut FastSlots, mut carriers: Vec<i64
 /// attributes whose owner chain reaches an emitted entity. The owner index
 /// reverses it.
 fn close_attributes(live: &Live<'_>, unit: &mut FastSlots) {
-    let mut pending = unit
-        .iter()
-        .copied()
-        .map(|slot| (slot, false))
-        .collect::<Vec<_>>();
-    let mut attributes = FastSet::default();
-    while let Some((slot, attribute)) = pending.pop() {
-        if !attributes.insert((slot, attribute)) {
-            continue;
+    // Every seed is already in the unit and is visited once. Only the
+    // subsequent attribute walk needs a cycle guard.
+    let mut pending = Vec::new();
+    for slot in unit.iter() {
+        pending.extend(live.table.get(slot).and_then(|record| record.ref_at(0)));
+        pending.extend(live.attributes.get(slot).into_iter().flatten().copied());
+    }
+    let mut attributes = FastSlots::default();
+    while let Some(slot) = pending.pop() {
+        if attributes.insert(slot) {
+            unit.insert(slot);
+            pending.extend(
+                live.table
+                    .get(&slot)
+                    .and_then(|record| attribute_next(record)),
+            );
+            pending.extend(live.attributes.get(&slot).into_iter().flatten().copied());
         }
-        unit.insert(slot);
-        if let Some(record) = live.table.get(&slot) {
-            let next = if attribute {
-                attribute_next(record)
-            } else {
-                record.ref_at(0)
-            };
-            pending.extend(next.map(|slot| (slot, true)));
-        }
-        pending.extend(
-            live.attributes
-                .get(&slot)
-                .into_iter()
-                .flatten()
-                .map(|&slot| (slot, true)),
-        );
     }
 }
 
@@ -1660,6 +1659,19 @@ impl<'a> Binder<'a> {
         })
     }
 
+    // A byte-equivalent restamp only changes the revision. Its incoming
+    // links, subtype positions and attribute ownership are unchanged.
+    fn restamp(&mut self, restamped: &Slots, versions: &FastMap<i64, i64>) -> Option<()> {
+        for slot in restamped {
+            let next = self.archive.get(*versions.get(slot)?)?;
+            if i64::try_from(next.index).ok() != Some(*slot) {
+                return None;
+            }
+            *self.live.table.get_mut(slot)? = next;
+        }
+        Some(())
+    }
+
     fn update(&mut self, changed: &Slots, versions: &FastMap<i64, i64>) -> Option<()> {
         let defs_changed = self.definitions_changed(changed, versions);
         if defs_changed {
@@ -2159,7 +2171,8 @@ impl<'a> Binder<'a> {
             .collect();
         let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
             || self.wire_roots_changed(changed, versions);
-        self.update(&all, versions)?;
+        self.restamp(&restamped, versions)?;
+        self.update(revisions, versions)?;
         let targets = self.attribute_targets(changed);
         touched.extend(self.units.touching(&targets));
         let mut rebuilt: FastSlots = touched.iter().map(|&(face, _)| face).collect();
@@ -2487,7 +2500,6 @@ impl<'a> Binder<'a> {
         stats: &mut Statistics,
     ) -> Result<Option<(AsmHistoricalTopology, AsmHistoricalTopology)>, cadmpeg_core::CodecError>
     {
-        let all = changed;
         let (revisions, restamped): (Slots, Slots) = changed
             .iter()
             .partition(|&&slot| !self.same_content(slot, versions));
@@ -2535,7 +2547,9 @@ impl<'a> Binder<'a> {
             .collect();
         let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
             || self.wire_roots_changed(changed, versions);
-        if self.update(all, versions).is_none() {
+        if self.restamp(&restamped, versions).is_none()
+            || self.update(revisions, versions).is_none()
+        {
             return Ok(None);
         }
         let targets = self.attribute_targets(changed);

@@ -569,7 +569,14 @@ fn decode_histories(
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
-    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(breps.len())));
+    // A trailing stream larger than the light window can exhaust the
+    // shared allowance by itself. Give it the committed prefix's budget
+    // and the whole pool for its inner steps, without a speculative walk.
+    let end = breps
+        .iter()
+        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .map_or(0, |last| last + 1);
+    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
     let retained_pool = AtomicU64::new(budget.retained);
     let runs = ctx.fork_each_with(
         ForkOptions {
@@ -577,7 +584,7 @@ fn decode_histories(
             max_inflight_weight: Some(WINDOW),
         }
         .with_heavy_weight(8 << 20),
-        &breps,
+        &breps[..end],
         |brep| brep.uncompressed_len,
         |local, brep| {
             let work = WorkBudget::drawing_from(&work_pool, budget.work);

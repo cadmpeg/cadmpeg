@@ -1833,7 +1833,13 @@ impl<'r> Reader<'r, '_> {
         };
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        let parallel = histories.len();
+        // A trailing stream larger than the light window needs the
+        // committed prefix's exact reach. Otherwise a shortened timeline
+        // can force a second walk of the entire stream.
+        let parallel = histories
+            .iter()
+            .rposition(|history| u64_from_index(history.blob.bytes.len()) <= WINDOW)
+            .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
             let indices = (0..parallel).collect::<Vec<_>>();
