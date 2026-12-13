@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod seam_turns;
 mod seamless_bands;
 
 use super::{

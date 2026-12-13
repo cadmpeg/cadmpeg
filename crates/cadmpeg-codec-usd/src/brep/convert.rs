@@ -185,6 +185,13 @@ fn elliptic_arc<const N: usize>(
         points.push(at(pair[1], 1.0));
         weights.push(1.0);
     }
+    if (end - start - std::f64::consts::TAU).abs() <= ONE_TURN_FIT * std::f64::consts::TAU {
+        if let Some(first) = points.first().copied() {
+            if let Some(last) = points.last_mut() {
+                *last = first;
+            }
+        }
+    }
     let form = if (end - start - std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU {
         Form::Closed
     } else {
@@ -569,52 +576,65 @@ struct OneTurn {
     shifts: Vec<(usize, f64)>,
 }
 
-/// The `u` domain of exactly one turn of a face on a cylinder, cone or torus
-/// that has a seamless full-turn loop, and the whole turns that move each
-/// loop into it, or `None` for any other face. A seamless full-turn loop has
-/// pcurves that end at the `v` where they start and one turn from the `u`
-/// where they start. The domain starts at the smaller `u` end of the first
-/// such loop. A face with a pole, with a value that is not finite, or with a
-/// loop that whole turns do not move into the domain within [`ONE_TURN_FIT`]
-/// turns, has none.
-fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
+/// The `axis` span `[low, high]` of the control points of `loop_`.
+fn loop_span(loop_: &LoopTrace, axis: usize) -> [f64; 2] {
+    if axis == 0 {
+        loop_.u_span
+    } else {
+        loop_.v_span
+    }
+}
+
+/// Whether `span` covers one full turn within [`FULL_TURN`] turns.
+fn is_full_turn(span: [f64; 2]) -> bool {
     let tau = std::f64::consts::TAU;
-    if !matches!(
-        surface.kind,
-        SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Torus
-    ) || loops.iter().any(|loop_| loop_.pole)
-    {
-        return None;
-    }
-    let finite = |loop_: &LoopTrace| {
-        loop_
-            .u_span
-            .iter()
-            .chain(loop_.ends.iter().flatten())
-            .all(|value| value.is_finite())
+    (span[1] - span[0] - tau).abs() <= FULL_TURN * tau
+}
+
+/// The `[low, low + 2π]` domain holding `range`, whose width is within
+/// [`FULL_TURN`] turns of one turn.
+fn full_turn_domain(range: [f64; 2]) -> [f64; 2] {
+    let tau = std::f64::consts::TAU;
+    let low = if range[1] - range[0] <= tau {
+        range[0]
+    } else {
+        f64::midpoint(range[0], range[1]) - std::f64::consts::PI
     };
-    if !loops.iter().all(finite) {
-        return None;
-    }
-    let reach = BOX_MARGIN * tau;
-    let seamless = |loop_: &LoopTrace| {
-        let [start, end] = loop_.ends;
-        ((end[0] - start[0]).abs() - tau).abs() <= reach
-            && (end[1] - start[1]).abs() <= BOX_MARGIN * start[1].abs().max(1.0)
-    };
-    let first = loops.iter().find(|loop_| seamless(loop_))?;
-    let low = first.ends[0][0].min(first.ends[1][0]);
-    let domain = [low, low + tau];
+    [low, low + tau]
+}
+
+/// Fits every loop of `loops` into `domain` along `axis` by whole turns,
+/// skipping `seed` (which already defined `domain`) and vertex loops, and
+/// leaving pole loops unshifted within [`FULL_TURN`] turns.
+fn fit_loops_to_domain(
+    loops: &[LoopTrace],
+    axis: usize,
+    domain: [f64; 2],
+    seed: Option<usize>,
+) -> Option<OneTurn> {
+    let tau = std::f64::consts::TAU;
     let fit = ONE_TURN_FIT * tau;
-    let fits = |span: [f64; 2], shift: f64| {
-        span[0] + shift >= domain[0] - fit && span[1] + shift <= domain[1] + fit
+    let pole_fit = FULL_TURN * tau;
+    let fits = |span: [f64; 2], shift: f64, margin: f64| {
+        span[0] + shift >= domain[0] - margin && span[1] + shift <= domain[1] + margin
     };
     let mut shifts: Vec<(usize, f64)> = Vec::new();
-    for loop_ in loops {
-        let turns = ((loop_.u_span[0] - low) / tau).floor();
-        let shift = [-turns * tau, -(turns + 1.0) * tau]
-            .into_iter()
-            .find(|shift| fits(loop_.u_span, *shift))?;
+    for (index, loop_) in loops.iter().enumerate() {
+        if loop_.uses.is_empty() || seed == Some(index) {
+            continue;
+        }
+        let span = loop_span(loop_, axis);
+        let shift = if loop_.pole {
+            if !fits(span, 0.0, pole_fit) {
+                return None;
+            }
+            0.0
+        } else {
+            let turns = ((span[0] - domain[0]) / tau).floor();
+            [-turns * tau, -(turns + 1.0) * tau]
+                .into_iter()
+                .find(|shift| fits(span, *shift, fit))?
+        };
         if shift != 0.0 {
             for use_ in &loop_.uses {
                 if !shifts.iter().any(|(at, _)| at == use_) {
@@ -626,13 +646,103 @@ fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
     Some(OneTurn { domain, shifts })
 }
 
+/// The `u` domain of exactly one turn of a face on a cylinder, cone or torus
+/// that has a seamless full-turn loop, and the whole turns that move each
+/// loop into it, or `None` for any other face. A seamless full-turn loop has
+/// pcurves that end at the `v` where they start and one turn from the `u`
+/// where they start. The domain starts at the smaller `u` end of the first
+/// such loop. A face with a pole, with a value that is not finite, or with a
+/// loop that whole turns do not move into the domain within [`ONE_TURN_FIT`]
+/// turns, has none.
+fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
+    one_turn_axis(surface, loops, 0)
+}
+
+/// The `axis` domain of one turn for a face with a seamless full-turn loop
+/// along `axis`: `u` on a cylinder, cone or torus, and `v` on a torus.
+fn one_turn_axis(surface: &AnalyticSurface, loops: &[LoopTrace], axis: usize) -> Option<OneTurn> {
+    let tau = std::f64::consts::TAU;
+    let supported = if axis == 0 {
+        matches!(
+            surface.kind,
+            SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Torus
+        )
+    } else {
+        surface.kind == SurfaceKind::Torus
+    };
+    if !supported || loops.iter().any(|loop_| loop_.pole) {
+        return None;
+    }
+    let finite = |loop_: &LoopTrace| {
+        loop_span(loop_, axis)
+            .iter()
+            .chain(loop_.ends.iter().flatten())
+            .all(|value| value.is_finite())
+    };
+    if !loops.iter().all(finite) {
+        return None;
+    }
+    let reach = BOX_MARGIN * tau;
+    let other = 1 - axis;
+    let seamless = |loop_: &LoopTrace| {
+        let [start, end] = loop_.ends;
+        ((end[axis] - start[axis]).abs() - tau).abs() <= reach
+            && (end[other] - start[other]).abs() <= BOX_MARGIN * start[other].abs().max(1.0)
+    };
+    let first = loops.iter().find(|loop_| seamless(loop_))?;
+    let low = first.ends[0][axis].min(first.ends[1][axis]);
+    fit_loops_to_domain(loops, axis, [low, low + tau], None)
+}
+
+/// The `axis` domain of one turn for a face on a periodic surface whose first
+/// loop with edgeuses spanning a full turn has a seam edge, a pole, or lies
+/// on a sphere, with whole-turn shifts of other non-pole loops into it.
+fn closed_turn_axis(
+    surface: &AnalyticSurface,
+    loops: &[LoopTrace],
+    axis: usize,
+) -> Option<OneTurn> {
+    let supported = if axis == 0 {
+        matches!(
+            surface.kind,
+            SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Sphere | SurfaceKind::Torus
+        )
+    } else {
+        surface.kind == SurfaceKind::Torus
+    };
+    if !supported {
+        return None;
+    }
+    let finite = |loop_: &LoopTrace| {
+        loop_.uses.is_empty() || loop_span(loop_, axis).iter().all(|value| value.is_finite())
+    };
+    if !loops.iter().all(finite) {
+        return None;
+    }
+    let first_index = loops
+        .iter()
+        .position(|loop_| !loop_.uses.is_empty() && is_full_turn(loop_span(loop_, axis)))?;
+    let domain = full_turn_domain(loop_span(&loops[first_index], axis));
+    fit_loops_to_domain(loops, axis, domain, Some(first_index))
+}
+
 /// `turns` with each `u` shift of `shifts` added to the turns of its oriented
 /// edge.
 fn add_turns(turns: &mut Turns, shifts: &[(usize, f64)]) {
+    add_axis_turns(turns, 0, shifts);
+}
+
+/// `turns` with each `axis` shift of `shifts` added to the turns of its
+/// oriented edge.
+fn add_axis_turns(turns: &mut Turns, axis: usize, shifts: &[(usize, f64)]) {
     for (oriented, shift) in shifts {
         match turns.iter_mut().find(|(at, _)| at == oriented) {
-            Some((_, turn)) => turn[0] += shift,
-            None => turns.push((*oriented, [*shift, 0.0])),
+            Some((_, turn)) => turn[axis] += shift,
+            None => {
+                let mut entry = [0.0; 2];
+                entry[axis] = *shift;
+                turns.push((*oriented, entry));
+            }
         }
     }
 }
@@ -678,17 +788,35 @@ fn edge_points(brep: &Brep, face: usize, edges: &[NurbsCurveRecord<3>]) -> Vec<V
     out
 }
 
-/// The parameter range of `values`, widened by [`BOX_MARGIN`].
-fn span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+fn bounds_of(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     let mut range = EMPTY;
     for value in values {
         widen(&mut range, value);
     }
-    if !(range[0].is_finite() && range[1].is_finite()) {
-        return None;
-    }
+    (range[0].is_finite() && range[1].is_finite()).then_some(range)
+}
+
+/// `range`, widened by [`BOX_MARGIN`].
+fn widened(range: [f64; 2]) -> [f64; 2] {
     let slack = BOX_MARGIN * (range[1] - range[0]).abs().max(range[0].abs()).max(1.0);
-    Some([range[0] - slack, range[1] + slack])
+    [range[0] - slack, range[1] + slack]
+}
+
+/// The parameter range of `values`, widened by [`BOX_MARGIN`].
+fn span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    bounds_of(values).map(widened)
+}
+
+/// The parameter range of `values`: snapped to one turn when its span is
+/// within [`FULL_TURN`] turns of one turn, and otherwise widened by
+/// [`BOX_MARGIN`].
+fn periodic_span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    let range = bounds_of(values)?;
+    if is_full_turn(range) {
+        Some(full_turn_domain(range))
+    } else {
+        Some(widened(range))
+    }
 }
 
 /// The analytic pcurve as a rational quadratic arc in the direction of its
@@ -768,13 +896,21 @@ fn revolved(
             weights.push(arc_weight * weight);
         }
     }
+    let v_count = profile.points.len();
+    let u_count = angles.len();
+    if (end - start - std::f64::consts::TAU).abs() <= ONE_TURN_FIT * std::f64::consts::TAU
+        && u_count > 1
+    {
+        let tail = (u_count - 1) * v_count;
+        points.copy_within(0..v_count, tail);
+    }
     let closed = (end - start - std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU;
     (
         NurbsSurfaceRecord {
             u_order: 3,
             v_order: profile.order,
-            u_count: angles.len(),
-            v_count: profile.points.len(),
+            u_count,
+            v_count,
             u_form: if closed { Form::Closed } else { Form::Open },
             v_form: profile.form,
             points,
@@ -839,44 +975,85 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let (pcurves, mut turns, whole, cap) =
+    let (pcurves, mut turns, exact_loops, whole, cap) =
         match exact_points(brep, face, surface, converted, tolerance) {
             Some(exact) => {
                 let record = brep.faces.get(face);
                 let listed = record.is_some_and(|record| record.loops.len() == exact.loops.len());
-                let whole = listed.then(|| one_turn(surface, &exact.loops)).flatten();
+                let whole = listed
+                    .then(|| {
+                        one_turn(surface, &exact.loops)
+                            .or_else(|| closed_turn_axis(surface, &exact.loops, 0))
+                    })
+                    .flatten();
                 let cap = match record.filter(|_| listed) {
                     Some(record) => {
                         sphere_cap::pole_cap(face, surface, record.same_sense, &exact.loops)?
                     }
                     None => None,
                 };
-                (Some(exact.points), exact.turns, whole, cap)
+                (
+                    Some(exact.points),
+                    exact.turns,
+                    listed.then_some(exact.loops),
+                    whole,
+                    cap,
+                )
             }
-            None => (pcurve_points(brep, face), Vec::new(), None, None),
+            None => (pcurve_points(brep, face), Vec::new(), None, None, None),
         };
     let u_domain = whole.as_ref().map(|whole| whole.domain);
     add_turns(
         &mut turns,
         &whole.map(|whole| whole.shifts).unwrap_or_default(),
     );
+    let has_full_turn = |axis: usize| {
+        exact_loops.as_ref().is_some_and(|loops| {
+            loops
+                .iter()
+                .any(|loop_| !loop_.uses.is_empty() && is_full_turn(loop_span(loop_, axis)))
+        })
+    };
     let from_pcurves = |axis: usize| {
         pcurves
             .as_ref()
             .and_then(|points| span(points.iter().map(|point| point[axis])))
     };
+    let from_periodic = |axis: usize| {
+        pcurves.as_ref().and_then(|points| {
+            let values = points.iter().map(|point| point[axis]);
+            if has_full_turn(axis) {
+                span(values)
+            } else {
+                periodic_span(values)
+            }
+        })
+    };
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
-    let (band, turns) = torus_band::tube_band(brep, face, surface, converted, tolerance, turns)?;
-    let from_pcurves = |axis: usize| band.filter(|_| axis == 1).or_else(|| from_pcurves(axis));
+    let (band, mut turns) =
+        torus_band::tube_band(brep, face, surface, converted, tolerance, turns)?;
+    let v_torus = if band.is_none() {
+        exact_loops
+            .as_deref()
+            .and_then(|loops| {
+                one_turn_axis(surface, loops, 1).or_else(|| closed_turn_axis(surface, loops, 1))
+            })
+            .map(|whole| {
+                add_axis_turns(&mut turns, 1, &whole.shifts);
+                whole.domain
+            })
+    } else {
+        None
+    };
     let parameter_box = match surface.kind {
         SurfaceKind::Plane => [
             projected(x_axis).ok_or_else(missing)?,
             projected(y_axis).ok_or_else(missing)?,
         ],
         SurfaceKind::Cylinder | SurfaceKind::Cone => [
-            u_domain.or_else(|| from_pcurves(0)).unwrap_or(full),
+            u_domain.or_else(|| from_periodic(0)).unwrap_or(full),
             from_pcurves(1)
                 .or_else(|| projected(z_axis))
                 .ok_or_else(missing)?,
@@ -884,11 +1061,16 @@ fn face_box(
         SurfaceKind::Sphere => {
             let mut v_range = cap.or_else(|| from_pcurves(1)).unwrap_or(latitude);
             v_range = [v_range[0].max(latitude[0]), v_range[1].min(latitude[1])];
-            [from_pcurves(0).unwrap_or(full), v_range]
+            [
+                u_domain.or_else(|| from_periodic(0)).unwrap_or(full),
+                v_range,
+            ]
         }
         SurfaceKind::Torus => [
-            u_domain.or_else(|| from_pcurves(0)).unwrap_or(full),
-            from_pcurves(1).unwrap_or(full),
+            u_domain.or_else(|| from_periodic(0)).unwrap_or(full),
+            band.or(v_torus)
+                .or_else(|| from_periodic(1))
+                .unwrap_or(full),
         ],
         SurfaceKind::Extrusion => {
             let profile = surface.profile.ok_or("an extrusion has no profile curve")?;
@@ -922,7 +1104,7 @@ fn face_box(
                 .profile
                 .ok_or("a surface of revolution has no profile curve")?;
             [
-                from_pcurves(0).unwrap_or(full),
+                from_periodic(0).unwrap_or(full),
                 from_pcurves(1)
                     .or_else(|| profile_domain(brep, profile))
                     .ok_or_else(missing)?,
