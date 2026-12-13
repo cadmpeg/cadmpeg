@@ -438,19 +438,24 @@ enum Command {
     /// Accepts a native CAD file or CADIR JSON. Without a face, edge or
     /// surface selector, prints one row per body. Every quantity is measured
     /// with its method and error terms, or unavailable with a reason.
+    /// `--evaluation` measures a stored evaluation. `--config` measures a
+    /// configuration. Both load at design depth, as does `--reject-stale`.
     #[command(
         mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 5,
-        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n\n\
+        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n\n\
                       measure is not a verdict: exit status 0 means the measurement completed,\n\
                       and an unavailable quantity is data. Exit status 1 is a semantic refusal\n\
-                      of the input. `cadmpeg diff A B --geometry` compares two models."
+                      of the input (`strict_measure_rejected`, `stale_state_rejected`).\n\
+                      `cadmpeg diff A B --geometry` compares two models."
     )]
     Measure {
         #[command(flatten)]
         file: inspect::FileArg,
         #[command(flatten)]
         selection: measure::SelectionArgs,
+        #[command(flatten)]
+        history: measure::HistoryArgs,
         /// Write JSON to standard output.
         #[arg(long, conflicts_with = "tsv")]
         json: bool,
@@ -737,6 +742,7 @@ fn main() -> ExitCode {
         Command::Measure {
             file,
             selection,
+            history,
             json,
             tsv,
             density,
@@ -746,6 +752,11 @@ fn main() -> ExitCode {
             decode,
         } => {
             let report = report.into_report();
+            let depth = if history.needs_design() {
+                cadmpeg_core::decode::DecodeDepth::Design
+            } else {
+                cadmpeg_core::decode::DecodeDepth::Geometry
+            };
             measure::measure(
                 &inputs,
                 &measure::MeasureCommand {
@@ -761,11 +772,10 @@ fn main() -> ExitCode {
                     },
                     report: report.as_ref(),
                     forced: input_args.input_format,
-                    options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
-                        cadmpeg_core::decode::DecodeDepth::Geometry,
-                    )),
+                    options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(depth)),
                     profile: decode.limits.work_profile(),
                     reject_empty,
+                    history: &history,
                 },
             )
         }

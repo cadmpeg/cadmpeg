@@ -132,10 +132,12 @@ impl GeometryDiff {
         GeometryBody {
             a: MeasureBody {
                 input: input_summary(left),
+                state: None,
                 report: &self.a,
             },
             b: MeasureBody {
                 input: input_summary(right),
+                state: None,
                 report: &self.b,
             },
             comparison: &self.comparison,
