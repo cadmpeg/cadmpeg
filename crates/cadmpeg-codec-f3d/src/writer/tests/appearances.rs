@@ -138,7 +138,8 @@ fn generated_source_less_drops_material_assignment_alone() {
         &source_less,
         None,
         "export/native.records-omitted",
-        "because the source-less Design stream has no form for these records: f3d:generated:material-assignment#0",
+        "omits 1 native record(s) of `f3d` arena `design_material_assignments` because the \
+         source-less Design stream has no form for these records",
     );
     assert!(
         report

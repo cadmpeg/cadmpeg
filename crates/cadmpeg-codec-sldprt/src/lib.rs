@@ -551,7 +551,10 @@ impl CodecBackend for SldprtCodec {
         ctx: &DecodeContext<'_>,
         decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
-        decode::record_digests(ctx, decoded)
+        if ctx.wants_native("sldprt") {
+            decode::record_digests(ctx, decoded)?;
+        }
+        Ok(())
     }
 }
 

@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
 use cadmpeg_ir::math::Vector3;
 
 use super::*;
@@ -126,7 +127,7 @@ fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
         key.add([word].into_iter()).unwrap();
         replay.fit(
             &ctx,
-            &replay.sections,
+            &replay.shared.sections,
             Some(key),
             || {
                 calls.set(calls.get() + 1);
@@ -161,7 +162,7 @@ fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state(
         key.add([word].into_iter()).unwrap();
         replay.fit(
             &ctx,
-            &replay.sections,
+            &replay.shared.sections,
             Some(key),
             || {
                 calls.set(calls.get() + 1);
@@ -196,7 +197,14 @@ fn a_memoized_key_is_charged_for_its_words_only() {
     let mut key = InputKey(Vec::with_capacity(64));
     key.add([1, 2, 3].into_iter()).unwrap();
     budget
-        .solve(&ctx, &[&memo], &memo, Some(key), || Ok(()), |()| Some(0))
+        .solve(
+            &ctx,
+            &[&memo],
+            &memo,
+            Some(key),
+            || Ok::<_, CodecError>(()),
+            |()| Some(0),
+        )
         .unwrap();
     assert_eq!(lock(&budget.held).bytes, 3 * 8);
 }
@@ -318,8 +326,8 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
     let reused = ReplaySolves::fit_sections(Some(&replay), &ctx, &inputs(&split))
         .unwrap()
         .expect("a quarter cylinder");
-    assert_eq!(lock(&replay.sections).entries.len(), 2);
-    assert_eq!(lock(&replay.stretches).entries.len(), 1);
+    assert_eq!(lock(&replay.shared.sections).entries.len(), 2);
+    assert_eq!(lock(&replay.shared.stretches).entries.len(), 1);
     assert_eq!(reused.cache.surface, expected.cache.surface);
     assert_eq!(
         reused.cache.fit_tolerance.to_bits(),
@@ -354,7 +362,7 @@ fn a_solve_another_thread_runs_is_waited_for_and_not_run_again() {
                         started.send(()).unwrap();
                         finishing.recv().unwrap();
                     }
-                    Ok(7)
+                    Ok::<_, CodecError>(7)
                 },
                 |_| Some(0),
             )
@@ -376,4 +384,63 @@ fn a_solve_another_thread_runs_is_waited_for_and_not_run_again() {
     });
     assert_eq!(results, [7, 7]);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn replay_keys_follow_the_mark_even_when_workers_finish_out_of_order() {
+    let mut baseline = StateBaseline::default();
+    baseline.marks.extend([(30, 0), (20, 1), (10, 2)]);
+    baseline.changes.insert(7, vec![1]);
+    let baseline = Arc::new(baseline);
+    let solves = ReplaySolves::default();
+    let face_key = |mark, id| {
+        let at = solves.at_mark(&baseline, mark);
+        let mut key = InputKey::default();
+        at.version()?.stamp(&mut key, id)?;
+        Some(key)
+    };
+    let face = "test:model:face#7";
+    assert!(face_key(10, face) != face_key(30, face));
+    assert!(face_key(20, face) == face_key(10, face));
+    let clean = "test:model:face#8";
+    assert!(face_key(10, clean) == face_key(30, clean));
+    assert!(face_key(40, clean).is_none());
+    assert!(face_key(10, "test:model:face#synthetic").is_none());
+}
+
+#[test]
+fn rail_order_hits_repeat_the_charge_and_changes_force_a_new_read() {
+    let mut baseline = StateBaseline::default();
+    baseline.marks.extend([(30, 0), (20, 1), (10, 2)]);
+    baseline.changes.insert(7, vec![1]);
+    let baseline = Arc::new(baseline);
+    let solves = ReplaySolves::default();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 3,
+            ..ResourceLimits::default()
+        },
+    };
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let calls = Cell::new(0);
+    let read = |mark| {
+        let at = solves.at_mark(&baseline, mark);
+        let mut key = InputKey::default();
+        at.version()
+            .unwrap()
+            .stamp(&mut key, "test:model:blend#7")
+            .unwrap();
+        at.rail_order(&ctx, Some(key), || {
+            calls.set(calls.get() + 1);
+            ctx.admit_optional(0, 1, "rail order")?;
+            Ok(Some(usize::from(mark == 30)))
+        })
+    };
+    assert_eq!(read(20).unwrap(), Some(0));
+    assert_eq!(read(30).unwrap(), Some(1));
+    assert_eq!(read(10).unwrap(), Some(0));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(read(10).unwrap_err().operation, "rail order");
+    assert_eq!(calls.get(), 3);
 }

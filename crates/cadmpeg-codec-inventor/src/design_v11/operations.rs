@@ -364,11 +364,15 @@ fn bind_operands(
             | Operation::AttachedPlate { .. }
             | Operation::WallWithUnreadAttachment { .. },
             FeatureOperation::SheetMetal(sheet),
-        ) => {
-            if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
-                set(thickness, binding(3));
+        ) => match &mut sheet.kind {
+            SheetMetalKind::Wall { thickness, .. } => set(thickness, binding(3)),
+            SheetMetalKind::AttachedPlate { thickness, .. } => {
+                if let Some(id) = binding(3) {
+                    *thickness = Dimension::Parameter(id);
+                }
             }
-        }
+            _ => {}
+        },
         (
             Operation::Bend(_) | Operation::BendWithUnreadLine { .. },
             FeatureOperation::SheetMetal(sheet),

@@ -9074,7 +9074,7 @@ section = "2"
 anchor = "store a 121-byte matrix reference-plane frame immediately after the class name"
 size = 121
 endianness = "little"
-note = "Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, or `moPerLinePtRefPlnData_c` class name."
+note = "Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name."
 
 [[record.field]]
 name = "origin"

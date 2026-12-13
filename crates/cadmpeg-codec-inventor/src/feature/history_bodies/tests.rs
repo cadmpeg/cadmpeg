@@ -93,9 +93,10 @@ fn requests_over_the_cap_are_counted_as_bounded() {
     assert_eq!(wants.len(), MAX_HISTORY_BODIES);
     assert_eq!(built.outcome.requested, MAX_HISTORY_BODIES + 1);
     assert_eq!(built.outcome.bounded, 1);
+    let first_bounded = format!("inventor:history-body:nest#h{MAX_HISTORY_BODIES:04}");
     assert_eq!(
         given_up(&built),
-        [("inventor:history-body:nest#h0008", Unbuilt::Bounded)]
+        [(first_bounded.as_str(), Unbuilt::Bounded)]
     );
 }
 
@@ -589,4 +590,28 @@ fn each_given_up_body_is_charged_by_its_id() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn naming_bound_result_requires_one_live_body() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let records = vec![record("extrude", "result", None, None)];
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].key, 9);
+    assert_eq!(requested[0].role, Role::Result);
+    index.states[0].body_keys.push(10);
+    requested.clear();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert!(requested.is_empty());
+    index.states[0].body_keys.clear();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert!(requested.is_empty());
 }

@@ -3,6 +3,8 @@
 //! the full pass, and the document builders and decode context the crate's
 //! own tests measure with.
 
+#[cfg(test)]
+pub(crate) mod ahead;
 pub mod box_pass;
 #[cfg(test)]
 pub(crate) mod builders;

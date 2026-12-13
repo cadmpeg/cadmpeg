@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, Product};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -67,7 +67,12 @@ pub(crate) fn decode<'a>(
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
     let session = F3zSession::open_scanned(ctx, scan.fork())?;
-    compose(ctx, &session, &mut std::collections::BTreeMap::new())
+    let mut members = if ctx.container_only() {
+        std::collections::BTreeMap::new()
+    } else {
+        session.decode_reachable_members()
+    };
+    compose(ctx, &session, &mut members)
 }
 
 fn compose(
@@ -88,7 +93,7 @@ fn compose(
         mut scene_sources,
         joints,
         walk,
-    ) = session.take_member(ctx, &model_root, members)?;
+    ) = session.take_member(ctx, &model_root, members, false)?;
     let source = ir
         .source
         .take()
@@ -99,7 +104,10 @@ fn compose(
         .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
         .map(|image| image.untyped().clone())
         .unwrap_or_default();
-    fidelity.retain_unknown_records("f3d", [crate::decode::preserve_source_image(scan)])?;
+    fidelity.retain_unknown_records(
+        "f3d",
+        [crate::decode::preserve_source_image(scan.source_image)],
+    )?;
     // The archive image holds the root member's bytes, and with them what that
     // member's image left undecoded. At container depth no member is decoded,
     // so it is marked with every class a member's parts can hold.
@@ -336,36 +344,35 @@ fn finalize_result(
             },
         )
     };
-    let walked = root.map(|(session, root)| {
-        session.archive.with_charged_member_scan(
-            ctx,
-            &session.scan,
-            &session.model_root,
-            |local, scan| {
-                Ok(project(
-                    local,
-                    Some(&crate::design_v11::Walk {
-                        scan,
-                        scope_histories: &root.scope_histories,
-                        history_owners: &root.history_owners,
-                        fidelity: &source_fidelity,
-                    }),
-                ))
-            },
-        )
-    });
+    let walked = root
+        .filter(|_| depth == DecodeDepth::Design && ctx.wants(Product::StoredStates))
+        .map(|(session, root)| {
+            session.archive.with_charged_member_scan(
+                ctx,
+                &session.scan,
+                &session.model_root,
+                |local, scan| {
+                    Ok(project(
+                        local,
+                        Some(&crate::design_v11::Walk {
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
+                            scope_histories: &root.scope_histories,
+                            history_owners: &root.history_owners,
+                            fidelity: &source_fidelity,
+                        }),
+                    ))
+                },
+            )
+        });
     match walked {
         Some(Ok(projection)) => projection?,
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
     let walks_states = ctx.wants(Product::StoredStates);
-    if !walks_states {
-        projected.states_omitted |= projected.member_scopes.iter().any(|(prefix, _)| {
-            histories
-                .keys()
-                .any(|old| members.map_prefix(old).as_ref().unwrap_or(old) == prefix)
-        });
+    if histories.values().any(|(_, member)| member.skipped_history) {
+        projected.states_omitted = true;
+        projected.modeling_history_omitted |= !ctx.wants(Product::ModelingHistory);
     }
     if let Some((session, root)) = root.filter(|_| walks_states) {
         let mut records = ir
@@ -437,7 +444,7 @@ fn finalize_result(
                     .archive
                     .with_member_scan(&session.scan, &path, |scan| {
                         let walk = crate::design_v11::Walk {
-                            scan,
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
                             scope_histories: &scopes,
                             history_owners: &owners,
                             fidelity: &source_fidelity,
@@ -481,6 +488,9 @@ fn finalize_result(
             }
         }
     }
+    if projected.modeling_history_omitted {
+        body.omit(Product::ModelingHistory);
+    }
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
@@ -492,6 +502,7 @@ fn finalize_result(
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
+    crate::decode::release_projection_inputs(ctx, &mut ir);
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

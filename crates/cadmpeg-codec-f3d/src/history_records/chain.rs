@@ -33,8 +33,13 @@ pub(crate) struct AsmIdentityMemberships {
 /// historical topology binding and historical body extraction.
 pub(crate) struct CachedRecordArchive {
     pub(crate) archive: crate::history::HistoricalRecordArchive,
+    pub(crate) active_count: i64,
+    pub(crate) archived_ids: Vec<i64>,
     pub(crate) subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable,
 }
+
+type TailRecords =
+    std::collections::HashMap<i64, crate::history::body_history_tail::records::TailRecord>;
 
 /// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
@@ -43,6 +48,7 @@ pub(crate) struct MaterializedTopologies {
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
+    tail_records: Option<TailRecords>,
 }
 
 impl Clone for MaterializedTopologies {
@@ -1820,6 +1826,26 @@ impl AsmHistory {
     /// Borrow the cached record archive and subtype table, when present.
     pub(crate) fn cached_record_archive(&self) -> Option<&CachedRecordArchive> {
         self.materialized.record_archive.get().map(Box::as_ref)
+    }
+
+    /// After the last possible body extraction, only comparisons between
+    /// revisions of the same slot still need the decoded records.
+    pub(crate) fn compact_record_archive(&mut self) {
+        if let Some(cached) = self.materialized.record_archive.take() {
+            self.materialized.tail_records = Some(
+                crate::history::body_history_tail::records::compact(cached.archive),
+            );
+        }
+    }
+
+    pub(crate) fn tail_records(&self) -> Option<&TailRecords> {
+        self.materialized.tail_records.as_ref()
+    }
+
+    /// Drop the cached record archive and subtype table.
+    pub(crate) fn release_record_archive(&mut self) {
+        self.materialized.record_archive = OnceLock::new();
+        self.materialized.tail_records = None;
     }
 
     /// The native ids of the states that hold a body.

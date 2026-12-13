@@ -250,6 +250,9 @@ pub(crate) enum RhinoLossCode {
     /// vertex of the edge on two arcs, is written over the shortest arc that
     /// the writer can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
+    /// A torus face of two rings whose side of a ring is not decided is
+    /// written on the band between the stated `v` values of its rings.
+    WriterTorusBandAssumed,
     /// A vertex is written with its tolerance raised to its distance from
     /// the end of the range the writer states for an open edge.
     VertexToleranceWidened,
@@ -354,6 +357,7 @@ impl RhinoLossCode {
             Self::WriterSeamEdgeAdded => "writer.seam-edge-added",
             Self::WriterApexTrimAdded => "writer.apex-trim-added",
             Self::WriterEdgeRangeAssumed => "writer.edge-range-assumed",
+            Self::WriterTorusBandAssumed => "writer.torus-band-assumed",
             Self::VertexToleranceWidened => "geometry.vertex-tolerance-widened",
             Self::WriterSubdControlMesh => "writer.subd-control-mesh",
             Self::WriterTsplineReduced => "writer.tspline-reduced",
@@ -447,9 +451,9 @@ impl RhinoLossCode {
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::TopologyBodyKindGaugeSubstituted | Self::WriterEdgeRangeAssumed => {
-                LossTaxonomy::TopologyGaugeSubstituted
-            }
+            Self::TopologyBodyKindGaugeSubstituted
+            | Self::WriterEdgeRangeAssumed
+            | Self::WriterTorusBandAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened => LossTaxonomy::DecodeDiagnostic,
         }
     }
@@ -572,6 +576,7 @@ mod tests {
                 "writer.seam-edge-added",
                 "writer.apex-trim-added",
                 "writer.edge-range-assumed",
+                "writer.torus-band-assumed",
                 "geometry.vertex-tolerance-widened",
                 "writer.subd-control-mesh",
                 "writer.tspline-reduced",

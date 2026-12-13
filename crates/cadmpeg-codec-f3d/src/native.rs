@@ -2582,6 +2582,69 @@ impl F3dNative {
         })
     }
 
+    /// Store the bulletin boards, entity changes and history records of
+    /// `asm_histories` into `namespace`.
+    pub(crate) fn store_history_children(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        for row in F3D_FAMILIES.iter().filter(|row| {
+            matches!(
+                row.arena,
+                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
+            )
+        }) {
+            (row.emit)(ctx, self, row, namespace)?;
+        }
+        Ok(())
+    }
+
+    /// The instance tree and scene readers use source identities before
+    /// the design projection. An archive also reads its merged records.
+    pub(crate) fn store_projection_inputs(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+        archive: bool,
+        assembly: bool,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        use cadmpeg_core::decode::Product;
+        for row in F3D_FAMILIES {
+            let needed = match row.arena {
+                "xref_designs"
+                | "xref_references"
+                | "design_component_occurrences"
+                | "design_component_naming_spaces" => true,
+                "design_types" => archive || assembly,
+                "design_decal_images" => true,
+                "design_parameter_scopes" => {
+                    archive || assembly || ctx.wants(Product::ModelingHistory)
+                }
+                "design_configurations" | "design_parameters" => {
+                    ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design
+                }
+                "design_feature_timelines"
+                | "design_new_components"
+                | "design_parameter_owners"
+                | "design_joint_motions"
+                | "design_body_bindings"
+                | "body_visibilities" => {
+                    ctx.wants(Product::ModelingHistory)
+                        || (archive && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design)
+                }
+                _ => {
+                    ctx.wants(Product::ModelingHistory)
+                        && crate::design_v11::records::Records::reads(row.arena)
+                }
+            };
+            if needed {
+                (row.emit)(ctx, self, row, namespace)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn store(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,

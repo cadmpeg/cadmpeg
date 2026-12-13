@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History, Node};
+use super::history::{currents, Graph, History};
 use super::{malformed, EditError};
 use crate::design::container::{Container, Folder};
 use crate::design::feature::FeatureOperation;
@@ -166,7 +166,10 @@ impl CadIr {
         member: &Member,
     ) -> Result<BTreeSet<crate::design::ids::FeatureId>, EditError> {
         let graph = Graph::new(&self.design, history)?;
-        let seeds = history.features_from(member).into_iter().map(Node::Feature);
+        let seeds = history
+            .features_from(member)
+            .into_iter()
+            .map(super::DependencyNode::Feature);
         Ok(graph
             .dependents(history, &currents(&self.design), seeds)
             .features)

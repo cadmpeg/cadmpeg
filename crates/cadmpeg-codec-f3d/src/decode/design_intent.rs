@@ -4,8 +4,9 @@
 //! Phase 2 reads the product prerequisites and the decoded geometry. It does
 //! not write the session; the caller merges [`DesignOutputs`].
 
+use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::geometry::Surface;
@@ -14,6 +15,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face};
 use cadmpeg_ir::units::Tolerances;
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering},
+    Arc,
+};
 
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
@@ -285,6 +290,49 @@ pub(super) struct DesignOutputs {
     pub(super) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
+pub(super) fn decode_non_history_design_intent(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    prereqs: &ProductPrereqs,
+    timelines: &[DesignFeatureTimeline],
+    geometry_assets: &[Asset],
+) -> Result<DesignOutputs, CodecError> {
+    let ProjectedImages {
+        assets,
+        mut losses,
+        decals: design_decal_images,
+    } = decode_scope_images(ctx, scan, prereqs, timelines, geometry_assets)?;
+    let mut given_up = Vec::new();
+    let configurations =
+        crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
+    let scopes = &prereqs.design_parameter_scopes;
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &prereqs.design_parameters,
+            owners: &prereqs.design_parameter_owners,
+            scopes,
+            ordinals: crate::design::features::ordinals(scopes, timelines),
+            annotation_frames: &[],
+            presentation_frames: &[],
+        },
+        &mut losses,
+    )?;
+    Ok(DesignOutputs {
+        native: DesignNative {
+            parameters,
+            design_parameter_scopes: scopes.clone(),
+            design_decal_images,
+            design_configurations: configurations.documents,
+            configuration_roots_unbound: configurations.unbound_roots,
+            ..DesignNative::default()
+        },
+        assets,
+        sketches: crate::design::sketches::Sketches::default(),
+        losses,
+        given_up,
+    })
+}
+
 /// The Canvas and Decal images of a design and the scopes that place them.
 struct ScopeImages<'a> {
     ctx: &'a DecodeContext<'a>,
@@ -325,6 +373,13 @@ fn project_scope_images(
     extend_design_assets(images.geometry_assets, assets, decal_assets)
 }
 
+#[derive(Default)]
+pub(super) struct ProjectedImages {
+    pub(super) assets: Vec<Asset>,
+    pub(super) losses: Vec<LossNote>,
+    pub(super) decals: Vec<DesignDecalImage>,
+}
+
 /// The image assets phase 2 adds to the model, and the losses their
 /// projection reports, for a decode that stops before phase 2.
 ///
@@ -339,7 +394,7 @@ pub(super) fn decode_scope_images(
     prereqs: &ProductPrereqs,
     timelines: &[DesignFeatureTimeline],
     geometry_assets: &[Asset],
-) -> Result<(Vec<Asset>, Vec<LossNote>), CodecError> {
+) -> Result<ProjectedImages, CodecError> {
     use crate::records::feature::scope::DesignFeatureKind;
     let scopes = &prereqs.design_parameter_scopes;
     let mut assets = Vec::new();
@@ -350,8 +405,9 @@ pub(super) fn decode_scope_images(
             DesignFeatureKind::Canvas | DesignFeatureKind::Decal
         )
     }) {
-        return Ok((assets, losses));
+        return Ok(ProjectedImages::default());
     }
+    let decals = crate::design::decode::decal::decode_decal_images(scan, scopes)?;
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -359,13 +415,17 @@ pub(super) fn decode_scope_images(
             scopes,
             timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
             canvas: &crate::design::decode::canvas::decode_canvas_images(scan, scopes)?,
-            decal: &crate::design::decode::decal::decode_decal_images(scan, scopes)?,
+            decal: &decals,
             geometry_assets,
         },
         &mut assets,
         &mut losses,
     )?;
-    Ok((assets, losses))
+    Ok(ProjectedImages {
+        assets,
+        losses,
+        decals,
+    })
 }
 
 /// Add design assets that neither the geometry nor earlier design assets hold.
@@ -403,20 +463,23 @@ fn decode_asm_history(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     history_brep: &container::BrepFacts,
-    remaining_retained_bytes: &mut u64,
-    binding_work: &WorkBudget,
+    budget: &mut BindingBudget<'_>,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<AsmHistory>, CodecError> {
     let bytes = scan.entry_bytes(&history_brep.name)?;
-    match crate::history::decode(
+    match crate::history::decode_with_budget(
         ctx,
         bytes,
         &history_brep.name,
         history_ref_width(history_brep),
-        remaining_retained_bytes,
-        binding_work,
+        budget,
     ) {
-        Ok(history) => Ok(history),
+        Ok(mut history) => {
+            if let Some(history) = &mut history {
+                history.retain_state_headers();
+            }
+            Ok(history)
+        }
         Err(failure) => {
             given_up.push(scan.give_up_entry_span(
                 ctx,
@@ -431,6 +494,283 @@ fn decode_asm_history(
             )?);
             Ok(None)
         }
+    }
+}
+
+#[derive(Default)]
+struct Histories {
+    decoded: Vec<AsmHistory>,
+    given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+    unbound: usize,
+}
+
+#[derive(Clone, Copy)]
+struct HistoryBudget {
+    work: usize,
+    retained: u64,
+}
+
+impl Histories {
+    fn read_one(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        brep: &container::BrepFacts,
+        budget: &mut BindingBudget<'_>,
+        snapshots: &std::collections::HashSet<&str>,
+    ) -> Result<(), CodecError> {
+        if let Some(mut history) = decode_asm_history(ctx, scan, brep, budget, &mut self.given_up)?
+        {
+            if !crate::history::face_resolution::historical_brep_source(&history.id)
+                .is_some_and(|source| snapshots.contains(source))
+            {
+                history.compact_record_archive();
+            }
+            self.decoded.push(history);
+        }
+        self.unbound += usize::from(budget.work.exhausted());
+        Ok(())
+    }
+
+    fn read(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        breps: &[&container::BrepFacts],
+        budget: &mut HistoryBudget,
+        snapshots: &std::collections::HashSet<&str>,
+        workers: usize,
+    ) -> Result<(), CodecError> {
+        let inner_permits = AtomicUsize::new(workers.max(1) - 1);
+        for brep in breps {
+            let work = WorkBudget::new(budget.work);
+            self.read_one(
+                ctx,
+                scan,
+                brep,
+                &mut BindingBudget {
+                    retained: &mut budget.retained,
+                    work: &work,
+                    pool: None,
+                    inner_permits: &inner_permits,
+                },
+                snapshots,
+            )?;
+            budget.work = work.remaining();
+        }
+        Ok(())
+    }
+}
+
+fn decode_histories(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    mut budget: HistoryBudget,
+    workers: usize,
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+) -> Result<Histories, CodecError> {
+    const WINDOW: u64 = 64 * 1024 * 1024;
+    // Only a single-pair history-only result can supply a Derived Base snapshot.
+    let snapshots = bindings
+        .iter()
+        .filter(|binding| binding.history_only && binding.pair_count() == 1)
+        .filter_map(|binding| binding.blob_name().strip_prefix("BREP."))
+        .collect::<std::collections::HashSet<_>>();
+    let breps = container::history_breps(scan).collect::<Vec<_>>();
+    let mut histories = Histories::default();
+    // A trailing history larger than the window runs alone. Read it after
+    // the prefix commits, with all helpers available for binding its steps.
+    let end = breps
+        .iter()
+        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .map_or(0, |last| last + 1);
+    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
+    let retained_pool = AtomicU64::new(budget.retained);
+    let remaining = AtomicUsize::new(end);
+    let inner_permits = AtomicUsize::new(workers - workers.min(end));
+    let runs = ctx.fork_each_with(
+        ForkOptions {
+            workers,
+            max_inflight_weight: Some(WINDOW),
+        },
+        &breps[..end],
+        |brep| brep.uncompressed_len,
+        |local, brep| {
+            let work = WorkBudget::drawing_from(&work_pool, budget.work);
+            let mut retained = budget.retained;
+            let mut run = Histories::default();
+            let result = run.read_one(
+                local,
+                scan,
+                brep,
+                &mut BindingBudget {
+                    retained: &mut retained,
+                    work: &work,
+                    pool: Some(&retained_pool),
+                    inner_permits: &inner_permits,
+                },
+                &snapshots,
+            );
+            if remaining.fetch_sub(1, Ordering::Relaxed) <= workers {
+                inner_permits.fetch_add(1, Ordering::Relaxed);
+            }
+            result.ok()?;
+            if run.unbound != 0
+                || run
+                    .decoded
+                    .iter()
+                    .any(|history| history.binding_budget_exceeded)
+            {
+                return None;
+            }
+            Some((run, work.consumed(), budget.retained - retained))
+        },
+    );
+    let mut committed = 0;
+    for fork in runs {
+        let (_, work, retained) = &fork.value;
+        if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+            break;
+        }
+        budget.work -= work;
+        budget.retained -= retained;
+        let (run, _, _) = fork.value;
+        histories.decoded.extend(run.decoded);
+        histories.given_up.extend(run.given_up);
+        committed += 1;
+    }
+    histories.read(
+        ctx,
+        scan,
+        &breps[committed..],
+        &mut budget,
+        &snapshots,
+        workers,
+    )?;
+    Ok(histories)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{container, decode_histories, Histories, HistoryBudget, MAX_HISTORY_BINDING_WORK};
+    use crate::test_support::{
+        body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
+        with_decode_context, zip_fixture::with_scan,
+    };
+
+    #[test]
+    fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
+        let stream = DesignScale {
+            states: 12,
+            bodies: 12,
+            faces_per_body: 1,
+            updates_per_state: 2,
+        }
+        .history_smbh();
+        let archive = f3d_with_breps_and_design(
+            &[
+                ("BREP.first.smbh", &stream),
+                ("BREP.other.smbh", &stream),
+                ("BREP.third.smbh", &stream),
+            ],
+            &[],
+            &[],
+        );
+        with_scan(&archive, |scan| {
+            let read = |workers, budget| {
+                with_decode_context(|ctx| {
+                    let run = decode_histories(ctx, scan, budget, workers, &[]).unwrap();
+                    (
+                        run.decoded,
+                        run.unbound,
+                        ctx.retained_allowance(),
+                        run.given_up.len(),
+                    )
+                })
+            };
+            let full = HistoryBudget {
+                work: MAX_HISTORY_BINDING_WORK,
+                retained: u64::MAX,
+            };
+            let mut serial = read(1, full);
+            assert_eq!(serial.0.len(), 3);
+            assert!(serial
+                .0
+                .iter()
+                .all(|history| history.holds_state_headers_only()
+                    && !history.changes.is_empty()
+                    && history.cached_record_archive().is_none()
+                    && history.tail_records().is_some()));
+            assert_ne!(serial.0[0].id, serial.0[1].id);
+            let one = with_decode_context(|ctx| {
+                let mut left = full;
+                let first = container::history_breps(scan).next().unwrap();
+                Histories::default()
+                    .read(
+                        ctx,
+                        scan,
+                        &[first],
+                        &mut left,
+                        &std::collections::HashSet::new(),
+                        1,
+                    )
+                    .unwrap();
+                HistoryBudget {
+                    work: full.work - left.work,
+                    retained: full.retained - left.retained,
+                }
+            });
+            assert!(one.work > 0 && one.retained > 0);
+            let exact = HistoryBudget {
+                work: 3 * one.work,
+                retained: 3 * one.retained,
+            };
+            assert_eq!(read(1, exact), serial);
+            let short_work = HistoryBudget {
+                work: exact.work - 1,
+                ..full
+            };
+            let short = read(1, short_work);
+            assert_eq!(short.1, 1);
+            let short_bytes = HistoryBudget {
+                retained: exact.retained - 1,
+                ..full
+            };
+            let last_skipped = read(1, short_bytes);
+            assert!(last_skipped.0[2].binding_budget_exceeded);
+            let at_limit = read(1, one);
+            assert_eq!(at_limit.0[0], serial.0[0]);
+            assert!(at_limit.0[1].binding_budget_exceeded);
+            let no_work = HistoryBudget { work: 0, ..full };
+            let limited = read(1, no_work);
+            assert_eq!(limited.1, 3);
+            let no_bytes = HistoryBudget {
+                retained: 0,
+                ..full
+            };
+            let skipped = read(1, no_bytes);
+            assert!(skipped
+                .0
+                .iter()
+                .all(|history| history.binding_budget_exceeded));
+            for (budget, expected) in [
+                (full, &serial),
+                (exact, &serial),
+                (short_work, &short),
+                (short_bytes, &last_skipped),
+                (one, &at_limit),
+                (no_work, &limited),
+                (no_bytes, &skipped),
+            ] {
+                for workers in [2, 4, 8, 16] {
+                    assert_eq!(&read(workers, budget), expected);
+                }
+            }
+            crate::history::discard_projection_caches(&mut serial.0);
+            assert!(serial.0.iter().all(|h| h.changes.is_empty()
+                && h.cached_record_archive().is_none()
+                && h.tail_records().is_none()));
+        });
     }
 }
 
@@ -467,11 +807,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     };
     let mut assets = Vec::new();
     let mut losses = Vec::new();
-    let mut remaining_retained_bytes = prereqs.history_retained_allowance;
-    let mut remaining_binding_work = MAX_HISTORY_BINDING_WORK;
-    let mut unbound_histories = 0_usize;
     let (history_res, pre_sketch_res) = crate::scoped::scope(|scope| {
-        let h_pre = scope.spawn(move || -> Result<_, CodecError> {
+        let pre = move || -> Result<_, CodecError> {
             let persistent_references =
                 crate::design::decode::sketch::decode_persistent_references(scan)?;
             let lost_edge_references =
@@ -544,36 +881,33 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 design_body_bounds,
                 given_up_frames,
             ))
-        });
-        let history_res = (|| -> Result<_, CodecError> {
-            let mut histories = Vec::new();
-            let mut given_up = Vec::new();
-            for history_brep in container::history_breps(scan) {
-                let binding_work = WorkBudget::new(remaining_binding_work);
-                let history = decode_asm_history(
-                    ctx,
-                    scan,
-                    history_brep,
-                    &mut remaining_retained_bytes,
-                    &binding_work,
-                    &mut given_up,
-                )?;
-                unbound_histories += usize::from(binding_work.exhausted());
-                remaining_binding_work = binding_work.remaining();
-                if let Some(history) = history {
-                    histories.push(history);
-                }
-            }
-            Ok((histories, given_up))
-        })();
-        let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
-            Err(CodecError::malformed(
-                "pre-history sketch decode thread failed",
-            ))
+        };
+        let workers = cadmpeg_core::parallelism();
+        let h_pre = (workers > 1).then(|| scope.spawn(pre));
+        let history_res = decode_histories(
+            ctx,
+            scan,
+            HistoryBudget {
+                work: MAX_HISTORY_BINDING_WORK,
+                retained: prereqs.history_retained_allowance,
+            },
+            workers - usize::from(h_pre.is_some()),
+            &prereqs.design_body_bindings,
+        );
+        let pre_sketch_res = h_pre.map_or_else(pre, |handle| {
+            handle.join().unwrap_or_else(|_| {
+                Err(CodecError::malformed(
+                    "pre-history sketch decode thread failed",
+                ))
+            })
         });
         (history_res, pre_sketch_res)
     });
-    let (asm_histories, history_given_up) = history_res?;
+    let Histories {
+        decoded: asm_histories,
+        given_up: history_given_up,
+        unbound: unbound_histories,
+    } = history_res?;
     design.asm_histories = asm_histories;
     let (
         persistent_references,
@@ -681,6 +1015,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &prereqs.design_types,
         &design.design_placement_constructions,
         &prereqs.construction_recipes,
+    )?;
+    crate::design::decode::operands::work_constructions::bind_offset_plane_parent_selections(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_record_headers,
+        &prereqs.design_types,
+        &design.design_placement_constructions,
     )?;
     losses.extend(
         crate::design::decode::placement_construction::work_planes::class_pair_inferred_axis_losses(
@@ -809,6 +1150,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &prereqs.design_body_bindings,
         &mut losses,
     )?;
+    for history in &mut design.asm_histories {
+        history.release_selection_inputs();
+        history.compact_record_archive();
+    }
     // These reads report source assumptions independently of the legacy feature projection.
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     crate::design::features::read(
@@ -986,6 +1331,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &edge_groups,
         &design.design_edge_operands,
         &design.design_edge_identity_operands,
+        &fillet_bindings.equal_radius_blend_groups,
+        &mut losses,
     );
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     let producers = crate::design::stored_results::read(
@@ -1027,6 +1374,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         geometry.primary_brep,
     );
+    for history in &mut design.asm_histories {
+        history.release_record_archive();
+    }
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {
@@ -1271,6 +1621,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             entities: &sketches.entities,
             arrangements: &arrangements,
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
     losses.extend(
@@ -1309,6 +1660,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             arrangements: &arrangements,
         },
+    );
+    crate::history::input_states::bind_direct_hole_start_faces(
+        &design.design_parameter_scopes,
+        &mut design.design_face_operands,
+        &design.asm_histories,
+        &scope_histories,
     );
     crate::history::input_states::bind(
         &mut design.design_parameter_scopes,

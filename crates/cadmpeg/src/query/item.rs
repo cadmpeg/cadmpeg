@@ -8,6 +8,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::fmt;
+use std::io::{self, Write};
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -17,7 +18,7 @@ use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::document::{reject_non_cadir, RecordSelection};
+use super::document::{reject_non_cadir, RecordArgs, RecordSelection};
 use super::output::{Output, OutputArgs};
 use super::{print_json, read_input};
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
@@ -34,7 +35,7 @@ pub(crate) struct ItemArgs {
     arena: String,
     /// Which records of the arena to print.
     #[command(flatten)]
-    records: RecordSelection,
+    records: RecordArgs,
     /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
@@ -91,27 +92,23 @@ fn unaddressable(spec: &str) -> String {
     )
 }
 
-/// Result of one targeted deserialize of a CADIR document.
-struct Capture {
-    /// Present when the target key held a JSON array.
-    target: Option<TargetCapture>,
-    /// Dotted names of every addressable (JSON-array) arena, with entry counts.
-    addressable: Vec<(String, u64)>,
+struct Capture<'a, 'de> {
+    target: &'a ArenaTarget,
+    addressable: Vec<String>,
+    found: bool,
+    kept: Kept<'a, 'de>,
 }
 
-struct TargetCapture {
-    entry_count: u64,
-    kept: Kept,
-}
-
-enum Kept {
-    Head(Vec<Box<RawValue>>),
+enum Kept<'a, 'de> {
+    Head {
+        limit: usize,
+        records: Vec<&'de RawValue>,
+    },
     Ids {
-        /// Each matched record beside the id the capture read out of it, so
-        /// no record's id is parsed twice.
-        matched: Vec<(String, Box<RawValue>)>,
-        /// Every string id in the arena, for the miss message.
+        requests: &'a [String],
+        matched: Vec<(String, &'de RawValue)>,
         all_ids: Vec<String>,
+        entry_count: u64,
     },
 }
 
@@ -135,38 +132,54 @@ fn string_id(raw: &RawValue) -> Option<String> {
 /// Runs `query item` against one artifact.
 pub(super) fn run(args: &ItemArgs) -> Result<()> {
     let output = args.output.mode();
+    let target = ArenaTarget::parse(&args.arena)?;
     let bytes = read_input(&args.file)?;
     reject_non_cadir(&bytes, &args.file, "item")?;
 
-    let target = ArenaTarget::parse(&args.arena)?;
     let text = std::str::from_utf8(&bytes)
         .with_context(|| format!("{} is not valid UTF-8", args.file.display()))?;
 
-    let capture = CaptureSeed {
+    let mut capture = Capture {
         target: &target,
-        mode: &args.records,
+        found: false,
+        addressable: Vec::new(),
+        kept: match args.records.selection() {
+            RecordSelection::Head(limit) => Kept::Head {
+                limit,
+                records: Vec::new(),
+            },
+            RecordSelection::Ids(requests) => Kept::Ids {
+                requests,
+                matched: Vec::new(),
+                all_ids: Vec::new(),
+                entry_count: 0,
+            },
+        },
+    };
+    ArenaMap {
+        level: Level::Document,
+        capture: &mut capture,
     }
     .deserialize(&mut serde_json::Deserializer::from_str(text))
     .with_context(|| format!("parsing the CADIR document {}", args.file.display()))?;
 
-    let Some(target_capture) = capture.target else {
+    if !capture.found {
         bail!("{}", unknown_arena_message(&target, &capture.addressable));
-    };
+    }
 
-    match target_capture.kept {
-        Kept::Head(records) => {
+    match capture.kept {
+        Kept::Head { records, .. } => {
             let values = parse_kept(&records)?;
             emit_values("item", output, &values)
         }
-        Kept::Ids { matched, all_ids } => {
-            let dotted = target.dotted();
-            let (values, errors) = resolve_ids(
-                requested_ids(&args.records),
-                &matched,
-                &all_ids,
-                target_capture.entry_count,
-                &dotted,
-            )?;
+        Kept::Ids {
+            requests,
+            matched,
+            all_ids,
+            entry_count,
+        } => {
+            let (values, errors) =
+                resolve_ids(requests, &matched, &all_ids, entry_count, &target.dotted())?;
             match (emit_values("item", output, &values), errors.is_empty()) {
                 (Ok(()), true) => Ok(()),
                 (Ok(()), false) => bail!("{}", errors.join("\n")),
@@ -177,15 +190,7 @@ pub(super) fn run(args: &ItemArgs) -> Result<()> {
     }
 }
 
-/// Returns the requested IDs, empty when the selection is a head count.
-fn requested_ids(selection: &RecordSelection) -> &[String] {
-    match selection {
-        RecordSelection::Ids(ids) => ids.as_slice(),
-        RecordSelection::Head(_) => &[],
-    }
-}
-
-fn parse_kept(kept: &[Box<RawValue>]) -> Result<Vec<serde_json::Value>> {
+fn parse_kept(kept: &[&RawValue]) -> Result<Vec<serde_json::Value>> {
     kept.iter()
         .map(|raw| {
             serde_json::from_str(raw.get())
@@ -198,7 +203,7 @@ fn parse_kept(kept: &[Box<RawValue>]) -> Result<Vec<serde_json::Value>> {
 /// of which already carries the id the capture parsed out of it.
 fn resolve_ids(
     ids: &[String],
-    matched: &[(String, Box<RawValue>)],
+    matched: &[(String, &RawValue)],
     all_ids: &[String],
     entry_count: u64,
     dotted: &str,
@@ -209,9 +214,7 @@ fn resolve_ids(
     for request in ids {
         match resolve_one(
             request,
-            matched
-                .iter()
-                .map(|(id, raw)| (Some(id.as_str()), raw.as_ref())),
+            matched.iter().map(|(id, raw)| (Some(id.as_str()), *raw)),
         ) {
             Ok(raw) => {
                 let value: serde_json::Value = serde_json::from_str(raw.get())
@@ -236,7 +239,7 @@ pub(super) fn emit_values(
     values: &[serde_json::Value],
 ) -> Result<()> {
     if output == Output::Json {
-        print_json(view, serde_json::Value::Array(values.to_vec()))?;
+        print_json(view, values)?;
         return Ok(());
     }
     // Empty arena / no matches: empty stdout (no TSV header), exit 0 unless a
@@ -245,8 +248,7 @@ pub(super) fn emit_values(
         return Ok(());
     }
     if let Output::Tsv(paths) = output {
-        let (tsv, empty_paths) = project_fields(values, paths)?;
-        print!("{tsv}");
+        let empty_paths = project_fields(values, paths)?;
         if !empty_paths.is_empty() {
             bail!("{}", empty_fields_message(values, &empty_paths));
         }
@@ -264,15 +266,11 @@ pub(super) fn emit_values(
     Ok(())
 }
 
-pub(super) fn unknown_arena_message(target: &ArenaTarget, addressable: &[(String, u64)]) -> String {
+pub(super) fn unknown_arena_message(target: &ArenaTarget, addressable: &[String]) -> String {
     let list = if addressable.is_empty() {
         "(none — this document has no array arenas)".to_owned()
     } else {
-        addressable
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        addressable.join(", ")
     };
     format!(
         "unknown arena {}; addressable arenas in this document: {}; run \
@@ -321,28 +319,25 @@ fn first_parent_keys(values: &[serde_json::Value], path: &str) -> Option<Vec<Str
     None
 }
 
-/// Projects records to TSV. Returns the full TSV text (including header) and
-/// every path that was empty in all rows.
+/// Projects records to TSV. Returns every path that was empty in all rows.
 ///
 /// Cell rules (projection-specific; not the other views' [`super::cell`]):
 /// JSON strings/numbers/bools are bare; tab/newline in a string become `\t`/
 /// `\n`; null or absent is an empty cell; arrays/objects are compact JSON.
-fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<(String, Vec<String>)> {
+fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<String>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
     if paths.is_empty() {
         bail!("--fields requires at least one dotted path");
     }
-    let mut out = String::new();
-    out.push_str(&paths.join("\t"));
-    out.push('\n');
-
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    writeln!(out, "{}", paths.join("\t"))?;
     let mut empty_counts = ctx.alloc_filled(paths.len(), 0usize, "cli query field counts")?;
     let row_count = values.len();
     for value in values {
         for (i, path) in paths.iter().enumerate() {
             if i > 0 {
-                out.push('\t');
+                out.write_all(b"\t")?;
             }
             let cell = match navigate(value, path) {
                 None | Some(serde_json::Value::Null) => {
@@ -351,9 +346,9 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<(Str
                 }
                 Some(v) => field_cell(v),
             };
-            out.push_str(&cell);
+            out.write_all(cell.as_bytes())?;
         }
-        out.push('\n');
+        out.write_all(b"\n")?;
     }
 
     let empty_paths = if row_count == 0 {
@@ -366,7 +361,8 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<(Str
             .map(|(path, _)| path.clone())
             .collect()
     };
-    Ok((out, empty_paths))
+    out.flush()?;
+    Ok(empty_paths)
 }
 
 fn navigate<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
@@ -391,123 +387,69 @@ pub(super) fn field_cell(value: &serde_json::Value) -> String {
 
 // --- DeserializeSeed capture ------------------------------------------------
 
-struct CaptureSeed<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
+enum Level {
+    Document,
+    Native,
+    Home(ArenaHome),
+    Codec(String),
 }
 
-impl<'de> DeserializeSeed<'de> for CaptureSeed<'_> {
-    type Value = Capture;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Capture, D::Error> {
-        deserializer.deserialize_map(DocumentVisitor {
-            target: self.target,
-            mode: self.mode,
-        })
-    }
+struct ArenaMap<'a, 'q, 'de> {
+    level: Level,
+    capture: &'a mut Capture<'q, 'de>,
 }
 
-struct DocumentVisitor<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-}
-
-impl<'de> Visitor<'de> for DocumentVisitor<'_> {
-    type Value = Capture;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a CADIR document object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Capture, A::Error> {
-        let mut capture = Capture {
-            target: None,
-            addressable: Vec::new(),
-        };
-        while let Some(key) = map.next_key::<String>()? {
-            match (ArenaHome::parse(&key), key.as_str()) {
-                (Some(home), _) => {
-                    map.next_value_seed(HomeSeed {
-                        home,
-                        target: self.target,
-                        mode: self.mode,
-                        capture: &mut capture,
-                    })?;
-                }
-                (None, "native") => {
-                    map.next_value_seed(NativeRootSeed {
-                        target: self.target,
-                        mode: self.mode,
-                        capture: &mut capture,
-                    })?;
-                }
-                _ => {
-                    // discarded-value: IgnoredAny states nothing; consuming the map value is the whole effect
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-        }
-        Ok(capture)
-    }
-}
-
-struct HomeSeed<'a> {
-    home: ArenaHome,
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> DeserializeSeed<'de> for HomeSeed<'_> {
+impl<'de> DeserializeSeed<'de> for ArenaMap<'_, '_, 'de> {
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(ArenasVisitor::Neutral {
-            home: self.home,
-            target: self.target,
-            mode: self.mode,
-            capture: self.capture,
-        })
+        deserializer.deserialize_map(self)
     }
 }
 
-struct NativeRootSeed<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> DeserializeSeed<'de> for NativeRootSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(NativeRootVisitor {
-            target: self.target,
-            mode: self.mode,
-            capture: self.capture,
-        })
-    }
-}
-
-struct NativeRootVisitor<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> Visitor<'de> for NativeRootVisitor<'_> {
+impl<'de> Visitor<'de> for ArenaMap<'_, '_, 'de> {
     type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a native codec map")
+        f.write_str("a CADIR document, namespace or arena map")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        while let Some(codec) = map.next_key::<String>()? {
-            map.next_value_seed(NativeCodecSeed {
-                codec: &codec,
-                target: self.target,
-                mode: self.mode,
+        while let Some(key) = map.next_key::<String>()? {
+            let arena = match &self.level {
+                Level::Document => {
+                    let level = match ArenaHome::parse(&key) {
+                        Some(home) => Level::Home(home),
+                        None if key == "native" => Level::Native,
+                        None => {
+                            map.next_value::<IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    map.next_value_seed(ArenaMap {
+                        level,
+                        capture: self.capture,
+                    })?;
+                    continue;
+                }
+                Level::Native => {
+                    map.next_value_seed(ArenaMap {
+                        level: Level::Codec(key),
+                        capture: self.capture,
+                    })?;
+                    continue;
+                }
+                Level::Home(home) => ArenaTarget::Neutral {
+                    home: *home,
+                    arena: key,
+                },
+                Level::Codec(codec) => ArenaTarget::Native {
+                    codec: codec.clone(),
+                    arena: key,
+                },
+            };
+            map.next_value_seed(ArenaValue {
+                arena,
                 capture: self.capture,
             })?;
         }
@@ -515,124 +457,20 @@ impl<'de> Visitor<'de> for NativeRootVisitor<'_> {
     }
 }
 
-struct NativeCodecSeed<'a> {
-    codec: &'a str,
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
+struct ArenaValue<'a, 'q, 'de> {
+    arena: ArenaTarget,
+    capture: &'a mut Capture<'q, 'de>,
 }
 
-impl<'de> DeserializeSeed<'de> for NativeCodecSeed<'_> {
+impl<'de> DeserializeSeed<'de> for ArenaValue<'_, '_, 'de> {
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(ArenasVisitor::Native {
-            codec: self.codec,
-            target: self.target,
-            mode: self.mode,
-            capture: self.capture,
-        })
+        deserializer.deserialize_any(self)
     }
 }
 
-enum ArenasVisitor<'a> {
-    Neutral {
-        home: ArenaHome,
-        target: &'a ArenaTarget,
-        mode: &'a RecordSelection,
-        capture: &'a mut Capture,
-    },
-    Native {
-        codec: &'a str,
-        target: &'a ArenaTarget,
-        mode: &'a RecordSelection,
-        capture: &'a mut Capture,
-    },
-}
-
-impl<'de> Visitor<'de> for ArenasVisitor<'_> {
-    type Value = ();
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an arenas object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<(), A::Error> {
-        match self {
-            Self::Neutral {
-                home,
-                target,
-                mode,
-                capture,
-            } => visit_arenas(map, target, mode, capture, |arena| ArenaTarget::Neutral {
-                home,
-                arena,
-            }),
-            Self::Native {
-                codec,
-                target,
-                mode,
-                capture,
-            } => visit_arenas(map, target, mode, capture, |arena| ArenaTarget::Native {
-                codec: codec.to_owned(),
-                arena,
-            }),
-        }
-    }
-}
-
-fn visit_arenas<'de, A, F>(
-    mut map: A,
-    target: &ArenaTarget,
-    mode: &RecordSelection,
-    capture: &mut Capture,
-    make_target: F,
-) -> Result<(), A::Error>
-where
-    A: MapAccess<'de>,
-    F: Fn(String) -> ArenaTarget,
-{
-    while let Some(arena) = map.next_key::<String>()? {
-        let current = make_target(arena);
-        let is_target = current == *target;
-        map.next_value_seed(ArenaValueSeed {
-            dotted: current.dotted(),
-            is_target,
-            mode,
-            capture,
-        })?;
-    }
-    Ok(())
-}
-
-struct ArenaValueSeed<'a> {
-    dotted: String,
-    is_target: bool,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> DeserializeSeed<'de> for ArenaValueSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(ArenaValueVisitor {
-            dotted: self.dotted,
-            is_target: self.is_target,
-            mode: self.mode,
-            capture: self.capture,
-        })
-    }
-}
-
-struct ArenaValueVisitor<'a> {
-    dotted: String,
-    is_target: bool,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
+impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
     type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -640,36 +478,32 @@ impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        if !self.is_target {
-            let mut n = 0u64;
-            while seq.next_element::<IgnoredAny>()?.is_some() {
-                n += 1;
-            }
-            self.capture.addressable.push((self.dotted, n));
+        if self.arena != *self.capture.target {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            self.capture.addressable.push(self.arena.dotted());
             return Ok(());
         }
-        let target = self.capture.target.get_or_insert_with(|| TargetCapture {
-            entry_count: 0,
-            kept: match self.mode {
-                RecordSelection::Head(_) => Kept::Head(Vec::new()),
-                RecordSelection::Ids(_) => Kept::Ids {
-                    matched: Vec::new(),
-                    all_ids: Vec::new(),
-                },
-            },
-        });
-        while let Some(raw) = seq.next_element::<Box<RawValue>>()? {
-            target.entry_count += 1;
-            match &mut target.kept {
-                Kept::Head(records) => {
-                    if matches!(self.mode, RecordSelection::Head(limit) if records.len() < *limit) {
-                        records.push(raw);
-                    }
+        self.capture.found = true;
+        match &mut self.capture.kept {
+            Kept::Head { limit, records } => {
+                while records.len() < *limit {
+                    let Some(raw) = seq.next_element::<&RawValue>()? else {
+                        return Ok(());
+                    };
+                    records.push(raw);
                 }
-                Kept::Ids { matched, all_ids } => {
-                    if let Some(id) = string_id(&raw) {
-                        if matches!(self.mode, RecordSelection::Ids(ids) if ids.as_slice().iter().any(|req| id == *req || id.ends_with(req)))
-                        {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+            }
+            Kept::Ids {
+                requests,
+                matched,
+                all_ids,
+                entry_count,
+            } => {
+                while let Some(raw) = seq.next_element::<&RawValue>()? {
+                    *entry_count += 1;
+                    if let Some(id) = string_id(raw) {
+                        if requests.iter().any(|req| id.ends_with(req)) {
                             matched.push((id.clone(), raw));
                         }
                         all_ids.push(id);
@@ -677,9 +511,6 @@ impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
                 }
             }
         }
-        self.capture
-            .addressable
-            .push((self.dotted, target.entry_count));
         Ok(())
     }
 

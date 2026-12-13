@@ -558,3 +558,28 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
         assert!(model.remaining() >= MODEL_WORK - 1);
     });
 }
+
+#[test]
+fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
+    crate::test_support::with_decode_context(|ctx| {
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 3);
+        let transfers = super::WorkBudget::new(2);
+        let mut accepted = Vec::new();
+        super::boundary_attempts(
+            &[0, 1, 2, 3],
+            &geometry,
+            &transfers,
+            &mut accepted,
+            |results, &i| i != 1 || results.is_empty(),
+            |_, work, transfer, _| Ok((work.charge_by(2), transfer.charge())),
+            |results, &i, value| results.push((i, value)),
+        )
+        .unwrap();
+        assert_eq!(
+            accepted,
+            [(0, (true, true)), (2, (false, true)), (3, (false, false))]
+        );
+        assert!(geometry.exhausted());
+        assert!(transfers.exhausted());
+    });
+}

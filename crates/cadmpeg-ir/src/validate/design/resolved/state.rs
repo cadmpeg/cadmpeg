@@ -436,7 +436,7 @@ impl<'a> State<'a> {
             Some((&id, _)) => Node::Record(id),
             None => Node::Missing(key(id)),
         };
-        let mut seen: HashSet<Node<'a>> = HashSet::new();
+        let mut seen: HashSet<Node<'a>, FastBuildHasher> = HashSet::default();
         let mut pending: Vec<Node<'a>> = applied.seeds.iter().map(|id| node(id)).collect();
         while let Some(at) = pending.pop() {
             if !seen.insert(at) {
