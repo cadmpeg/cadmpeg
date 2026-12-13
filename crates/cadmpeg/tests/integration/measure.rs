@@ -187,6 +187,7 @@ mod check;
 mod freecad;
 #[cfg(feature = "iges")]
 mod iges;
+mod instances;
 #[cfg(feature = "step")]
 mod occurrence;
 
