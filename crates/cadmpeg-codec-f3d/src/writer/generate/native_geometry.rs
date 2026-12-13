@@ -3618,9 +3618,15 @@ fn native_radius_function_pcurve_block(
     native_nurbs_pcurve_block(bytes, &native)
 }
 
+/// Write one blend value. `followed_by_law` states that another blend value
+/// follows this one in the record: the second law of a two-radii
+/// construction. The reader takes a name token after a functional pcurve as
+/// that value's terminal, so a functional value without a terminal can only
+/// end the law list.
 fn native_variable_blend_value(
     bytes: &mut Vec<u8>,
     value: &cadmpeg_ir::geometry::variable_blends::VariableBlendValue,
+    followed_by_law: bool,
     depth: usize,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::geometry::variable_blends::{VariableBlendTerminal, VariableBlendValuePayload};
@@ -3674,8 +3680,15 @@ fn native_variable_blend_value(
             native_f64(bytes, *radius / LEN_TO_MM);
             native_radius_function_pcurve_block(bytes, function)?;
             match terminal {
-                VariableBlendTerminal::Double(value) => native_f64(bytes, *value),
-                VariableBlendTerminal::Text(value) => native_string(bytes, value)?,
+                Some(VariableBlendTerminal::Double(value)) => native_f64(bytes, *value),
+                Some(VariableBlendTerminal::Text(value)) => native_string(bytes, value)?,
+                None if followed_by_law => {
+                    return Err(CodecError::NotImplemented(
+                        "functional blend value without a terminal followed by another blend value"
+                            .into(),
+                    ));
+                }
+                None => {}
             }
         }
         VariableBlendValuePayload::Constant {
@@ -3692,7 +3705,7 @@ fn native_variable_blend_value(
             native_f64(bytes, *radius / LEN_TO_MM);
             native_enum(bytes, *variable_chamfer);
             native_enum(bytes, *chamfer_type);
-            native_variable_blend_value(bytes, nested, depth + 1)?;
+            native_variable_blend_value(bytes, nested, followed_by_law, depth + 1)?;
         }
         VariableBlendValuePayload::Interpolated {
             parameter,
@@ -4171,9 +4184,10 @@ fn encode_native_variable_blend(
             cadmpeg_ir::geometry::variable_blends::VariableBlendRadii::Two { .. } => 1,
         },
     );
-    native_variable_blend_value(bytes, construction.radii.first(), 0)?;
-    if let Some(second) = construction.radii.second() {
-        native_variable_blend_value(bytes, second, 0)?;
+    let second = construction.radii.second();
+    native_variable_blend_value(bytes, construction.radii.first(), second.is_some(), 0)?;
+    if let Some(second) = second {
+        native_variable_blend_value(bytes, second, false, 0)?;
     }
     if let Some(cross_section) = &construction.cross_section {
         use cadmpeg_ir::geometry::variable_blends::VariableBlendCrossSection as CrossSection;
@@ -4189,7 +4203,7 @@ fn encode_native_variable_blend(
                 native_enum(bytes, 3);
                 bytes.push(native_bool(radius.is_some()));
                 if let Some(radius) = radius {
-                    native_variable_blend_value(bytes, radius, 0)?;
+                    native_variable_blend_value(bytes, radius, false, 0)?;
                 }
             }
             CrossSection::G2Round { parameters } => {
@@ -6244,6 +6258,85 @@ fn native_support_pcurve_for_range(
         native.periodic(),
     )
     .map_err(|error| CodecError::NotImplemented(error.to_string()))
+}
+
+#[cfg(test)]
+mod variable_blend_value_tests {
+    use super::native_variable_blend_value;
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::variable_blends::{
+        VariableBlendTerminal, VariableBlendValue, VariableBlendValuePayload,
+    };
+    use cadmpeg_ir::math::Point2;
+
+    fn functional(terminal: Option<VariableBlendTerminal>) -> VariableBlendValuePayload {
+        VariableBlendValuePayload::Functional {
+            discriminator: 0,
+            parameter: 0.0,
+            radius: 1.0,
+            function: PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point2::new(1.0, 0.0), Point2::new(2.0, 1.0)],
+                    None,
+                    false,
+                )
+                .expect("valid radius function"),
+            },
+            terminal,
+        }
+    }
+
+    fn value(payload: VariableBlendValuePayload) -> VariableBlendValue {
+        VariableBlendValue {
+            modern_flag: false,
+            calibrated: 0,
+            payload,
+        }
+    }
+
+    fn constant(nested: VariableBlendValue) -> VariableBlendValue {
+        value(VariableBlendValuePayload::Constant {
+            discriminator: 0,
+            parameters: [0.0, 1.0],
+            radius: 1.0,
+            variable_chamfer: 0,
+            chamfer_type: 0,
+            nested: Box::new(nested),
+        })
+    }
+
+    fn write(value: &VariableBlendValue, followed_by_law: bool) -> Result<Vec<u8>, CodecError> {
+        let mut bytes = Vec::new();
+        native_variable_blend_value(&mut bytes, value, followed_by_law, 0).map(|()| bytes)
+    }
+
+    /// A functional value without a terminal ends at its pcurve. The reader
+    /// takes a name after that pcurve as the terminal, so the writer refuses
+    /// the value when another blend value follows it, also through `const`.
+    #[test]
+    fn functional_value_without_terminal_is_refused_before_another_law() {
+        let bare = value(functional(None));
+        for case in [bare.clone(), constant(bare)] {
+            assert!(write(&case, false).is_ok());
+            let error = write(&case, true).expect_err("a law follows the value");
+            assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        }
+    }
+
+    #[test]
+    fn functional_value_with_terminal_writes_before_another_law() {
+        for terminal in [
+            VariableBlendTerminal::Double(0.0),
+            VariableBlendTerminal::Text("end".into()),
+        ] {
+            let case = value(functional(Some(terminal)));
+            assert!(write(&case, true).is_ok());
+            assert!(write(&constant(case), true).is_ok());
+        }
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use super::fork::ForkAccount;
 use super::tree::XmlNote;
 use super::{
     DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ExpandSpec, ResourceDimension,
@@ -37,6 +38,13 @@ pub(super) enum Event {
         entities: u64,
         operation: &'static str,
         refusal: Option<ResourceLimit>,
+    },
+    /// Opens the operations of a rolled-back transaction.
+    Begin,
+    /// Closes the operations of a rolled-back transaction, which a charge
+    /// of them refused or not. Replay restores the counters of its opening.
+    End {
+        refused: bool,
     },
 }
 
@@ -145,6 +153,26 @@ impl Charges {
         candidate.budget.restore(&state);
         true
     }
+}
+
+/// The replay state at the opening of a rolled-back transaction.
+struct Group {
+    state: BudgetState,
+    derived_spaces: usize,
+    spaces: DecodeSpaceRebinding,
+    allowance_delta: i128,
+    exact_observation: bool,
+    refused: bool,
+}
+
+/// Why [`DecodeContext::try_transaction`] left its context unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rollback<E> {
+    /// The work returned this error, and no charge of it was refused.
+    Failed(E),
+    /// A charge of the work was refused, or the context did not accept the
+    /// work's resource operations.
+    Unfit,
 }
 
 /// Immutable resource state from which independent decode tasks can start.
@@ -264,6 +292,75 @@ impl<'a> DecodeContext<'a> {
         'a: 'b,
     {
         self.lend(&self.checkpoint(), arena, work)
+    }
+
+    /// Runs `work` as a transaction on a task context in `arena`, and
+    /// applies its resource operations to this context only where it
+    /// returns `Ok` and no charge of it was refused.
+    ///
+    /// The task starts from this context's counters and has no companion
+    /// file source and no spool. On a fork of [`Self::fork_each`], the task
+    /// draws its charges from the fan-out's pool as it makes them, so tasks
+    /// that run at once on several forks never hold together more than the
+    /// session had left; a task rolled back gives its draws back, and a
+    /// task that the pool cannot pay abandons the fork. Where this context
+    /// records its operations, a rolled-back task records its own with the
+    /// outcome, so that a context that later replays them accepts them only
+    /// where the task has the same outcome there.
+    ///
+    /// # Errors
+    ///
+    /// [`Rollback::Failed`] with the error of `work`, or
+    /// [`Rollback::Unfit`] where a charge was refused or this context did
+    /// not accept the operations. This context's counters are unchanged in
+    /// both cases.
+    pub fn try_transaction<'b, T, E>(
+        &self,
+        arena: &'b DecodeArena,
+        work: impl FnOnce(&DecodeContext<'b>) -> Result<T, E>,
+    ) -> Result<T, Rollback<E>>
+    where
+        'a: 'b,
+    {
+        let mut local = self.checkpoint().resume(arena);
+        local.budget.fork.clone_from(&self.budget.fork);
+        let before = self.budget.pooled();
+        let out = work(&local);
+        let fork = self.budget.fork.as_deref();
+        if fork.is_some_and(ForkAccount::abandoned) {
+            return Err(Rollback::Unfit);
+        }
+        let refused = local.resource_refusal().is_some();
+        let events = local.budget.trace.borrow_mut().take().unwrap_or_default();
+        let rollback = match out {
+            Ok(value) if !refused => {
+                let trace = DecodeTrace::new(events, false);
+                let accepted = match fork {
+                    Some(_) => self.accept_fork(&trace),
+                    None => self.accept_trace(&trace),
+                };
+                if accepted {
+                    return Ok(value);
+                }
+                if let Some(fork) = fork {
+                    fork.abandon();
+                }
+                return Err(Rollback::Unfit);
+            }
+            Ok(_) => Rollback::Unfit,
+            Err(_) if refused => Rollback::Unfit,
+            Err(error) => Rollback::Failed(error),
+        };
+        if let Some(fork) = fork {
+            let after = local.budget.pooled();
+            fork.refund(std::array::from_fn(|slot| after[slot] - before[slot]));
+        }
+        self.budget.record(Event::Begin);
+        for event in events {
+            self.budget.record(event);
+        }
+        self.budget.record(Event::End { refused });
+        Err(rollback)
     }
 
     /// Runs `work` as [`Self::with_arena`] does, with nesting held to
@@ -398,8 +495,43 @@ impl<'a> DecodeContext<'a> {
             new_start: 0,
             count: 0,
         };
+        let mut groups: Vec<Group> = Vec::new();
+        let mut skipped = 0_usize;
         for event in &trace.events {
+            if skipped > 0 {
+                match event {
+                    Event::Begin => skipped += 1,
+                    Event::End { .. } if skipped > 1 => skipped -= 1,
+                    Event::End { .. } => skipped = 0,
+                    _ => {}
+                }
+                if skipped > 0 {
+                    continue;
+                }
+            }
             let accepted = match *event {
+                Event::Begin => {
+                    groups.push(Group {
+                        state: candidate.budget.state(),
+                        derived_spaces: candidate.derived_spaces.get(),
+                        spaces,
+                        allowance_delta,
+                        exact_observation,
+                        refused: false,
+                    });
+                    true
+                }
+                Event::End { refused } => {
+                    let Some(group) = groups.pop() else {
+                        return false;
+                    };
+                    candidate.budget.restore(&group.state);
+                    candidate.derived_spaces.set(group.derived_spaces);
+                    spaces = group.spaces;
+                    allowance_delta = group.allowance_delta;
+                    exact_observation = group.exact_observation;
+                    group.refused == refused
+                }
                 Event::Batch(batch) => batch.replay(&candidate),
                 Event::Charge(dimension, amount, operation) => candidate
                     .budget
@@ -455,10 +587,21 @@ impl<'a> DecodeContext<'a> {
                 }
             };
             if !accepted {
-                return false;
+                let charge = matches!(
+                    event,
+                    Event::Batch(_) | Event::Charge(..) | Event::Expand(_)
+                );
+                match groups.last_mut() {
+                    Some(group) if charge => {
+                        group.refused = true;
+                        skipped = 1;
+                    }
+                    _ => return false,
+                }
             }
         }
-        if exact_observation
+        if !groups.is_empty()
+            || exact_observation
             || draw
                 && !self
                     .budget

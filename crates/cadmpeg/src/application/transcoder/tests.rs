@@ -58,6 +58,28 @@ fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejecti
 }
 
 #[test]
+fn strict_conversions_request_all_products_and_native_validation() {
+    assert!(!StrictnessFlags::default().needs_full_decode());
+    assert!(reject_errors(true).needs_full_decode());
+    assert!(EXPORT_LOSSY.needs_full_decode());
+}
+
+#[test]
+fn native_conversion_requests_only_the_writers_namespace() {
+    use cadmpeg_core::decode::NativeDemand;
+    let target = |format| super::export_target(TargetSelection::new(format, None)).demand();
+    assert_eq!(target(Format::Cadir).native(), NativeDemand::All);
+    #[cfg(feature = "fcstd")]
+    {
+        let demand = target(Format::Fcstd);
+        assert!(demand.wants_native("fcstd"));
+        assert!(!demand.wants_native("f3d"));
+    }
+    #[cfg(feature = "usd")]
+    assert_eq!(target(Format::Usd).native(), NativeDemand::None);
+}
+
+#[test]
 fn strictness_flags_set_the_decode_and_the_write_strictness() {
     use cadmpeg_ir::report::{strictness::Strictness, Severity};
 
@@ -216,9 +238,9 @@ fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
         report.losses.iter().any(
             |loss| loss.code.to_string() == "export/native.records-omitted"
                 && loss.message.ends_with(
-                    "of `f3d` arena `asm_histories` which the STEP writer does not write: \
-                         f3d:test:asm-history#0"
+                    "of `f3d` arena `asm_histories` which the STEP writer does not write"
                 )
+                && loss.count == Some(1)
         ),
         "{:?}",
         report.losses
@@ -246,9 +268,9 @@ fn step_export_losses_remain_on_the_plan_without_rejection() {
             .any(
                 |loss| loss.code.to_string() == "export/native.records-omitted"
                     && loss.message.ends_with(
-                        "of `f3d` arena `asm_histories` which the STEP writer does not \
-                             write: f3d:test:asm-history#0"
+                        "of `f3d` arena `asm_histories` which the STEP writer does not write"
                     )
+                    && loss.count == Some(1)
             ),
         "{:?}",
         planned.plan.report().losses

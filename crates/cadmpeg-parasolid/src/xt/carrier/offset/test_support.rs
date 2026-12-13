@@ -81,7 +81,8 @@ pub fn continue_surface_intersection_parameters(
 ) -> Option<[Vec<Point2>; 2]> {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    let mut blend_parameter_grids = std::collections::BTreeMap::new();
+    let wave_grids = std::collections::BTreeMap::new();
+    let mut blend_parameter_grids = crate::xt::carrier::support_uv::LaneGrids::new(&wave_grids);
     super::continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache(
         &index,
         surfaces,

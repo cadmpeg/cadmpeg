@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared work accounting for adaptive geometry certification.
 
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub mod projections;
 
@@ -202,6 +203,75 @@ impl<'a> GeometryWorkBudget<'a> {
 
     pub(super) fn blend_frame_cache(&self) -> &RefCell<super::blend::BlendSurfaceFrameCache> {
         self.blend_frame_cache.as_ref()
+    }
+
+    /// The work of a lane slice of at most `limit`: `limit`, or the whole
+    /// limit of this budget when that is smaller.
+    pub(super) fn slice_limit(&self, limit: usize) -> usize {
+        limit.min(self.limit)
+    }
+
+    /// The blend-frame certificates of this budget, frozen for the budgets of
+    /// [`Self::forked`]; `None` for a forked budget.
+    pub(super) fn frozen_blend_frame_cache(
+        &self,
+    ) -> Option<Arc<super::blend::BlendSurfaceFrameCache>> {
+        self.blend_frame_cache.borrow().frozen()
+    }
+
+    /// A budget of `limit` work under `ctx` whose blend-frame cache reads
+    /// `frozen` and records what it reads and writes. Its owner takes the
+    /// record with [`Self::into_blend_frame_fork`] and makes it with
+    /// [`Self::absorb_blend_frame_fork`] where [`Self::admits_blend_frame_fork`].
+    pub(super) fn forked(
+        ctx: &'a DecodeContext<'_>,
+        limit: usize,
+        frozen: &Arc<super::blend::BlendSurfaceFrameCache>,
+    ) -> Self {
+        Self {
+            work: WorkBudget::new(limit),
+            limit,
+            ctx,
+            blend_frame_cache: Rc::new(RefCell::new(super::blend::BlendSurfaceFrameCache::fork(
+                frozen,
+            ))),
+        }
+    }
+
+    /// The record of the blend-frame cache of a [`Self::forked`] budget.
+    /// `None` while a slice of this budget shares the cache.
+    pub(super) fn into_blend_frame_fork(self) -> Option<super::blend::BlendSurfaceFrameCache> {
+        Rc::try_unwrap(self.blend_frame_cache)
+            .ok()
+            .map(RefCell::into_inner)
+    }
+
+    /// Whether the reads of `fork` find the same certificates in the
+    /// blend-frame cache of this budget.
+    pub(super) fn admits_blend_frame_fork(
+        &self,
+        fork: &super::blend::BlendSurfaceFrameCache,
+    ) -> bool {
+        self.blend_frame_cache.borrow().admits(fork)
+    }
+
+    /// Make the writes of an admitted fork in the blend-frame cache of this
+    /// budget.
+    pub(super) fn absorb_blend_frame_fork(&self, fork: super::blend::BlendSurfaceFrameCache) {
+        self.blend_frame_cache.borrow_mut().absorb(fork);
+    }
+
+    /// Charge `work` that a slice of this budget consumed elsewhere, as
+    /// [`WorkBudget::consume_child`] charges a child's work.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetExhausted`] when `work` is above the remainder of this budget,
+    /// which then marks itself exhausted.
+    pub(super) fn consume_work(&self, work: usize) -> Result<(), BudgetExhausted> {
+        let spent = WorkBudget::new(work);
+        spent.exhaust();
+        self.work.consume_child(&spent)
     }
 }
 

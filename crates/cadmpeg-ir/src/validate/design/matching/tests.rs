@@ -12,7 +12,7 @@ use super::super::selections::Stored;
 use super::super::states::States;
 use super::Matchers;
 use crate::design::evaluation::StateBase;
-use crate::design::names::{NameEntry, NameTable, TopoName};
+use crate::design::names::{NameEntry, NameTable, SplitSide, TopoName};
 use crate::design::refs::{EntityRef, RecordRef};
 use crate::document::CadIr;
 use crate::ids::FaceId;
@@ -353,4 +353,25 @@ fn a_face_a_delta_removes_bounds_no_edge_in_that_state() {
         .get(&Stored::Evaluation(ir.design.evaluations[0].id.as_str()))
         .unwrap();
     assert!(!evaluation.matches_any(&edge));
+}
+
+#[test]
+fn index_stripping_keeps_a_split_side_and_its_piece() {
+    let name = TopoName::Split {
+        feature: None,
+        from: Box::new(face_name(1, Some(4))),
+        piece: Some(2),
+        side: Some(SplitSide::Outside),
+    };
+    let stripped = super::stripped(&name);
+    let TopoName::Split {
+        feature: None,
+        from,
+        piece: Some(2),
+        side: Some(SplitSide::Outside),
+    } = stripped
+    else {
+        panic!("side and piece survive stripping: {stripped:?}");
+    };
+    assert!(matches!(*from, TopoName::Generated { index: None, .. }));
 }
