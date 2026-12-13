@@ -1,6 +1,6 @@
 # cadmpeg
 
-Command-line tool for inspecting native CAD containers, dumping models to CADIR JSON, validating and measuring geometry, comparing models, and converting across formats.
+Command-line tool for inspecting native CAD containers, dumping models to CADIR JSON, validating and measuring geometry, comparing models, converting across formats, and editing parameters and configurations.
 
 Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`, and `.3dm`.
 
@@ -83,6 +83,28 @@ Decode refusals report `strict_decode_rejected` at stage `decode`; write refusal
 `convert` decodes only as deeply as the output requires: STEP, IGES, and Rhino outputs decode geometry and skip design intent. Pass `--full-decode` (or any `--reject-lossy` flag) to decode the full source.
 
 `convert` checks the document before it writes, but runs only the measurement findings that can be errors (declared-quantity comparisons). Pass `--geometry-findings` to add the orientation, order and closure findings that `cadmpeg check` reports; they are warnings and change neither the output nor the exit status.
+
+## Edit
+
+`edit` changes parameters or the active configuration, checks the document, and writes the target:
+
+```sh
+cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --report -
+cadmpeg edit bracket.cadir.json --config Machined --scope Bracket -o bracket.edited.cadir.json
+cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --dry-run --report -
+```
+
+`--set PARAM=VALUE` may repeat. `PARAM` is a parameter id, one unique id suffix, or one unique parameter name. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`). `--config CONFIG` selects a configuration by id, unique id suffix, or unique name. `--scope SCOPE` selects the product definition by id, unique id suffix, source name, or label. One design scope selects that scope. `--set` and `--config` cannot be combined.
+
+The target encoder's edit support decides which edits it can persist:
+
+| Support | Formats | `--set` | `--config` |
+| --- | --- | --- | --- |
+| Verified history | CADIR | admitted | admitted |
+| Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | refused (`edit_requires_history`) | admitted when the switched configuration leaves no exported state stale |
+| Unverified history | `f3d`, `sldprt`, `fcstd`, `solidcraft` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
+
+A refused edit writes no CAD file. The write also refuses `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. `--dry-run` runs the edit, the check, and the export plan, and writes no CAD file or decode sidecar. The report's `edit` object lists `applied_edits`, `recomputed_parameters`, `affected_features`, and `invalidated_states`.
 
 ## Inspect, dump, and check
 
@@ -279,7 +301,7 @@ Empty or unreached sections print the header, log a note to stderr, and exit `0`
 ## Exit status
 
 - `0`: operation completed (positive verdict on verdict commands).
-- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`).
+- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`).
 - `2`: operational error (bad arguments, unrecognized input, decode/encode failure, I/O error).
 
 `dump`, `query`, `measure`, and `inspect` (except `inspect cmp`) are non-verdict commands. In `measure`, an unavailable quantity is data and leaves the exit status `0`.

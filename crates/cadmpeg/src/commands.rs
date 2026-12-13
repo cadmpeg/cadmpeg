@@ -100,7 +100,7 @@ pub(crate) fn report_failure<T>(
             return;
         };
         let reports = refusal.evidence().reports;
-        if command == "convert" {
+        if command == "convert" || command == "edit" {
             let mut stderr = io::stderr();
             let diagnostics = (|| -> io::Result<()> {
                 if let Some(report) = reports.decode {
@@ -113,7 +113,7 @@ pub(crate) fn report_failure<T>(
                 Ok(())
             })();
             if let Err(error) = diagnostics {
-                eprintln!("warning: could not write convert diagnostics: {error}");
+                eprintln!("warning: could not write command diagnostics: {error}");
             }
         } else if command == "check" && !json {
             if let Some(report) = reports.check {
@@ -448,6 +448,7 @@ pub(crate) fn dump(
                 export: Some(&emission.report),
                 dry_run: None,
                 planned_outputs: None,
+                edit: None,
             },
         )?;
         Ok(())
@@ -499,6 +500,7 @@ pub(crate) fn check_cmd(
             export: None,
             dry_run: None,
             planned_outputs: None,
+            edit: None,
         };
         write_command_report(path, report_path, "check", body)?;
         if json {
@@ -542,6 +544,7 @@ pub(crate) fn convert(
             strictness: conversion.strictness,
             missing_states: conversion.missing_states,
             destination,
+            write_codes: &[],
         };
         let selection = TargetSelection::resolve(to, policy.destination.path())?;
         let target = export_target(selection);
@@ -652,6 +655,7 @@ pub(crate) fn convert(
                         export: Some(planned.report()),
                         dry_run: Some(true),
                         planned_outputs: Some(&planned_outputs),
+                        edit: None,
                     },
                 )?;
             }
@@ -676,6 +680,7 @@ pub(crate) fn convert(
                     export: Some(&emission.report),
                     dry_run: None,
                     planned_outputs: None,
+                    edit: None,
                 },
             ) {
                 eprintln!(

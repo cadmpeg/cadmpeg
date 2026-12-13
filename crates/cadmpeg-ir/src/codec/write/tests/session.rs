@@ -2,6 +2,7 @@
 //! One encode is one session: a ceiling that refuses a read of the write
 //! refuses the encode.
 
+use super::super::EditSupport;
 use super::*;
 use cadmpeg_core::decode::{LimitScope, ResourceDimension};
 
@@ -17,6 +18,7 @@ impl EncoderBackend for DroppedRefusal {
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -68,6 +70,7 @@ impl EncoderBackend for GeometryWriter {
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
