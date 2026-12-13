@@ -2325,6 +2325,7 @@ mod tests {
     #[test]
     fn a_name_block_beyond_the_declared_count_ends_the_table() {
         for count in [1_u32, 2] {
+            let records = usize::try_from(count).expect("the count fits usize");
             let mut bytes = Vec::new();
             push_u32(&mut bytes, count);
             push_u32(&mut bytes, 0);
@@ -2340,7 +2341,7 @@ mod tests {
             let mut cursor = Cursor::new(root);
             let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
                 .expect("the preceding occurrences are kept");
-            assert_eq!(table.occurrences.len(), (count - 1) as usize);
+            assert_eq!(table.occurrences.len(), records - 1);
             if count == 2 {
                 assert_eq!(table.occurrences[0].occurrence_id, 1);
                 assert_eq!(table.occurrences[0].title.as_deref(), Some("leaf"));
@@ -2349,8 +2350,8 @@ mod tests {
             assert_eq!(
                 table.stop,
                 Some(UfrxOccurrenceStop {
-                    index: count as usize,
-                    count: count as usize,
+                    index: records,
+                    count: records,
                     offset: stop_offset,
                     detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),
                 })
