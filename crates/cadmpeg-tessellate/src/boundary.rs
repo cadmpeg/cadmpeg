@@ -135,23 +135,27 @@ fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
     }
 }
 
+/// The segments of a circular arc of `span` radians: the eighth-turn seeds
+/// of any other curve, halved until each segment meets the limits. Arcs
+/// whose seams lie a quarter turn apart then put their vertices in the
+/// same directions, so the rings of a narrow annulus nest and a strip
+/// between holes keeps a ring vertex for its seam.
 fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usize> {
-    use std::f64::consts::{FRAC_PI_2, PI};
-    let sag_step = 2.0 * (1.0 - chord / radius).clamp(-1.0, 1.0).portable_acos();
-    let step = sag_step.min(angle).min(PI);
-    // The trims of a narrow annulus can start a quarter or half turn apart.
-    // A step that divides a quarter turn puts the vertices of both rings in
-    // the same directions, so no vertex of the hole falls outside a chord of
-    // the outer ring.
-    let quarters = span.abs() / FRAC_PI_2;
-    let whole = quarters.round();
-    let count = if whole >= 1.0 && cadmpeg_ir::compare::floats_agree(quarters, whole) {
-        ceil_count(whole)?.checked_mul(ceil_count(FRAC_PI_2 / step)?)?
-    } else {
-        ceil_count(span.abs() / step)?
-    };
-    let count = count.max(2);
-    (count < MAX_EDGE_SAMPLES).then_some(count)
+    let slack = 1.0 + crate::count::SPLIT_RATIO;
+    let sag_step = 2.0
+        * (1.0 - chord * slack / radius)
+            .clamp(-1.0, 1.0)
+            .portable_acos();
+    let step = sag_step.min(angle * slack).min(std::f64::consts::PI);
+    let needed = span.abs() / step;
+    let mut count = ceil_count(span.abs() / (TAU / 8.0))?.clamp(1, MAX_SEEDS);
+    while f64_from_index(count)? < needed {
+        count = count.checked_mul(2)?;
+        if count >= MAX_EDGE_SAMPLES {
+            return None;
+        }
+    }
+    Some(count.max(2))
 }
 
 /// The solved form of a curve, looking through placements.

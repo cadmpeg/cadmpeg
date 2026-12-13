@@ -158,22 +158,12 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
 
 #[test]
 fn a_circle_uses_the_tighter_of_turn_and_sag() {
-    assert_eq!(
-        super::circle_segments(1.0, std::f64::consts::TAU, 0.1, 0.3),
-        Some(24)
-    );
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    assert_eq!(super::circle_segments(1.0, TAU, 0.1, 0.3), Some(32));
+    assert_eq!(super::circle_segments(1.0, -TAU, 0.01, 0.3), Some(32));
+    assert_eq!(super::circle_segments(100.0, TAU, 0.01, 0.3), Some(256));
     // Half and quarter arcs keep the directions of the whole circle.
-    assert_eq!(
-        super::circle_segments(1.0, std::f64::consts::PI, 0.1, 0.3),
-        Some(12)
-    );
-    assert_eq!(
-        super::circle_segments(2.0, std::f64::consts::FRAC_PI_2, 0.1, 0.3),
-        Some(6)
-    );
-    assert_eq!(
-        super::circle_segments(1.0, -std::f64::consts::TAU, 0.01, 0.3),
-        Some(24)
-    );
-    assert_eq!(super::circle_segments(1.0, 1.4, 0.1, 0.3), Some(5));
+    assert_eq!(super::circle_segments(1.0, PI, 0.1, 0.3), Some(16));
+    assert_eq!(super::circle_segments(2.0, FRAC_PI_2, 0.1, 0.3), Some(8));
+    assert_eq!(super::circle_segments(1.0, 1.4, 0.1, 0.3), Some(8));
 }
