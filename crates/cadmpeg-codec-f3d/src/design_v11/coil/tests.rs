@@ -12,8 +12,9 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::Exactness;
 
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
 use crate::loss::F3dLossCode;
@@ -252,8 +253,76 @@ fn an_operand_of_a_coil_that_is_not_read_is_named() {
 }
 
 #[test]
-fn a_driving_height_that_is_not_positive_is_not_bound() {
-    let stated = document(stored(), Some(("Height", -15.0))).stated();
+fn a_negative_driving_length_advances_the_helix_against_its_stored_axis() {
+    for (extent, role, law) in [
+        (
+            DesignCoilExtent::RevolutionsHeight,
+            "Height",
+            HelixLaw::HeightTurns {
+                height: Some(Dimension::Literal(PositiveLength::new(15.0).unwrap())),
+                turns: Some(dimension("Revolutions")),
+            },
+        ),
+        (
+            DesignCoilExtent::RevolutionsPitch,
+            "Pitch",
+            HelixLaw::PitchTurns {
+                pitch: Some(Dimension::Literal(PositiveLength::new(15.0).unwrap())),
+                turns: Some(dimension("Revolutions")),
+            },
+        ),
+    ] {
+        let mut coil = stored();
+        coil.extent = Some(MaybeRecordedValue::Unlocated(extent));
+        let stated = document(coil, Some((role, -15.0))).stated();
+        assert!(stated.losses.is_empty(), "{role}");
+        let helix = &swept(&stated).helix;
+        assert_eq!(
+            helix.shape,
+            HelixShape::Helix {
+                law: Some(law),
+                taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
+            }
+        );
+        let frame = helix.placement.resolved.as_ref().unwrap();
+        assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 30.0));
+        assert_eq!(*frame.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, -1.0, 0.0));
+        assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, -1.0));
+        assert_eq!(helix.hand, Some(Dimension::Literal(Hand::Right)));
+        let inexact = stated.inexact();
+        assert_eq!(inexact.len(), 2, "{role}");
+        assert!(inexact
+            .iter()
+            .all(|(_, exactness)| *exactness == Exactness::Derived));
+    }
+}
+
+#[test]
+fn driving_lengths_that_advance_opposite_ways_are_not_bound() {
+    let mut coil = stored();
+    coil.extent = Some(MaybeRecordedValue::Unlocated(DesignCoilExtent::HeightPitch));
+    let stated = document(coil, Some(("Height", -15.0))).stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the pitch, the height"));
+    let helix = &swept(&stated).helix;
+    assert_eq!(
+        helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight {
+                pitch: None,
+                height: None,
+            }),
+            taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
+        }
+    );
+    let frame = helix.placement.resolved.as_ref().unwrap();
+    assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+}
+
+#[test]
+fn a_zero_driving_height_is_not_bound() {
+    let stated = document(stored(), Some(("Height", 0.0))).stated();
     assert!(stated.marked);
     assert!(stated.lost("the height"));
     assert_eq!(

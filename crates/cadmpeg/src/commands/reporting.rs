@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Result;
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions, Omitted};
 use cadmpeg_ir::report::{check::ValidationReport, decode::DecodeReport, export::ExportReport};
 use cadmpeg_ir::SourceFidelity;
 use serde::ser::SerializeStruct;
@@ -59,6 +59,17 @@ fn render_attribute(value: Option<&str>) -> String {
 /// The classes a scope holds, as `diff` prints them.
 pub(super) fn render_scope(scope: ContentScope) -> String {
     render_classes(&scope.classes().collect())
+}
+
+pub(super) fn render_omissions(omitted: &Omissions) -> String {
+    if omitted.is_empty() {
+        return "none".to_owned();
+    }
+    omitted
+        .iter()
+        .map(Omitted::name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn render_classes(classes: &BTreeSet<ArenaClass>) -> String {
@@ -257,7 +268,7 @@ pub(super) fn write_command_report(
     command: &'static str,
     body: CommandReportBody<'_>,
 ) -> Result<()> {
-    write_serialized_report(input, output, &body.command_report(command))
+    write_serialized_report(input, output, command, &body.command_report(command))
 }
 
 pub(super) fn command_body_json(
@@ -427,20 +438,40 @@ pub(crate) fn write_json_report<P: ReportBody>(
     write_serialized_report(
         input,
         output,
+        command,
         &CommandReport::new(command, Payload::Ok(payload)),
     )
 }
 
+/// Persist the report `report` of `command`. A check report goes through
+/// [`write_report_text`], which attaches the input locator; any other report
+/// streams its canonical JSON to the file.
 fn write_serialized_report(
     input: &Path,
     output: Option<&FileDestination>,
+    command: &str,
     report: &impl Serialize,
 ) -> Result<()> {
     let Some(output) = output else {
         return Ok(());
     };
-    let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(report)?;
-    write_report_text(input, Some(output), &text)
+    if command == "check" {
+        let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(report)?;
+        return write_report_text(input, Some(output), &text);
+    }
+    output.write_with(input, |writer| {
+        cadmpeg_core::finite_json::write_pretty_json_erased(
+            None,
+            cadmpeg_core::finite_json::JsonFloats::Canonical,
+            None,
+            &mut *writer,
+            &|serializer| report.serialize(serializer),
+        )
+        .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
+        Ok(writer.write_all(b"\n")?)
+    })?;
+    eprintln!("wrote report {}", output.path.display());
+    Ok(())
 }
 
 /// Persist an envelope and attach the input locator to check reports.
@@ -541,10 +572,30 @@ pub(crate) fn print_check_report(
     full: FullReport<'_>,
 ) -> io::Result<()> {
     let mut writer = io::BufWriter::new(writer);
+    write!(
+        writer,
+        "check: {}",
+        if report.is_ok() { "OK" } else { "FAILED" }
+    )?;
+    let coverage = &report.coverage;
+    if !coverage.is_complete() {
+        let skipped = coverage
+            .excluded_classes
+            .iter()
+            .map(ToString::to_string)
+            .chain(coverage.omitted.iter().map(ToString::to_string))
+            .chain(
+                coverage
+                    .skipped_native
+                    .iter()
+                    .map(|id| format!("native.{id}")),
+            )
+            .collect::<Vec<_>>();
+        write!(writer, " (partial — not checked: {})", skipped.join(", "))?;
+    }
     writeln!(
         writer,
-        "check: {} ({} error(s), {} warning(s))",
-        if report.is_ok() { "OK" } else { "FAILED" },
+        " ({} error(s), {} warning(s))",
         report.error_count(),
         report.warning_count()
     )?;
@@ -805,6 +856,7 @@ mod tests {
         use cadmpeg_ir::report::check::{Check, Finding, ValidationReport};
         use cadmpeg_ir::report::Severity;
         let report = ValidationReport {
+            coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
             entity_counts: std::collections::BTreeMap::default(),
             findings: vec![Finding {
                 check: Check::ReferentialIntegrity,

@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 const MM_PER_CM: f64 = 10.0;
 
@@ -458,6 +458,8 @@ pub(crate) fn bind(
     selected: &HashMap<String, GroupEdges>,
     operands: &[DesignEdgeOperand],
     identities: &[DesignEdgeIdentityOperand],
+    equal_radius_blend_groups: &HashSet<String>,
+    losses: &mut Vec<LossNote>,
 ) {
     for group in groups {
         if let Some(GroupEdges::State {
@@ -469,12 +471,27 @@ pub(crate) fn bind(
         {
             let members = members(group, operands, identities);
             let whole = unresolved.is_empty();
+            let assumed = if whole && equal_radius_blend_groups.contains(&group.id) {
+                blend_member_slots(&members, slots)
+            } else {
+                None
+            };
+            if assumed.is_some() {
+                losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
+                    format!(
+                        "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order. The member order is assumed.",
+                        group.id
+                    ),
+                ));
+            }
+            let member_order_assumed = assumed.is_some();
+            let member_slots = assumed.unwrap_or_else(|| member_slots(&members, slots, whole));
             group.selected = Some(DesignGroupSelection {
                 entity: DesignGroupEntity::Edge,
                 state_id: *state_id,
-                member_slots: member_slots(&members, slots, whole),
+                member_slots,
                 slots: if whole { slots.clone() } else { Vec::new() },
-                inferred: *inferred,
+                inferred: *inferred || member_order_assumed,
             });
         }
     }
@@ -524,6 +541,30 @@ fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Opti
         .iter()
         .map(|own| own.filter(|slot| slots.contains(slot)))
         .collect()
+}
+
+fn blend_member_slots(members: &[Option<i64>], slots: &[i64]) -> Option<Vec<Option<i64>>> {
+    let stated = members.iter().flatten().copied().collect::<BTreeSet<_>>();
+    let selected = slots.iter().copied().collect::<BTreeSet<_>>();
+    let unresolved = members.iter().filter(|member| member.is_none()).count();
+    if unresolved == 0
+        || stated.len() + unresolved != members.len()
+        || selected.len() != slots.len()
+        || !stated.is_subset(&selected)
+    {
+        return None;
+    }
+    let remaining = selected.difference(&stated).copied().collect::<Vec<_>>();
+    if remaining.len() != unresolved {
+        return None;
+    }
+    let mut remaining = remaining.into_iter();
+    Some(
+        members
+            .iter()
+            .map(|member| member.or_else(|| remaining.next()))
+            .collect(),
+    )
 }
 
 #[cfg(test)]

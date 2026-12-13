@@ -461,7 +461,7 @@ struct OperationSources<'a, 'b> {
     references: DesignReferenceGraph<'a>,
     pattern: pattern::Sources<'a, 'b>,
     parent_map: &'a crate::product::ParentMap<'a>,
-    entries: &'a [EntryRecord],
+    entries: &'a [EntryRecord<'a>],
     program_version: Option<&'a str>,
 }
 

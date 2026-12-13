@@ -24,6 +24,33 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
 
+pub(super) fn result_scope<'a>(
+    hole: &'a DesignParameterScope,
+    scopes: &'a [DesignParameterScope],
+) -> Option<&'a DesignParameterScope> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    if hole.kind() != DesignFeatureKind::Hole {
+        return None;
+    }
+    let stream = native_stream(&hole.id)?;
+    let mut threads = scopes.iter().filter(|scope| {
+        native_stream(&scope.id) == Some(stream)
+            && scope
+                .thread_construction()
+                .and_then(|stored| stored.form.hole_reference())
+                .is_some_and(|reference| reference.value.get() == hole.record_index)
+    });
+    let thread = threads.next()?;
+    (threads.next().is_none()
+        && hole.history_state_id().is_some()
+        && thread.previous_history_state_id() == hole.history_state_id()
+        && thread.history_state_id().is_some()
+        && !hole.output_bodies.is_empty()
+        && thread.output_bodies == hole.output_bodies)
+        .then_some(thread)
+}
+
 /// A thread of the faces of its groups. A thread that names a hole is the
 /// hole's (`of_hole`).
 pub(super) fn thread(

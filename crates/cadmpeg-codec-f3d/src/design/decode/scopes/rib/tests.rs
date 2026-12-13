@@ -9,7 +9,9 @@ use std::collections::HashMap;
 const SCOPE: u32 = 369;
 const NULL_LINK: &str = "00000000-0000-0000-0000-000000000000";
 
+#[derive(Clone)]
 struct Prefix {
+    property_block: bool,
     extended: Option<u8>,
     groups: Vec<u32>,
     controls: [u8; 5],
@@ -23,6 +25,7 @@ struct Prefix {
 impl Prefix {
     fn rib() -> Self {
         Self {
+            property_block: true,
             extended: None,
             groups: vec![370],
             controls: [0, 0, 0, 1, 0],
@@ -46,8 +49,12 @@ impl Prefix {
 
     fn bytes(&self) -> Vec<u8> {
         let mut bytes = vec![0_u8; 20];
-        bytes.push(1);
-        bytes.extend(0_u32.to_le_bytes());
+        if self.property_block {
+            bytes.push(1);
+            bytes.extend(0_u32.to_le_bytes());
+        } else {
+            bytes.push(0);
+        }
         bytes.extend(self.extended);
         bytes.extend(1_u32.to_le_bytes());
         bytes.extend(349_u64.to_le_bytes());
@@ -402,5 +409,140 @@ fn every_fixed_head_and_tail_byte_is_checked() {
             None,
             "byte {at}"
         );
+    }
+}
+
+/// The stored values of `operation`, without their offsets.
+fn values(operation: &DesignRibOperation) -> String {
+    let json = cadmpeg_core::serde_erase::json::to_value(operation).unwrap();
+    let mut out = Vec::new();
+    collect_values(&json, &mut out);
+    out.join(",")
+}
+
+fn collect_values(json: &serde_json::Value, out: &mut Vec<String>) {
+    match json {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                if key != "offset" {
+                    out.push(key.clone());
+                    collect_values(value, out);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|item| collect_values(item, out)),
+        other => out.push(other.to_string()),
+    }
+}
+
+#[test]
+fn both_head_forms_read_the_same_controls_and_owners() {
+    for (kind, block, version) in [
+        (DesignFeatureKind::Rib, Prefix::rib(), 5),
+        (DesignFeatureKind::Web, Prefix::web(), 2),
+    ] {
+        let no_block = Prefix {
+            property_block: false,
+            ..block.clone()
+        };
+        let with_block =
+            decoded(kind.clone(), &block, block.table(), version).expect("the block form");
+        let without_block = decoded(kind.clone(), &no_block, no_block.table(), version)
+            .expect("the form without a block");
+        assert_eq!(values(&with_block), values(&without_block), "{kind:?}");
+        assert_eq!(
+            with_block.first_curve.offset,
+            without_block.first_curve.offset + 4,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_presence_byte_other_than_zero_or_one_or_a_nonempty_block_is_refused() {
+    for (kind, prefix, version) in [
+        (DesignFeatureKind::Rib, Prefix::rib(), 5),
+        (DesignFeatureKind::Web, Prefix::web(), 2),
+    ] {
+        let bytes = prefix.bytes();
+        for presence in [2, 0xff] {
+            let mut changed = bytes.clone();
+            changed[20] = presence;
+            assert_eq!(
+                decoded_bytes(kind.clone(), &changed, prefix.table(), version),
+                None,
+                "{kind:?} presence {presence}"
+            );
+        }
+        let mut counted = bytes;
+        counted[21] = 1;
+        assert_eq!(
+            decoded_bytes(kind.clone(), &counted, prefix.table(), version),
+            None,
+            "{kind:?} property count 1"
+        );
+    }
+}
+
+#[test]
+fn the_presence_byte_of_the_other_form_is_refused() {
+    for (kind, prefix, version) in [
+        (DesignFeatureKind::Rib, Prefix::rib(), 5),
+        (DesignFeatureKind::Web, Prefix::web(), 2),
+    ] {
+        let mut block = prefix.bytes();
+        block[20] = 0;
+        assert_eq!(
+            decoded_bytes(kind.clone(), &block, prefix.table(), version),
+            None,
+            "{kind:?} block form with presence 0"
+        );
+        let no_block_prefix = Prefix {
+            property_block: false,
+            ..prefix
+        };
+        let mut no_block = no_block_prefix.bytes();
+        no_block[20] = 1;
+        assert_eq!(
+            decoded_bytes(kind.clone(), &no_block, no_block_prefix.table(), version),
+            None,
+            "{kind:?} form without a block with presence 1"
+        );
+    }
+}
+
+#[test]
+fn every_fixed_head_byte_of_the_form_without_a_block_is_checked() {
+    for (kind, prefix, version, fixed) in [
+        (
+            DesignFeatureKind::Rib,
+            Prefix {
+                property_block: false,
+                ..Prefix::rib()
+            },
+            5,
+            [11, 19, 21, 22, 23, 24, 33],
+        ),
+        (
+            DesignFeatureKind::Web,
+            Prefix {
+                property_block: false,
+                ..Prefix::web()
+            },
+            2,
+            [11, 19, 22, 23, 24, 25, 34],
+        ),
+    ] {
+        let bytes = prefix.bytes();
+        assert!(decoded_bytes(kind.clone(), &bytes, prefix.table(), version).is_some());
+        for at in fixed {
+            let mut changed = bytes.clone();
+            changed[at] ^= 0x02;
+            assert_eq!(
+                decoded_bytes(kind.clone(), &changed, prefix.table(), version),
+                None,
+                "{kind:?} byte {at}"
+            );
+        }
     }
 }
