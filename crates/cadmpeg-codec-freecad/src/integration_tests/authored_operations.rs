@@ -30,8 +30,19 @@ fn shape_occurrences(
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
     let mut ir = decoded.ir().clone();
-    crate::topology_transfer::transfer(&ctx, &mut ir, &payloads, &properties, &mut Vec::new())
-        .unwrap()
+    let mut occurrences = Vec::new();
+    for payload in &payloads {
+        let owner = &properties
+            .iter()
+            .find(|p| p.id == payload.property)
+            .unwrap()
+            .owner;
+        occurrences.extend(
+            crate::topology_transfer::transfer(&ctx, &mut ir, payload, owner, &mut Vec::new())
+                .unwrap(),
+        );
+    }
+    occurrences
 }
 
 #[test]

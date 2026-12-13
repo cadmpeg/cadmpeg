@@ -441,7 +441,10 @@ fn box_hole_history_adds_a_through_hole_sketch_on_the_top_face() {
     assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
     let Picks::Named(points) = (match &hole.positions {
         cadmpeg_ir::design::ops::dressup::HolePositions::Points { points, .. } => &points.picks,
-        other @ cadmpeg_ir::design::ops::dressup::HolePositions::Placed(_) => panic!("{other:?}"),
+        other @ (cadmpeg_ir::design::ops::dressup::HolePositions::Placed(_)
+        | cadmpeg_ir::design::ops::dressup::HolePositions::PointsAndPlaced { .. }) => {
+            panic!("{other:?}")
+        }
     }) else {
         panic!("named position");
     };

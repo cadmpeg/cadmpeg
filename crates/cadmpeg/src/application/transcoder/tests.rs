@@ -58,6 +58,28 @@ fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejecti
 }
 
 #[test]
+fn strict_conversions_request_all_products_and_native_validation() {
+    assert!(!StrictnessFlags::default().needs_full_decode());
+    assert!(reject_errors(true).needs_full_decode());
+    assert!(EXPORT_LOSSY.needs_full_decode());
+}
+
+#[test]
+fn native_conversion_requests_only_the_writers_namespace() {
+    use cadmpeg_core::decode::NativeDemand;
+    let target = |format| super::export_target(TargetSelection::new(format, None)).demand();
+    assert_eq!(target(Format::Cadir).native(), NativeDemand::All);
+    #[cfg(feature = "fcstd")]
+    {
+        let demand = target(Format::Fcstd);
+        assert!(demand.wants_native("fcstd"));
+        assert!(!demand.wants_native("f3d"));
+    }
+    #[cfg(feature = "usd")]
+    assert_eq!(target(Format::Usd).native(), NativeDemand::None);
+}
+
+#[test]
 fn strictness_flags_set_the_decode_and_the_write_strictness() {
     use cadmpeg_ir::report::{strictness::Strictness, Severity};
 
@@ -216,9 +238,9 @@ fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
         report.losses.iter().any(
             |loss| loss.code.to_string() == "export/native.records-omitted"
                 && loss.message.ends_with(
-                    "of `f3d` arena `asm_histories` which the STEP writer does not write: \
-                         f3d:test:asm-history#0"
+                    "of `f3d` arena `asm_histories` which the STEP writer does not write"
                 )
+                && loss.count == Some(1)
         ),
         "{:?}",
         report.losses
@@ -246,9 +268,9 @@ fn step_export_losses_remain_on_the_plan_without_rejection() {
             .any(
                 |loss| loss.code.to_string() == "export/native.records-omitted"
                     && loss.message.ends_with(
-                        "of `f3d` arena `asm_histories` which the STEP writer does not \
-                             write: f3d:test:asm-history#0"
+                        "of `f3d` arena `asm_histories` which the STEP writer does not write"
                     )
+                    && loss.count == Some(1)
             ),
         "{:?}",
         planned.plan.report().losses
@@ -328,6 +350,8 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
 
@@ -711,6 +735,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
+            write_codes: &[],
         },
     )
     .expect("prepare must retain validation errors for the export plan gate")
@@ -1146,4 +1171,127 @@ fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     );
 
     assert_eq!(keys, [kept]);
+}
+
+#[test]
+fn dry_run_prepare_of_cadir_creates_no_spool_file() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.cadir.json");
+    std::fs::write(
+        &input,
+        CadIr::empty()
+            .to_canonical_json()
+            .expect("empty CADIR serializes"),
+    )
+    .expect("write the CADIR input");
+    let output = directory.path().join("out.cadir.json");
+    let selection = TargetSelection::resolve(Some("cadir"), Some(&output)).expect("select CADIR");
+    let prepared = super::prepare(
+        &cadmpeg_registry::InputCatalog::with_builtins(),
+        &super::SourceRequest {
+            path: &input,
+            forced: None,
+            options: cadmpeg_ir::codec::DecodeOptions::default(),
+            work: cadmpeg_measure::WorkProfile::Desktop,
+            geometry: cadmpeg_registry::GeometryFindings::Declared,
+        },
+        super::export_target(selection),
+        &super::ConversionPolicy {
+            strictness: StrictnessFlags::default(),
+            missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            destination: DestinationPolicy::DryRun {
+                target_path: Some(output.clone()),
+            },
+            write_codes: &[],
+        },
+    )
+    .expect("prepare a dry-run");
+    let mut names = std::fs::read_dir(directory.path())
+        .expect("read the temporary directory")
+        .map(|entry| entry.expect("directory entry").file_name())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, vec![std::ffi::OsString::from("input.cadir.json")]);
+    assert!(matches!(
+        prepared.destination,
+        ResolvedDestination::DryRun { ref target_path } if target_path.as_deref() == Some(output.as_path())
+    ));
+}
+
+/// A writer that stores one definition per file.
+struct PerFile;
+
+impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
+    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: cadmpeg_core::decode::DecodeDemand =
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
+    const DEFINITION_PER_FILE: bool = true;
+    type Target = cadmpeg_ir::codec::write::target::DialectFree;
+    const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
+
+    fn plan_resolved(
+        &self,
+        _: &cadmpeg_core::decode::DecodeContext<'_>,
+        _: cadmpeg_ir::codec::write::EncodeInput<'_>,
+        (): (),
+    ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
+        Err(cadmpeg_core::CodecError::malformed(
+            "the test encoder does not plan",
+        ))
+    }
+}
+
+/// A root definition that places a part stored in a file of its own.
+fn two_file_assembly() -> CadIr {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    let id =
+        |key: &str| ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(id("root"), ExternalDocument::default());
+    let occurrence = OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
+    root.occurrences.push(occurrence.clone());
+    let part = ProductDefinition::new(
+        id("part"),
+        Storage::File {
+            document: ExternalDocument::path("part.source"),
+            source: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "identity": {"kind": "unclassified", "format": "step"},
+                "attributes": {},
+            }))
+            .unwrap(),
+        },
+    );
+    ir.model.product_definitions = vec![root, part];
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occurrence, id("part"), None));
+    ir
+}
+
+#[test]
+fn a_dry_run_without_an_output_path_asks_for_a_file_name() {
+    let mut conversion = prepared(
+        two_file_assembly(),
+        Format::Cadir,
+        Box::new(PerFile),
+        StrictnessFlags::default(),
+    );
+    conversion.destination = ResolvedDestination::DryRun { target_path: None };
+    let error = conversion.output_names().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cadir encode writes 2 files; pass -o FILE to name the planned outputs"
+    );
+
+    conversion.destination = ResolvedDestination::Stdout;
+    let error = conversion.output_names().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cadir encode writes 2 files, and standard output takes one; name an output file"
+    );
 }

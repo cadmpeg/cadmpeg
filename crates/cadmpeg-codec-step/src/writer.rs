@@ -4,9 +4,10 @@
 //! The emitter allocates instance names, formats scalar values, counts entity
 //! types, and interns repeated points and directions.
 
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
+use std::ops::Range;
 use std::rc::Rc;
 
 use cadmpeg_ir::index::FastBuildHasher;
@@ -52,17 +53,28 @@ pub(crate) struct NonFiniteMark {
     line: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct CoordinateKey {
+    direction: bool,
+    bits: [u64; 3],
+}
+
+type Line = Option<(Range<usize>, &'static str)>;
+
 /// Accumulates DATA instances in allocation order and counts their entity types.
 pub(crate) struct Emitter {
     schema: StepSchema,
     /// Each emitted instance, with its entity-count key; a dropped one is
     /// `None`.
-    lines: Vec<Option<(String, &'static str)>>,
+    lines: Vec<Line>,
+    arena: String,
+    coordinates: HashMap<CoordinateKey, Ref, FastBuildHasher>,
+    last_coordinate: Option<(Ref, CoordinateKey)>,
     /// The document record each instance in `lines` was written for.
     records: Vec<Option<Rc<str>>>,
     /// The record [`Self::write_for`] names for the instances emitted next.
     record: Option<Rc<str>>,
-    counts: BTreeMap<&'static str, usize>,
+    counts: HashMap<&'static str, usize, FastBuildHasher>,
     /// Hash and instance name for each interned leaf.
     interned: HashTable<(u64, Ref)>,
     /// The buffer an [`Self::emit_interned`] key is written into.
@@ -88,7 +100,10 @@ impl Emitter {
             lines: Vec::new(),
             records: Vec::new(),
             record: None,
-            counts: BTreeMap::new(),
+            counts: HashMap::default(),
+            arena: String::new(),
+            coordinates: HashMap::default(),
+            last_coordinate: None,
             interned: HashTable::new(),
             key: String::new(),
             non_finite: Vec::new(),
@@ -159,50 +174,70 @@ impl Emitter {
         fresh
     }
 
-    fn push(&mut self, tally: &'static str, line: String) -> Ref {
+    /// Write the body between the instance name and its terminator.
+    pub(crate) fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
         let index = self.lines.len();
-        if line.contains(NON_FINITE) {
+        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
+        let start = self.arena.len();
+        self.arena.push('#');
+        self.arena.push_str(itoa::Buffer::new().format(id));
+        self.arena.push_str(" = ");
+        body(&mut self.arena);
+        self.arena.push(';');
+        if self.arena[start..].contains(NON_FINITE) {
             self.non_finite.push((index, false));
         }
-        self.lines.push(Some((line, tally)));
+        self.lines.push(Some((start..self.arena.len(), tally)));
+        self.arena.push('\n');
         self.records.push(self.record.clone());
         *self.counts.entry(tally).or_insert(0) += 1;
-        Ref(cadmpeg_core::decode::u64_from_index(index) + 1)
+        Ref(id)
     }
 
-    /// Append `#id = TYPE(params);` and return the allocated reference.
-    ///
-    /// `type_` is also the entity-count key. Complex instances use their leading
-    /// keyword as the key.
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
-        let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        let mut integer = itoa::Buffer::new();
-        let id = integer.format(id);
-        let mut line = String::with_capacity(id.len() + type_.len() + params.len() + 7);
-        line.push('#');
-        line.push_str(id);
-        line.push_str(" = ");
-        line.push_str(type_);
-        line.push('(');
-        line.push_str(params);
-        line.push_str(");");
-        self.push(type_, line)
+        self.emit_with(type_, |out| {
+            out.push_str(type_);
+            out.push('(');
+            out.push_str(params);
+            out.push(')');
+        })
     }
 
-    /// Append a preformatted entity or complex-instance body.
-    ///
-    /// `tally` supplies its entity-count key.
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {
-        let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        let mut integer = itoa::Buffer::new();
-        let id = integer.format(id);
-        let mut line = String::with_capacity(id.len() + body.len() + 5);
-        line.push('#');
-        line.push_str(id);
-        line.push_str(" = ");
-        line.push_str(body);
-        line.push(';');
-        self.push(tally, line)
+        self.emit_with(tally, |out| out.push_str(body))
+    }
+
+    /// A missing third coordinate cannot collide with a finite coordinate.
+    pub(crate) fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
+        let tally = if direction {
+            "DIRECTION"
+        } else {
+            "CARTESIAN_POINT"
+        };
+        let key = CoordinateKey {
+            direction,
+            bits: std::array::from_fn(|i| values.get(i).copied().unwrap_or(f64::NAN).to_bits()),
+        };
+        let finite = values.iter().all(|v| v.is_finite());
+        if let Some(&reference) = self.coordinates.get(&key).filter(|_| finite) {
+            return reference;
+        }
+        let reference = self.emit_with(tally, |out| {
+            out.push_str(tally);
+            out.push_str("('',(");
+            for (i, &value) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                Self::push_real(out, value);
+            }
+            out.push_str("))");
+        });
+        if finite {
+            self.coordinates.insert(key, reference);
+            self.last_coordinate = Some((reference, key));
+        }
+        reference
     }
 
     /// Emit a value-like leaf or reuse an identical encoded instance. A leaf
@@ -227,7 +262,7 @@ impl Emitter {
                 .and_then(Option::as_ref)
                 .is_some_and(|(line, tally)| {
                     *tally == type_
-                        && line
+                        && self.arena[line.clone()]
                             .split_once(" = ")
                             .and_then(|(_, body)| body.strip_prefix(type_))
                             .and_then(|body| body.strip_prefix('('))
@@ -256,7 +291,7 @@ impl Emitter {
         let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
         let (line, tally) = self.lines.get(index)?.as_ref()?;
         let tally = *tally;
-        let (_, body) = line.split_once(" = ")?;
+        let (_, body) = self.arena[line.clone()].split_once(" = ")?;
         let body = body.strip_suffix(';')?;
         let named = if body.starts_with('(') {
             let unset = "REPRESENTATION_ITEM('')";
@@ -291,8 +326,23 @@ impl Emitter {
                 entry.remove();
             }
         }
-        let id = reference.0;
-        self.lines[index] = Some((format!("#{id} = {named};"), tally));
+        if matches!(tally, "CARTESIAN_POINT" | "DIRECTION") && interned.is_none() {
+            if index + 1 < self.lines.len() {
+                return Some(self.emit_raw(tally, &named));
+            }
+            if let Some((_, key)) = self.last_coordinate.filter(|(r, _)| *r == reference) {
+                self.coordinates.remove(&key);
+                self.last_coordinate = None;
+            }
+        }
+        let start = self.arena.len();
+        self.arena.push('#');
+        self.arena.push_str(itoa::Buffer::new().format(reference.0));
+        self.arena.push_str(" = ");
+        self.arena.push_str(&named);
+        self.arena.push(';');
+        self.lines[index] = Some((start..self.arena.len(), tally));
+        self.arena.push('\n');
         Some(reference)
     }
 
@@ -343,12 +393,15 @@ impl Emitter {
             .iter()
             .filter(|(_, answered)| !*answered)
             .map(|(index, _)| *index);
-        let reported = cascade(&self.lines, unanswered).dropped;
-        let Cascade { dropped, kept } = cascade(&self.lines, all);
+        let reported = cascade(&self.arena, &self.lines, unanswered).dropped;
+        let Cascade { dropped, kept } = cascade(&self.arena, &self.lines, all);
         self.non_finite.clear();
         for (index, line) in kept {
             if let Some((held, _)) = self.lines.get_mut(index).and_then(Option::as_mut) {
-                *held = line;
+                let start = self.arena.len();
+                self.arena.push_str(&line);
+                *held = start..self.arena.len();
+                self.arena.push('\n');
             }
         }
         let mut out = Vec::new();
@@ -387,7 +440,7 @@ impl Emitter {
             if discarded[index] && !referenced.contains(&index) {
                 self.remove(index);
             } else {
-                referenced.extend(instance_references(line));
+                referenced.extend(instance_references(&self.arena[line.clone()]));
             }
         }
     }
@@ -405,6 +458,25 @@ impl Emitter {
         Some(tally)
     }
 
+    /// Write adjacent live lines in one call, preserving allocation order
+    /// across omissions and replacements appended to the arena.
+    pub(crate) fn write_data(
+        self,
+        out: &mut (impl std::io::Write + ?Sized),
+    ) -> std::io::Result<()> {
+        let bytes = self.arena.as_bytes();
+        let mut run = 0..0;
+        for (range, _) in self.lines.into_iter().flatten() {
+            if range.start != run.end {
+                out.write_all(&bytes[run.clone()])?;
+                run.start = range.start;
+            }
+            run.end = range.end + 1;
+        }
+        out.write_all(&bytes[run])
+    }
+
+    #[cfg(test)]
     /// Consume the emitter and return one encoded DATA instance per element,
     /// without the instances [`Self::drop_non_finite`] leaves out.
     pub(crate) fn into_lines(mut self) -> Vec<String> {
@@ -412,7 +484,7 @@ impl Emitter {
         self.lines
             .into_iter()
             .flatten()
-            .map(|(line, _)| line)
+            .map(|(line, _)| self.arena[line].to_owned())
             .collect()
     }
 }
@@ -434,10 +506,7 @@ struct Cascade {
 ///
 /// An instance references only instances emitted before it, so one pass in
 /// emission order finds them all.
-fn cascade(
-    lines: &[Option<(String, &'static str)>],
-    seeds: impl Iterator<Item = usize>,
-) -> Cascade {
+fn cascade(arena: &str, lines: &[Line], seeds: impl Iterator<Item = usize>) -> Cascade {
     let mut dropped: BTreeSet<usize> = seeds.collect();
     let mut kept = BTreeMap::new();
     let Some(&first) = dropped.first() else {
@@ -447,6 +516,7 @@ fn cascade(
         let Some((line, tally)) = line else {
             continue;
         };
+        let line = &arena[line.clone()];
         if dropped.contains(&index)
             || !instance_references(line)
                 .iter()
@@ -602,6 +672,17 @@ fn push_part21_real(out: &mut String, v: f64) -> bool {
     if !v.is_finite() {
         return false;
     }
+    if v == 0.0 {
+        out.push_str(if v.is_sign_negative() { "-0." } else { "0." });
+        return true;
+    }
+    if v.abs() < 1.0e15 && v.trunc() == v {
+        if let Some(integer) = cadmpeg_core::convert::truncate_f64_to_i64(v) {
+            out.push_str(itoa::Buffer::new().format(integer));
+            out.push('.');
+            return true;
+        }
+    }
     let start = out.len();
     if write!(out, "{v}").is_err() {
         // Writing to a `String` cannot fail.
@@ -624,16 +705,21 @@ pub(crate) fn string(s: &str) -> String {
 
 /// Join instance references into a Part 21 aggregate such as `(#1,#2,#3)`.
 pub(crate) fn refs(items: &[Ref]) -> String {
-    let mut out = String::from("(");
+    let mut out = String::new();
+    push_refs(&mut out, items);
+    out
+}
+
+pub(crate) fn push_refs(out: &mut String, items: &[Ref]) {
+    out.push('(');
     for (i, r) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         out.push('#');
-        out.push_str(&r.0.to_string());
+        out.push_str(itoa::Buffer::new().format(r.0));
     }
     out.push(')');
-    out
 }
 
 #[cfg(test)]

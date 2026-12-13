@@ -19,7 +19,7 @@ fn with_scanned_document<T>(f: impl FnOnce(&mut super::Scan<'_>) -> T) -> T {
     let policy = DecodePolicy::default();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("archive is within input limits");
-    let mut scan = super::scan(&ctx, root).expect("valid scanned document");
+    let mut scan = super::scan(&ctx, root, &arena).expect("valid scanned document");
     f(&mut scan)
 }
 
@@ -52,6 +52,7 @@ fn entry_reference_index_preserves_order_and_deduplicates_property_markers() {
         let entries = super::entry_records(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
+            &scan.shapes,
             &properties,
         )
         .unwrap();
@@ -71,7 +72,7 @@ fn entry_data_copy_refuses_at_retained_limit() {
         let name = &scan.entries[0].name;
         scan.data.get(name).expect("entry data");
         crate::test_support::assert_retained_refusal_at(&[], "retain FCStd entry", |ctx| {
-            super::entry_records(ctx, scan, &[])
+            super::entry_records(ctx, scan, &scan.shapes, &[])
         });
     });
 }
@@ -181,7 +182,8 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("root");
-    let scan = super::scan(&ctx, root).expect("one unreadable member does not refuse the archive");
+    let scan =
+        super::scan(&ctx, root, &arena).expect("one unreadable member does not refuse the archive");
     assert!(scan.losses.is_empty(), "{:?}", scan.losses);
     let given_up = scan
         .unreadable
@@ -416,7 +418,7 @@ fn frames_zip64_streaming_descriptor_and_local_extra() {
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("ZIP64 archive fits root policy");
-    let scan = crate::container::scan(&ctx, root).expect("ZIP64 streaming ZIP");
+    let scan = crate::container::scan(&ctx, root, &arena).expect("ZIP64 streaming ZIP");
     assert!(scan
         .ledger
         .iter()
@@ -435,7 +437,7 @@ fn frames_streaming_data_descriptor_separately_from_padding() {
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("archive fits root policy");
-    let scan = crate::container::scan(&ctx, root).expect("streaming ZIP");
+    let scan = crate::container::scan(&ctx, root, &arena).expect("streaming ZIP");
     let descriptors = scan
         .ledger
         .iter()
@@ -733,7 +735,7 @@ fn producer_version_metadata_does_not_refuse_the_document() {
         let arena = DecodeArena::new();
         let (ctx, root) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
-        let scan = crate::container::scan(&ctx, root)
+        let scan = crate::container::scan(&ctx, root, &arena)
             .expect("metadata does not select persistence grammar");
         assert_eq!(
             scan.persistence
@@ -975,4 +977,38 @@ fn byte_coverage_is_inexact_when_a_span_leaves_a_gap_overlaps_or_names_no_entry(
     ] {
         assert!(!exact(&archive, &spans), "{case}");
     }
+}
+
+#[test]
+fn deflated_shape_records_survive_release_of_the_inflated_bytes() {
+    use std::io::Write;
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, data) in [
+        ("Document.xml", document.as_slice()),
+        ("Shape.brp", b"shape data"),
+        ("Other.bin", b"other data"),
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    let bytes = zip.finish().unwrap().into_inner();
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+    let mut scan = super::scan(&ctx, root, &arena).unwrap();
+    let shapes = std::mem::take(&mut scan.shapes);
+    assert_eq!(shapes["Shape.brp"], b"shape data");
+    let entries = super::entry_records(&ctx, &scan, &shapes, &[]).unwrap();
+    let expected = serde_json::to_vec(&entries).unwrap();
+    let (live, archived) = crate::native::entry_read::Archived::split(entries, &scan, true);
+    drop(shapes);
+    assert_eq!(
+        live.iter()
+            .map(crate::native::EntryRecord::name)
+            .collect::<Vec<_>>(),
+        ["Document.xml", "Other.bin"]
+    );
+    assert_eq!(serde_json::to_vec(&archived).unwrap(), expected);
 }

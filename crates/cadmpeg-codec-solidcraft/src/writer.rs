@@ -38,6 +38,7 @@ mod revolve;
 mod semantic;
 mod sketch;
 mod split;
+mod stored;
 
 /// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {

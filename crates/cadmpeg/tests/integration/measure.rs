@@ -79,7 +79,6 @@ fn measure_text(args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-#[cfg(any(feature = "step", feature = "iges", feature = "fcstd"))]
 /// Assert a measured quantity within its numeric error plus the test floor
 /// relative to `max(|expected|, scale)`.
 fn assert_measured(quantity: &Value, expected: f64, scale: f64) {
@@ -185,8 +184,11 @@ fn dump(input: &Path, output: &Path, extra: &[&str]) {
 mod check;
 #[cfg(feature = "fcstd")]
 mod freecad;
+mod history;
 #[cfg(feature = "iges")]
 mod iges;
+mod instances;
+mod mesh;
 #[cfg(feature = "step")]
 mod occurrence;
 

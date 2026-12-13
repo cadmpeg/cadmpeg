@@ -29,6 +29,13 @@ cadmpeg check --fragment bundle.json --json
 
 `check --report` records the absolute `input_path`; keep the source file intact until `repro` finishes. `repro` verifies complete cuts against their signature, writes compact JSON to a new output path, logs any `incomplete_reason` to stderr, and succeeds unless `--require-reproduction` is passed. Report and bundle inputs have a 256 MiB limit.
 
+`--shrink` reduces the written fragment while its check still reproduces the finding signature. It stops when `--shrink-budget` seconds end. The default budget is 10 seconds. The value is a finite number of seconds greater than 0. The result is not guaranteed to be minimal. Shrinking does not make the fragment anonymous. The command prints the original and shrunk byte and record sizes, the reduction, whether the signature reproduced, and the budget. `--json` writes that summary as JSON on standard output.
+
+```sh
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
+```
+
 ## Closure extraction
 
 - **Topology findings:** start at the finding entity and related IDs, walking owners through coedges, loops, faces, shells, regions, and the owning body, keeping shared geometry carriers and faces of the selected shell while pruning parent child lists to retained IDs. Product occurrence trees stay outside topology cuts.

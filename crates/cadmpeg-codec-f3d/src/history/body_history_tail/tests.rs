@@ -874,7 +874,8 @@ fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i6
             (state.clone(), Some(topology), versions)
         })
         .collect();
-    let history = crate::test_support::history::history(base.id.clone(), 0, None, false, states);
+    let mut history =
+        crate::test_support::history::history(base.id.clone(), 0, None, false, states);
     let record = |attribute, key, pattern, lump, wire, transform| Record {
         index: 1,
         name: "body".into(),
@@ -892,12 +893,15 @@ fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i6
     };
     history.check_transitions().unwrap();
     history.cache_record_archive(crate::history_records::CachedRecordArchive {
-        archive: HashMap::from([
+        archive: crate::history::HistoricalRecordArchive::from([
             (200, record(149, 0, -1, 3, -1, 4)),
             (201, record(5, key, pattern, lump, wire, transform)),
         ]),
+        active_count: 0,
+        archived_ids: Vec::new(),
         subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
     });
+    history.compact_record_archive();
     history
 }
 
@@ -944,7 +948,7 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
         (2, true, false, 1),
     ] {
         let source = three_state_history(false);
-        let mut archive = HashMap::new();
+        let mut archive = crate::history::HistoricalRecordArchive::new();
         let states = source
             .states()
             .iter()
@@ -981,13 +985,16 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
                 (state.clone(), Some(topology), versions)
             })
             .collect();
-        let history =
+        let mut history =
             crate::test_support::history::history(source.id.clone(), 0, None, false, states);
         if archived {
             history.cache_record_archive(CachedRecordArchive {
                 archive,
+                active_count: 0,
+                archived_ids: Vec::new(),
                 subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
             });
+            history.compact_record_archive();
         }
         let output = [body(2)];
         let first = FeatureId::mint("test:model:feature#first").unwrap();
@@ -1054,5 +1061,41 @@ fn a_body_key_pattern_or_wire_update_retains_a_tail() {
             .len(),
             1
         );
+    }
+}
+
+#[test]
+fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
+    use cadmpeg_asm::sab::{Record, Token};
+    for count in [1_i64, 7, 12] {
+        let archive = (0..count)
+            .map(|revision| {
+                let value = match revision {
+                    0 => f64::NAN,
+                    1 => -0.0,
+                    2 => 0.0,
+                    _ => 1.0,
+                };
+                (
+                    revision,
+                    Record {
+                        index: 0,
+                        name: "point".into(),
+                        tokens: vec![Token::Ref(revision), Token::Double(value)].into(),
+                        offset: 0,
+                        len: 0,
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let compact = super::records::compact(archive.clone().into_iter().collect());
+        for (left, a) in &archive {
+            for (right, b) in &archive {
+                assert_eq!(
+                    compact[left].same_content(&compact[right]),
+                    crate::history::binding::transition_geometry::same_content(a, b),
+                );
+            }
+        }
     }
 }

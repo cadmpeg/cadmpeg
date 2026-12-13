@@ -953,6 +953,8 @@ fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
         (Definition::Pattern, OperationFamily::Pattern),
         (Definition::Revolve, OperationFamily::Revolve),
         (Definition::Sweep, OperationFamily::Sweep),
+        (Definition::RuledSurface, OperationFamily::ImplicitSweep),
+        (Definition::BoundedPlane, OperationFamily::Patch),
         (Definition::Subdivision, OperationFamily::Form),
     ] {
         assert_eq!(

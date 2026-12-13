@@ -159,6 +159,9 @@ pub(crate) enum InventorLossCode {
     FeatureThickenOperandsNative,
     /// Thicken retains a construction form with unresolved operands.
     FeatureThickenConstructionNative,
+    FeatureThickenControlsNative,
+    FeatureThickenAutomaticBlendingNative,
+    FeatureThickenSurfaceOutputNative,
     /// A typed Stitch Surface keeps its Boolean controls as source properties
     /// and assumes the tolerance role of its slot-4 parameter.
     FeatureStitchControlsNative,
@@ -182,6 +185,14 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalCornerControlsRetained,
     /// Projected attached plates retain construction controls in native records.
     FeatureSheetMetalAttachmentControlsRetained,
+    /// A wall states its profile and thickness while its joining edge stays unread.
+    FeatureSheetMetalAttachmentUnresolved,
+    /// A wall retains a thickness-side control without a mapped direction.
+    FeatureSheetMetalThicknessSideUnresolved,
+    /// A sheet-metal profile retains its native reference without neutral curves.
+    FeatureSheetMetalProfileUnresolved,
+    /// A bend states its inside radius while its developed line stays unread.
+    FeatureSheetMetalBendLineUnresolved,
     /// Projected bends retain construction controls in native records.
     FeatureSheetMetalBendControlsRetained,
     /// Projected sheet-metal relief and transition forms remain in native style records.
@@ -202,6 +213,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalPlateAttachmentNotStored,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
+    /// An attached contour keeps its setback and width controls unresolved.
+    FeatureSheetMetalContourPositionUnresolved,
     /// The legacy feature record of a contour flange stays native; the note
     /// names the first refused admission check.
     FeatureSheetMetalContourFlangeRefused,
@@ -301,6 +314,12 @@ pub(crate) enum InventorLossCode {
     FeatureCompositeOperandsNative,
     /// Coil construction controls retain unresolved polarity.
     FeatureCoilOperandsNative,
+    /// Coil axis direction uses the slot-3 reversal reading.
+    FeatureCoilAxisAssumed,
+    /// Coil end angular pairs use the transition-then-flat reading.
+    FeatureCoilEndSpansAssumed,
+    /// Neutral helical sweeps omit Coil flat end conditions.
+    FeatureCoilEndsDropped,
     /// A typed loft retains native sections and unresolved construction controls.
     FeatureLoftDefinitionPartial,
     /// Parameter records have a unit or expression graph that is not closed.
@@ -501,6 +520,11 @@ impl InventorLossCode {
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureThickenOperandsNative => "feature.thicken-operands-native",
+            Self::FeatureThickenAutomaticBlendingNative => {
+                "feature.thicken-automatic-blending-native"
+            }
+            Self::FeatureThickenSurfaceOutputNative => "feature.thicken-surface-output-native",
+            Self::FeatureThickenControlsNative => "feature.thicken-controls-native",
             Self::FeatureThickenConstructionNative => "feature.thicken-construction-native",
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
@@ -522,6 +546,14 @@ impl InventorLossCode {
             Self::FeatureSheetMetalAttachmentControlsRetained => {
                 "feature.sheet-metal-attachment-controls-retained"
             }
+            Self::FeatureSheetMetalAttachmentUnresolved => {
+                "feature.sheet-metal-attachment-unresolved"
+            }
+            Self::FeatureSheetMetalThicknessSideUnresolved => {
+                "feature.sheet-metal-thickness-side-unresolved"
+            }
+            Self::FeatureSheetMetalProfileUnresolved => "feature.sheet-metal-profile-unresolved",
+            Self::FeatureSheetMetalBendLineUnresolved => "feature.sheet-metal-bend-line-unresolved",
             Self::FeatureSheetMetalBendControlsRetained => {
                 "feature.sheet-metal-bend-controls-retained"
             }
@@ -541,6 +573,9 @@ impl InventorLossCode {
             }
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
+            }
+            Self::FeatureSheetMetalContourPositionUnresolved => {
+                "feature.sheet-metal-contour-position-unresolved"
             }
             Self::FeatureSheetMetalContourFlangeRefused => {
                 "feature.sheet-metal-contour-flange-refused"
@@ -596,6 +631,9 @@ impl InventorLossCode {
             Self::FeatureDerivedTaggingNative => "feature.derived-tagging-native",
             Self::FeatureTaggingNative => "feature.tagging-native",
             Self::FeatureCompositeOperandsNative => "feature.composite-operands-native",
+            Self::FeatureCoilEndSpansAssumed => "feature.coil-end-spans-assumed",
+            Self::FeatureCoilAxisAssumed => "feature.coil-axis-assumed",
+            Self::FeatureCoilEndsDropped => "feature.coil-ends-dropped",
             Self::FeatureCoilOperandsNative => "feature.coil-operands-native",
             Self::FeatureLoftDefinitionPartial => "feature.loft-definition-partial",
             Self::ParameterGraphOpen => "parameter.graph-open",
@@ -718,6 +756,9 @@ impl InventorLossCode {
             | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
+            | Self::FeatureThickenAutomaticBlendingNative
+            | Self::FeatureThickenSurfaceOutputNative
+            | Self::FeatureThickenControlsNative
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
@@ -734,6 +775,10 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalCornerRoundOperandsNative
             | Self::FeatureSheetMetalCornerControlsRetained
             | Self::FeatureSheetMetalAttachmentControlsRetained
+            | Self::FeatureSheetMetalAttachmentUnresolved
+            | Self::FeatureSheetMetalThicknessSideUnresolved
+            | Self::FeatureSheetMetalProfileUnresolved
+            | Self::FeatureSheetMetalBendLineUnresolved
             | Self::FeatureSheetMetalBendControlsRetained
             | Self::FeatureSheetMetalStyleFormsNative
             | Self::FeatureSheetMetalUnfoldFactorNative
@@ -744,6 +789,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalPlateRefused
             | Self::FeatureSheetMetalPlateAttachmentNotStored
             | Self::FeatureSheetMetalContourControlsRetained
+            | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
             | Self::FeatureSheetMetalFoldControlsRetained
             | Self::FeatureSheetMetalRefoldSourceUnresolved
@@ -810,6 +856,9 @@ impl InventorLossCode {
             | Self::FeatureBaseResultStateNative
             | Self::FeatureDerivedTaggingNative
             | Self::FeatureCompositeOperandsNative
+            | Self::FeatureCoilEndSpansAssumed
+            | Self::FeatureCoilAxisAssumed
+            | Self::FeatureCoilEndsDropped
             | Self::FeatureCoilOperandsNative
             | Self::FeatureLoftDefinitionPartial
             | Self::FeatureTaggingNative
@@ -958,6 +1007,9 @@ mod tests {
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",
+                "feature.thicken-controls-native",
+                "feature.thicken-automatic-blending-native",
+                "feature.thicken-surface-output-native",
                 "feature.stitch-controls-native",
                 "feature.shell-definition-partial",
                 "feature.shell-direction-assumed",
@@ -970,6 +1022,10 @@ mod tests {
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
                 "feature.sheet-metal-attachment-controls-retained",
+                "feature.sheet-metal-attachment-unresolved",
+                "feature.sheet-metal-thickness-side-unresolved",
+                "feature.sheet-metal-profile-unresolved",
+                "feature.sheet-metal-bend-line-unresolved",
                 "feature.sheet-metal-bend-controls-retained",
                 "feature.sheet-metal-style-forms-native",
                 "feature.sheet-metal-unfold-factor-native",
@@ -980,6 +1036,7 @@ mod tests {
                 "feature.sheet-metal-plate-refused",
                 "feature.sheet-metal-plate-attachment-not-stored",
                 "feature.sheet-metal-contour-controls-retained",
+                "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
                 "feature.sheet-metal-fold-controls-retained",
                 "feature.sheet-metal-refold-source-unresolved",
@@ -1029,6 +1086,9 @@ mod tests {
                 "feature.tagging-native",
                 "feature.composite-operands-native",
                 "feature.coil-operands-native",
+                "feature.coil-axis-assumed",
+                "feature.coil-end-spans-assumed",
+                "feature.coil-ends-dropped",
                 "feature.loft-definition-partial",
                 "parameter.graph-open",
                 "parameter.expression-bounded",

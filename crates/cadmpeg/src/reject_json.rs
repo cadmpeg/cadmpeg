@@ -15,6 +15,11 @@ impl Args for RejectJson {
          --format/-o, and the machine-readable report from --report FILE, projected \
          with `cadmpeg query`"
             }
+            "edit" => {
+                "--json is not an output selector on edit; the artifact format comes from \
+         --format/-o, and the machine-readable report from --report FILE, projected \
+         with `cadmpeg query`"
+            }
             "dump" => {
                 "dump writes the CADIR JSON artifact itself; its standard output is \
          already JSON when -o is omitted; the dump report goes to --report FILE, \

@@ -679,8 +679,9 @@ impl PlaneBindings {
         if borrowed.count() > 0 {
             routes.push(format!(
                 "{} take the plane that the plane reference of the preceding feature object or \
-                 the lane's default reference names, and their own object holds no plane record \
-                 the decoder reads ({borrowed})",
+                 the lane's default reference names, and neither their own object nor a plane \
+                 object that the plane pointer of their sketch names holds a plane record the \
+                 decoder reads ({borrowed})",
                 borrowed.count(),
             ));
         }
@@ -688,7 +689,8 @@ impl PlaneBindings {
             routes.push(format!(
                 "{} take the plane that the plane reference of the preceding feature object or \
                  the lane's default reference names, because the plane records of their own \
-                 object give no single plane ({borrowed_over_own})",
+                 object give no single plane and no plane object that the plane pointer of \
+                 their sketch names gives one ({borrowed_over_own})",
                 borrowed_over_own.count(),
             ));
         }

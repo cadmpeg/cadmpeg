@@ -7,13 +7,14 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit, WorkBudget};
-use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
+use cadmpeg_ir::eval::nurbs_projection::{SupportFeet, SurfaceKey};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 
 // resource-cap: MAX_SHARED_PROJECTION_BYTES = N
-const MAX_SHARED_PROJECTION_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_SHARED_PROJECTION_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Query {
@@ -35,8 +36,10 @@ struct Entry {
 
 #[derive(Default)]
 struct Surface {
-    entries: HashMap<Query, Entry>,
-    running: HashMap<Query, Arc<Flight>>,
+    entries: HashMap<Query, Entry, FastBuildHasher>,
+    running: HashMap<Query, Arc<Flight>, FastBuildHasher>,
+    bytes: u64,
+    used: u64,
 }
 
 struct Flight {
@@ -52,9 +55,82 @@ enum FlightResult {
 
 #[derive(Default)]
 struct Store {
-    surfaces: HashMap<Arc<[u64]>, Surface>,
+    surfaces: HashMap<Arc<[u64]>, Surface, FastBuildHasher>,
     bytes: u64,
-    full: bool,
+    generation: u64,
+    exhausted: Option<u64>,
+}
+
+impl Store {
+    fn make_room(&mut self, bytes: u64) -> bool {
+        let Some(limit) = MAX_SHARED_PROJECTION_BYTES.checked_sub(bytes) else {
+            return false;
+        };
+        while self.bytes > limit {
+            if self.exhausted == Some(self.generation) {
+                return false;
+            }
+            let oldest = self
+                .surfaces
+                .values()
+                .filter(|surface| surface.running.is_empty() && surface.used < self.generation)
+                .map(|surface| surface.used)
+                .min();
+            let Some(oldest) = oldest else {
+                self.exhausted = Some(self.generation);
+                return false;
+            };
+            self.surfaces.retain(|_, surface| {
+                if surface.used == oldest && surface.running.is_empty() {
+                    self.bytes -= surface.bytes;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        true
+    }
+
+    fn start(&mut self, words: &[u64], query: Query) -> Lookup {
+        if !self.surfaces.contains_key(words) {
+            let Some(bytes) = u64_from_index(words.len())
+                .checked_mul(8)
+                .and_then(|bytes| bytes.checked_add(256))
+            else {
+                return Lookup::Direct;
+            };
+            if !self.make_room(bytes) || self.surfaces.try_reserve(1).is_err() {
+                return Lookup::Direct;
+            }
+            self.surfaces.insert(
+                Arc::from(words),
+                Surface {
+                    bytes,
+                    used: self.generation,
+                    ..Surface::default()
+                },
+            );
+            self.bytes += bytes;
+        }
+        let Some((key, _)) = self.surfaces.get_key_value(words) else {
+            return Lookup::Direct;
+        };
+        let key = Arc::clone(key);
+        let Some(surface) = self.surfaces.get_mut(words) else {
+            return Lookup::Direct;
+        };
+        if surface.running.try_reserve(1).is_err() {
+            return Lookup::Direct;
+        }
+        let flight = Arc::new(Flight {
+            runner: std::thread::current().id(),
+            result: Mutex::new(FlightResult::Running),
+            done: Condvar::new(),
+        });
+        surface.running.insert(query, Arc::clone(&flight));
+        Lookup::Run(flight, key)
+    }
 }
 
 struct Landing {
@@ -95,6 +171,7 @@ impl Drop for Landing {
 /// Exact projections shared by one site's current and stored states.
 #[derive(Default)]
 pub struct Projections {
+    feet: Arc<SupportFeet>,
     store: Mutex<Store>,
 }
 
@@ -111,11 +188,30 @@ impl Drop for Scope {
 }
 
 impl Projections {
+    pub(crate) fn current() -> Option<Arc<Self>> {
+        CURRENT.with(|current| current.borrow().clone())
+    }
+
+    /// Carry both projection caches across a decode fork, if the host installed them.
+    pub(crate) fn scoped<T>(shared: Option<&Arc<Self>>, run: impl FnOnce() -> T) -> T {
+        match shared {
+            Some(projections) => projections.scope(run),
+            None => run(),
+        }
+    }
+
+    pub(crate) fn next_state(&self) {
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(next) = store.generation.checked_add(1) {
+            store.generation = next;
+        }
+    }
+
     /// Use these projections for carrier evaluations made by `run` on this thread.
     pub fn scope<T>(self: &Arc<Self>, run: impl FnOnce() -> T) -> T {
         let previous = CURRENT.with(|current| current.replace(Some(Arc::clone(self))));
         let _scope = Scope(previous);
-        run()
+        self.feet.scope(run)
     }
 }
 
@@ -128,8 +224,7 @@ pub(in crate::xt::carrier) fn solve(
     budget: &WorkBudget,
     run: impl FnOnce(&WorkBudget) -> Result<Option<FinitePoint2>, ResourceLimit>,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let shared = CURRENT.with(|current| current.borrow().clone());
-    let Some(shared) = shared else {
+    let Some(shared) = Projections::current() else {
         return run(budget);
     };
     if budget.exhausted() || budget.remaining() == 0 {
@@ -150,83 +245,28 @@ pub(in crate::xt::carrier) fn solve(
     };
     let lookup = {
         let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = store
-            .surfaces
-            .get(key.words())
-            .and_then(|surface| {
-                surface.entries.get(&query).or_else(|| {
-                    surface
-                        .entries
-                        .get(&completed)
-                        .filter(|entry| entry.work <= budget.remaining())
-                })
-            })
-            .cloned()
-        {
-            Lookup::Hit(entry)
-        } else if let Some(flight) = store
-            .surfaces
-            .get(key.words())
-            .and_then(|surface| surface.running.get(&query))
-            .cloned()
-        {
-            if flight.runner == std::thread::current().id() {
-                Lookup::Direct
-            } else {
-                Lookup::Wait(flight)
-            }
-        } else if store.full {
-            Lookup::Direct
-        } else {
-            let available = if store.surfaces.contains_key(key.words()) {
-                true
-            } else {
-                let bytes = u64_from_index(key.words().len())
-                    .checked_mul(8)
-                    .and_then(|bytes| bytes.checked_add(256));
-                if let Some(bytes) = bytes
-                    .filter(|bytes| {
-                        store
-                            .bytes
-                            .checked_add(*bytes)
-                            .is_some_and(|total| total <= MAX_SHARED_PROJECTION_BYTES)
-                    })
-                    .filter(|_| store.surfaces.try_reserve(1).is_ok())
-                {
-                    store
-                        .surfaces
-                        .insert(Arc::from(key.words()), Surface::default());
-                    store.bytes += bytes;
-                    true
-                } else {
-                    false
-                }
-            };
-            if !available {
-                Lookup::Direct
-            } else if let Some(surface_key) = store
-                .surfaces
-                .get_key_value(key.words())
-                .map(|(key, _)| Arc::clone(key))
-            {
-                if let Some(surface) = store.surfaces.get_mut(key.words()) {
-                    if surface.running.try_reserve(1).is_ok() {
-                        let flight = Arc::new(Flight {
-                            runner: std::thread::current().id(),
-                            result: Mutex::new(FlightResult::Running),
-                            done: Condvar::new(),
-                        });
-                        surface.running.insert(query, Arc::clone(&flight));
-                        Lookup::Run(flight, surface_key)
-                    } else {
-                        Lookup::Direct
-                    }
-                } else {
+        let generation = store.generation;
+        let surface = store.surfaces.get_mut(key.words());
+        if let Some(surface) = surface {
+            surface.used = generation;
+            if let Some(entry) = surface.entries.get(&query).or_else(|| {
+                surface
+                    .entries
+                    .get(&completed)
+                    .filter(|entry| entry.work <= budget.remaining())
+            }) {
+                Lookup::Hit(entry.clone())
+            } else if let Some(flight) = surface.running.get(&query) {
+                if flight.runner == std::thread::current().id() {
                     Lookup::Direct
+                } else {
+                    Lookup::Wait(Arc::clone(flight))
                 }
             } else {
-                Lookup::Direct
+                store.start(key.words(), query)
             }
+        } else {
+            store.start(key.words(), query)
         }
     };
     let (flight, surface) = match lookup {
@@ -287,15 +327,7 @@ pub(in crate::xt::carrier) fn solve(
     };
     landing.result = Some(entry.clone());
     let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
-    if store
-        .bytes
-        .checked_add(entry_bytes)
-        .is_none_or(|total| total > MAX_SHARED_PROJECTION_BYTES)
-    {
-        if entry_bytes <= MAX_SHARED_PROJECTION_BYTES {
-            store.full = true;
-        }
-        drop(store);
+    if !store.make_room(entry_bytes) {
         return Ok(value);
     }
     let Some(surface) = store.surfaces.get_mut(key.words()) else {
@@ -305,6 +337,7 @@ pub(in crate::xt::carrier) fn solve(
     let query = if exhausted { query } else { completed };
     if !surface.entries.contains_key(&query) && surface.entries.try_reserve(1).is_ok() {
         surface.entries.insert(query, entry);
+        surface.bytes += entry_bytes;
         store.bytes += entry_bytes;
     }
     drop(store);
@@ -345,6 +378,46 @@ mod tests {
             false,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn full_generation_releases_cold_surfaces_on_the_next_state() {
+        let mut store = Store::default();
+        let key: Arc<[u64]> = Arc::from([1]);
+        store.surfaces.insert(
+            key,
+            Surface {
+                bytes: MAX_SHARED_PROJECTION_BYTES,
+                ..Surface::default()
+            },
+        );
+        store.bytes = MAX_SHARED_PROJECTION_BYTES;
+        assert!(!store.make_room(1));
+        store.generation += 1;
+        assert!(store.make_room(1));
+        assert!(store.surfaces.is_empty());
+        assert_eq!(store.bytes, 0);
+    }
+
+    #[test]
+    fn eviction_skips_a_cold_surface_with_an_unfinished_projection() {
+        let mut store = Store::default();
+        let query = Query {
+            point: [0; 3],
+            seed: None,
+            tolerance: 0,
+            allowance: Some(1),
+        };
+        let Lookup::Run(_, key) = store.start(&[1], query) else {
+            panic!("expected to start a projection");
+        };
+        store.generation += 1;
+        assert!(!store.make_room(MAX_SHARED_PROJECTION_BYTES));
+        assert!(store.surfaces[&key].running.contains_key(&query));
+        store.surfaces.get_mut(&key).unwrap().running.remove(&query);
+        store.generation += 1;
+        assert!(store.make_room(MAX_SHARED_PROJECTION_BYTES));
+        assert!(store.surfaces.is_empty());
     }
 
     #[test]
@@ -406,6 +479,37 @@ mod tests {
                 }
             });
             assert_eq!(calls.get(), 3);
+        });
+    }
+
+    #[test]
+    fn forked_rail_reads_share_the_state_projection_and_keep_item_order() {
+        use crate::xt::emitted::replay_solves::ReplaySolves;
+
+        crate::test_support::with_decode_context(|ctx| {
+            let solves = ReplaySolves::default();
+            let surface = surface();
+            let point = Point3::new(0.2, 0.3, 0.0);
+            let budget = WorkBudget::new(100);
+            let expected = solves
+                .with_projections(|| {
+                    solve(ctx, &surface, point, None, 0.01, &budget, |work| {
+                        assert!(work.charge_by(5));
+                        Ok(FinitePoint2::new(Point2::new(point.x, point.y)))
+                    })
+                })
+                .unwrap();
+            let starts = ReplaySolves::rail_starts(Some(&solves), ctx, 2, &[1, 0], |ctx, start| {
+                let budget = WorkBudget::new(100);
+                let value = solve(ctx, &surface, point, None, 0.01, &budget, |_| {
+                    panic!("the state already projected this point")
+                })?;
+                assert_eq!(value, expected);
+                assert_eq!(budget.consumed(), 5);
+                Ok(Some(*start))
+            })
+            .unwrap();
+            assert_eq!(starts, [Some(1), Some(0)]);
         });
     }
 
