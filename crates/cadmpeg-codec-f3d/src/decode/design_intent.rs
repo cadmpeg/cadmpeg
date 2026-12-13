@@ -290,6 +290,49 @@ pub(super) struct DesignOutputs {
     pub(super) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
+pub(super) fn decode_non_history_design_intent(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    prereqs: &ProductPrereqs,
+    timelines: &[DesignFeatureTimeline],
+    geometry_assets: &[Asset],
+) -> Result<DesignOutputs, CodecError> {
+    let ProjectedImages {
+        assets,
+        mut losses,
+        decals: design_decal_images,
+    } = decode_scope_images(ctx, scan, prereqs, timelines, geometry_assets)?;
+    let mut given_up = Vec::new();
+    let configurations =
+        crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
+    let scopes = &prereqs.design_parameter_scopes;
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &prereqs.design_parameters,
+            owners: &prereqs.design_parameter_owners,
+            scopes,
+            ordinals: crate::design::features::ordinals(scopes, timelines),
+            annotation_frames: &[],
+            presentation_frames: &[],
+        },
+        &mut losses,
+    )?;
+    Ok(DesignOutputs {
+        native: DesignNative {
+            parameters,
+            design_parameter_scopes: scopes.clone(),
+            design_decal_images,
+            design_configurations: configurations.documents,
+            configuration_roots_unbound: configurations.unbound_roots,
+            ..DesignNative::default()
+        },
+        assets,
+        sketches: crate::design::sketches::Sketches::default(),
+        losses,
+        given_up,
+    })
+}
+
 /// The Canvas and Decal images of a design and the scopes that place them.
 struct ScopeImages<'a> {
     ctx: &'a DecodeContext<'a>,
@@ -330,6 +373,13 @@ fn project_scope_images(
     extend_design_assets(images.geometry_assets, assets, decal_assets)
 }
 
+#[derive(Default)]
+pub(super) struct ProjectedImages {
+    pub(super) assets: Vec<Asset>,
+    pub(super) losses: Vec<LossNote>,
+    pub(super) decals: Vec<DesignDecalImage>,
+}
+
 /// The image assets phase 2 adds to the model, and the losses their
 /// projection reports, for a decode that stops before phase 2.
 ///
@@ -344,7 +394,7 @@ pub(super) fn decode_scope_images(
     prereqs: &ProductPrereqs,
     timelines: &[DesignFeatureTimeline],
     geometry_assets: &[Asset],
-) -> Result<(Vec<Asset>, Vec<LossNote>), CodecError> {
+) -> Result<ProjectedImages, CodecError> {
     use crate::records::feature::scope::DesignFeatureKind;
     let scopes = &prereqs.design_parameter_scopes;
     let mut assets = Vec::new();
@@ -355,8 +405,9 @@ pub(super) fn decode_scope_images(
             DesignFeatureKind::Canvas | DesignFeatureKind::Decal
         )
     }) {
-        return Ok((assets, losses));
+        return Ok(ProjectedImages::default());
     }
+    let decals = crate::design::decode::decal::decode_decal_images(scan, scopes)?;
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -364,13 +415,17 @@ pub(super) fn decode_scope_images(
             scopes,
             timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
             canvas: &crate::design::decode::canvas::decode_canvas_images(scan, scopes)?,
-            decal: &crate::design::decode::decal::decode_decal_images(scan, scopes)?,
+            decal: &decals,
             geometry_assets,
         },
         &mut assets,
         &mut losses,
     )?;
-    Ok((assets, losses))
+    Ok(ProjectedImages {
+        assets,
+        losses,
+        decals,
+    })
 }
 
 /// Add design assets that neither the geometry nor earlier design assets hold.

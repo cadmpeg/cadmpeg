@@ -122,6 +122,7 @@ pub(crate) struct DecodedParameterScopes {
     pub(crate) work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
 }
 
+#[cfg(test)]
 /// Decode every canonical sketch or construction-operation scope, including
 /// scopes that own no parameters and therefore have no owner-frame backlink.
 pub(crate) fn decode_parameter_scopes(
@@ -129,16 +130,17 @@ pub(crate) fn decode_parameter_scopes(
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
 ) -> Result<DecodedParameterScopes, CodecError> {
-    decode_parameter_scopes_for(ctx, scan, sources, None)
+    decode_parameter_scopes_for(ctx, scan, sources, false)
 }
 
-/// Decode configuration-linked scopes through the shared scope reader.
+/// At geometry depth, retain the scopes that place occurrences or supply model assets.
 pub(crate) fn decode_parameter_scopes_for(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
-    selected: Option<&std::collections::BTreeSet<u32>>,
+    geometry_only: bool,
 ) -> Result<DecodedParameterScopes, CodecError> {
+    use scope::DesignFeatureKind as Kind;
     let &ParameterScopeSources {
         entities,
         types,
@@ -251,9 +253,6 @@ pub(crate) fn decode_parameter_scopes_for(
             }
         }
         for header in parameter_scope_candidate_headers(bytes, &records)? {
-            if selected.is_some_and(|selected| !selected.contains(&header.record_index)) {
-                continue;
-            }
             let Some(mut scope) = parse_parameter_scope_with_type_guid(
                 bytes,
                 &records,
@@ -290,6 +289,22 @@ pub(crate) fn decode_parameter_scopes_for(
                 }
                 continue;
             };
+            if geometry_only
+                && !matches!(
+                    scope.kind(),
+                    Kind::ComponentInsert
+                        | Kind::Assemble
+                        | Kind::AsBuilt
+                        | Kind::CopyPaste
+                        | Kind::DerivedInstance
+                        | Kind::RPattern
+                        | Kind::RectangularPattern
+                        | Kind::Canvas
+                        | Kind::Decal
+                )
+            {
+                continue;
+            }
             if mesh_scope_ranges
                 .get(&u64::from(scope.record_index))
                 .is_some_and(|(start, _)| u64::try_from(*start).ok() != Some(scope.byte_offset()))

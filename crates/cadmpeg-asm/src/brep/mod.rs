@@ -454,6 +454,8 @@ pub struct WireShellTopology {
 pub enum DecodePurpose {
     /// Transfer complete neutral geometry and retained native records.
     Model,
+    /// Transfer neutral model geometry, body keys, attributes and loss accounting.
+    Neutral,
     /// Transfer stable topology plus measurements used by history binding.
     History,
 }
@@ -461,6 +463,7 @@ pub enum DecodePurpose {
 #[derive(Clone, Copy)]
 enum Purpose<'a> {
     Model(&'a [u8]),
+    Neutral(&'a [u8]),
     /// A model decode whose caller keeps only the neutral geometry and the
     /// unknown records. It charges what the model decode charges, and builds
     /// no annotations, withheld records or record-kind counts.
@@ -583,6 +586,7 @@ pub fn decode_with_table(
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let purpose = match purpose {
         DecodePurpose::Model => Purpose::Model(bytes),
+        DecodePurpose::Neutral => Purpose::Neutral(bytes),
         DecodePurpose::History => Purpose::History(bytes),
     };
     decode_graph(ctx, records, tables, stream, format, purpose, None)
@@ -754,9 +758,10 @@ fn decode_graph(
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
-        Purpose::Model(bytes) | Purpose::State(bytes) | Purpose::Unit(bytes) => {
-            (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes))
-        }
+        Purpose::Model(bytes)
+        | Purpose::Neutral(bytes)
+        | Purpose::State(bytes)
+        | Purpose::Unit(bytes) => (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes)),
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
         Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
     };
@@ -863,7 +868,7 @@ fn decode_graph(
         if keep {
             count_other_records(&mut out, records, &reach, &emitted_attributes)?;
         }
-        if source_bytes.is_some() {
+        if source_bytes.is_some() && !matches!(purpose, Purpose::Neutral(_)) {
             if matches!(purpose, Purpose::Inspect(_)) {
                 emit_unknown_annotation_records(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
@@ -886,6 +891,19 @@ fn decode_graph(
         attach_point_edge_carriers(&mut out, records, format);
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
+    if matches!(purpose, Purpose::Neutral(_)) {
+        out.edge_continuities = Vec::new();
+        out.edge_ownerships = Vec::new();
+        out.vertex_ownerships = Vec::new();
+        out.face_sidedness = Vec::new();
+        out.face_native_keys = Vec::new();
+        out.tolerant_coedge_parameters = Vec::new();
+        out.tolerant_edge_tails = Vec::new();
+        out.tolerant_vertex_tails = Vec::new();
+        out.mesh_surface_sentinels = Vec::new();
+        out.transform_hints = Vec::new();
+        out.wire_topologies = Vec::new();
+    }
     out.mark(units::Pass::End, 0);
 
     Ok(out)
