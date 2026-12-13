@@ -63,7 +63,9 @@ use text::{
 };
 
 /// Face target for each of B-rep export and fallback in a batch of bodies.
-const AHEAD_FACES: usize = 1024;
+const AHEAD_FACES: usize = 4096;
+/// Most bodies in one batch.
+const AHEAD_BODIES: usize = 256;
 /// Name of the root prim.
 const ROOT: &str = "World";
 /// Name of the abstract prim that holds shared definitions.
@@ -1590,7 +1592,7 @@ impl<'ir> Writer<'ir> {
     /// here, once per written body.
     fn geometry(&mut self, body: &'ir Body) -> Vec<Geometry<'ir>> {
         if self.prepared.is_empty() {
-            let next: Vec<_> = self.pending.iter().take(64).copied().collect();
+            let next: Vec<_> = self.pending.iter().take(AHEAD_BODIES).copied().collect();
             let count = self.mesh_ahead(&next, AHEAD_FACES);
             self.pending.drain(..count);
         }

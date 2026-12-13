@@ -251,7 +251,8 @@ impl<'ir> Prepared<'ir> {
 impl<'ir> Writer<'ir> {
     /// Batch whole bodies up to and including the one that reaches the face target.
     pub(super) fn mesh_ahead(&mut self, bodies: &[&'ir Body], target: usize) -> usize {
-        const IN_FLIGHT: u64 = 64 << 20;
+        // Every body of a batch may run at once, a large one beside others.
+        const IN_FLIGHT: u64 = 1 << 30;
         const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;

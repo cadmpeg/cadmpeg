@@ -11,6 +11,7 @@ use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
+use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
 mod sphere_cap;
@@ -2147,10 +2148,26 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             return Err(format!("edge {index} has no curve"));
         }
     }
-    let mut untrimmed = None;
-    for (oriented, owner) in owners.into_iter().enumerate() {
-        let mapped = owner
+    // Pcurves after the first that has no exact image are not read, so
+    // they are not traced.
+    let first_missing = std::sync::atomic::AtomicUsize::new(usize::MAX);
+    let pcurve = |oriented: usize| {
+        if oriented > first_missing.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let mapped = owners[oriented]
             .and_then(|face| oriented_pcurve(brep, &out, &maps, &turns, tolerance, oriented, face));
+        if mapped.is_none() {
+            first_missing.fetch_min(oriented, std::sync::atomic::Ordering::Relaxed);
+        }
+        mapped
+    };
+    // A large body's pcurves run on idle workers once the calling thread
+    // has spent the serial span on them.
+    let Ordered { serial, parallel } =
+        Schedule::default().ordered(owners.len(), pcurve, || Some(()), |(), at| pcurve(at));
+    let mut untrimmed = None;
+    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
         match mapped {
             Some(curve) => pcurves.push(curve),
             None => {
