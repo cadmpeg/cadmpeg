@@ -1717,6 +1717,7 @@ impl<'r> Reader<'r, '_> {
         current: &ResolvedState,
         workers: usize,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
+        const WINDOW: u64 = 48 * 1024 * 1024;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -1826,19 +1827,25 @@ impl<'r> Reader<'r, '_> {
         };
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        let workers = workers.min(histories.len());
+        // An oversized trailing history cannot overlap any other read. Wait
+        // for its exact reach instead of risking a second walk of the blob.
+        let parallel = histories
+            .iter()
+            .rposition(|history| u64_from_index(history.blob.bytes.len()) <= WINDOW)
+            .map_or(0, |last| last + 1);
+        let workers = workers.min(parallel);
         if workers > 1 {
-            let indices = (0..histories.len()).collect::<Vec<_>>();
+            let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
-                max_inflight_weight: Some(48 * 1024 * 1024),
+                max_inflight_weight: Some(WINDOW),
             };
             'waves: for end in [
                 workers.saturating_mul(2),
                 workers.saturating_mul(4),
-                histories.len(),
+                parallel,
             ] {
-                let end = end.min(histories.len());
+                let end = end.min(parallel);
                 let start = out.len();
                 if end <= start {
                     continue;
@@ -1896,7 +1903,7 @@ impl<'r> Reader<'r, '_> {
                     if attempt.cancelled
                         || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
                     {
-                        if end == histories.len() {
+                        if end == parallel {
                             break 'waves;
                         }
                         continue 'waves;

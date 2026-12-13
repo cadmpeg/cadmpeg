@@ -514,6 +514,7 @@ fn decode_histories(
     workers: usize,
     bindings: &[crate::records::bodies::DesignBodyBinding],
 ) -> Result<Histories, CodecError> {
+    const WINDOW: u64 = 64 * 1024 * 1024;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
@@ -522,16 +523,22 @@ fn decode_histories(
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
-    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(breps.len())));
+    // A trailing history larger than the window runs alone. Read it after
+    // the prefix commits, with all helpers available for binding its steps.
+    let end = breps
+        .iter()
+        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .map_or(0, |last| last + 1);
+    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
     let retained_pool = AtomicU64::new(budget.retained);
-    let remaining = AtomicUsize::new(breps.len());
-    let inner_permits = AtomicUsize::new(workers.saturating_sub(breps.len()));
+    let remaining = AtomicUsize::new(end);
+    let inner_permits = AtomicUsize::new(workers.saturating_sub(end));
     let runs = ctx.fork_each_with(
         ForkOptions {
             workers,
-            max_inflight_weight: Some(64 * 1024 * 1024),
+            max_inflight_weight: Some(WINDOW),
         },
-        &breps,
+        &breps[..end],
         |brep| brep.uncompressed_len,
         |local, brep| {
             let work = WorkBudget::drawing_from(&work_pool, budget.work);
