@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-preserving sampled carriers for finite procedural domains.
 
+use crate::eval::nurbs_projection::SupportFeet;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::eval::{
     admission::EvaluationAdmission, decode::pcurve_uv, exact_blend_cap_point,
@@ -89,6 +90,7 @@ struct Drawn<'p> {
     item: usize,
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [Cell<usize>; 3],
+    interrupted: Cell<bool>,
 }
 
 impl<'c> FitEvaluation<'c> {
@@ -124,6 +126,7 @@ impl<'c> FitEvaluation<'c> {
             }
             let over = sums.through(drawn.item).is_none_or(|work| work > start);
             if spent > 0 && (over || starved) {
+                drawn.interrupted.set(true);
                 counter.exhaust();
             }
         }
@@ -168,6 +171,7 @@ struct AheadFit<T> {
     fit: T,
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [usize; 3],
+    strict_exhausted: bool,
     samples: usize,
     poles: usize,
     largest_grid: usize,
@@ -257,6 +261,7 @@ impl AheadPools {
         &self,
         context: &DecodeContext<'_>,
         item: usize,
+        relaxed: impl FnOnce(&T) -> bool,
         fit: impl FnOnce(&FitEvaluation<'_>, &mut FitBudget) -> T,
     ) -> Option<AheadFit<T>> {
         let (work, start) = (self.start_work, self.start);
@@ -278,6 +283,7 @@ impl AheadPools {
                 pools: self,
                 item,
                 work: Default::default(),
+                interrupted: Cell::new(false),
             }),
         };
         let mut budget = start;
@@ -287,11 +293,18 @@ impl AheadPools {
         let whole = !budget.samples_ran_out
             && budget.largest_grid <= start.poles
             && evaluation.refusal.get().is_none()
-            && evaluation.counters().iter().all(|work| !work.exhausted())
+            && !evaluation.work.exhausted()
+            && !evaluation.exact_curve_work.exhausted()
+            && !evaluation
+                .ahead
+                .as_ref()
+                .is_some_and(|draw| draw.interrupted.get())
+            && (!evaluation.strict_curve_work.exhausted() || relaxed(&fit))
             && draw(&self.poles, poles);
         whole.then(|| AheadFit {
             fit,
             work: evaluation.counters().map(WorkBudget::consumed),
+            strict_exhausted: evaluation.strict_curve_work.exhausted(),
             samples: start.samples - budget.samples,
             poles,
             largest_grid: budget.largest_grid,
@@ -507,11 +520,16 @@ impl<'a> Approximator<'a> {
             self.evaluation
                 .context
                 .fork_each(workers, &items, |context, &(item, surface)| {
-                    Some(pools.run(context, item, |evaluation, budget| {
-                        crate::eval::with_section_memo(|| {
-                            fit_surface(ir, index, faces, edges, evaluation, budget, surface)
-                        })
-                    }))
+                    Some(pools.run(
+                        context,
+                        item,
+                        |_| false,
+                        |evaluation, budget| {
+                            crate::eval::with_section_memo(|| {
+                                fit_surface(ir, index, faces, edges, evaluation, budget, surface)
+                            })
+                        },
+                    ))
                 });
         for (surface, forked) in surfaces.into_iter().zip(forks) {
             self.ahead.insert(surface.to_owned(), forked);
@@ -574,20 +592,28 @@ impl<'a> Approximator<'a> {
             self.evaluation
                 .context
                 .fork_each(workers, &items, |context, &(item, request)| {
-                    Some(
-                        pools.run(context, item, |evaluation, budget| match request {
-                            CurveRequest::ExactIntersection(curve) => {
-                                fit_exact_intersection(ir, index, edges, evaluation, budget, curve)
+                    Some(pools.run(
+                        context,
+                        item,
+                        |fit: &Option<CurveFit>| fit.as_ref().is_some_and(|fit| fit.relaxed),
+                        |evaluation, budget| {
+                            match request {
+                                CurveRequest::ExactIntersection(curve) => fit_exact_intersection(
+                                    ir, index, edges, evaluation, budget, curve,
+                                ),
+                                // A sampled curve may read the same rolling-ball
+                                // section repeatedly. Each read spends work on
+                                // the export's shared sampling allowance.
+                                CurveRequest::Sampled(curve) => sample_curve(
+                                    ir, index, edges, evaluation, budget, curve,
+                                )
+                                .map(|curve| CurveFit {
+                                    curve,
+                                    relaxed: false,
+                                }),
                             }
-                            CurveRequest::Sampled(curve) => sample_curve(
-                                ir, index, edges, evaluation, budget, curve,
-                            )
-                            .map(|curve| CurveFit {
-                                curve,
-                                relaxed: false,
-                            }),
-                        }),
-                    )
+                        },
+                    ))
                 });
         for (request, forked) in requests.into_iter().zip(forks) {
             match request {
@@ -625,6 +651,9 @@ impl<'a> Approximator<'a> {
             // Within the remainder, so the charge cannot exhaust the budget.
             let charged = work == 0 || counter.charge_by(work);
             debug_assert!(charged);
+        }
+        if ahead.strict_exhausted {
+            self.evaluation.strict_curve_work.exhaust();
         }
         self.budget.samples -= ahead.samples;
         self.budget.poles -= ahead.poles;
@@ -901,47 +930,58 @@ fn fit_exact_intersection(
     } else {
         &[(strict_limit, &evaluation.exact_curve_work)]
     };
-    let mut fit = None;
-    for (attempt, &(tolerance, work)) in attempts.iter().enumerate() {
-        let mut evaluate = |u: f64, _: f64| {
-            let point = keep_refusal(
-                &evaluation.refusal,
-                evaluation
-                    .admission()
-                    .within_work_slice(work, |admission| match carrier {
-                        ExactCarrier::Intersection(supports) => {
-                            exact_intersection_point(admission, supports, chart, u)
-                        }
-                        ExactCarrier::BlendRail {
-                            supports,
-                            side,
-                            radius,
-                        } => exact_blend_rail_point(admission, supports, side, radius, chart, u),
-                        ExactCarrier::BlendCap {
-                            supports,
-                            radius,
-                            other,
-                        } => exact_blend_cap_point(admission, supports, radius, other, chart, u),
-                    }),
-            );
-            evaluation.settle(1);
-            point.map(crate::units::FinitePoint3::get)
-        };
-        let fitted = sample(
-            [
-                Axis::new(range, &[], SEED_PATCHES)?,
-                Axis::new([0.0, 1.0], &[], 1)?,
-            ],
-            true,
-            tolerance,
-            budget,
-            &mut evaluate,
-        );
-        if let Some(grid) = fitted {
-            fit = Some((grid, free_form && attempt > 0));
-            break;
-        }
-    }
+    // Keep repeated projections within a fit local to its worker. Sharing
+    // the store between unrelated curves serializes every projection.
+    let fit = Arc::<SupportFeet>::default().scope(|| {
+        crate::eval::with_section_memo(|| {
+            let mut fit = None;
+            for (attempt, &(tolerance, work)) in attempts.iter().enumerate() {
+                let mut evaluate = |u: f64, _: f64| {
+                    let point = keep_refusal(
+                        &evaluation.refusal,
+                        evaluation
+                            .admission()
+                            .within_work_slice(work, |admission| match carrier {
+                                ExactCarrier::Intersection(supports) => {
+                                    exact_intersection_point(admission, supports, chart, u)
+                                }
+                                ExactCarrier::BlendRail {
+                                    supports,
+                                    side,
+                                    radius,
+                                } => exact_blend_rail_point(
+                                    admission, supports, side, radius, chart, u,
+                                ),
+                                ExactCarrier::BlendCap {
+                                    supports,
+                                    radius,
+                                    other,
+                                } => exact_blend_cap_point(
+                                    admission, supports, radius, other, chart, u,
+                                ),
+                            }),
+                    );
+                    evaluation.settle(1);
+                    point.map(crate::units::FinitePoint3::get)
+                };
+                let fitted = sample(
+                    [
+                        Axis::new(range, &[], SEED_PATCHES)?,
+                        Axis::new([0.0, 1.0], &[], 1)?,
+                    ],
+                    true,
+                    tolerance,
+                    budget,
+                    &mut evaluate,
+                );
+                if let Some(grid) = fitted {
+                    fit = Some((grid, free_form && attempt > 0));
+                    break;
+                }
+            }
+            fit
+        })
+    });
     let (
         Grid {
             rows,

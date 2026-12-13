@@ -286,22 +286,31 @@ impl Graph {
                 return Ok((graph, None));
             }
         };
+        let graph = Self::from_primary(&primary, layout)?;
+        Ok((graph, Some(primary)))
+    }
+
+    pub(crate) fn from_primary(
+        primary: &PrimaryRecords<'_>,
+        layout: &dyn FixedLayout,
+    ) -> Result<Self, CodecError> {
+        let stream = primary.source();
         let assumed_schema = primary.assumed_schema();
         let (frames, stop, limit_term_use, selection) = {
-            let limit_term_use = limit_term_use(&primary);
+            let limit_term_use = limit_term_use(primary);
             let frames = PrimaryFrames {
                 edges: primary.edge_frames(),
                 records: primary.records().iter().map(PrimaryRecord::range).collect(),
                 terminated: primary.stop_offset().is_none(),
             };
-            let selection = frames.terminated.then(|| node_selection(stream, &primary));
+            let selection = frames.terminated.then(|| node_selection(stream, primary));
             (frames, primary.stop_offset(), limit_term_use, selection)
         };
         let child_parts = selection
             .as_ref()
             .map(|(_, _, parts)| parts.clone())
             .unwrap_or_default();
-        let family_counts = unread_family_counts(&primary)?;
+        let family_counts = unread_family_counts(primary)?;
         let mut graph = match selection {
             Some((selection, supported, _)) => {
                 let mut graph = selection.materialize(stream);
@@ -340,14 +349,14 @@ impl Graph {
             }
         };
         graph.primary_unread_from = stop.filter(|offset| *offset < stream.len());
-        graph.primary_records = frames.terminated_records().map(<[_]>::to_vec);
+        graph.primary_records = frames.terminated.then_some(frames.records);
         graph.primary_family_counts = family_counts;
         graph.primary_limit_term_use = limit_term_use;
         graph.assumed_schema = assumed_schema;
-        (graph.body_linear_resolutions, graph.body_types) = body_records(&primary, &graph, stream);
-        graph.body_unprojected_fields = body_unprojected_fields(&primary);
+        (graph.body_linear_resolutions, graph.body_types) = body_records(primary, &graph, stream);
+        graph.body_unprojected_fields = body_unprojected_fields(primary);
         graph.body_child_parts = child_parts;
-        Ok((graph, Some(primary)))
+        Ok(graph)
     }
 
     /// Where the stream's auxiliary records start: the node starts of a
@@ -538,6 +547,9 @@ fn node_selection(
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
     let mut mesh_bodies = BTreeSet::new();
+    // Every record of one kind uses its first declaration.
+    let mut layouts =
+        std::collections::HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
     let mut bodies = BTreeMap::new();
     let mut regions = BTreeMap::new();
     for node in primary.nodes() {
@@ -580,10 +592,13 @@ fn node_selection(
         let Ok(xmt) = NonNullXmt::try_from(node.index()) else {
             continue;
         };
+        let base = *layouts
+            .entry(node.kind())
+            .or_insert_with(|| node.has_base_layout());
         if matches!(kind, NodeKind::Body | NodeKind::Region) {
             // Ownership identity needs the span, kind, and XMT. The payload
             // field contract belongs to typed projections.
-            if kind == NodeKind::Body && !node.has_base_layout() {
+            if kind == NodeKind::Body && !base {
                 if !node.has_mesh_body_layout() {
                     continue;
                 }
@@ -603,7 +618,7 @@ fn node_selection(
             });
             continue;
         }
-        if !node.has_base_layout() {
+        if !base {
             continue;
         }
         let Some(shift) = node

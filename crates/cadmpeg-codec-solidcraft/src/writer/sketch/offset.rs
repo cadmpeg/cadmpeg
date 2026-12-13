@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Match the signed left offset to the stored result before linking the chain.
+
+use super::{push_named, refuse, scalar, Construct, Driver, EntityIndices};
+use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchOffset};
+use cadmpeg_ir::scalar::Length;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+// Millimetres. Allow angle-to-endpoint roundoff below the native join threshold.
+const OFFSET_AGREEMENT_MM: f64 = 1.0e-7;
+// Millimetres. SolidCraft joins endpoints this close before intersecting carriers.
+const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
+// Millimetres. The solver rejects distances and radii at or below this size.
+const MIN_OFFSET_MM: f64 = 1.0e-9;
+// Square millimetres. The native refresh rejects a collapsed or reversed segment.
+const MIN_LINE_PROJECTION_MM2: f64 = 1.0e-9;
+// Sine of the angle below which a line crossing is ill-conditioned.
+const PARALLEL_SINE: f64 = 1.0e-12;
+// Relative distance. The solver can change intersection branches inside this band.
+const JOIN_TIE: f64 = 1.0e-9;
+
+#[derive(Clone, Copy)]
+struct Point2 {
+    x: f64,
+    y: f64,
+}
+
+impl Point2 {
+    fn add(self, other: Self) -> Self {
+        Self {
+            x: self.x + other.x,
+            y: self.y + other.y,
+        }
+    }
+
+    fn sub(self, other: Self) -> Self {
+        Self {
+            x: self.x - other.x,
+            y: self.y - other.y,
+        }
+    }
+
+    fn scale(self, amount: f64) -> Self {
+        Self {
+            x: self.x * amount,
+            y: self.y * amount,
+        }
+    }
+
+    fn dot(self, other: Self) -> f64 {
+        self.x * other.x + self.y * other.y
+    }
+
+    fn cross(self, other: Self) -> f64 {
+        self.x * other.y - self.y * other.x
+    }
+
+    fn length(self) -> f64 {
+        self.x.hypot(self.y)
+    }
+
+    fn distance(self, other: Self) -> f64 {
+        self.sub(other).length()
+    }
+
+    fn unit(self) -> Option<Self> {
+        let length = self.length();
+        (length.is_finite() && length > 0.0).then(|| self.scale(1.0 / length))
+    }
+
+    fn left(self) -> Self {
+        Self {
+            x: -self.y,
+            y: self.x,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Support {
+    Line { point: Point2, direction: Point2 },
+    Circle { center: Point2, radius: f64 },
+}
+
+struct Piece {
+    source: usize,
+    output: usize,
+    from: Point2,
+    to: Point2,
+    start: Point2,
+    end: Point2,
+    endpoints: [usize; 2],
+    actual: [Point2; 2],
+    support: Support,
+}
+
+fn piece(
+    ctx: &Construct<'_>,
+    source: &EntityIndices,
+    output: &EntityIndices,
+    distance: f64,
+) -> Result<Piece, CodecError> {
+    let missing = || refuse("offset needs a line or arc");
+    let point = |index: usize| {
+        let [x, y] = ctx.points[index];
+        Point2 { x, y }
+    };
+    let from = point(source.start.ok_or_else(missing)?);
+    let to = point(source.end.ok_or_else(missing)?);
+    let endpoints = [
+        output.start.ok_or_else(missing)?,
+        output.end.ok_or_else(missing)?,
+    ];
+    let actual = endpoints.map(point);
+    let source = source
+        .curve
+        .ok_or_else(|| refuse("offset needs a source curve"))?;
+    let output = output
+        .curve
+        .ok_or_else(|| refuse("offset needs an output curve"))?;
+    let a = &ctx.curves[source];
+    let b = &ctx.curves[output];
+    if a["type"] != b["type"]
+        || from.distance(to) <= OFFSET_AGREEMENT_MM
+        || actual[0].distance(actual[1]) <= OFFSET_AGREEMENT_MM
+    {
+        return Err(refuse("offset has mismatched or collapsed curves"));
+    }
+    let (start, end, support) = match a["type"].as_str() {
+        Some("line") => {
+            let vector = to.sub(from);
+            let direction = vector.unit().ok_or_else(|| refuse("invalid offset line"))?;
+            if actual[1].sub(actual[0]).dot(vector) <= MIN_LINE_PROJECTION_MM2 {
+                return Err(refuse("offset line is reversed or collapsed"));
+            }
+            let normal = direction.left().scale(distance);
+            let start = from.add(normal);
+            (
+                start,
+                to.add(normal),
+                Support::Line {
+                    point: start,
+                    direction,
+                },
+            )
+        }
+        Some("arc") if a["c"] == b["c"] => {
+            let center = point(super::indexed_point(&a["c"]).ok_or_else(missing)?);
+            let r = from.distance(center);
+            let radius = r - distance;
+            if r <= MIN_OFFSET_MM
+                || radius <= MIN_OFFSET_MM
+                || (to.distance(center) - r).abs() > OFFSET_AGREEMENT_MM
+                || actual
+                    .iter()
+                    .any(|p| (p.distance(center) - radius).abs() > OFFSET_AGREEMENT_MM)
+            {
+                return Err(refuse("offset arc radius disagrees with its distance"));
+            }
+            let project = |p: Point2| center.add(p.sub(center).scale(radius / p.distance(center)));
+            (
+                project(from),
+                project(to),
+                Support::Circle { center, radius },
+            )
+        }
+        _ => return Err(refuse("offset needs lines or concentric arcs")),
+    };
+    Ok(Piece {
+        source,
+        output,
+        from,
+        to,
+        start,
+        end,
+        endpoints,
+        actual,
+        support,
+    })
+}
+
+fn intersections(first: Support, second: Support) -> Vec<Point2> {
+    match (first, second) {
+        (
+            Support::Line {
+                point: p,
+                direction: u,
+            },
+            Support::Line {
+                point: q,
+                direction: v,
+            },
+        ) => {
+            let denominator = u.cross(v);
+            if denominator.abs() <= PARALLEL_SINE {
+                Vec::new()
+            } else {
+                vec![p.add(u.scale(q.sub(p).cross(v) / denominator))]
+            }
+        }
+        (Support::Line { point, direction }, Support::Circle { center, radius })
+        | (Support::Circle { center, radius }, Support::Line { point, direction }) => {
+            let foot = point.add(direction.scale(center.sub(point).dot(direction)));
+            let normal = foot.sub(center);
+            let half_squared = radius * radius - normal.dot(normal);
+            if half_squared < 0.0 {
+                Vec::new()
+            } else if half_squared == 0.0 {
+                vec![foot]
+            } else {
+                let delta = direction.scale(half_squared.sqrt());
+                vec![foot.sub(delta), foot.add(delta)]
+            }
+        }
+        (
+            Support::Circle {
+                center: c0,
+                radius: r0,
+            },
+            Support::Circle {
+                center: c1,
+                radius: r1,
+            },
+        ) => {
+            let delta = c1.sub(c0);
+            let separation = delta.length();
+            if separation <= OFFSET_AGREEMENT_MM
+                || separation > r0 + r1 + OFFSET_AGREEMENT_MM
+                || separation < (r0 - r1).abs() - OFFSET_AGREEMENT_MM
+            {
+                return Vec::new();
+            }
+            let along = (r0 * r0 - r1 * r1 + separation * separation) / (2.0 * separation);
+            let height_squared = r0 * r0 - along * along;
+            if height_squared < 0.0 {
+                return Vec::new();
+            }
+            let axis = delta.scale(1.0 / separation);
+            let base = c0.add(axis.scale(along));
+            let height = height_squared.sqrt();
+            let side = axis.left().scale(height);
+            if height <= OFFSET_AGREEMENT_MM {
+                vec![base]
+            } else {
+                vec![base.add(side), base.sub(side)]
+            }
+        }
+    }
+}
+
+fn joint(
+    first: &Piece,
+    second: &Piece,
+    welds: &mut BTreeMap<usize, usize>,
+) -> Result<Point2, CodecError> {
+    let a = first.endpoints[1];
+    let b = second.endpoints[0];
+    if first.actual[1].distance(second.actual[0]) > OFFSET_AGREEMENT_MM {
+        return Err(refuse("offset output endpoints do not meet"));
+    }
+    if a != b {
+        welds.insert(a.max(b), a.min(b));
+    }
+    if first.end.distance(second.start) < JOIN_COINCIDENCE_MM {
+        return Ok(first.end);
+    }
+    let guess = first.end.add(second.start).scale(0.5);
+    let mut candidates = intersections(first.support, second.support);
+    candidates.sort_by(|a, b| a.distance(guess).total_cmp(&b.distance(guess)));
+    match candidates.as_slice() {
+        [a, b]
+            if (b.distance(guess) - a.distance(guess)).abs()
+                <= JOIN_TIE * (1.0 + a.distance(*b)) =>
+        {
+            Err(refuse("offset has an ambiguous joint"))
+        }
+        [p, ..] => Ok(*p),
+        [] => Err(refuse("offset curves do not meet")),
+    }
+}
+
+fn order(pieces: &[Piece]) -> Result<(Vec<usize>, bool), CodecError> {
+    let mut next = Vec::with_capacity(pieces.len());
+    let mut incoming = BTreeSet::new();
+    for current in pieces {
+        let mut successor = None;
+        for (i, other) in pieces.iter().enumerate() {
+            if current.to.distance(other.from) <= OFFSET_AGREEMENT_MM
+                && (successor.replace(i).is_some() || !incoming.insert(i))
+            {
+                return Err(refuse("offset source chain branches"));
+            }
+        }
+        next.push(successor);
+    }
+    let start = (0..pieces.len()).find(|i| !incoming.contains(i));
+    let first = start.unwrap_or(0);
+    let mut order = Vec::with_capacity(pieces.len());
+    let mut index = Some(first);
+    while let Some(i) = index {
+        order.push(i);
+        index = next[i];
+        if index == Some(first) {
+            break;
+        }
+    }
+    if order.len() != pieces.len() || index.is_some() != start.is_none() {
+        return Err(refuse("offset sources do not form one directed chain"));
+    }
+    Ok((order, start.is_none()))
+}
+
+// SolidCraft refreshes each offset once, in array order.
+pub(super) fn lower_all(
+    ctx: &Construct<'_>,
+    offsets: &[&SketchOffset<Planar>],
+    drivers: &BTreeMap<&SketchEntityId, Driver>,
+    welds: &mut BTreeMap<usize, usize>,
+    constraints: &mut Vec<Value>,
+) -> Result<Vec<Value>, CodecError> {
+    let mut consumers = vec![Vec::new(); offsets.len()];
+    let mut pending = vec![0_usize; offsets.len()];
+    let mut ready = BTreeSet::new();
+    for (i, offset) in offsets.iter().enumerate() {
+        for [source, _] in &offset.pairs {
+            if let Some(Driver::Offset(parent)) = drivers.get(source) {
+                consumers[*parent].push(i);
+                pending[i] += 1;
+            }
+        }
+        if pending[i] == 0 {
+            ready.insert(i);
+        }
+    }
+    let mut records = Vec::with_capacity(offsets.len());
+    while let Some(i) = ready.pop_first() {
+        records.push(lower(ctx, offsets[i], welds, constraints)?);
+        for &child in &consumers[i] {
+            pending[child] -= 1;
+            if pending[child] == 0 {
+                ready.insert(child);
+            }
+        }
+    }
+    if records.len() != offsets.len() {
+        return Err(refuse("offset dependencies form a cycle"));
+    }
+    Ok(records)
+}
+
+fn lower(
+    ctx: &Construct<'_>,
+    offset: &SketchOffset<Planar>,
+    welds: &mut BTreeMap<usize, usize>,
+    constraints: &mut Vec<Value>,
+) -> Result<Value, CodecError> {
+    let (value, param, reverse) = match &offset.distance {
+        Dimension::Negated(id) => {
+            let (v, p) = scalar(
+                ctx.ir,
+                ctx.names,
+                &Dimension::Parameter(id.clone()),
+                Length::get,
+                " mm",
+            )?;
+            (v, p, true)
+        }
+        dim => {
+            let (v, p) = scalar(ctx.ir, ctx.names, dim, Length::get, " mm")?;
+            if p.is_none() && v < 0.0 {
+                (-v, None, true)
+            } else {
+                (v, p, false)
+            }
+        }
+    };
+    let distance = if reverse { -value } else { value };
+    if !(1..=10_000).contains(&offset.pairs.len())
+        || distance.abs() <= MIN_OFFSET_MM
+        || !distance.is_finite()
+        || distance.abs() >= 1.0e9
+    {
+        return Err(refuse("invalid offset distance or pair count"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut pieces = Vec::new();
+    let mut sources = Vec::new();
+    let mut outputs = Vec::new();
+    for [source, output] in &offset.pairs {
+        if !seen.insert(source) || !seen.insert(output) {
+            return Err(refuse("offset reuses a curve"));
+        }
+        let src = ctx
+            .map
+            .0
+            .get(source)
+            .ok_or_else(|| refuse("missing offset source"))?;
+        let dst = ctx
+            .map
+            .0
+            .get(output)
+            .ok_or_else(|| refuse("missing offset output"))?;
+        if offset.pairs.len() == 1 {
+            let a = &ctx.curves[src
+                .curve
+                .ok_or_else(|| refuse("missing offset source curve"))?];
+            let b = &ctx.curves[dst
+                .curve
+                .ok_or_else(|| refuse("missing offset output curve"))?];
+            if a["type"] == "line" {
+                return Err(refuse(
+                    "has an unsupported constraint relation for a single line offset",
+                ));
+            }
+            if a["type"] == "circle" {
+                let r = a["r"]
+                    .as_f64()
+                    .ok_or_else(|| refuse("missing source radius"))?
+                    - distance;
+                if b["type"] != "circle"
+                    || src.center != dst.center
+                    || r <= MIN_OFFSET_MM
+                    || b["r"]
+                        .as_f64()
+                        .is_none_or(|actual| (r - actual).abs() > OFFSET_AGREEMENT_MM)
+                {
+                    return Err(refuse(
+                        "offset circle disagrees with its source or distance",
+                    ));
+                }
+                sources.push(json!([a["id"], true]));
+                outputs.push(&b["id"]);
+                break;
+            }
+        }
+        pieces.push(piece(ctx, src, dst, distance)?);
+    }
+    let mut closed = true;
+    if !pieces.is_empty() {
+        let (indices, cycle) = order(&pieces)?;
+        closed = cycle;
+        let first = &pieces[indices[0]];
+        let last = &pieces[indices[indices.len() - 1]];
+        let initial = if closed {
+            joint(last, first, welds)?
+        } else {
+            first.start
+        };
+        let mut start = initial;
+        let mut nodes = Vec::new();
+        for (i, index) in indices.iter().enumerate() {
+            let current = &pieces[*index];
+            let end = if let Some(next) = indices.get(i + 1) {
+                joint(current, &pieces[*next], welds)?
+            } else if closed {
+                initial
+            } else {
+                current.end
+            };
+            if !(start.distance(current.actual[0]) <= OFFSET_AGREEMENT_MM
+                && end.distance(current.actual[1]) <= OFFSET_AGREEMENT_MM)
+                || nodes
+                    .iter()
+                    .any(|p: &Point2| p.distance(start) <= OFFSET_AGREEMENT_MM)
+            {
+                return Err(refuse(
+                    "offset output branches or disagrees with its signed distance",
+                ));
+            }
+            nodes.push(start);
+            start = end;
+            sources.push(json!([ctx.curves[current.source]["id"], true]));
+            outputs.push(&ctx.curves[current.output]["id"]);
+        }
+        if !closed
+            && nodes
+                .iter()
+                .any(|p| p.distance(start) <= OFFSET_AGREEMENT_MM)
+        {
+            return Err(refuse("open offset output rejoins the chain"));
+        }
+    }
+    let mut dimension =
+        json!({"type":"offset_distance","output":outputs[0],"value":value,"reverse":reverse});
+    if let Some(param) = param {
+        dimension["param"] = json!(param);
+    }
+    push_named(constraints, dimension);
+    Ok(json!({"sources":sources,"outputs":outputs,"distance":distance,"closed":closed}))
+}

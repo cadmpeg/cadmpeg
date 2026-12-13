@@ -58,6 +58,7 @@ use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
 use crate::loss::F3dLossCode;
+use crate::records::sketch_geometry::SketchPointClosure;
 
 mod points;
 mod relations;
@@ -511,6 +512,13 @@ impl Incidence {
             .filter_map(|point| {
                 let flags = point.flags();
                 let stored = &flags[..point.stored_flags().len()];
+                // The version-11 curve point carries no override in the default free state.
+                if stored == [0; 8]
+                    && incidence.curves.contains_key(&point.id)
+                    && point.closure() == Some(SketchPointClosure::Selector0State1)
+                {
+                    return None;
+                }
                 let flags = cadmpeg_ir::native::bytes::NativeBytes::from(stored).to_string();
                 Some((point.id.clone(), NonBlankString::new(flags)?))
             })

@@ -737,7 +737,9 @@ pub(in super::super) fn schema_operation(
                 }
             }
         }
-        return Ok(Operation::DatumPlane(None));
+        return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
+            ctx, scan, feature_id,
+        )?));
     }
     if schema_class == Some(SchemaClass::SurfaceMerge) {
         return merge_operation(scan, feature_id);
@@ -826,6 +828,38 @@ pub(in super::super) fn schema_operation(
     Ok(Operation::Native {
         kind: kind.to_owned(),
     })
+}
+
+/// The placed plane of a datum feature that owns exactly one plane row of the
+/// nonvisible surface namespace, from the complete local system of that row's
+/// prototype. Several owned plane rows, a duplicate row identifier, a row
+/// without a unique prototype, or an incomplete local system state no plane.
+fn nonvisible_datum_plane_frame(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Result<Option<PlaneFrame>, cadmpeg_core::CodecError> {
+    let Some(row) = exactly_one(scan.surfaces.nonvisible_rows.iter().filter(|row| {
+        row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
+    })) else {
+        return Ok(None);
+    };
+    if crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id) != Some(row) {
+        return Ok(None);
+    }
+    let mut unreported = Vec::new();
+    let frames = super::super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
+        ctx,
+        scan,
+        &mut unreported,
+    )?;
+    Ok(frames.get(&row.id).and_then(|(origin, normal, reference)| {
+        PlaneFrame::new(
+            Point3::from(*origin),
+            Vector3::from(*normal),
+            Vector3::from(*reference),
+        )
+    }))
 }
 
 pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {

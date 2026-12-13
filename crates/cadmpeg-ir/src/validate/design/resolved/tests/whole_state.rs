@@ -101,7 +101,7 @@ fn resolve_base<'a>(
                 .find(|current| PositionKey::of(&current.at) == PositionKey::of(position));
             match current {
                 Some(current) => resolver
-                    .geometry_extent(&current.bodies)
+                    .geometry_extent(&current.bodies, true)
                     .map(|extent| Some(extent.records.into_iter().collect())),
                 None => Ok(None),
             }
@@ -414,4 +414,21 @@ fn a_region_that_reaches_the_work_cap_is_read_whole() {
         ),
         "{whole:#?}"
     );
+}
+
+#[test]
+fn independent_roots_report_in_record_order_under_a_worker_limit() {
+    let mut ir = two_capped_chains();
+    ir.design.evaluations[1].content.as_mut().unwrap().base = StateBase::Empty;
+    let resolved = |workers| {
+        family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
+            let records = DesignRecords::new(ir);
+            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+        })
+    };
+    let (serial, parallel) = crate::test_support::evaluation_work::with_evaluation_cap(64, || {
+        (resolved(1), resolved(2))
+    });
+    assert!(!serial.is_empty());
+    assert_eq!(parallel, serial);
 }
