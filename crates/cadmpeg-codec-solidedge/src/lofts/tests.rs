@@ -165,7 +165,7 @@ fn one_section_stays_unresolved() {
     let result = decode(loft_document(&[(frame(0.0), circle(0.0, 0.008))]));
     assert!(matches!(
         operation(&result),
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
