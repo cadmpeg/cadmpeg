@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Body;
@@ -18,22 +20,59 @@ struct Mesh {
     deviation: f64,
 }
 
-fn faces<'a>(ir: &'a CadIr, body: &Body) -> Vec<&'a FaceId> {
-    ir.geometry
-        .faces
-        .iter()
-        .filter(|face| {
-            ir.geometry.shells.iter().any(|shell| {
-                shell.id == face.shell
-                    && ir
-                        .geometry
-                        .regions
-                        .iter()
-                        .any(|region| region.id == shell.region && region.body == body.id)
-            })
-        })
-        .map(|face| &face.id)
-        .collect()
+struct BodySurface<'a> {
+    body: &'a Body,
+    faces: Vec<&'a FaceId>,
+    diagonal: Option<f64>,
+}
+
+fn body_surfaces<'a>(ir: &'a CadIr, report: &MeasureReport) -> BTreeMap<&'a str, BodySurface<'a>> {
+    let mut bodies = BTreeMap::new();
+    for body in &ir.geometry.bodies {
+        bodies
+            .entry(body.id.as_str())
+            .or_insert_with(|| BodySurface {
+                body,
+                faces: Vec::new(),
+                diagonal: None,
+            });
+    }
+    for row in report.bodies().iter().rev() {
+        if let Some(body) = bodies.get_mut(row.body().as_str()) {
+            body.diagonal = row
+                .bbox()
+                .measured()
+                .map(|bbox| bbox.value().min.get().distance(bbox.value().max.get()));
+        }
+    }
+
+    // Duplicate parent IDs can give a face more than one body. Each gets the face once in arena order.
+    let mut regions = BTreeMap::<_, BTreeSet<_>>::new();
+    for region in &ir.geometry.regions {
+        regions
+            .entry(&region.id)
+            .or_default()
+            .insert(region.body.as_str());
+    }
+    let mut shells = BTreeMap::<_, BTreeSet<&str>>::new();
+    for shell in &ir.geometry.shells {
+        if let Some(owners) = regions.get(&shell.region) {
+            shells
+                .entry(&shell.id)
+                .or_default()
+                .extend(owners.iter().copied());
+        }
+    }
+    for face in &ir.geometry.faces {
+        if let Some(owners) = shells.get(&face.shell) {
+            for &owner in owners {
+                if let Some(body) = bodies.get_mut(owner) {
+                    body.faces.push(&face.id);
+                }
+            }
+        }
+    }
+    bodies
 }
 
 fn mesh(ir: &CadIr, body: &Body, faces: &[&FaceId], options: Options) -> Option<Mesh> {
@@ -113,18 +152,20 @@ fn lower_bound(p: Point3, triangle: [Point3; 3]) -> f64 {
 }
 
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
-    a.points
-        .iter()
-        .map(|&p| {
-            let mut nearest = f64::INFINITY;
-            for &triangle in &b.triangles {
-                if lower_bound(p, triangle) < nearest {
-                    nearest = nearest.min(triangle_distance(p, triangle));
+    let mut farthest = 0.0_f64;
+    for &point in &a.points {
+        let mut nearest = f64::INFINITY;
+        for &triangle in &b.triangles {
+            if lower_bound(point, triangle) < nearest {
+                nearest = nearest.min(triangle_distance(point, triangle));
+                if nearest <= farthest {
+                    break;
                 }
             }
-            nearest
-        })
-        .fold(0.0, f64::max)
+        }
+        farthest = farthest.max(nearest);
+    }
+    farthest
 }
 
 pub(super) fn compare_surfaces(
@@ -135,42 +176,24 @@ pub(super) fn compare_surfaces(
     options: &CompareOptions,
     comparison: &mut Comparison,
 ) {
+    if comparison.pairs().is_empty() {
+        return;
+    }
+    let left_bodies = body_surfaces(&left.ir, a);
+    let right_bodies = body_surfaces(&right.ir, b);
     for index in 0..comparison.pairs().len() {
         let pair = &comparison.pairs()[index];
-        let Some(body_a) = left
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| body.id.as_str() == pair.a())
+        let (Some(body_a), Some(body_b)) = (left_bodies.get(pair.a()), right_bodies.get(pair.b()))
         else {
             continue;
         };
-        let Some(body_b) = right
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| body.id.as_str() == pair.b())
-        else {
-            continue;
-        };
-        let faces_a = faces(&left.ir, body_a);
-        let faces_b = faces(&right.ir, body_b);
-        if faces_a.is_empty() || faces_b.is_empty() {
+        if body_a.faces.is_empty() || body_b.faces.is_empty() {
             continue;
         }
-        let diagonal = |report: &MeasureReport, id: &str| {
-            report
-                .bodies()
-                .iter()
-                .find(|body| body.body() == id)
-                .and_then(|body| body.bbox().measured())
-                .map(|bbox| bbox.value().min.get().distance(bbox.value().max.get()))
-        };
-        let diag = diagonal(a, pair.a())
+        let diag = body_a
+            .diagonal
             .into_iter()
-            .chain(diagonal(b, pair.b()))
+            .chain(body_b.diagonal)
             .fold(0.0, f64::max);
         let diag = if diag > 0.0 { diag } else { 10.0 };
         let chord = (diag * 1e-3).clamp(1e-3, 1.0);
@@ -181,8 +204,8 @@ pub(super) fn compare_surfaces(
             max_vertices: 50_000,
         };
         let (Some(mesh_a), Some(mesh_b)) = (
-            mesh(&left.ir, body_a, &faces_a, tessellation),
-            mesh(&right.ir, body_b, &faces_b, tessellation),
+            mesh(&left.ir, body_a.body, &body_a.faces, tessellation),
+            mesh(&right.ir, body_b.body, &body_b.faces, tessellation),
         ) else {
             comparison.add_inconclusive_cause(CompareCause::SurfaceUnverified);
             continue;
@@ -199,5 +222,43 @@ pub(super) fn compare_surfaces(
             + right.ir.tolerances.linear.get()
             + options.relative_floor() * diag;
         comparison.record_surface_distance(index, distance, tolerance);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{directed, triangle_distance, Mesh, Point3};
+
+    #[test]
+    fn directed_distance_matches_exhaustive_nearest_distances() {
+        let p = |x, y| Point3::new(x, y, 0.0);
+        let source = Mesh {
+            points: vec![p(3., 0.), p(0., 0.), p(0.5, 0.5), p(8., 1.)],
+            triangles: Vec::new(),
+            deviation: 0.,
+        };
+        let mut target = Mesh {
+            points: Vec::new(),
+            triangles: vec![
+                [p(0., 0.); 3],
+                [p(0., 0.), p(1., 0.), p(0., 1.)],
+                [p(7., 1.); 3],
+            ],
+            deviation: 0.,
+        };
+        let expected = source
+            .points
+            .iter()
+            .map(|&point| {
+                target
+                    .triangles
+                    .iter()
+                    .map(|&triangle| triangle_distance(point, triangle))
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .fold(0.0, f64::max);
+        assert_eq!(directed(&source, &target).to_bits(), expected.to_bits());
+        target.triangles.reverse();
+        assert_eq!(directed(&source, &target).to_bits(), expected.to_bits());
     }
 }

@@ -41,6 +41,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) arrangements: &'a Arrangements,
+    pub(crate) linear_tolerance: f64,
 }
 
 /// The profile and the axis of each scope, and the faces of each group, that
@@ -318,9 +319,18 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
             )?,
         })),
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let held = held(sketch)?;
+            if held.profiles.len() != 1 || profiles.as_ref() != [0] {
+                return None;
+            }
             Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                 sketch: sketch.clone(),
-                regions: vec![sole_region(held(sketch)?, sources.entities, profiles)?],
+                regions: nested_regions(
+                    held,
+                    sources.entities,
+                    profiles,
+                    sources.linear_tolerance,
+                )?,
             }))
         }
         PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(
@@ -433,29 +443,43 @@ fn ring(sketch: &Sketch, index: usize) -> Option<Vec<BoundaryUse>> {
     Some(uses.collect())
 }
 
-/// The region of the one loop of `sketch`, where no further curve can bound a
-/// hole of it.
-fn sole_region(
+fn nested_regions(
     sketch: &Sketch,
     entities: &[SketchEntity],
     selected: &[u32],
-) -> Option<SketchRegion> {
-    let (outer, [0], 1) = (ring(sketch, 0)?, selected, sketch.profiles.len()) else {
-        return None;
-    };
-    let bounds_hole = |entity: &SketchEntity| {
-        entity.sketch == sketch.id
-            && !entity.construction
-            && !matches!(
-                &entity.geometry,
+    tolerance: f64,
+) -> Option<Vec<SketchRegion>> {
+    let covered = |entity: &SketchEntity| {
+        entity.sketch != sketch.id
+            || entity.construction
+            || matches!(
+                entity.geometry,
                 SketchGeometry::Curve(PlanarCurve::Point(_))
             )
-            && !outer.iter().any(|usage| usage.entity == *entity.id())
+            || sketch
+                .profiles
+                .iter()
+                .flatten()
+                .any(|usage| usage.entity == *entity.id())
     };
-    (!entities.iter().any(bounds_hole)).then(|| SketchRegion {
-        outer,
-        holes: Vec::new(),
-    })
+    if !entities.iter().all(covered) {
+        return None;
+    }
+    let nesting = crate::design::geometry::profile_nesting(sketch, entities, tolerance)?;
+    selected
+        .iter()
+        .map(|index| {
+            let index = usize::try_from(*index).ok()?;
+            Some(SketchRegion {
+                outer: ring(sketch, index)?,
+                holes: nesting
+                    .get(index)?
+                    .iter()
+                    .map(|hole| ring(sketch, *hole))
+                    .collect::<Option<_>>()?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

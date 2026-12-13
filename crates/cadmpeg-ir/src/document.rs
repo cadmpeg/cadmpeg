@@ -1165,17 +1165,17 @@ macro_rules! declare_document_arenas {
                     + self.process.entity_count()
             }
 
-            pub(crate) fn repro_graph(self, finding: &crate::report::check::Finding) -> Result<crate::repro::selection::Graph<'a>, CodecError> {
+            pub(crate) fn repro_graph(self) -> crate::repro::selection::Graph<'a> {
                 use crate::schema::ArenaRecord;
-                let roots: std::collections::BTreeSet<&str> = finding.entity.iter().chain(&finding.related).map(String::as_str).collect();
-                let mut found = false;
-                $(found |= self.$home.$field.iter().any(|entity| roots.contains(entity.record_identity()));)*
                 let mut graph = crate::repro::selection::Graph::default();
                 $(for entity in self.$home.$field.iter() {
                     graph.add(arena_label!($field, $home), entity.record_identity());
                 })*
                 graph.index();
-                if !found { return Ok(graph); }
+                graph
+            }
+
+            pub(crate) fn repro_edges(self, graph: &mut crate::repro::selection::Graph<'a>) -> Result<(), CodecError> {
                 $(for entity in self.$home.$field.iter() {
                     graph.references(entity)?;
                 })*
@@ -1185,7 +1185,7 @@ macro_rules! declare_document_arenas {
                 for face in &self.geometry.faces {
                     graph.child(face.shell.as_str(), face.id.as_str());
                 }
-                Ok(graph)
+                Ok(())
             }
         }
 
