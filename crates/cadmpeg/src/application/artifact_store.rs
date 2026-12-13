@@ -819,6 +819,30 @@ mod tests {
             .expect("a missing source cannot alias an existing input file");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn output_preflight_allows_a_hard_link_and_the_rename_keeps_the_source_bytes() {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.bin");
+        let alias = directory.path().join("alias.bin");
+        std::fs::write(&source, b"source").unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+        let source_inode = std::fs::metadata(&source).unwrap().ino();
+
+        let destination = FileDestination {
+            path: alias.clone(),
+            overwrite: true,
+        };
+        destination.write(&source, b"output").unwrap();
+
+        assert_eq!(std::fs::read(&source).unwrap(), b"source");
+        assert_eq!(std::fs::read(&alias).unwrap(), b"output");
+        assert_eq!(std::fs::metadata(&source).unwrap().ino(), source_inode);
+        assert_ne!(std::fs::metadata(&alias).unwrap().ino(), source_inode);
+    }
+
     #[test]
     fn output_preflight_still_rejects_the_existing_source_path() {
         let directory = tempfile::tempdir().unwrap();

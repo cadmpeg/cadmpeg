@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::BTreeSet;
 
-use super::{MainLine, MainLineError, Replay, ReplayError, StateError, StateNode, TransmitError};
+use super::{MainLine, MainLineError, Replay, ReplayError, StateNode, TransmitError};
 use crate::records::node_type::{BODY, GROUP, POINT};
-use crate::records::{DeltasRecords, NodeFields, PrimaryRecords};
+use crate::records::{DeltasRecords, PrimaryRecords};
 use crate::test_support::replay::{
     embedded_partition, partition, DeltasStream, Mark, TestLimit, TestNode,
 };
@@ -48,18 +47,18 @@ fn delta_b(stream: DeltasStream) -> DeltasStream {
     stream.delta(&[], &[(10, POINT), (12, GROUP), (13, POINT)], &[])
 }
 
-/// The `SolidWorks` order: the current delta, then the main line down to the
+/// The descending order: the current delta, then the main line down to the
 /// initial mark, then the end of the stream.
-fn solidworks() -> Vec<u8> {
+fn descending_order() -> Vec<u8> {
     delta_b(delta_c(DeltasStream::new(C)).marks(&[B]))
         .marks(&[A])
         .terminator()
         .finish()
 }
 
-/// NX order: the current delta, then the main line up from the initial mark,
+/// The ascending order: the current delta, then the main line up from the initial mark,
 /// whose section also holds the next mark, then a final terminator.
-fn nx() -> Vec<u8> {
+fn ascending_order() -> Vec<u8> {
     delta_b(delta_c(DeltasStream::new(C)).marks(&[A, B]))
         .terminator()
         .finish()
@@ -67,7 +66,41 @@ fn nx() -> Vec<u8> {
 
 type Image = (u32, u16, u32, f64);
 
-fn image(node: &impl NodeFields) -> Image {
+/// The fields an image reads, from a partition or a Deltas node.
+trait ImageFields {
+    fn kind(&self) -> u16;
+    fn index(&self) -> u32;
+    fn vector(&self, name: &str) -> Option<[f64; 3]>;
+    fn byte(&self, name: &str) -> Option<u8>;
+    fn pointer(&self, name: &str) -> Option<u32>;
+}
+
+macro_rules! image_fields {
+    ($node:ty) => {
+        impl ImageFields for $node {
+            fn kind(&self) -> u16 {
+                <$node>::kind(self)
+            }
+            fn index(&self) -> u32 {
+                <$node>::index(self)
+            }
+            fn vector(&self, name: &str) -> Option<[f64; 3]> {
+                <$node>::vector(self, name)
+            }
+            fn byte(&self, name: &str) -> Option<u8> {
+                <$node>::byte(self, name)
+            }
+            fn pointer(&self, name: &str) -> Option<u32> {
+                <$node>::pointer(self, name)
+            }
+        }
+    };
+}
+
+image_fields!(crate::records::primary::Node<'_>);
+image_fields!(crate::records::deltas::node::DeltasNode<'_>);
+
+fn image(node: &impl ImageFields) -> Image {
     let value = match node.kind() {
         POINT => node.vector("pvec").unwrap()[0],
         _ => f64::from(node.byte("type").unwrap()),
@@ -134,7 +167,7 @@ fn expected_states() -> Vec<(u32, Vec<Image>)> {
 fn backward_deltas_restore_older_images_and_remove_created_nodes() {
     with_decode_context(|_ctx| {
         assert_eq!(
-            walk(&partition(&current()), &solidworks()),
+            walk(&partition(&current()), &descending_order()),
             expected_states()
         );
     });
@@ -144,8 +177,11 @@ fn backward_deltas_restore_older_images_and_remove_created_nodes() {
 fn both_section_orders_assign_each_delta_to_its_mark() {
     with_decode_context(|_ctx| {
         let partition = partition(&current());
-        assert_eq!(walk(&partition, &nx()), walk(&partition, &solidworks()));
-        for stream in [solidworks(), nx()] {
+        assert_eq!(
+            walk(&partition, &ascending_order()),
+            walk(&partition, &descending_order())
+        );
+        for stream in [descending_order(), ascending_order()] {
             let records = DeltasRecords::read(&stream).unwrap();
             let line = MainLine::read(&records).unwrap();
             let identifiers: Vec<_> = line.marks().iter().map(|mark| mark.identifier()).collect();
@@ -164,7 +200,7 @@ fn both_section_orders_assign_each_delta_to_its_mark() {
 #[test]
 fn restored_and_older_images_come_from_the_deltas_stream() {
     with_decode_context(|_ctx| {
-        let deltas = solidworks();
+        let deltas = descending_order();
         let records = DeltasRecords::read(&deltas).unwrap();
         let line = MainLine::read(&records).unwrap();
         let partition_bytes = partition(&current());
@@ -194,7 +230,7 @@ fn restored_and_older_images_come_from_the_deltas_stream() {
 #[test]
 fn a_group_joins_the_delta_whose_change_creates_it() {
     with_decode_context(|_ctx| {
-        let deltas = nx();
+        let deltas = ascending_order();
         let records = DeltasRecords::read(&deltas).unwrap();
         let line = MainLine::read(&records).unwrap();
         assert_eq!(line.deltas()[0].created_groups().count(), 0);
@@ -477,7 +513,7 @@ fn a_partition_that_does_not_frame_whole_starts_no_replay() {
     truncated.truncate(truncated.len() - 4);
     let duplicate = partition(&[TestNode::point(10, 1, 0), TestNode::point(10, 1, 1)]);
     with_decode_context(|_ctx| {
-        let stream = solidworks();
+        let stream = descending_order();
         let records = DeltasRecords::read(&stream).unwrap();
         let line = MainLine::read(&records).unwrap();
         for (bytes, error) in [
@@ -508,7 +544,7 @@ fn a_truncated_stream_gives_its_true_states_or_a_typed_error() {
     let partition_bytes = partition(&current());
     with_decode_context(|_ctx| {
         let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-        for stream in [solidworks(), nx()] {
+        for stream in [descending_order(), ascending_order()] {
             for end in 0..stream.len() {
                 if let Some(states) = replayed(&partition, &stream[..end]) {
                     assert_eq!(states, expected_states(), "cut at {end}");
@@ -523,7 +559,7 @@ fn a_corrupted_stream_ends_in_a_state_or_a_typed_error() {
     let partition_bytes = partition(&current());
     with_decode_context(|_ctx| {
         let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-        for stream in [solidworks(), nx()] {
+        for stream in [descending_order(), ascending_order()] {
             for at in 0..stream.len() {
                 for flip in [0x01, 0x80, 0xff] {
                     let mut bytes = stream.clone();
@@ -558,7 +594,7 @@ fn written_images(bytes: &[u8]) -> Vec<Image> {
 fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
     let partition_bytes = partition(&current());
     with_decode_context(|_ctx| {
-        for stream in [solidworks(), nx()] {
+        for stream in [descending_order(), ascending_order()] {
             let records = DeltasRecords::read(&stream).unwrap();
             let line = MainLine::read(&records).unwrap();
             let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
@@ -735,60 +771,11 @@ fn a_state_that_does_not_write_as_a_partition_is_a_typed_error() {
     });
 }
 
-/// The identifier and written node images of each state `MainLine::states`
-/// yields for `wanted`, with the refusal that ends it.
-fn wanted_states(stream: &[u8], wanted: &[u32]) -> Vec<Result<(u32, Vec<Image>), StateError>> {
-    let records = DeltasRecords::read(stream).unwrap();
-    let line = MainLine::read(&records).unwrap();
-    let partition_bytes = partition(&current());
-    let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-    line.states(&partition, wanted.iter().copied().collect::<BTreeSet<_>>())
-        .unwrap()
-        .map(|state| state.map(|(mark, bytes)| (mark.identifier(), written_images(&bytes))))
-        .collect()
-}
-
-#[test]
-fn states_writes_each_wanted_mark_from_the_current_mark_back() {
-    with_decode_context(|_ctx| {
-        let expected = expected_states();
-        for stream in [solidworks(), nx()] {
-            assert_eq!(
-                wanted_states(&stream, &[3, 9]),
-                vec![Ok(expected[0].clone()), Ok(expected[2].clone())]
-            );
-            assert_eq!(wanted_states(&stream, &[6]), vec![Ok(expected[1].clone())]);
-            assert_eq!(wanted_states(&stream, &[4]), Vec::new());
-        }
-    });
-}
-
-#[test]
-fn a_refused_step_ends_the_states_with_its_error() {
-    with_decode_context(|_ctx| {
-        let stream = DeltasStream::new(C)
-            .delta(&[], &[(14, POINT)], &[])
-            .marks(&[INITIAL_B])
-            .terminator()
-            .finish();
-        assert_eq!(
-            wanted_states(&stream, &[6, 9]),
-            vec![
-                Ok(expected_states()[0].clone()),
-                Err(StateError::Replay(ReplayError::RemovedAbsent {
-                    mark: 9,
-                    xmt: 14
-                })),
-            ]
-        );
-    });
-}
-
 #[test]
 fn a_written_state_frames_the_transmit_of_the_state() {
     let partition_bytes = partition(&current());
     with_decode_context(|_ctx| {
-        let stream = solidworks();
+        let stream = descending_order();
         let records = DeltasRecords::read(&stream).unwrap();
         let line = MainLine::read(&records).unwrap();
         let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();

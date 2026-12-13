@@ -167,7 +167,7 @@ cadmpeg diff part.step part_rt.step --geometry
 cadmpeg diff part.step part_rt.step --geometry --tsv
 ```
 
-Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
+Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
 
 ## Measure models
 

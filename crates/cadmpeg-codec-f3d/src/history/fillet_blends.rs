@@ -847,10 +847,15 @@ pub(crate) fn bind_treatment_edges(
         .enumerate()
     {
         if let Some(state) = state.filter(|_| available.contains(&(position, None))) {
-            let Some(states) = fillet_states(histories, &state) else {
+            let Some((transition, input, output)) = fillet_states(histories, &state) else {
                 continue;
             };
-            bind_treatment_groups(treatment, state.previous_state_id, states, &mut notes);
+            bind_treatment_groups(
+                treatment,
+                state.previous_state_id,
+                (transition, &input, &output),
+                &mut notes,
+            );
             continue;
         }
         // An unbound scope whose state pair several histories hold takes the
@@ -862,7 +867,7 @@ pub(crate) fn bind_treatment_edges(
             if !available.contains(&(position, Some(candidate))) {
                 continue;
             }
-            let Some(states) = fillet_states(histories, state) else {
+            let Some((transition, input, output)) = fillet_states(histories, state) else {
                 continue;
             };
             let mut bound = treatment.clone();
@@ -870,7 +875,7 @@ pub(crate) fn bind_treatment_edges(
             let binding = bind_treatment_groups(
                 &mut bound,
                 state.previous_state_id,
-                states,
+                (transition, &input, &output),
                 &mut candidate_notes,
             );
             let every_set_historical = bound
@@ -931,8 +936,8 @@ pub(super) fn fillet_states<'a>(
     state: &super::face_selections::FaceSelectionState,
 ) -> Option<(
     &'a AsmHistoricalTransition,
-    &'a AsmHistoricalTopology,
-    &'a AsmHistoricalTopology,
+    std::sync::Arc<AsmHistoricalTopology>,
+    std::sync::Arc<AsmHistoricalTopology>,
 )> {
     let history = histories.get(state.history)?;
     let output_state = history.states().get(state.state)?;

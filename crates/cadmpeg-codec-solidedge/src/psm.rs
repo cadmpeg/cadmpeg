@@ -176,6 +176,7 @@ impl<'a> Cluster<'a> {
 pub(crate) struct TypeTable {
     names: Vec<String>,
     links: Vec<u16>,
+    finite_relations: usize,
 }
 
 impl TypeTable {
@@ -188,8 +189,14 @@ impl TypeTable {
             return None;
         }
         let mut names = Vec::new();
+        let mut finite_relations = 0_usize;
         for expected in 0..declared {
             let (name, end) = declaration(bytes, at, expected)?;
+            if View::u16_le_at(bytes, at.checked_add(type_declaration::RELATION_WORD)?)?
+                != NO_DECLARATION
+            {
+                finite_relations = finite_relations.checked_add(1)?;
+            }
             names.push(name);
             at = end;
         }
@@ -207,7 +214,16 @@ impl TypeTable {
                 record.checked_add(type_compact_record::LINK)?,
             )?);
         }
-        Some(Self { names, links })
+        Some(Self {
+            names,
+            links,
+            finite_relations,
+        })
+    }
+
+    /// The number of declarations whose relation word is finite (§3.2).
+    pub(crate) fn finite_relations(&self) -> usize {
+        self.finite_relations
     }
 
     /// The class name of an object of form `form` whose space-map item has

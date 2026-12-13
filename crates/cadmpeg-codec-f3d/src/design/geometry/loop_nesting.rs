@@ -2,7 +2,10 @@
 //! Divide whole-loop regions into the atomic regions of the sketch's loop
 //! nesting.
 
-use super::{profile_boundary, CodecError, DecodeContext, ProfileBoundary, ProfileGeometryWork};
+use super::{
+    profile_boundary, CodecError, DecodeContext, ProfileBoundary, ProfileEntities,
+    ProfileGeometryWork,
+};
 use crate::design::profiles::SketchProfileRegion;
 
 /// The atomic whole-loop regions that cover `regions`, when a region holds a
@@ -29,8 +32,9 @@ pub(in crate::design) fn atomic_loop_regions(
         return Ok(None);
     }
     let mut boundaries = Vec::new();
+    let sources = ProfileEntities::new(entities);
     for profile in &sketch.profiles {
-        let Some(boundary) = profile_boundary(profile, entities, tolerance, work, ctx)? else {
+        let Some(boundary) = profile_boundary(profile, &sources, tolerance, work, ctx)? else {
             return Ok(None);
         };
         boundaries.push(boundary);

@@ -1487,6 +1487,53 @@ fn loop_edge_count(
     })
 }
 
+pub(crate) fn extrude_termination_changed_support(operand: &DesignFaceOperand) -> Option<i64> {
+    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+        return None;
+    }
+    let [node] = operand.recipe_nodes.as_slice() else {
+        return None;
+    };
+    if !matches!(operand.recipe_program.as_slice(), [0, -1 | 0, 2, ..])
+        || !node
+            .recipe_structure
+            .as_ref()?
+            .has_valid_operand_ordinals(&operand.recipe_references)
+    {
+        return None;
+    }
+    let reference = operand.recipe_references.first()?;
+    let active_faces = if reference.candidate_faces.is_empty() {
+        &reference.alternate_selector_faces
+    } else {
+        &reference.candidate_faces
+    };
+    if active_faces.is_empty() {
+        return None;
+    }
+    let mut selected = None;
+    for face in active_faces {
+        let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+        let mut contexts = operand
+            .historical_support_contexts
+            .iter()
+            .filter(|context| context.active_face_slot == slot);
+        let context = contexts.next()?;
+        if contexts.next().is_some() || context.preceding_face_slots.is_empty() {
+            return None;
+        }
+        for changed in &context.changed_preceding_face_slots {
+            if !context.preceding_face_slots.contains(changed)
+                || selected.is_some_and(|prior| prior != *changed)
+            {
+                return None;
+            }
+            selected = Some(*changed);
+        }
+    }
+    selected
+}
+
 fn resolve_face_operand_support_candidate(operand: &DesignFaceOperand) -> Option<i64> {
     let reference = operand.recipe_references.first()?;
     let active_faces = if reference.candidate_faces.is_empty() {
@@ -1632,8 +1679,8 @@ fn has_nested_bounded_face_history_candidates(operand: &DesignFaceOperand) -> bo
 /// bounded recipe contains support references but no active face lane.
 ///
 /// This is a candidate-generation proof, not a selection proof. The caller
-/// requires one candidate face coincident with the profile sketch before
-/// binding it to the operand.
+/// must reduce the returned faces to one plane coincident with the profile
+/// sketch before binding it to the operand.
 fn extrude_start_plane_geometry_candidates(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -1717,9 +1764,6 @@ pub(crate) fn extrude_start_plane_candidate(
     if candidates.is_empty() {
         candidates =
             extrude_start_plane_geometry_candidates(group, resolution.operands, resolution.faces)?;
-        if candidates.len() != 1 {
-            return None;
-        }
     }
     candidates.retain(|candidate| {
         face_coincident_with_sketch(
@@ -2207,6 +2251,55 @@ pub(crate) mod tests {
         })).unwrap();
         operand.recipe_references = vec![reference(10, "selected", 201)];
         operand
+    }
+
+    #[test]
+    fn termination_support_selects_one_changed_predecessor() {
+        let mut operand = legacy_face_candidate_limit_fixture();
+        operand.recipe_program[2] = 2;
+        for ordinal in 1..8 {
+            let mut context_reference = reference(100 + ordinal, "context", 500 + ordinal);
+            context_reference.selector_offset = u64::try_from(ordinal).unwrap();
+            context_reference.token_offset = u64::try_from(ordinal).unwrap();
+            operand.recipe_references.push(context_reference);
+        }
+        operand.recipe_references[0].candidate_faces = vec![face(70), face(80), face(90)];
+        let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+        structure.prelude[0] = 2;
+        for side in &mut structure.sides {
+            side.scalars = vec![3, 4];
+        }
+        operand.historical_support_contexts = vec![
+            support(70, &[(10, 4), (20, 4)]),
+            support(80, &[(30, 4)]),
+            support(90, &[(10, 4), (20, 4)]),
+        ];
+        operand.historical_support_contexts[2].changed_preceding_face_slots = vec![20];
+        assert_eq!(
+            super::extrude_termination_changed_support(&operand),
+            Some(20)
+        );
+        operand.recipe_program[1] = 0;
+        assert_eq!(
+            super::extrude_termination_changed_support(&operand),
+            Some(20)
+        );
+        operand.recipe_program[2] = 3;
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+        operand.recipe_program[2] = 2;
+        operand.historical_support_contexts[0].changed_preceding_face_slots = vec![10];
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+        operand.historical_support_contexts[0]
+            .changed_preceding_face_slots
+            .clear();
+        operand.historical_support_contexts.pop();
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+        operand
+            .historical_support_contexts
+            .push(support(90, &[(10, 4), (20, 4)]));
+        operand.historical_support_contexts[2].changed_preceding_face_slots = vec![20];
+        operand.recipe_nodes[0].recipe_structure = None;
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
     }
 
     #[test]

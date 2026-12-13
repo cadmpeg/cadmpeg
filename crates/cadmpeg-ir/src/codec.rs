@@ -26,7 +26,7 @@ use crate::source_fidelity::SourceFidelity;
 use crate::ContainerSummary;
 use cadmpeg_core::decode::tree::{XmlNote, XmlUnread};
 use cadmpeg_core::decode::{
-    ArenaClass, ContentScope, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    ArenaClass, ContentScope, DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy,
     InspectOptions, LimitScope, ResourceLimits, View, WholeInput,
 };
 use cadmpeg_core::dialect::{DialectLayers, FormatIdentity};
@@ -101,13 +101,26 @@ impl fmt::Display for Confidence {
 /// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
-    /// How much of the source to transfer.
-    pub depth: DecodeDepth,
+    /// What the caller reads of the source.
+    pub demand: DecodeDemand,
     /// Resource limits governing the decode.
     pub policy: DecodePolicy,
     /// The entries of the completed decode report on which the caller
     /// refuses the decode (§3.3). The default refuses none.
     pub strictness: Strictness,
+}
+
+/// Whether a decode records the content digest of the document it returns
+/// (§3.1, Rule B).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContentDigest {
+    /// Record it: a CADIR write states it, and a write to the source's format
+    /// compares the document with it.
+    #[default]
+    Record,
+    /// Record none, for a caller that reads no digest. The decode gives up
+    /// the same records past a bound of §2.5 as one that records it.
+    Omit,
 }
 
 /// A decoded document plus its loss report.
@@ -208,6 +221,7 @@ pub struct DecodeBody {
     pub notes: Vec<String>,
     /// Complete source-to-result accounting.
     pub transfer_ledger: TransferLedger,
+    omitted: std::collections::BTreeSet<cadmpeg_core::decode::Product>,
 }
 
 impl DecodeBody {
@@ -220,7 +234,15 @@ impl DecodeBody {
             losses: Vec::new(),
             notes: Vec::new(),
             transfer_ledger: TransferLedger::default(),
+            omitted: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Records that the decoder skipped `product`, which the source holds,
+    /// because the session's demand does not read it. The wrapper lists it
+    /// in the document's `omitted` and charges `decode/demand.not-delivered`.
+    pub fn omit(&mut self, product: cadmpeg_core::decode::Product) {
+        self.omitted.insert(product);
     }
 
     /// Charges `decode/depth.not-delivered` for `class` where the source
@@ -259,7 +281,25 @@ impl DecodeResult {
         format: FormatId,
         strictness: &Strictness,
     ) -> Result<Self, DecodeFailure> {
-        Self::from_decoded_inner(ctx, decoded, format, strictness, true)
+        Self::from_decoded_inner(
+            ctx,
+            decoded,
+            format,
+            strictness,
+            Some(ContentDigest::Record),
+        )
+    }
+
+    /// [`Self::from_decoded`], recording the content digest only where
+    /// `digest` asks for it.
+    pub fn from_decoded_with(
+        ctx: &DecodeContext<'_>,
+        decoded: Decoded,
+        format: FormatId,
+        strictness: &Strictness,
+        digest: ContentDigest,
+    ) -> Result<Self, DecodeFailure> {
+        Self::from_decoded_inner(ctx, decoded, format, strictness, Some(digest))
     }
 
     /// Finalizes backend output with classification, depth, normalization, and
@@ -276,7 +316,7 @@ impl DecodeResult {
         format: FormatId,
         strictness: &Strictness,
     ) -> Result<Self, DecodeFailure> {
-        Self::from_decoded_inner(ctx, decoded, format, strictness, false)
+        Self::from_decoded_inner(ctx, decoded, format, strictness, None)
     }
 
     fn from_decoded_inner(
@@ -284,18 +324,18 @@ impl DecodeResult {
         decoded: Decoded,
         format: FormatId,
         strictness: &Strictness,
-        record_digests: bool,
+        digest: Option<ContentDigest>,
     ) -> Result<Self, DecodeFailure> {
         crate::document::check_state_chain_limit(&decoded.ir, &ctx.policy().limits)?;
-        let mut result = DecodeResult::new(decoded, format, ctx.depth(), ctx.policy())?;
+        let mut result = DecodeResult::new(decoded, format, ctx.demand(), ctx.policy())?;
         result.charge_unread_xml(ctx);
         result.name_dropped_records(ctx)?;
         result.give_up_repeated_ids(ctx, format)?;
         if !ctx.container_only() {
             result.widen_vertex_tolerances(ctx.policy());
         }
-        if record_digests {
-            result.record_content_digest(ctx, format)?;
+        if let Some(digest) = digest {
+            result.record_content_digest(ctx, format, digest)?;
         }
         if result.report().format() != format.as_str() {
             return Err(CodecError::WrongFormat(format!(
@@ -358,9 +398,11 @@ impl DecodeResult {
     /// A document without source metadata yields an unclassified report for
     /// `format`, the codec's registry format. The document records the scope
     /// of the depth the backend's transfer state reports, less each class
-    /// `requested` excludes that the document leaves empty; each class
-    /// `requested` names that the document lacks adds an error loss, unless
-    /// the body already charges it through [`DecodeBody::source_holds`].
+    /// the depth of `demand` excludes that the document leaves empty; each
+    /// class that depth names that the document lacks adds an error loss,
+    /// unless the body already charges it through [`DecodeBody::source_holds`].
+    /// Each product the body omits ([`DecodeBody::omit`]) is listed in the
+    /// document's `omitted` and adds an info loss.
     ///
     /// The normalizer runs under `policy`, the decode's own. Only a refusal
     /// that stops the session refuses the decode; where the normalizer gives
@@ -370,14 +412,28 @@ impl DecodeResult {
     fn new(
         decoded: Decoded,
         format: FormatId,
-        requested: DecodeDepth,
+        demand: impl Into<DecodeDemand>,
         policy: &DecodePolicy,
     ) -> Result<Self, CodecError> {
+        let demand = demand.into();
         let Decoded {
             mut ir,
             mut body,
             source_fidelity,
         } = decoded;
+        let requested = demand.depth();
+        for product in std::mem::take(&mut body.omitted) {
+            debug_assert!(
+                !demand.wants(product),
+                "the {format} decoder skipped {product}, which the demand reads"
+            );
+            ir.omitted_mut().insert(product);
+            body.losses
+                .push(DecodeLossCode::DemandNotDelivered { product }.note(format!(
+                    "the source holds {product}, which the caller does not read, so the \
+                     {format} decoder did not decode it"
+                )));
+        }
         let scope = recorded_scope(&ir, body.transfer.depth().scope(), requested.scope());
         ir.set_scope(scope);
         for class in scope.missing_from(requested.scope()) {
@@ -512,10 +568,15 @@ impl DecodeResult {
     /// writes the first container past it before it is refused. A refused
     /// walk stops in the record it was refused in, so the wrapper walks again
     /// after each give-up.
+    ///
+    /// Under [`ContentDigest::Omit`] the walks write no JSON: each finds what
+    /// the written walk finds and stops where it stops, and no digest is
+    /// recorded.
     fn record_content_digest(
         &mut self,
         ctx: &DecodeContext<'_>,
         format: FormatId,
+        content: ContentDigest,
     ) -> Result<(), CodecError> {
         let policy = DecodePolicy {
             limits: ResourceLimits {
@@ -531,7 +592,17 @@ impl DecodeResult {
         let walk = |ir: &CadIr| {
             let arena = DecodeArena::new();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-            let (digest, mut measured) = crate::hash::measured_content_digest(&ctx, ir, spool);
+            let (digest, mut measured) = match content {
+                ContentDigest::Record => {
+                    let (rendering, measured) =
+                        crate::hash::measured_content_digest(&ctx, ir, spool);
+                    (rendering.map(Some), measured)
+                }
+                ContentDigest::Omit => {
+                    let (walked, measured) = crate::hash::measured_bounds(&ctx, ir);
+                    (walked.map(|()| None), measured)
+                }
+            };
             if matches!(
                 digest,
                 Err(crate::hash::DigestError::CanonicalJson(
@@ -540,7 +611,11 @@ impl DecodeResult {
                     )
                 )) if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
             ) {
-                if let Ok(full) = crate::hash::measure_document_bounds(ir) {
+                let full = match content {
+                    ContentDigest::Record => crate::hash::measure_document_bounds(ir),
+                    ContentDigest::Omit => crate::hash::probe_document_bounds(ir),
+                };
+                if let Ok(full) = full {
                     measured = full;
                 }
             }
@@ -581,7 +656,9 @@ impl DecodeResult {
                     fields.into_iter().collect::<Vec<_>>().join(", ")
                 )));
         }
-        let rendering = digest.map_err(CodecError::from)?;
+        let Some(rendering) = digest.map_err(CodecError::from)? else {
+            return Ok(());
+        };
         self.source_fidelity.content_digest = Some(rendering.content_digest());
         if spool.is_some() && measured.records.is_empty() && measured.outside.is_empty() {
             self.rendering = Some(rendering);
@@ -784,6 +861,18 @@ pub trait CodecBackend {
     /// [`Codec::decode`] wrapper acquires the root and finalizes the
     /// context around this call.
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError>;
+
+    /// Records into `decoded` the codec digests (§3.1, Rule B) that this
+    /// codec's writer compares a document with. The wrapper calls it on the
+    /// result of [`Self::decode_impl`] where the decode records its content
+    /// digest ([`ContentDigest::Record`]).
+    fn record_codec_digests(
+        &self,
+        _ctx: &DecodeContext<'_>,
+        _decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
 }
 
 mod sealed {
@@ -887,13 +976,15 @@ pub trait Codec: sealed::Sealed {
 
     /// Decodes an acquired root in the caller's detection session, under the
     /// session's policy and requested depth, and applies `strictness` as
-    /// [`Self::decode`] does.
+    /// [`Self::decode`] does. `digest` says whether the result records its
+    /// content digest.
     /// The caller finishes the session after this method returns.
     fn decode_with_context(
         &self,
         ctx: &DecodeContext<'_>,
         root: View<'_>,
         strictness: &Strictness,
+        digest: ContentDigest,
     ) -> Result<DecodeResult, DecodeFailure>;
 }
 
@@ -974,8 +1065,10 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         options: &DecodeOptions,
     ) -> Result<DecodeResult, DecodeFailure> {
         let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &options.policy, options.depth)?;
-        let result = self.decode_with_context(&ctx, root, &options.strictness);
+        let (ctx, root) =
+            DecodeContext::read_root(reader, &arena, &options.policy, options.demand)?;
+        let result =
+            self.decode_with_context(&ctx, root, &options.strictness, ContentDigest::Record);
         ctx.finish_session()?;
         result
     }
@@ -985,9 +1078,15 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
         strictness: &Strictness,
+        digest: ContentDigest,
     ) -> Result<DecodeResult, DecodeFailure> {
-        let decoded = self.decode_impl(ctx, root)?;
-        DecodeResult::from_decoded(ctx, decoded, C::FORMAT, strictness)
+        let arena = DecodeArena::new();
+        let mut decoded = ctx.with_arena(&arena, |ctx| self.decode_impl(ctx, root))?;
+        drop(arena);
+        if digest == ContentDigest::Record {
+            self.record_codec_digests(ctx, &mut decoded)?;
+        }
+        DecodeResult::from_decoded_with(ctx, decoded, C::FORMAT, strictness, digest)
     }
 }
 

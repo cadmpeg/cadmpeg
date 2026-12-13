@@ -242,30 +242,6 @@
             "sequence": 2
           },
           {
-            "id": "iges:physical:card#4",
-            "line_ending": "0a",
-            "offset": 243,
-            "payload": "2020202020313034202020202020203120202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303030304420202020202031",
-            "section": "directory",
-            "sequence": 1
-          },
-          {
-            "id": "iges:physical:card#5",
-            "line_ending": "0a",
-            "offset": 324,
-            "payload": "2020202020313034202020202020203020202020202020302020202020202031202020202020203320202020202020202020202020202020202020434f4e494320202020202020304420202020202032",
-            "section": "directory",
-            "sequence": 2
-          },
-          {
-            "id": "iges:physical:card#6",
-            "line_ending": "0a",
-            "offset": 405,
-            "payload": "3130342c312c302c302c302c2d342c302c302c322c312c2d322c313b20202020202020202020202020202020202020202020202020202020202020202020202020202020202020315020202020202031",
-            "section": "parameter",
-            "sequence": 1
-          },
-          {
             "id": "iges:physical:card#7",
             "line_ending": "0a",
             "offset": 486,
@@ -319,104 +295,6 @@
             "parameter_line_end": 2,
             "parameter_line_start": 1,
             "parameter_start": 1,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 104
-                }
-              },
-              {
-                "end": 5,
-                "start": 4,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 7,
-                "start": 6,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 9,
-                "start": 8,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 11,
-                "start": 10,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 14,
-                "start": 12,
-                "value": {
-                  "kind": "integer",
-                  "value": -4
-                }
-              },
-              {
-                "end": 16,
-                "start": 15,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 18,
-                "start": 17,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 20,
-                "start": 19,
-                "value": {
-                  "kind": "integer",
-                  "value": 2
-                }
-              },
-              {
-                "end": 22,
-                "start": 21,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 25,
-                "start": 23,
-                "value": {
-                  "kind": "integer",
-                  "value": -2
-                }
-              },
-              {
-                "end": 27,
-                "start": 26,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              }
-            ],
             "property_links": [],
             "references": [],
             "reserved": [

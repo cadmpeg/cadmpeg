@@ -920,7 +920,7 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
             .source_fidelity()
             .annotations
             .exactness()
-            .get(&subd.id.to_string())
+            .get(subd.id.as_str())
             .map(cadmpeg_ir::ExactnessNote::entity),
         Some(cadmpeg_ir::Exactness::Derived)
     );

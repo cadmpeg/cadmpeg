@@ -88,3 +88,36 @@ fn non_root_component_link_references_patch_and_decode_without_coercion() {
     assert_eq!(link.references.components_root, 72);
     assert_eq!(link.layout().display_name(), "Renamed!!");
 }
+
+#[test]
+fn single_body_component_link_has_no_unresolved_placement_loss() {
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_act_component_links(&[(4, 0)])),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| { loss.code != crate::loss::F3dLossCode::ActComponentLinkUnresolved.kind() }));
+    assert_eq!(f3d_native(decoded.ir()).act_component_links.len(), 1);
+}
+
+#[test]
+fn multiple_component_links_keep_unread_product_roles_as_a_loss() {
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_act_component_links(&[(3, 0), (4, 0)])),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == crate::loss::F3dLossCode::ActComponentLinkUnresolved.kind() }));
+    assert_eq!(f3d_native(decoded.ir()).act_component_links.len(), 2);
+}

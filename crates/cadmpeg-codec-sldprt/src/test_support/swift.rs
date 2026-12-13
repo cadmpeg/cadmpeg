@@ -1,5 +1,6 @@
 use super::container::{make_block, outer_header, sldprt_with_body};
 use super::parasolid::owned_triangle;
+use super::parasolid::triangle_sheet;
 
 struct Entity {
     class: &'static str,
@@ -36,7 +37,7 @@ impl Entity {
 }
 
 pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
-    let body = owned_triangle(0, 700, 0.0);
+    let body = triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body();
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(
         0x42,
@@ -67,7 +68,8 @@ pub(crate) const NOTE_KEYWORDS: &[u8] = br#"<Keywords Name="Part"><Configuration
 /// A part whose Keywords history holds a note and whose `SWIFT/Schema` stream
 /// holds the diameter annotation of [`empty_hole_pattern_nominal_fixture`].
 pub(crate) fn note_and_swift_fixture() -> Vec<u8> {
-    let mut source = sldprt_with_body(&owned_triangle(0, 700, 0.0));
+    let body = triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body();
+    let mut source = sldprt_with_body(&body);
     source.extend(make_block(0x42, "swXmlContents/KeyWords", NOTE_KEYWORDS));
     source.extend(make_block(
         0x40,

@@ -17,6 +17,12 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     t: f64,
 ) -> Result<Option<usize>, EvaluationRefusal> {
     let admission = admission.into();
+    let mut steps = 0_usize;
+    let span = bspline_span_counting(knots, degree, count, t, &mut steps);
+    if !super::charges_each_step() && steps <= admission.work_allowance() {
+        admission.work(steps)?;
+        return Ok(span);
+    }
     admission.work(0)?;
     let Some(required) = count
         .checked_add(degree)
@@ -50,6 +56,41 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
         }
     }
     Ok(Some(lo))
+}
+
+/// [`bspline_span`] without charges, counting in `steps` the steps of its
+/// search.
+fn bspline_span_counting(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    steps: &mut usize,
+) -> Option<usize> {
+    let required = count.checked_add(degree)?.checked_add(1)?;
+    if count <= degree || knots.len() < required {
+        return None;
+    }
+    if t >= knots[count] {
+        return Some(count - 1);
+    }
+    if t <= knots[degree] || count - degree == 1 {
+        return Some(degree);
+    }
+    let mut lo = degree;
+    let mut hi = count;
+    while lo < hi {
+        *steps += 1;
+        let mid = usize::midpoint(lo, hi);
+        if t < knots[mid] {
+            hi = mid;
+        } else if t >= knots[mid + 1] {
+            lo = mid + 1;
+        } else {
+            return Some(mid);
+        }
+    }
+    Some(lo)
 }
 
 /// Non-zero basis function values at `t` for the given span (Cox–de Boor).
@@ -97,6 +138,22 @@ pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
     values: &mut [f64],
 ) -> Result<Option<()>, EvaluationRefusal> {
     let admission = admission.into();
+    if !super::charges_each_step()
+        && Some(values.len()) == degree.checked_add(1)
+        && fill_bspline_basis_ratios(knots, degree, span, t, values).is_some()
+    {
+        // The steps that the charged recurrence below takes when every
+        // knot ratio is finite.
+        let work = if degree > 1 {
+            degree.checked_mul(degree + 3).map(|steps| steps / 2 + 1)
+        } else {
+            Some(0)
+        };
+        if let Some(work) = work.filter(|work| *work <= admission.work_allowance()) {
+            admission.work(work)?;
+            return Ok(Some(()));
+        }
+    }
     admission.work(0)?;
     if Some(values.len()) != degree.checked_add(1) {
         return Ok(None);
@@ -162,8 +219,46 @@ pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
     Ok(Some(()))
 }
 
+/// The recurrence of [`fill_bspline_basis`] without charges where each knot
+/// distance and its sum is finite. `None` states another case, which the
+/// charged recurrence decides.
+fn fill_bspline_basis_ratios(
+    knots: &[f64],
+    degree: usize,
+    span: usize,
+    t: f64,
+    values: &mut [f64],
+) -> Option<()> {
+    values[0] = 1.0;
+    for j in 1..=degree {
+        let mut saved = 0.0;
+        for r in 0..j {
+            let value = FiniteReal::new(values[r])?;
+            let right = FiniteReal::new(knots[span + r + 1] - t)?;
+            let left = FiniteReal::new(t - knots[span + 1 - j + r])?;
+            let denominator = FiniteReal::new(right.get() + left.get())?;
+            let [right_term, left_term] =
+                scaled_ratio_products(value, denominator, [right, left])?.map(FiniteReal::get);
+            values[r] = saved + right_term;
+            saved = left_term;
+        }
+        values[j] = saved;
+    }
+    Some(())
+}
+
 /// Inspect the finite range of a basis, admitting input-sized visits first.
 pub(super) fn all_finite(scratch: &decode::Scratch<'_, '_>, values: &[f64]) -> Option<bool> {
+    let first_non_finite = values.iter().position(|value| !value.is_finite());
+    let steps = if values.len() > 2 {
+        first_non_finite.map_or(values.len(), |index| index + 1)
+    } else {
+        0
+    };
+    if !super::charges_each_step() && steps <= scratch.admission.work_allowance() {
+        scratch.work(steps)?;
+        return Some(first_non_finite.is_none());
+    }
     scratch.work(0)?;
     for value in values {
         if values.len() > 2 {
@@ -204,6 +299,9 @@ pub(super) fn bspline_basis_derivative(
     }
     let degree_real = f64_from_index(degree)?;
     let lower = bspline_basis(scratch, knots, degree - 1, span, t)?;
+    if let Some(values) = finite_derivative_level(scratch, knots, degree, span, &lower) {
+        return Some(values);
+    }
     let lower_start = span - (degree - 1);
     scratch.support_values((0..degree.checked_add(1)?).map(|local| {
         let index = span - degree + local;
@@ -248,6 +346,58 @@ pub(super) fn bspline_basis_derivative(
     }))
 }
 
+/// One derivative level over `lower`, the level below it, as
+/// [`bspline_basis_derivative`] forms it when every knot difference is
+/// finite, with the steps of its inline window paid in one charge. `None`
+/// states another case, or a slice that cannot pay at once, and charges
+/// nothing.
+fn finite_derivative_level(
+    scratch: &decode::Scratch<'_, '_>,
+    knots: &[f64],
+    degree: usize,
+    span: usize,
+    lower: &[f64],
+) -> Option<decode::SupportValues<f64>> {
+    let len = degree.checked_add(1)?;
+    if super::charges_each_step()
+        || len > decode::INLINE_SUPPORT
+        || len > scratch.admission.work_allowance()
+    {
+        return None;
+    }
+    let degree_real = f64_from_index(degree)?;
+    let lower_start = span - (degree - 1);
+    let lower_at = |global: usize| {
+        global
+            .checked_sub(lower_start)
+            .and_then(|at| lower.get(at))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let mut values = [0.0; decode::INLINE_SUPPORT];
+    for (local, value) in values[..len].iter_mut().enumerate() {
+        let index = span - degree + local;
+        let left_denominator = knots[index + degree] - knots[index];
+        let right_denominator = knots[index + degree + 1] - knots[index + 1];
+        if !left_denominator.is_finite() || !right_denominator.is_finite() {
+            return None;
+        }
+        let left = if left_denominator == 0.0 {
+            0.0
+        } else {
+            degree_real * lower_at(index) / left_denominator
+        };
+        let right = if right_denominator == 0.0 {
+            0.0
+        } else {
+            degree_real * lower_at(index + 1) / right_denominator
+        };
+        *value = left - right;
+    }
+    scratch.work(len)?;
+    Some(decode::SupportValues::Inline { values, len })
+}
+
 /// The basis has `degree + 1` values, at most the admitted control count.
 pub(super) fn bspline_basis_second_derivative(
     scratch: &decode::Scratch<'_, '_>,
@@ -264,6 +414,9 @@ pub(super) fn bspline_basis_second_derivative(
     }
     let degree_real = f64_from_index(degree)?;
     let lower = bspline_basis_derivative(scratch, knots, degree - 1, span, t)?;
+    if let Some(values) = finite_derivative_level(scratch, knots, degree, span, &lower) {
+        return Some(values);
+    }
     let lower_start = span - (degree - 1);
     scratch.support_values((0..degree.checked_add(1)?).map(|local| {
         let index = span - degree + local;

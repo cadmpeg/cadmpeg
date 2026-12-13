@@ -190,3 +190,15 @@ fn paired_declaration_words_preserve_all_class_routes() {
         assert_eq!(table.class_name(2, 0), Some("Gamma"));
     }
 }
+
+#[test]
+fn finite_declaration_relation_preserves_suffix_and_compact_links() {
+    let mut bytes = type_table(&["Alpha", "Beta"], &[1, 0]);
+    bytes[42..44].copy_from_slice(&7_u16.to_le_bytes());
+    let table = TypeTable::parse(&bytes).expect("finite relation declaration");
+    assert_eq!(table.finite_relations(), 1);
+    assert_eq!(table.class_name(0, 0), Some("Beta"));
+    assert_eq!(table.class_name(1, 0), Some("Alpha"));
+    bytes.push(0);
+    assert!(TypeTable::parse(&bytes).is_none());
+}

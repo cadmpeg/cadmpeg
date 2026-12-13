@@ -17,6 +17,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
+use super::{FastMap, FastSet};
+
 use super::attributes::unknown_record_id;
 use super::geometry::{
     analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface, edge_curve_sense,
@@ -30,9 +32,9 @@ use super::{count_kind, id, AsmBrep, Carriers, DecodePurpose, Reachable, WireShe
 pub(super) fn decode_analytic_carriers(
     records: &[Record],
 ) -> Result<(Carriers, HashSet<i64>), cadmpeg_core::CodecError> {
-    let mut surface_geo: HashMap<i64, SurfaceGeometry> = HashMap::new();
+    let mut surface_geo: FastMap<i64, SurfaceGeometry> = FastMap::default();
     let mut inward_normal_surfaces = HashSet::new();
-    let mut curve_geo: HashMap<i64, CurveGeometry> = HashMap::new();
+    let mut curve_geo: FastMap<i64, CurveGeometry> = FastMap::default();
     for r in records {
         if is_analytic_surface(r.head()) {
             if let Some((geometry, inward)) = decode_surface(r) {
@@ -609,8 +611,8 @@ pub(super) fn collect_wire_topology(
     let TopologyContext {
         by_index, format, ..
     } = inputs;
-    let mut wire_edges_by_shell = HashMap::<i64, Vec<i64>>::new();
-    let mut free_vertices_by_shell = HashMap::<i64, Vec<i64>>::new();
+    let mut wire_edges_by_shell = FastMap::<i64, Vec<i64>>::default();
+    let mut free_vertices_by_shell = FastMap::<i64, Vec<i64>>::default();
     let mut saved_free_edges = Vec::new();
     if let Some(limit) = saved_entity_limit {
         for edge in records {
@@ -629,15 +631,15 @@ pub(super) fn collect_wire_topology(
     }
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
     // A coedge has one owner, so each is walked by at most one wire.
-    let mut walked_coedges = HashSet::new();
+    let mut walked_coedges = FastSet::default();
     for shell in records.iter().filter(|record| record.head() == "shell") {
         out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = i64::try_from(shell.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
-        let mut wire_guard = HashSet::new();
-        let mut shell_edges = HashSet::new();
-        let mut shell_vertices = HashSet::new();
+        let mut wire_guard = FastSet::default();
+        let mut shell_edges = FastSet::default();
+        let mut shell_vertices = FastSet::default();
         for root in shell_wire_roots(shell, by_index, &subshell_shells) {
             let mut wire_ref = Some(root);
             while let Some(wire_index) = wire_ref {
@@ -658,7 +660,7 @@ pub(super) fn collect_wire_topology(
                     _ => None,
                 };
                 let mut wire_edges = Vec::new();
-                let mut wire_edge_set = HashSet::new();
+                let mut wire_edge_set = FastSet::default();
                 if let Some(first_coedge) = wire.ref_at(4) {
                     let mut coedge_ref = Some(first_coedge);
                     while let Some(coedge_index) = coedge_ref {
@@ -897,7 +899,7 @@ pub(super) fn classify_edge_curve_senses(
 pub(super) fn ring_coedges(
     loop_rec: &Record,
     by_index: &HashMap<i64, &Record>,
-    kept: &HashSet<i64>,
+    kept: &FastSet<i64>,
     format: IdFormat,
 ) -> Vec<CoedgeId> {
     let id = |i: i64| CoedgeId::from(super::id(format, i));
@@ -906,7 +908,7 @@ pub(super) fn ring_coedges(
         return out;
     };
     let mut cur = Some(first);
-    let mut guard = HashSet::new();
+    let mut guard = FastSet::default();
     while let Some(ci) = cur {
         if !guard.insert(ci) || !kept.contains(&ci) {
             break;
@@ -926,13 +928,13 @@ pub(super) fn ring_coedges(
 pub(super) fn loop_chain(
     face_rec: &Record,
     by_index: &HashMap<i64, &Record>,
-    kept: &HashSet<i64>,
+    kept: &FastSet<i64>,
     format: IdFormat,
 ) -> Vec<LoopId> {
     let id = |i: i64| LoopId::from(super::id(format, i));
     let mut out = Vec::new();
     let mut cur = face_rec.ref_at(4);
-    let mut guard = HashSet::new();
+    let mut guard = FastSet::default();
     while let Some(li) = cur {
         if !guard.insert(li) {
             break;
@@ -955,9 +957,9 @@ fn face_chain(
     first: Option<i64>,
     owned: impl Fn(&Record) -> bool,
     by_index: &HashMap<i64, &Record>,
-    kept: &HashSet<i64>,
+    kept: &FastSet<i64>,
     format: IdFormat,
-    guard: &mut HashSet<i64>,
+    guard: &mut FastSet<i64>,
     out: &mut Vec<FaceId>,
 ) {
     let mut cur = first;
@@ -981,17 +983,17 @@ fn face_chain(
 pub(super) fn subshell_ancestor_shells(
     records: &[Record],
     by_index: &HashMap<i64, &Record>,
-) -> Result<HashMap<i64, i64>, cadmpeg_core::CodecError> {
-    let mut out = HashMap::new();
+) -> Result<FastMap<i64, i64>, cadmpeg_core::CodecError> {
+    let mut out = FastMap::default();
     // A subshell's owner chain ends where its owning subshell's chain ends:
     // at the same shell, or at none when the chain breaks or cycles.
-    let mut resolved: HashMap<i64, Option<i64>> = HashMap::new();
+    let mut resolved: FastMap<i64, Option<i64>> = FastMap::default();
     for record in records.iter().filter(|record| record.head() == "subshell") {
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
         let mut path = vec![index];
-        let mut on_path = HashSet::from([index]);
+        let mut on_path = FastSet::from_iter([index]);
         let mut current: &Record = record;
         let shell = loop {
             let Some(owner) = current.ref_at(3) else {
@@ -1026,8 +1028,8 @@ pub(super) fn subshell_ancestor_shells(
 pub(super) fn shell_faces(
     shell: &Record,
     by_index: &HashMap<i64, &Record>,
-    subshell_shells: &HashMap<i64, i64>,
-    kept: &HashSet<i64>,
+    subshell_shells: &FastMap<i64, i64>,
+    kept: &FastSet<i64>,
     format: IdFormat,
 ) -> Vec<FaceId> {
     let mut out = Vec::new();
@@ -1035,7 +1037,7 @@ pub(super) fn shell_faces(
         return out;
     };
     let in_shell = |owner: i64| resolves_to_shell(owner, shell_index, subshell_shells);
-    let mut faces = HashSet::new();
+    let mut faces = FastSet::default();
     face_chain(
         shell.ref_at(5),
         |face| face.ref_at(5) == Some(shell_index),
@@ -1046,7 +1048,7 @@ pub(super) fn shell_faces(
         &mut out,
     );
     let mut pending = shell.ref_at(4).into_iter().collect::<Vec<_>>();
-    let mut guard = HashSet::new();
+    let mut guard = FastSet::default();
     while let Some(index) = pending.pop() {
         if !guard.insert(index) {
             break;
@@ -1077,7 +1079,7 @@ pub(super) fn shell_faces(
 }
 
 /// Whether `owner` is `shell` or a subshell whose ancestor is `shell`.
-fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &HashMap<i64, i64>) -> bool {
+fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &FastMap<i64, i64>) -> bool {
     owner == shell || subshell_shells.get(&owner) == Some(&shell)
 }
 
@@ -1085,14 +1087,14 @@ fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &HashMap<i64, i64>
 pub(super) fn shell_wire_roots(
     shell: &Record,
     by_index: &HashMap<i64, &Record>,
-    subshell_shells: &HashMap<i64, i64>,
+    subshell_shells: &FastMap<i64, i64>,
 ) -> Vec<i64> {
     let mut out = shell.ref_at(6).into_iter().collect::<Vec<_>>();
     let Ok(shell_index) = i64::try_from(shell.index) else {
         return out;
     };
     let mut pending = shell.ref_at(4).into_iter().collect::<Vec<_>>();
-    let mut guard = HashSet::new();
+    let mut guard = FastSet::default();
     while let Some(index) = pending.pop() {
         if !guard.insert(index) {
             break;
@@ -1131,16 +1133,16 @@ pub(super) fn owned_child<'a>(
     })
 }
 
-pub(super) fn shell_chain(
+pub(super) fn shell_chain<S: std::hash::BuildHasher>(
     region_rec: &Record,
     by_index: &HashMap<i64, &Record>,
-    emitted_shells: &HashSet<i64>,
+    emitted_shells: &HashSet<i64, S>,
     format: IdFormat,
 ) -> Vec<ShellId> {
     let id = |i: i64| ShellId::from(super::id(format, i));
     let mut out = Vec::new();
     let mut cur = region_rec.ref_at(4);
-    let mut guard = HashSet::new();
+    let mut guard = FastSet::default();
     while let Some(si) = cur {
         if !guard.insert(si) {
             break;
@@ -1164,7 +1166,7 @@ pub(super) fn region_chain(
     let id = |i: i64| RegionId::from(super::id(format, i));
     let mut out = Vec::new();
     let mut cur = body_rec.ref_at(3);
-    let mut guard = HashSet::new();
+    let mut guard = FastSet::default();
     while let Some(li) = cur {
         if !guard.insert(li) {
             break;

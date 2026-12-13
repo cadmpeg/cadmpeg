@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::finite_json::{write_pretty_json_erased, FiniteJsonError, JsonFloats};
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct Record {
+    id: String,
+    values: Vec<f64>,
+    inner: Option<Box<Record>>,
+}
+
+fn record(at: usize) -> Record {
+    let leaf = |depth: usize| Record {
+        id: format!("leaf{at}.{depth}"),
+        values: vec![f64::from(u32::try_from(at).expect("small")) * 0.5, -0.0],
+        inner: None,
+    };
+    let mut record = leaf(0);
+    for depth in 1..=at % 4 {
+        let mut outer = leaf(depth);
+        outer.inner = Some(Box::new(record));
+        record = outer;
+    }
+    record
+}
+
+/// A document of one home whose arena writes on `workers` threads.
+struct Home<'a> {
+    records: &'a [Record],
+    workers: usize,
+}
+
+impl Serialize for Home<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        struct Arena<'a>(&'a Home<'a>);
+        impl Serialize for Arena<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                super::records_on(self.0.records, serializer, self.0.workers)
+            }
+        }
+        struct Root<'a>(&'a Home<'a>);
+        impl Serialize for Root<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut home = serializer.serialize_struct("Home", 2)?;
+                home.serialize_field("before", &1)?;
+                home.serialize_field("records", &Arena(self.0))?;
+                home.end()
+            }
+        }
+        let mut root = serializer.serialize_struct("Root", 2)?;
+        root.serialize_field("home", &Root(self))?;
+        root.serialize_field("after", &[2, 3])?;
+        root.end()
+    }
+}
+
+/// The document [`Home`] writes, as `serde_json` writes it.
+#[derive(Serialize)]
+struct PlainRoot<'a> {
+    home: PlainHome<'a>,
+    after: [u8; 2],
+}
+
+#[derive(Serialize)]
+struct PlainHome<'a> {
+    before: u8,
+    records: &'a [Record],
+}
+
+fn written(
+    records: &[Record],
+    workers: usize,
+    max_recursion_depth: Option<u64>,
+) -> Result<(String, u64), String> {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    if let Some(max) = max_recursion_depth {
+        policy.limits.max_recursion_depth = max;
+    }
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let mut out = Vec::new();
+    let home = Home { records, workers };
+    let admission = max_recursion_depth.map(|_| (&ctx, "records test"));
+    let result = write_pretty_json_erased(
+        admission,
+        JsonFloats::Canonical,
+        None,
+        &mut out,
+        &|adapter| home.serialize(adapter),
+    );
+    match result {
+        Ok(()) => Ok((
+            String::from_utf8(out).expect("JSON is text"),
+            ctx.nesting_headroom(),
+        )),
+        Err(FiniteJsonError::Resource(limit)) => Err(format!(
+            "resource {} after {} bytes",
+            limit.operation,
+            out.len()
+        )),
+        Err(FiniteJsonError::NonFinite(value)) => {
+            Err(format!("non-finite {value} after {} bytes", out.len()))
+        }
+        Err(other) => Err(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn records_written_on_workers_are_the_bytes_the_walk_writes() {
+    let records: Vec<Record> = (0..1500).map(record).collect();
+    let serial = written(&records, 1, None).expect("serial");
+    assert_eq!(written(&records, 4, None).expect("parallel"), serial);
+    let expected = serde_json::to_string_pretty(&PlainRoot {
+        home: PlainHome {
+            before: 1,
+            records: &records,
+        },
+        after: [2, 3],
+    })
+    .expect("pretty");
+    assert_eq!(
+        serial.0.replace("-0.0", "0.0"),
+        expected.replace("-0.0", "0.0")
+    );
+    assert!(!serial.0.contains("-0.0"));
+}
+
+#[test]
+fn a_refusal_in_records_written_on_workers_is_the_walks_own() {
+    let mut records: Vec<Record> = (0..1500).map(record).collect();
+    for depth in [6, 9, 12, 64] {
+        assert_eq!(
+            written(&records, 4, Some(depth)),
+            written(&records, 1, Some(depth)),
+            "a ceiling of {depth} levels"
+        );
+    }
+    records[1100].values[1] = f64::NAN;
+    let serial = written(&records, 1, Some(64));
+    assert!(serial
+        .as_ref()
+        .is_err_and(|error| error.starts_with("non-finite")));
+    assert_eq!(written(&records, 4, Some(64)), serial);
+}
+
+/// A document whose `geometry.points` arena writes on `workers` threads.
+struct Points<'a> {
+    records: &'a [serde_json::Value],
+    workers: usize,
+}
+
+impl Serialize for Points<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        struct Arena<'a>(&'a Points<'a>);
+        impl Serialize for Arena<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                super::records_on(self.0.records, serializer, self.0.workers)
+            }
+        }
+        struct Geometry<'a>(&'a Points<'a>);
+        impl Serialize for Geometry<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut geometry = serializer.serialize_struct("Geometry", 1)?;
+                geometry.serialize_field("points", &Arena(self.0))?;
+                geometry.end()
+            }
+        }
+        let mut root = serializer.serialize_struct("Root", 2)?;
+        root.serialize_field("ir_version", "11")?;
+        root.serialize_field("geometry", &Geometry(self))?;
+        root.end()
+    }
+}
+
+fn measured(records: &[serde_json::Value], workers: usize) -> (Vec<u8>, crate::bounds::Measured) {
+    let mut out = Vec::new();
+    let mut measure = crate::bounds::Measure::new(&mut out);
+    let points = Points { records, workers };
+    write_pretty_json_erased(
+        None,
+        JsonFloats::Canonical,
+        None,
+        &mut measure,
+        &|adapter| points.serialize(adapter),
+    )
+    .expect("the document writes");
+    let found = measure.finish();
+    (out, found)
+}
+
+#[test]
+fn a_measure_places_the_records_written_on_workers_as_it_places_the_walks() {
+    use crate::bounds::{Bound, Place, MAX_DOCUMENT_DEPTH};
+    let nest = |depth: usize| {
+        (0..depth).fold(serde_json::Value::Null, |inner, _| {
+            serde_json::Value::Array(vec![inner])
+        })
+    };
+    let past = [70, 700, 1400];
+    let records: Vec<serde_json::Value> = (0..1500)
+        .map(|at| {
+            let depth = if past.contains(&at) {
+                MAX_DOCUMENT_DEPTH - 3
+            } else if at == 900 {
+                MAX_DOCUMENT_DEPTH - 4
+            } else {
+                at % 5
+            };
+            cadmpeg_core::json!({"id": format!("p{at}"), "x": nest(depth)})
+        })
+        .collect();
+    let (serial_bytes, serial) = measured(&records, 1);
+    let (bytes, found) = measured(&records, 4);
+    assert_eq!(bytes, serial_bytes);
+    assert_eq!(found.records, serial.records);
+    assert_eq!(found.outside, serial.outside);
+    assert_eq!(
+        found.records.into_iter().collect::<Vec<_>>(),
+        past.map(|index| (
+            Place::Home {
+                home: "geometry".to_owned(),
+                arena: "points".to_owned(),
+                index,
+            },
+            Bound::Document
+        ))
+    );
+}

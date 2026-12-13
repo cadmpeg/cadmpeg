@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::lookahead::Lookahead;
 use super::{
-    decode_slots, Binder, HistoricalRecordArchive, ParallelStepPlan, Slots, Statistics,
-    MAX_HISTORY_BINDING_WORK,
+    decode_slots, Binder, HistoricalRecordArchive, Slots, Statistics, MAX_HISTORY_BINDING_WORK,
 };
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
@@ -470,11 +468,83 @@ fn shell_face_chain_change() {
 }
 
 #[test]
-fn uncovered_record_falls_back() {
+fn unreached_record_insertion_stays_incremental() {
     let a = fixture();
     let mut b = a.clone();
     b.insert(40, record(40, "unused", Vec::new()));
     let stats = compare_step(&a, &b, &Slots::from([40]), None);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn unreached_loop_deletion_stays_incremental() {
+    let mut a = fixture();
+    a.insert(40, refs(40, "loop", &[(4, 41), (5, 10)]));
+    a.insert(
+        41,
+        refs(41, "coedge", &[(3, 41), (4, 41), (6, 14), (8, 40)]),
+    );
+    let mut b = a.clone();
+    b.remove(&40);
+    b.remove(&41);
+    let stats = compare_step(&a, &b, &Slots::from([40, 41]), None);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn unreached_edge_on_a_walked_curve_falls_back() {
+    let a = fixture();
+    let mut b = a.clone();
+    b.insert(40, refs(40, "edge", &[(3, 15), (5, 15), (8, 17)]));
+    let stats = compare_step(&a, &b, &Slots::from([40]), None);
+    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+}
+
+#[test]
+fn unreached_record_with_a_subtype_reference_falls_back() {
+    let mut a = fixture();
+    a.get_mut(&11).unwrap().tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("example".into()),
+        Token::SubtypeClose,
+    ]
+    .into();
+    let mut b = a.clone();
+    b.insert(
+        40,
+        record(
+            40,
+            "unused",
+            vec![
+                Token::SubtypeOpen,
+                Token::Ident("ref".into()),
+                Token::Long(0),
+                Token::SubtypeClose,
+            ],
+        ),
+    );
+    let stats = compare_step(&a, &b, &Slots::from([40]), None);
+    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+}
+
+#[test]
+fn point_of_a_free_saved_edge_falls_back() {
+    let mut a = fixture();
+    a.extend([
+        (30, refs(30, "edge", &[(3, 31), (5, 31), (8, 17)])),
+        (31, refs(31, "vertex", &[(3, 30), (4, 32)])),
+        (
+            32,
+            record(
+                32,
+                "point",
+                vec![Token::Ref(-1), Token::Position([0.0, 0.0, 0.0])],
+            ),
+        ),
+    ]);
+    let mut b = a.clone();
+    b.get_mut(&32).unwrap().tokens = vec![Token::Ref(-1), Token::Position([1.0, 0.0, 0.0])].into();
+    let stats = compare_step(&a, &b, &Slots::from([32]), Some(40));
     assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
 }
 
@@ -563,6 +633,43 @@ fn wire_change_falls_back() {
     let mut b = a.clone();
     set_ref(&mut b, 32, 8, 27);
     let stats = compare_step(&a, &b, &Slots::from([32]), None);
+    assert_eq!(stats.fallbacks.get("wire-change"), Some(&1));
+}
+
+#[test]
+fn shell_change_outside_its_wire_links_stays_incremental() {
+    let mut a = fixture();
+    set_ref(&mut a, 3, 6, 30);
+    a.extend([
+        (30, refs(30, "wire", &[(4, 31), (5, 3)])),
+        (31, refs(31, "coedge", &[(3, 31), (4, 31), (6, 32)])),
+        (32, refs(32, "edge", &[(3, 15), (5, 15), (8, 17)])),
+    ]);
+    let mut b = a.clone();
+    std::sync::Arc::make_mut(&mut b.get_mut(&3).unwrap().tokens)[11] = Token::Long(1);
+    let stats = compare_step(&a, &b, &Slots::from([3]), None);
+    assert_eq!(stats.fallbacks.get("wire-change"), None);
+    assert!(
+        stats
+            .fallbacks
+            .keys()
+            .all(|reason| *reason == "container-complex-decode"),
+        "{:?}",
+        stats.fallbacks
+    );
+}
+
+#[test]
+fn shell_wire_link_change_falls_back() {
+    let mut a = fixture();
+    a.extend([
+        (30, refs(30, "wire", &[(4, 31), (5, 3)])),
+        (31, refs(31, "coedge", &[(3, 31), (4, 31), (6, 32)])),
+        (32, refs(32, "edge", &[(3, 15), (5, 15), (8, 17)])),
+    ]);
+    let mut b = a.clone();
+    set_ref(&mut b, 3, 6, 30);
+    let stats = compare_step(&a, &b, &Slots::from([3]), None);
     assert_eq!(stats.fallbacks.get("wire-change"), Some(&1));
 }
 
@@ -848,53 +955,6 @@ fn binding_work_cap_counts_decoded_records() {
         assert_eq!(full.is_some(), binds, "limit {limit}");
         assert_eq!(work.exhausted(), !binds, "limit {limit}");
     }
-}
-
-#[test]
-fn planned_full_decode_equals_the_serial_decode() {
-    let records = fixture();
-    let archive: HistoricalRecordArchive = records
-        .iter()
-        .map(|(&slot, record)| (slot, record.clone()))
-        .collect();
-    let versions = records.keys().map(|&slot| (slot, slot)).collect();
-    let source_subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(
-        &records.values().cloned().collect::<Vec<_>>(),
-    );
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::desktop();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let decode = |planned: bool| {
-        let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
-        let mut binder = Binder::new(&archive, None, &work);
-        binder.source_subtypes = Some(&source_subtypes);
-        binder
-            .update(&records.keys().copied().collect(), &versions)
-            .unwrap();
-        if planned {
-            let mut slots: Vec<i64> = binder.live.table.keys().copied().collect();
-            slots.sort_unstable();
-            let records = slots
-                .iter()
-                .filter_map(|slot| binder.live.table.get(slot).copied())
-                .collect();
-            let mut lookahead = Lookahead::new(
-                vec![ParallelStepPlan::Initial {
-                    ordinal: 0,
-                    records,
-                }],
-                2,
-            );
-            lookahead.advance();
-            binder.lookahead = Some(lookahead);
-        }
-        let full = binder
-            .full(&ctx, &[], &mut Statistics::default())
-            .unwrap()
-            .unwrap();
-        (full, work.consumed())
-    };
-    assert_eq!(decode(true), decode(false));
 }
 
 #[test]

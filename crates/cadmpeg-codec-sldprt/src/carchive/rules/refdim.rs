@@ -1,0 +1,98 @@
+//! The reference dimension (`moRefDim2E_c`): its kind, identifier, type and body.
+
+use super::super::reader::{bad, Reader, Res, V};
+use super::feature::{f64s, isclass, objat};
+
+/// The zero bytes before a labelled reference dimension's first flag byte.
+const REF_DIM_LABEL_LEAD: usize = 20;
+
+/// How far a labelled reference dimension's values run before the next object.
+const REF_DIM_LABEL_REACH: usize = 512;
+
+/// The offset in a reference dimension's body of the flag byte before its
+/// frame values.
+const REF_DIM_FRAME_FLAG: usize = 16;
+
+/// The bytes of a reference dimension's tail after its direction.
+const REF_DIM_TAIL: usize = 11;
+
+/// `moRefDim2E_c`: a dimension between two references. Three u32 words
+/// (a kind, an identifier, a type; a u16 identifier and a `moDimTolerance_c` can stand in place of
+/// the second), sixteen bytes, a flag byte, twelve f64
+/// (a rotation and a translation) when the flag is `1` or else three f64,
+/// a scale f64, a zero byte, a direction flag byte, three f64 when that
+/// flag is `1`, and eleven bytes.
+pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
+    let kind = r.u32()?;
+    let (id, tolerance) = if isclass(r, r.p + 2, &["moDimTolerance_c"])? {
+        // A u16 identifier and the dimension's tolerance object in place of u16 `0`.
+        let id = u32::from(r.u16()?);
+        (id, V::from(r.ptr(None)?))
+    } else {
+        (r.u32()?, V::None)
+    };
+    let ty = r.u32()?;
+    if ty == 0
+        && r.zeros(r.p, REF_DIM_LABEL_LEAD)
+        && r.eq(r.p + REF_DIM_LABEL_LEAD, &[1])
+        && r.pf64(r.p + REF_DIM_LABEL_LEAD + 1).is_ok_and(|v| v == 1.0)
+    {
+        // Two labelled blocks (a flag byte, three f64 and empty names), an identifier and values
+        // up to the next object.
+        r.skip(REF_DIM_LABEL_LEAD + 1);
+        let first = f64s(r, 3)?;
+        r.cstring()?;
+        r.cstring()?;
+        r.expect_bytes(&[0, 1, 0, 0, 0, 1], "reference dimension label words")?;
+        let second = f64s(r, 3)?;
+        r.expect_zeros(6, "reference dimension label zero bytes")?;
+        for _ in 0..3 {
+            r.cstring()?;
+        }
+        r.expect_zeros(4, "reference dimension label u32 0")?;
+        let label = r.u32()?;
+        let Some(end) = (r.p..r.p + REF_DIM_LABEL_REACH).find(|&q| objat(r, q)) else {
+            return Err(bad(format!("reference dimension label values at +{}", r.p)));
+        };
+        let values = r.slice(r.p, end - r.p).to_vec();
+        r.p = end;
+        return Ok(V::map([
+            ("kind", V::from(kind)),
+            ("id", V::from(id)),
+            ("type", V::from(ty)),
+            ("first", V::List(first)),
+            ("second", V::List(second)),
+            ("label", V::from(label)),
+            ("values", V::Bytes(values)),
+        ]));
+    }
+    let body_len = |flag_at: usize| {
+        let frame = if r.eq(r.p + flag_at, &[1]) { 12 } else { 3 };
+        let direction_flag = flag_at + 1 + 8 * frame + 8 + 1;
+        let direction = if r.eq(r.p + direction_flag, &[1]) {
+            3
+        } else {
+            0
+        };
+        direction_flag + 1 + 8 * direction + REF_DIM_TAIL
+    };
+    // The frame flag stands after sixteen or seventeen bytes.
+    let shifted = body_len(REF_DIM_FRAME_FLAG + 1);
+    let len = if r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
+        && !objat(r, r.p + body_len(REF_DIM_FRAME_FLAG))
+        && objat(r, r.p + shifted)
+    {
+        shifted
+    } else {
+        body_len(REF_DIM_FRAME_FLAG)
+    };
+    let body = r.slice(r.p, len).to_vec();
+    r.skip(len);
+    Ok(V::map([
+        ("kind", V::from(kind)),
+        ("id", V::from(id)),
+        ("tolerance", tolerance),
+        ("type", V::from(ty)),
+        ("body", V::Bytes(body)),
+    ]))
+}

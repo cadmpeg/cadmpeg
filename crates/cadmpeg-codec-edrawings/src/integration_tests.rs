@@ -157,7 +157,7 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
 #[test]
 fn container_depth_decode_skips_the_model_stream() {
     let options = DecodeOptions {
-        depth: DecodeDepth::Container,
+        demand: DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let result = decode_with(&part_package(b"body"), &options).unwrap();

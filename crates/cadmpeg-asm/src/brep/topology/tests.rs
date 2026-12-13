@@ -2,7 +2,7 @@
 
 use super::{keep_faces_and_carriers, walk_reachable_topology, TopologyContext};
 use crate::brep::records::WireMembers;
-use crate::brep::{AsmBrep, Carriers, DecodePurpose, Reachable};
+use crate::brep::{AsmBrep, Carriers, DecodePurpose, FastMap, FastSet, Reachable};
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
@@ -123,7 +123,7 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         &mut reach,
     )
     .expect("shared loop is within resource limits");
-    assert_eq!(reach.loops, HashSet::from([as_ref(shared)]));
+    assert_eq!(reach.loops, FastSet::from_iter([as_ref(shared)]));
     assert_eq!(reach.coedges.len(), COEDGES);
 
     let owner = super::loop_chain(&records[0], &by_index, &reach.loops, format);
@@ -151,9 +151,9 @@ fn a_face_chain_lists_only_the_faces_its_shell_owns() {
         ref_record(3, "face", &[-1, -1, -1, -1, -1, 0]),
     ];
     let by_index = index_records(&records);
-    let kept = HashSet::from([2, 3]);
+    let kept = FastSet::from_iter([2, 3]);
     let format = crate::asm_format!("f3d");
-    let subshells = std::collections::HashMap::new();
+    let subshells = FastMap::default();
     assert_eq!(
         super::shell_faces(&records[0], &by_index, &subshells, &kept, format).len(),
         2
@@ -615,7 +615,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
     let table = nurbs::toks::SubtypeTable::from_records(&records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
-        faces: HashSet::from([0]),
+        faces: FastSet::from_iter([0]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -707,7 +707,7 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
         let mut out = AsmBrep::default();
         let mut carriers = Carriers::default();
         let mut reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Default::default()
         };
         if wire {
@@ -803,7 +803,7 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
             let mut out = AsmBrep::default();
             let mut carriers = Carriers::default();
             let mut reach = Reachable {
-                faces: HashSet::from([0]),
+                faces: FastSet::from_iter([0]),
                 ..Default::default()
             };
             if wire {
@@ -865,7 +865,7 @@ fn walked_pcurve(
     let table = nurbs::toks::SubtypeTable::from_records(records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
-        faces: faces.iter().copied().collect::<HashSet<_>>(),
+        faces: faces.iter().copied().collect::<FastSet<_>>(),
         ..Reachable::default()
     };
     walk_reachable_topology(

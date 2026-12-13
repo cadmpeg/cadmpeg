@@ -206,14 +206,6 @@ fn an_unrecognised_shape_is_skipped_not_admitted() {
     let mut width = good.clone();
     width[at + 8..at + 12].copy_from_slice(&4u32.to_le_bytes());
     assert!(matches!(record(&width), Err(CodecError::NotImplemented(_))));
-    // A weight count that is neither zero nor the pole count.
-    let mut count = good.clone();
-    count[at..at + 4].copy_from_slice(&2u32.to_le_bytes());
-    assert!(record(&count).is_err());
-    let mut count = good.clone();
-    count[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
-    count[at + 4..at + 8].copy_from_slice(&1u32.to_le_bytes());
-    assert!(record(&count).is_err());
     // A body kind other than 4 and 5.
     let at = find([4, 0, 0]);
     let mut kind = good;
@@ -242,4 +234,37 @@ fn values_the_form_does_not_fix_are_kept_as_stored() {
     assert_eq!(curve.form, 1);
     assert_eq!(curve.knots[2].get(), 0.5);
     assert!(data.native_reason().contains("exact curve rule"));
+}
+
+#[test]
+fn unequal_weight_and_pole_counts_keep_both_lanes_native() {
+    for weights in [&[0.5][..], &[0.5, 1.5, 2.5, 3.5][..]] {
+        let bytes = curve_fixture(4, 5, weights);
+        let data = data(&bytes);
+        let MemberCurveBody::Curve(curve) = &data.body else {
+            panic!("curve body");
+        };
+        assert_eq!(
+            curve.weights.iter().map(|v| v.get()).collect::<Vec<_>>(),
+            weights
+        );
+        assert_eq!(curve.poles.len(), 3);
+        assert_eq!(
+            curve.interval.map(cadmpeg_ir::scalar::FiniteReal::get),
+            [0.0, 1.0]
+        );
+        assert_eq!(
+            data.native_loss_code(),
+            crate::loss::InventorLossCode::SketchMemberCurveWeightsNative
+        );
+        assert!(data.native_reason().contains("weight association"));
+        let wire = json::to_value(&data).expect("serialize member curve");
+        assert_eq!(
+            json::from_value::<MemberCurveRecord>(wire).expect("deserialize"),
+            data
+        );
+        for end in 0..bytes.len() {
+            assert!(record(&bytes[..end]).is_err(), "prefix {end}");
+        }
+    }
 }

@@ -4,6 +4,8 @@
 
 use cadmpeg_core::CodecError;
 
+use crate::layout::atom_data;
+
 use super::archive::{Archive, ClassMap};
 use super::block::{block, block_close, block_open, named, named_with, Schema, Tail, TAIL};
 use super::detailing::{Detail, DETAILING_14000};
@@ -39,9 +41,6 @@ const VIEW_LIST_END: [u32; 2] = [50, 108];
 /// u32 `1`, u32 `0` and a u32.
 const THREAD_DATA_ZEROS: usize = 13;
 const THREAD_DATA_WORDS: [u32; 3] = [1, 0, 0];
-
-/// An atom's 64 bytes after its named head.
-const ATOM_RUN: usize = 64;
 
 /// The view index the first annotation view takes; the notes-area view
 /// follows the two annotation views.
@@ -189,7 +188,7 @@ pub(super) fn config(facts: &Facts<'_>) -> Result<(Vec<u8>, ClassMap, PartRefs),
     a.u32(1);
     let atom = a.object("moAtom_c");
     atom_head(&mut a);
-    a.zeros(ATOM_RUN);
+    a.zeros(atom_data::LEN);
     a.u32(VERSION);
     a.u32(RECORD_BASE + 1);
     a.u32(RECORD_FLAGS | 1);

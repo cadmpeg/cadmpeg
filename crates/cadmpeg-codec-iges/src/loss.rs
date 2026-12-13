@@ -168,6 +168,12 @@ cadmpeg_ir::loss_codes! {
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
+    /// A Type 128 closure flag that the boundary controls do not decide was
+    /// stated from three boundary samples.
+    WriterSplineClaimSampled => "writer.spline-claim-sampled",
+    /// A Type 128 closure flag that neither the boundary controls nor the
+    /// boundary samples decide was stated from the periodic flag.
+    WriterSplineClaimAssumed => "writer.spline-claim-assumed",
     /// A vertex tolerance was raised to its distance from an edge's curve.
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
@@ -240,6 +246,8 @@ impl IgesLossCode {
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
             | Self::WriterLoopClassificationOmitted
+            | Self::WriterSplineClaimSampled
+            | Self::WriterSplineClaimAssumed
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
@@ -259,7 +267,9 @@ impl IgesLossCode {
             | Self::WriterShellSplit
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
-            Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
+            Self::WriterEdgeRangeAssumed | Self::WriterSplineClaimAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
@@ -309,9 +319,9 @@ impl IgesLossCode {
                 LossTaxonomy::SourceDialectUnverified
             }
             Self::ProceduralReduced => LossTaxonomy::ProceduralReduced,
-            Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
-                LossTaxonomy::GeometryAgreementSampled
-            }
+            Self::EdgePcurveAgreementSampled
+            | Self::EdgePcurveSampledToBspline
+            | Self::WriterSplineClaimSampled => LossTaxonomy::GeometryAgreementSampled,
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
@@ -445,6 +455,8 @@ mod tests {
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
+                "writer.spline-claim-sampled",
+                "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
             ]

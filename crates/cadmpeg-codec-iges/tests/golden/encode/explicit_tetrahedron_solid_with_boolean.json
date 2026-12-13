@@ -78,7 +78,7 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 13 native record(s) of `iges` arena `cards`: iges:physical:card#1, iges:physical:card#100, iges:physical:card#60, iges:physical:card#61, iges:physical:card#62, iges:physical:card#63, iges:physical:card#64, iges:physical:card#65, iges:physical:card#66, iges:physical:card#67, iges:physical:card#97, iges:physical:card#98, iges:physical:card#99; that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1; whose entity the semantic writer does not encode: iges:physical:card#100, iges:physical:card#60, iges:physical:card#61, iges:physical:card#62, iges:physical:card#63, iges:physical:card#64, iges:physical:card#65, iges:physical:card#66, iges:physical:card#67, iges:physical:card#97, iges:physical:card#98, iges:physical:card#99",
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1",
         "severity": "warning"
       },
       {

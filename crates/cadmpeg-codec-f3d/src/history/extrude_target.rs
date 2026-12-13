@@ -168,19 +168,19 @@ fn reconciled(
             TravelStart::Offset(offset) => Some(origin.get().translated(normal.get(), *offset)),
             TravelStart::Faces { offset, .. } => start_face.and_then(|slot| {
                 let offset = super::extrude_start_offset::along_face(
-                    before,
+                    &before,
                     slot,
                     *offset,
                     sweep,
                     input.angular_tolerance,
                 );
-                Some(exact_plane(before, slot)?.origin.translated(sweep, offset))
+                Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
             }),
             TravelStart::Unread => None,
         };
         let caps: Vec<_> = changed
             .iter()
-            .filter_map(|slot| exact_plane(after, *slot))
+            .filter_map(|slot| exact_plane(&after, *slot))
             .collect();
         let terminal_caps: Vec<_> = caps
             .iter()
@@ -200,7 +200,7 @@ fn reconciled(
         let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
             select_target(
                 candidates,
-                before,
+                &before,
                 caps,
                 start,
                 sweep,

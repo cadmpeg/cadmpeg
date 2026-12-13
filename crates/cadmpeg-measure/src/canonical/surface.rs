@@ -5,10 +5,10 @@
 //! carrier with the frame mapped by the composed placement's rotation
 //! `Q = L/s`. Frames are explicit triples; handedness is not assumed, so a
 //! reflecting placement keeps the chart and reverses the carrier normal
-//! `S_u × S_v`. NURBS and extrusion charts evaluate their carriers in local
+//! `S_u × S_v`. NURBS and procedural charts evaluate their carriers in local
 //! coordinates and map points and partials by the composed placement.
 
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
@@ -19,11 +19,15 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset, Aabb};
 use crate::reason::UnavailableReason;
 use crate::tolerance::{INVERSION_PARAMETER_RESOLUTION, NURBS_SEAM_RATIO};
+use canal::CanalChart;
+use procedural::ProceduralChart;
+
+pub(crate) mod canal;
+pub(crate) mod procedural;
 
 /// Gauss–Newton steps refining one point inverted onto a NURBS carrier.
 // resource-cap: MAX_INVERSION_REFINEMENT_STEPS = 4
 const MAX_INVERSION_REFINEMENT_STEPS: usize = 16;
-const EXTRUSION_INVERSION_SEEDS: u32 = 16;
 
 /// The point and first partials of a chart.
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +35,14 @@ pub(crate) struct Partials {
     pub(crate) point: Point3,
     pub(crate) du: Vector3,
     pub(crate) dv: Vector3,
+}
+
+/// The point with its first and second partials.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SecondPartials {
+    pub(crate) first: Partials,
+    /// `[S_uu, S_uv, S_vv]`.
+    pub(crate) second: [Vector3; 3],
 }
 
 /// `P = o + h(u·e_u + v·e_v)`.
@@ -76,7 +88,10 @@ pub(crate) struct SphereChart {
     pub(crate) radius: f64,
 }
 
-/// `P = c + (R + r cos v)(cos u·e1 + sin u·e2) + r sin v·a` with signed `r`.
+/// `P = c + (R + r cos v)(cos u·e1 + sin u·e2) + r sin v·a` with signed `r`
+/// at the standard parameters `(u, v)`. A chart with a reversed parameter
+/// frame takes source parameters `(u, v)` at the standard parameters
+/// `(u + π, π − v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TorusChart {
     pub(crate) center: Point3,
@@ -86,10 +101,50 @@ pub(crate) struct TorusChart {
     pub(crate) major: f64,
     pub(crate) minor: f64,
     pub(crate) sheet: Option<bool>,
+    pub(crate) reversed: bool,
 }
 
 impl TorusChart {
+    /// The standard parameters of source parameters `(u, v)`.
+    fn standard(&self, u: f64, v: f64) -> (f64, f64) {
+        if self.reversed {
+            (u + std::f64::consts::PI, std::f64::consts::PI - v)
+        } else {
+            (u, v)
+        }
+    }
+
+    /// The source parameters of standard parameters `[u, v]`, with a
+    /// periodic parameter kept in `(−π, π]`.
+    fn source(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        use std::f64::consts::{PI, TAU};
+        if !self.reversed {
+            return [u, v];
+        }
+        let u = u - PI;
+        let u = if u <= -PI { u + TAU } else { u };
+        let v = PI - v;
+        let v = if self.standard_sheet_domain().is_none() && v > PI {
+            v - TAU
+        } else {
+            v
+        };
+        [u, v]
+    }
+
+    /// The `v` range of the selected sheet of a spindle torus, in source
+    /// parameters.
     pub(crate) fn sheet_domain(&self) -> Option<[f64; 2]> {
+        self.standard_sheet_domain().map(|[low, high]| {
+            if self.reversed {
+                [std::f64::consts::PI - high, std::f64::consts::PI - low]
+            } else {
+                [low, high]
+            }
+        })
+    }
+
+    fn standard_sheet_domain(&self) -> Option<[f64; 2]> {
         if self.minor <= self.major {
             return None;
         }
@@ -129,75 +184,8 @@ pub(crate) struct NurbsChart<'ir> {
     pub(crate) periods: [Option<f64>; 2],
 }
 
-/// A B-spline directrix swept along a vector, evaluated by the IR carrier.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ExtrusionChart<'ir> {
-    pub(crate) surface: &'ir SurfaceId,
-    pub(crate) directrix: &'ir NurbsCurve,
-    pub(crate) placement: Placement,
-}
-
-impl ExtrusionChart<'_> {
-    pub(crate) fn period(&self) -> Option<f64> {
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(self.directrix)?;
-        self.directrix
-            .periodic()
-            .then_some(domain.upper() - domain.lower())
-    }
-
-    fn invert(
-        &self,
-        eval: &Eval<'_, '_>,
-        point: Point3,
-        seed: Option<[f64; 2]>,
-        tolerance: f64,
-    ) -> Measure<Option<[f64; 2]>> {
-        let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(self.directrix) else {
-            return Ok(None);
-        };
-        let low = domain.lower();
-        let high = domain.upper();
-        let chart = Chart::Extrusion(*self);
-        let starts = seed
-            .into_iter()
-            .chain((0..=EXTRUSION_INVERSION_SEEDS).map(|index| {
-                let fraction = f64::from(index) / f64::from(EXTRUSION_INVERSION_SEEDS);
-                [low + (high - low) * fraction, 0.0]
-            }));
-        for mut uv in starts {
-            uv[0] = uv[0].clamp(low, high);
-            for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
-                let partials = chart.partials(eval, uv[0], uv[1])?;
-                let residual = point.vector_from(partials.point);
-                if residual.norm() <= tolerance {
-                    return Ok(Some(uv));
-                }
-                let (Some(du), Some(dv)) = (
-                    FiniteVector3::new(partials.du),
-                    FiniteVector3::new(partials.dv),
-                ) else {
-                    break;
-                };
-                let Some((step_u, step_v)) =
-                    cadmpeg_ir::math::solve::least_squares_step(du, dv, residual)
-                else {
-                    break;
-                };
-                let next_u = uv[0] + step_u.get();
-                uv[0] = if let Some(period) = self.period() {
-                    low + (next_u - low).rem_euclid(period)
-                } else {
-                    next_u.clamp(low, high)
-                };
-                uv[1] += step_v.get();
-            }
-        }
-        Ok(None)
-    }
-}
-
 /// A chart in model space.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) enum Chart<'ir> {
     Plane(PlaneChart),
     Cylinder(CylinderChart),
@@ -205,7 +193,8 @@ pub(crate) enum Chart<'ir> {
     Sphere(SphereChart),
     Torus(TorusChart),
     Nurbs(NurbsChart<'ir>),
-    Extrusion(ExtrusionChart<'ir>),
+    Procedural(ProceduralChart<'ir>),
+    Canal(std::sync::Arc<CanalChart<'ir>>),
 }
 
 fn no_value(message: &str) -> MeasureFailure {
@@ -412,6 +401,32 @@ impl<'ir> NurbsChart<'ir> {
             du: placement.vector(local.du.get()),
             dv: placement.vector(local.dv.get()),
         })
+    }
+
+    /// The point with its first and second partials at `(u, v)`; `None` for
+    /// a chart the model-surface evaluator evaluates.
+    fn second_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Option<SecondPartials>> {
+        if self.evaluation.is_some() {
+            return Ok(None);
+        }
+        let [u, v] = self.in_domain([u, v]);
+        let local = eval.work.evaluate(eval.ctx, |admission| {
+            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
+        })?;
+        let placement = self.placement;
+        Ok(Some(SecondPartials {
+            first: Partials {
+                point: placement.point(local.point.get()),
+                du: placement.vector(local.du.get()),
+                dv: placement.vector(local.dv.get()),
+            },
+            second: [local.duu, local.duv, local.dvv].map(|vector| placement.vector(vector.get())),
+        }))
     }
 
     /// Fast damped Gauss-Newton inversion from a close `seed` using `self.partials`.
@@ -629,6 +644,30 @@ impl NurbsChart<'_> {
     pub(crate) fn u_breaks(&self) -> Vec<f64> {
         self.surface.u_knots().as_slice().to_vec()
     }
+
+    /// The interior knots of `axis` across which the surface is only C0:
+    /// those repeated at least the degree of the axis.
+    pub(crate) fn creases(&self, axis: usize) -> Vec<f64> {
+        let (knots, degree) = if axis == 0 {
+            (self.surface.u_knots().as_slice(), self.surface.u_degree())
+        } else {
+            (self.surface.v_knots().as_slice(), self.surface.v_degree())
+        };
+        usize::try_from(degree).map_or_else(
+            |_| Vec::new(),
+            |degree| crease_knots(knots, degree, self.domain[axis]),
+        )
+    }
+}
+
+/// The distinct knots strictly inside `[low, high]` that `knots` repeats at
+/// least `degree` times: a B-spline of that degree is only C0 across them.
+fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64> {
+    knots
+        .chunk_by(|a, b| a == b)
+        .filter(|run| run.len() >= degree.max(1) && low < run[0] && run[0] < high)
+        .map(|run| run[0])
+        .collect()
 }
 
 /// The number of distinct values in a sorted knot vector.
@@ -665,7 +704,33 @@ impl Chart<'_> {
                 },
             ],
             Self::Nurbs(nurbs) => nurbs.periods,
-            Self::Extrusion(extrusion) => [extrusion.period(), None],
+            Self::Procedural(procedural) => procedural.periods,
+            Self::Canal(canal) => [canal.period(), None],
+        }
+    }
+
+    /// The chart with its normal orientation resolved by evaluation.
+    pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
+        match self {
+            Self::Canal(canal) => canal
+                .as_ref()
+                .clone()
+                .settled(eval)
+                .map(|canal| Self::Canal(std::sync::Arc::new(canal))),
+            chart => Ok(chart),
+        }
+    }
+
+    /// The chart with the normal orientation of a canal taken at spine
+    /// parameter `t`; another chart is returned unchanged.
+    pub(crate) fn settled_at(self, eval: &Eval<'_, '_>, t: f64) -> Measure<Self> {
+        match self {
+            Self::Canal(canal) => canal
+                .as_ref()
+                .clone()
+                .settled_at(eval, t)
+                .map(|canal| Self::Canal(std::sync::Arc::new(canal))),
+            chart => Ok(chart),
         }
     }
 
@@ -677,26 +742,115 @@ impl Chart<'_> {
         }
     }
 
+    /// The point and first partials at `(u, v)`, unless `rejected` rejects
+    /// the point there. A canal then skips the rates of its section.
+    pub(crate) fn partials_unless(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        rejected: impl FnOnce(Point3) -> bool,
+    ) -> Measure<Option<Partials>> {
+        if let Self::Canal(canal) = self {
+            return canal.partials_unless(eval, u, v, rejected);
+        }
+        let partials = self.partials(eval, u, v)?;
+        Ok((!rejected(partials.point)).then_some(partials))
+    }
+
+    /// The point with its first and second partials at `(u, v)`; `None` for
+    /// a chart without exact second partials: a procedural or canal chart,
+    /// or a NURBS chart the model-surface evaluator evaluates.
+    pub(crate) fn second_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Option<SecondPartials>> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.second_partials(eval, u, v),
+            Self::Procedural(_) | Self::Canal(_) => Ok(None),
+            analytic => Ok(analytic.closed_second_partials(u, v)),
+        }
+    }
+
+    /// The point with its first and second partials of an analytic chart at
+    /// `(u, v)`.
+    fn closed_second_partials(&self, u: f64, v: f64) -> Option<SecondPartials> {
+        let first = self.closed_partials(u, v)?;
+        let zero = Vector3::new(0.0, 0.0, 0.0);
+        let second = match self {
+            Self::Plane(_) => [zero; 3],
+            Self::Cylinder(cylinder) => {
+                let (sine, cosine) = u.sin_cos();
+                let r = cylinder.radius;
+                let uu = combine(&[(-r * cosine, cylinder.e1), (-r * sine, cylinder.e2)]);
+                [uu, zero, zero]
+            }
+            Self::Cone(cone) => {
+                let (sine, cosine) = u.sin_cos();
+                let rho = cone.rho0 + cone.tau * v;
+                let k = cone.ratio;
+                [
+                    combine(&[(-rho * cosine, cone.e1), (-rho * k * sine, cone.e2)]),
+                    combine(&[
+                        (-cone.tau * sine, cone.e1),
+                        (cone.tau * k * cosine, cone.e2),
+                    ]),
+                    zero,
+                ]
+            }
+            Self::Sphere(sphere) => {
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let r = sphere.radius;
+                [
+                    combine(&[
+                        (-r * v_cosine * u_cosine, sphere.e1),
+                        (-r * v_cosine * u_sine, sphere.e2),
+                    ]),
+                    combine(&[
+                        (r * v_sine * u_sine, sphere.e1),
+                        (-r * v_sine * u_cosine, sphere.e2),
+                    ]),
+                    combine(&[
+                        (-r * v_cosine * u_cosine, sphere.e1),
+                        (-r * v_cosine * u_sine, sphere.e2),
+                        (-r * v_sine, sphere.axis),
+                    ]),
+                ]
+            }
+            Self::Torus(torus) => {
+                let (u, v) = torus.standard(u, v);
+                let direction = if torus.reversed { -1.0 } else { 1.0 };
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let ring = torus.major + torus.minor * v_cosine;
+                let r = torus.minor;
+                [
+                    combine(&[(-ring * u_cosine, torus.e1), (-ring * u_sine, torus.e2)]),
+                    combine(&[
+                        (direction * r * v_sine * u_sine, torus.e1),
+                        (-direction * r * v_sine * u_cosine, torus.e2),
+                    ]),
+                    combine(&[
+                        (-r * v_cosine * u_cosine, torus.e1),
+                        (-r * v_cosine * u_sine, torus.e2),
+                        (-r * v_sine, torus.axis),
+                    ]),
+                ]
+            }
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        Some(SecondPartials { first, second })
+    }
+
     /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         match self {
             Self::Nurbs(nurbs) => nurbs.partials(eval, u, v),
-            Self::Extrusion(extrusion) => {
-                let local = eval.work.evaluate(eval.ctx, |admission| {
-                    cadmpeg_ir::eval::model_surface_partials_by_id(
-                        admission,
-                        eval.index,
-                        extrusion.surface,
-                        u,
-                        v,
-                    )
-                })?;
-                Ok(Partials {
-                    point: extrusion.placement.point(local.point.get()),
-                    du: extrusion.placement.vector(local.du.get()),
-                    dv: extrusion.placement.vector(local.dv.get()),
-                })
-            }
+            Self::Procedural(procedural) => procedural.partials(eval, u, v),
+            Self::Canal(canal) => canal.partials(eval, u, v),
             analytic => analytic
                 .closed_partials(u, v)
                 .ok_or_else(|| no_value("the chart has no closed form")),
@@ -715,7 +869,8 @@ impl Chart<'_> {
     ) -> Measure<Option<[f64; 2]>> {
         match self {
             Self::Nurbs(nurbs) => nurbs.invert(eval, point, seed, tolerance),
-            Self::Extrusion(extrusion) => extrusion.invert(eval, point, seed, tolerance),
+            Self::Procedural(procedural) => procedural.invert(eval, point, seed, tolerance),
+            Self::Canal(canal) => canal.invert(eval, self, point, seed, tolerance),
             analytic => Ok(analytic.closed_invert(point)),
         }
     }
@@ -733,8 +888,11 @@ impl Chart<'_> {
             Self::Nurbs(nurbs) => Ok(nurbs
                 .invert_with_partials(eval, point, seed, tolerance)?
                 .map(|(uv, partials)| (uv, Some(partials)))),
-            Self::Extrusion(extrusion) => Ok(extrusion
+            Self::Procedural(procedural) => Ok(procedural
                 .invert(eval, point, seed, tolerance)?
+                .map(|uv| (uv, None))),
+            Self::Canal(canal) => Ok(canal
+                .invert(eval, self, point, seed, tolerance)?
                 .map(|uv| (uv, None))),
             analytic => Ok(analytic.closed_invert(point).map(|uv| (uv, None))),
         }
@@ -813,6 +971,8 @@ impl Chart<'_> {
                 }
             }
             Self::Torus(torus) => {
+                let (u, v) = torus.standard(u, v);
+                let direction = if torus.reversed { -1.0 } else { 1.0 };
                 let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
@@ -827,13 +987,13 @@ impl Chart<'_> {
                     ),
                     du: combine(&[(-ring * u_sine, torus.e1), (ring * u_cosine, torus.e2)]),
                     dv: combine(&[
-                        (-torus.minor * v_sine * u_cosine, torus.e1),
-                        (-torus.minor * v_sine * u_sine, torus.e2),
-                        (torus.minor * v_cosine, torus.axis),
+                        (-direction * torus.minor * v_sine * u_cosine, torus.e1),
+                        (-direction * torus.minor * v_sine * u_sine, torus.e2),
+                        (direction * torus.minor * v_cosine, torus.axis),
                     ]),
                 }
             }
-            Self::Nurbs(_) | Self::Extrusion(_) => return None,
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
 
@@ -886,16 +1046,16 @@ impl Chart<'_> {
                 let radial = x * cosine + y * sine - torus.major;
                 let axial = offset.dot(torus.axis);
                 let profile = (axial / torus.minor).atan2(radial / torus.minor);
-                [
+                torus.source([
                     u,
                     if torus.sheet == Some(false) {
                         profile.rem_euclid(std::f64::consts::TAU)
                     } else {
                         profile
                     },
-                ]
+                ])
             }
-            Self::Nurbs(_) | Self::Extrusion(_) => return None,
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
 
@@ -924,9 +1084,15 @@ impl Chart<'_> {
                 } else {
                     1.0
                 };
-                -sign * torus.minor.abs() * (torus.major * v + torus.minor * v.sin())
+                let standard =
+                    |v: f64| -sign * torus.minor.abs() * (torus.major * v + torus.minor * v.sin());
+                if torus.reversed {
+                    -standard(std::f64::consts::PI - v)
+                } else {
+                    standard(v)
+                }
             }
-            Self::Nurbs(_) | Self::Extrusion(_) => return None,
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
 }
@@ -1073,11 +1239,12 @@ impl Chart<'_> {
                                 None => v,
                             };
                             if torus
-                                .sheet_domain()
+                                .standard_sheet_domain()
                                 .is_some_and(|[low, high]| v < low || v > high)
                             {
                                 continue;
                             }
+                            let [u, v] = torus.source([u, v]);
                             if let Some(partials) = self.closed_partials(u, v) {
                                 points.push(([u, v], partials.point));
                             }
@@ -1127,7 +1294,8 @@ impl Chart<'_> {
             | Self::Sphere(_)
             | Self::Torus(_)
             | Self::Nurbs(_)
-            | Self::Extrusion(_) => None,
+            | Self::Procedural(_)
+            | Self::Canal(_) => None,
         }
     }
 
@@ -1165,7 +1333,7 @@ mod tests {
         Vector3::new(0.0, 0.0, 1.0)
     }
 
-    fn charts() -> [Chart<'static>; 5] {
+    fn charts() -> [Chart<'static>; 6] {
         let origin = Point3::new(1.0, -2.0, 3.0);
         [
             Chart::Plane(PlaneChart {
@@ -1207,6 +1375,17 @@ mod tests {
                 major: 10.0,
                 minor: -2.0,
                 sheet: None,
+                reversed: false,
+            }),
+            Chart::Torus(TorusChart {
+                center: origin,
+                e1: x(),
+                e2: y(),
+                axis: z(),
+                major: 10.0,
+                minor: -2.0,
+                sheet: None,
+                reversed: true,
             }),
         ]
     }
@@ -1225,6 +1404,7 @@ mod tests {
                 major: 2.0,
                 minor: 5.0,
                 sheet: Some(outer),
+                reversed: false,
             });
             let v = if outer { 0.4 } else { PI + 0.4 };
             let point = chart.closed_partials(0.7, v).unwrap().point;
@@ -1248,6 +1428,47 @@ mod tests {
             }
             assert!((bbox.min[2] + axial).abs() < 1.0e-12);
             assert!((bbox.max[2] - axial).abs() < 1.0e-12);
+        }
+    }
+
+    #[test]
+    fn a_reversed_spindle_sheet_charts_the_standard_sheet_at_reflected_parameters() {
+        use std::f64::consts::{PI, TAU};
+        for outer in [true, false] {
+            let chart = |reversed| {
+                Chart::Torus(TorusChart {
+                    center: Point3::new(0.0, 0.0, 0.0),
+                    e1: x(),
+                    e2: y(),
+                    axis: z(),
+                    major: 2.0,
+                    minor: 5.0,
+                    sheet: Some(outer),
+                    reversed,
+                })
+            };
+            let (standard, reversed) = (chart(false), chart(true));
+            let v_standard = if outer { 0.4 } else { PI + 0.4 };
+            let (u, v) = (0.7 - PI, PI - v_standard);
+            let point = reversed.closed_partials(u, v).unwrap().point;
+            let expected = standard.closed_partials(0.7, v_standard).unwrap().point;
+            assert!(point.distance(expected) < 1.0e-12);
+            let [iu, iv] = reversed.closed_invert(point).unwrap();
+            assert!(((iu - u + PI).rem_euclid(TAU) - PI).abs() < 1.0e-12);
+            assert!((iv - v).abs() < 1.0e-12);
+            let [low, high] = reversed.poles().unwrap().map(|(v, _)| v);
+            assert!(low <= iv && iv <= high);
+            assert!(
+                (reversed.closed_area().unwrap() - standard.closed_area().unwrap()).abs() < 1.0e-10
+            );
+            let (a, b) = (
+                reversed.critical_box().unwrap(),
+                standard.critical_box().unwrap(),
+            );
+            for axis in 0..3 {
+                assert!((a.min[axis] - b.min[axis]).abs() < 1.0e-12);
+                assert!((a.max[axis] - b.max[axis]).abs() < 1.0e-12);
+            }
         }
     }
 
@@ -1395,3 +1616,18 @@ mod tests {
 
 #[cfg(test)]
 mod closure_tests;
+
+#[cfg(test)]
+mod crease_tests {
+    use super::crease_knots;
+
+    #[test]
+    fn a_knot_repeated_to_the_degree_is_a_crease() {
+        let cubic = [0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0];
+        assert_eq!(crease_knots(&cubic, 3, [0.0, 1.0]), vec![0.5]);
+        let quadratic = [0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0];
+        assert_eq!(crease_knots(&quadratic, 2, [0.0, 1.0]), vec![0.5]);
+        let linear = [0.0, 0.0, 0.3, 0.5, 1.0, 1.0];
+        assert_eq!(crease_knots(&linear, 1, [0.0, 1.0]), vec![0.3, 0.5]);
+    }
+}

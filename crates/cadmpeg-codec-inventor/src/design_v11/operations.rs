@@ -82,13 +82,14 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (mut operation, reason, partial) = recorded::stated(
+        let (mut operation, reason, partial) = recorded::stated_with_nodes(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
                 entities: &reads.sketches.entities,
                 arrangements: Some(&arrangements),
             },
+            reads.nodes,
         );
         if withhold_planes(&mut operation, &tolerances) {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
@@ -163,7 +164,43 @@ pub(super) fn project(
                     }
                 }
             }
+            if matches!(recorded, Operation::CornerSeam { .. }) {
+                if let FeatureOperation::SheetMetal(sheet) = &mut definition.operation {
+                    for (key, slot) in [
+                        (cadmpeg_ir::codec_name!("inventor:gap"), 3),
+                        (cadmpeg_ir::codec_name!("inventor:thickness"), 2),
+                        (cadmpeg_ir::codec_name!("inventor:auxiliary_length"), 4),
+                        (cadmpeg_ir::codec_name!("inventor:relief_size"), 12),
+                    ] {
+                        if let Some(id) = binding(slot) {
+                            sheet.native_options.insert(
+                                key,
+                                cadmpeg_ir::design::options::NativeOption::Length(
+                                    Dimension::Parameter(id),
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(id) = binding(18) {
+                        sheet.native_options.insert(
+                            cadmpeg_ir::codec_name!("inventor:overlap_ratio"),
+                            cadmpeg_ir::design::options::NativeOption::Real(Dimension::Parameter(
+                                id,
+                            )),
+                        );
+                    }
+                }
+            }
             bind_operands(&mut definition.operation, recorded, &binding);
+            if let (Operation::Shell { overrides, .. }, FeatureOperation::Shell(shell)) =
+                (recorded, &mut definition.operation)
+            {
+                for (face, (_, _, native)) in shell.faces.iter_mut().zip(overrides) {
+                    if let Some(Some(id)) = values.get(native.as_str()) {
+                        face.thickness = Some(Dimension::Parameter((*id).clone()));
+                    }
+                }
+            }
             let controls = crate::feature::source_options::controls(recorded, record, |ordinal| {
                 properties
                     .get(&(record.identity.segment_token.as_str(), ordinal))
@@ -303,10 +340,12 @@ fn bind_operands(
             }
         }
         (Operation::Shell { .. }, FeatureOperation::Shell(shell)) => {
-            if let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness {
-                if let Some(id) = binding(3) {
+            match (&mut shell.thickness, binding(3)) {
+                (Some(Thickness::OneSide { value, .. }), Some(id)) => {
                     *value = Some(Dimension::Parameter(id));
                 }
+                (Some(Thickness::Symmetric(value)), Some(id)) => *value = Dimension::Parameter(id),
+                _ => {}
             }
         }
         (Operation::Thicken { .. }, FeatureOperation::Thicken(thicken)) => {

@@ -149,78 +149,6 @@
             "sequence": 1
           },
           {
-            "id": "iges:physical:card#10",
-            "line_ending": "0a",
-            "offset": 729,
-            "payload": "2020202020333038202020202020203420202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303230304420202020202037",
-            "section": "directory",
-            "sequence": 7
-          },
-          {
-            "id": "iges:physical:card#11",
-            "line_ending": "0a",
-            "offset": 810,
-            "payload": "20202020203330382020202020202030202020202020203020202020202020312020202020202030202020202020202020202020202020202020504152454e5420202020202020304420202020202038",
-            "section": "directory",
-            "sequence": 8
-          },
-          {
-            "id": "iges:physical:card#12",
-            "line_ending": "0a",
-            "offset": 891,
-            "payload": "2020202020343038202020202020203520202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303030304420202020202039",
-            "section": "directory",
-            "sequence": 9
-          },
-          {
-            "id": "iges:physical:card#13",
-            "line_ending": "0a",
-            "offset": 972,
-            "payload": "2020202020343038202020202020203020202020202020302020202020202031202020202020203020202020202020202020202020202020504152454e54494e20202020202020304420202020203130",
-            "section": "directory",
-            "sequence": 10
-          },
-          {
-            "id": "iges:physical:card#14",
-            "line_ending": "0a",
-            "offset": 1053,
-            "payload": "3131302c302c302c302c312c302c303b20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020315020202020202031",
-            "section": "parameter",
-            "sequence": 1
-          },
-          {
-            "id": "iges:physical:card#15",
-            "line_ending": "0a",
-            "offset": 1134,
-            "payload": "3330382c302c35484348494c442c312c313b2020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020335020202020202032",
-            "section": "parameter",
-            "sequence": 2
-          },
-          {
-            "id": "iges:physical:card#16",
-            "line_ending": "0a",
-            "offset": 1215,
-            "payload": "3430382c332c312c322c332c302e353b20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020355020202020202033",
-            "section": "parameter",
-            "sequence": 3
-          },
-          {
-            "id": "iges:physical:card#17",
-            "line_ending": "0a",
-            "offset": 1296,
-            "payload": "3330382c312c3648504152454e542c312c353b20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020375020202020202034",
-            "section": "parameter",
-            "sequence": 4
-          },
-          {
-            "id": "iges:physical:card#18",
-            "line_ending": "0a",
-            "offset": 1377,
-            "payload": "3430382c372c31302c32302c33302c323b202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020395020202020202035",
-            "section": "parameter",
-            "sequence": 5
-          },
-          {
             "id": "iges:physical:card#19",
             "line_ending": "0a",
             "offset": 1458,
@@ -243,54 +171,6 @@
             "payload": "4d2c312c312e302c31354832303236303731342e3030303030302c302e3030312c313030302e302c3648617574686f722c33486f72672c31312c302c30482c30483b2020202020204720202020202032",
             "section": "global",
             "sequence": 2
-          },
-          {
-            "id": "iges:physical:card#4",
-            "line_ending": "0a",
-            "offset": 243,
-            "payload": "2020202020313130202020202020203120202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303031303030304420202020202031",
-            "section": "directory",
-            "sequence": 1
-          },
-          {
-            "id": "iges:physical:card#5",
-            "line_ending": "0a",
-            "offset": 324,
-            "payload": "202020202031313020202020202020302020202020202030202020202020203120202020202020302020202020202020202020202020202020204d454d42455220202020202020304420202020202032",
-            "section": "directory",
-            "sequence": 2
-          },
-          {
-            "id": "iges:physical:card#6",
-            "line_ending": "0a",
-            "offset": 405,
-            "payload": "2020202020333038202020202020203220202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303230304420202020202033",
-            "section": "directory",
-            "sequence": 3
-          },
-          {
-            "id": "iges:physical:card#7",
-            "line_ending": "0a",
-            "offset": 486,
-            "payload": "20202020203330382020202020202030202020202020203020202020202020312020202020202030202020202020202020202020202020202020204348494c4420202020202020304420202020202034",
-            "section": "directory",
-            "sequence": 4
-          },
-          {
-            "id": "iges:physical:card#8",
-            "line_ending": "0a",
-            "offset": 567,
-            "payload": "2020202020343038202020202020203320202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303030304420202020202035",
-            "section": "directory",
-            "sequence": 5
-          },
-          {
-            "id": "iges:physical:card#9",
-            "line_ending": "0a",
-            "offset": 648,
-            "payload": "20202020203430382020202020202030202020202020203020202020202020312020202020202030202020202020202020202020202020204348494c44494e5320202020202020304420202020202036",
-            "section": "directory",
-            "sequence": 6
           }
         ],
         "circular_arrays": [],
@@ -394,64 +274,6 @@
             "parameter_line_end": 2,
             "parameter_line_start": 1,
             "parameter_start": 1,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 110
-                }
-              },
-              {
-                "end": 5,
-                "start": 4,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 7,
-                "start": 6,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 9,
-                "start": 8,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 11,
-                "start": 10,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 13,
-                "start": 12,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 15,
-                "start": 14,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              }
-            ],
             "property_links": [],
             "references": [],
             "reserved": [
@@ -488,48 +310,6 @@
             "parameter_line_end": 3,
             "parameter_line_start": 2,
             "parameter_start": 2,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 308
-                }
-              },
-              {
-                "end": 5,
-                "start": 4,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 13,
-                "start": 6,
-                "value": {
-                  "kind": "string",
-                  "value": "4348494c44"
-                }
-              },
-              {
-                "end": 15,
-                "start": 14,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 17,
-                "start": 16,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              }
-            ],
             "property_links": [],
             "references": [
               {
@@ -575,56 +355,6 @@
             "parameter_line_end": 4,
             "parameter_line_start": 3,
             "parameter_start": 3,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 408
-                }
-              },
-              {
-                "end": 5,
-                "start": 4,
-                "value": {
-                  "kind": "integer",
-                  "value": 3
-                }
-              },
-              {
-                "end": 7,
-                "start": 6,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 9,
-                "start": 8,
-                "value": {
-                  "kind": "integer",
-                  "value": 2
-                }
-              },
-              {
-                "end": 11,
-                "start": 10,
-                "value": {
-                  "kind": "integer",
-                  "value": 3
-                }
-              },
-              {
-                "end": 15,
-                "start": 12,
-                "value": {
-                  "kind": "real",
-                  "value": 0.5
-                }
-              }
-            ],
             "property_links": [],
             "references": [
               {
@@ -670,48 +400,6 @@
             "parameter_line_end": 5,
             "parameter_line_start": 4,
             "parameter_start": 4,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 308
-                }
-              },
-              {
-                "end": 5,
-                "start": 4,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 14,
-                "start": 6,
-                "value": {
-                  "kind": "string",
-                  "value": "504152454e54"
-                }
-              },
-              {
-                "end": 16,
-                "start": 15,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 18,
-                "start": 17,
-                "value": {
-                  "kind": "integer",
-                  "value": 5
-                }
-              }
-            ],
             "property_links": [],
             "references": [
               {
@@ -757,56 +445,6 @@
             "parameter_line_end": 6,
             "parameter_line_start": 5,
             "parameter_start": 5,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 408
-                }
-              },
-              {
-                "end": 5,
-                "start": 4,
-                "value": {
-                  "kind": "integer",
-                  "value": 7
-                }
-              },
-              {
-                "end": 8,
-                "start": 6,
-                "value": {
-                  "kind": "integer",
-                  "value": 10
-                }
-              },
-              {
-                "end": 11,
-                "start": 9,
-                "value": {
-                  "kind": "integer",
-                  "value": 20
-                }
-              },
-              {
-                "end": 14,
-                "start": 12,
-                "value": {
-                  "kind": "integer",
-                  "value": 30
-                }
-              },
-              {
-                "end": 16,
-                "start": 15,
-                "value": {
-                  "kind": "integer",
-                  "value": 2
-                }
-              }
-            ],
             "property_links": [],
             "references": [
               {

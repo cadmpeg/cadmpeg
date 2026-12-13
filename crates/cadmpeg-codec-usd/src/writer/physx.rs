@@ -37,7 +37,10 @@ pub(super) fn joint_placeholder(joint: &str) -> String {
 /// Replaces the placeholders in `text` by the paths of `paths`, keyed by
 /// placeholder. A line with a placeholder that has no path is dropped.
 /// Returns the text and the number of dropped lines.
-pub(super) fn resolve(text: &str, paths: &BTreeMap<String, String>) -> (String, usize) {
+pub(super) fn resolve(text: String, paths: &BTreeMap<String, String>) -> (String, usize) {
+    if !text.contains(MARK) {
+        return (text, 0);
+    }
     let mut out = String::with_capacity(text.len());
     let mut dropped = 0;
     for line in text.split_inclusive('\n') {

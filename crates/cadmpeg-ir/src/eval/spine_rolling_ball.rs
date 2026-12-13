@@ -5,6 +5,9 @@
 //! section, from the contact on the first support at zero to the contact on the
 //! second support at one.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use super::admission;
 use super::admit_point;
 use super::minor_circular_arc_point;
@@ -52,6 +55,66 @@ struct RollingBallSection {
     contacts: [Point3; 2],
 }
 
+/// Solved sections of constant circular blends, by payload address and the bits of `u`,
+/// while a [`with_section_memo`] scope is open on this thread.
+type SectionMemo = HashMap<(usize, u64), Option<RollingBallSection>>;
+
+thread_local! {
+    static SECTION_MEMO: RefCell<Option<SectionMemo>> = const { RefCell::new(None) };
+}
+
+/// Run `body` while this thread keeps each solved section of a constant circular blend for
+/// reuse. A section depends on `u` alone, and a sampled fit evaluates many `v` at each `u`, so
+/// within the scope each section is solved once. The scope is for reads of one unchanging
+/// model: the memo is keyed by payload address. Nested scopes share the outermost memo.
+pub(crate) fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
+    struct Scope {
+        opened: bool,
+    }
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            if self.opened {
+                SECTION_MEMO.with(|memo| memo.borrow_mut().take());
+            }
+        }
+    }
+    let opened = SECTION_MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        let opened = memo.is_none();
+        if opened {
+            *memo = Some(HashMap::new());
+        }
+        opened
+    });
+    let _scope = Scope { opened };
+    body()
+}
+
+/// The section at `u`, from the open memo where it holds one. A failure is not kept, so a
+/// refusal is met again by the next evaluation.
+fn memoized_section(
+    payload: &BlendSurfacePayload,
+    u: f64,
+    solve: impl FnOnce() -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>>,
+) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+    let key = (std::ptr::from_ref(payload).addr(), u.to_bits());
+    let known =
+        SECTION_MEMO.with(|memo| memo.borrow().as_ref().map(|memo| memo.get(&key).copied()));
+    match known {
+        Some(Some(section)) => Ok(section),
+        Some(None) => {
+            let section = solve()?;
+            SECTION_MEMO.with(|memo| {
+                if let Some(memo) = memo.borrow_mut().as_mut() {
+                    memo.insert(key, section);
+                }
+            });
+            Ok(section)
+        }
+        None => solve(),
+    }
+}
+
 /// The surface point of a constant circular blend that stores no section cache.
 pub(super) fn spine_rolling_ball_point(
     admission: admission::EvaluationAdmission<'_, '_>,
@@ -68,13 +131,15 @@ pub(super) fn spine_rolling_ball_point(
         return Err(no_value);
     }
     let radius = signed_radius.get().abs();
-    let spine = payload.spine().as_ref().ok_or(no_value)?;
-    let [first, second] = payload.supports();
-    let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
-    let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
-    let (seed, tangent) = spine_seed(admission, index, spine, u)?;
-    let section =
-        supported_section(admission, [first, second], seed, tangent, radius)?.ok_or(no_value)?;
+    let section = memoized_section(payload, u, || {
+        let spine = payload.spine().as_ref().ok_or(no_value)?;
+        let [first, second] = payload.supports();
+        let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
+        let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
+        let (seed, tangent) = spine_seed(admission, index, spine, u)?;
+        supported_section(admission, [first, second], seed, tangent, radius)
+    })?
+    .ok_or(no_value)?;
     let point = minor_circular_arc_point(
         section.center,
         section.contacts[0],
@@ -1608,6 +1673,56 @@ mod tests {
             near_surface.z - foot.z,
         );
         assert!(arm.cross(normal).norm() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_section_memo_solves_each_section_once_and_keeps_no_failure() {
+        use super::{memoized_section, with_section_memo, RollingBallSection};
+        use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
+        use crate::geometry::surface_payloads::BlendSurfacePayload;
+        use std::cell::Cell;
+
+        let payload = BlendSurfacePayload::try_new(
+            [None, None],
+            None,
+            BlendRadiusLaw::Constant {
+                signed_radius: crate::scalar::Length::new(2.0).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            None,
+        )
+        .unwrap();
+        let solves = Cell::new(0_usize);
+        let solve = |u: f64| {
+            solves.set(solves.get() + 1);
+            Ok(Some(RollingBallSection {
+                center: Point3::new(u, 0.0, 0.0),
+                contacts: [Point3::new(u, 1.0, 0.0), Point3::new(u, 0.0, 1.0)],
+            }))
+        };
+        let center = |u: f64| {
+            memoized_section(&payload, u, || solve(u))
+                .unwrap()
+                .unwrap()
+                .center
+        };
+
+        assert_eq!(center(0.5).x, 0.5);
+        assert_eq!(center(0.5).x, 0.5);
+        assert_eq!(solves.get(), 2, "no scope keeps no section");
+        with_section_memo(|| {
+            assert_eq!(center(0.5).x, 0.5);
+            assert_eq!(center(0.5).x, 0.5);
+            assert_eq!(center(0.75).x, 0.75);
+            let refused = memoized_section(&payload, 0.25, || {
+                Err(super::EvaluationFailure::WorkExhausted)
+            });
+            assert!(refused.is_err());
+            assert_eq!(center(0.25).x, 0.25, "a failure is solved again");
+        });
+        assert_eq!(solves.get(), 5);
+        assert_eq!(center(0.5).x, 0.5);
+        assert_eq!(solves.get(), 6, "a closed scope drops its sections");
     }
 
     #[test]

@@ -219,3 +219,74 @@ fn direct_extrusion_reads_record_wrapper_and_builds_planar_nurbs() {
     .get();
     assert!(mid.distance(Point3::new(2.5, 0.0, 5.0)) < 1e-12);
 }
+
+#[test]
+fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
+    let mut ext_bytes = vec![0x05];
+    for value in [0.0_f64, 0.0, 1.0, 0.0, 12.0, 1.0, 0.0, 0.0, 4.0] {
+        ext_bytes.extend(value.to_le_bytes());
+    }
+    ext_bytes.extend([0x05, 0x09]); // compact first_arc=1, last_arc=2
+    let ext = DirectExtrusion::read(&ext_bytes).expect("compact direct extrusion");
+
+    // Degree-5 3D curve with 3 distinct knots [10.0, 12.0, 14.0] and explicit mults [6, 2, 6] => 8 poles.
+    let mut curve_bytes = vec![0x15, 0x0d, 0x04];
+    for knot in [10.0_f64, 12.0, 14.0] {
+        curve_bytes.extend(knot.to_le_bytes());
+    }
+    curve_bytes.extend([0x19, 0x09, 0x19]);
+    curve_bytes.push(0x01); // polynomial
+    for i in 0..8_u32 {
+        let x = f64::from(i);
+        for coord in [x, 2.0, 0.0] {
+            curve_bytes.extend(coord.to_le_bytes());
+        }
+    }
+    curve_bytes.extend([0x05, 0x09]); // spans 1..=2
+    for value in [0.0_f64, 2.0, 1.0, 0.0] {
+        curve_bytes.extend(value.to_le_bytes());
+    }
+    curve_bytes.extend([0x00, 0x07]);
+    let curve = compact_3d_curve(&curve_bytes).expect("explicit-mult 3D curve");
+    let surface = ext
+        .nurbs_curve_surface(&curve)
+        .expect("extruded NURBS surface");
+    let pt = cadmpeg_ir::eval::decode::surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface),
+        ),
+        10.0,
+        6.0,
+    )
+    .expect("evaluated point")
+    .get();
+    assert!(pt.distance(Point3::new(0.0, 2.0, 6.0)) < 1e-12);
+}
+
+#[test]
+fn identity_continuation_keeps_native_intervals_and_the_directrix_knot_domain() {
+    let chart = extrusion([[-0.2, 0.8], [0.0, 2.0]]);
+    let (_, offset) = chart
+        .offset(&offset_bytes([0.0, 2.0], [-0.2, 0.8], 0.25))
+        .expect("offset");
+    let point = |t: f64| {
+        (-1.0..=1.0)
+            .contains(&t)
+            .then_some(Point3::new(t, 0.0, 0.0))
+    };
+    assert!(chart.surface(&offset, [-1.0, 2.0], point).is_none());
+    let identity = offset.identity_continuation();
+    assert_eq!(identity.from, offset.from);
+    assert_eq!(identity.result, offset.result);
+    let surface = chart
+        .surface(&identity, [-1.0, 2.0], point)
+        .expect("identity continuation");
+    for u in [-0.2, 0.3, 0.8] {
+        let p = nurbs_surface_point(EvaluationAdmission::Standard, &surface, u, 1.0)
+            .expect("point")
+            .get();
+        assert!(p.distance(Point3::new(u, -0.25, 1.0)) < 1e-9);
+    }
+    assert!(chart.surface(&identity, [0.0, 1.0], point).is_none());
+}

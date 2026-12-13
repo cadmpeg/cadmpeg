@@ -158,7 +158,7 @@ fn a_verified_declared_version_charges_no_dialect_loss() {
 fn a_container_only_decode_preserves_verified_v4_and_strict_admits_it() {
     let bytes = point_file_with_version_flag("6");
     let options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
 

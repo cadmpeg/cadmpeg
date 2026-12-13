@@ -536,7 +536,7 @@ pub(super) fn decode(
     }
     Ok(StageOutcome {
         value: (),
-        claims: typed,
+        claims: typed.into(),
         losses,
         notes: Vec::new(),
     })

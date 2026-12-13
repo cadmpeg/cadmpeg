@@ -1514,6 +1514,7 @@ fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
         .map(|index| super::SketchArrangementEdge {
             nodes: [index, (index + 1) % 3],
             boundary: boundary.clone(),
+            entity: 0,
             polyline: Vec::new(),
             coincident: Vec::new(),
         })
@@ -1544,6 +1545,7 @@ fn arrangement_ring_cycle_scan_skips_past_local_budget() {
         .map(|index| super::SketchArrangementEdge {
             nodes: [index, (index + 1) % 500],
             boundary: boundary.clone(),
+            entity: 0,
             polyline: Vec::new(),
             coincident: Vec::new(),
         })

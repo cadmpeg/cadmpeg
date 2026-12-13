@@ -201,9 +201,10 @@ fn write_first(
     match input.fidelity {
         Some(value) if replay_eligible => {
             let records = source_records(input.ir, value)?;
+            let edited = input.edited(ctx)?;
             let mut bytes = Vec::new();
             let written = SldprtCodec::write_preserved_with_annotations(
-                input.ir, value, &records, source, ctx, &mut bytes,
+                input.ir, value, edited, &records, source, ctx, &mut bytes,
             )?;
             Ok((written, bytes))
         }

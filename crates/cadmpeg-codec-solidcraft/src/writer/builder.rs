@@ -1,0 +1,1469 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Source-less generation: a `solidcraft/87` design written from the neutral
+//! model alone.
+//!
+//! The builder writes design parameters, supported planar sketches, extrudes,
+//! and primitive features in timeline order. A model without history uses a
+//! STEP import. `SolidCraft` evaluates the history on open and rebuilds the
+//! cache. Feature dimensions preserve parameter bindings.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::io::{Cursor, Write};
+
+use cadmpeg_core::json;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::{
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
+    EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use serde_json::{Map, Value};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, System, ZipWriter};
+
+use crate::dialect::CURRENT_FORMAT;
+use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
+
+/// How far a partial primitive's bound may be from the full range and still
+/// count as the full one.
+const FULL_RANGE_ROUNDING: f64 = 1.0e-9;
+/// The name a design takes when the model records none.
+const DEFAULT_NAME: &str = "Design";
+
+/// The encoding of a generated design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Encoding {
+    /// A version 1 container.
+    Container,
+    /// A plain JSON document.
+    Json,
+}
+
+fn refuse(reason: impl Into<String>) -> CodecError {
+    CodecError::NotImplemented(reason.into())
+}
+
+fn name_refusal(error: CodecError, name: &str) -> CodecError {
+    match error {
+        CodecError::NotImplemented(reason) => refuse(format!("{name}: {reason}")),
+        error => error,
+    }
+}
+
+fn near(value: f64, target: f64) -> bool {
+    (value - target).abs() <= FULL_RANGE_ROUNDING
+}
+
+fn point(values: [f64; 3]) -> Value {
+    json!([values[0], values[1], values[2]])
+}
+
+fn radius_expression<T: Copy>(
+    dimension: Option<&RadialDimension<T>>,
+    names: &super::expr::Names,
+    literal: impl Fn(T) -> f64,
+) -> Result<String, CodecError> {
+    match dimension {
+        Some(RadialDimension::Radius(value)) => {
+            super::expr::dimension(Some(value), names, literal, " mm")
+        }
+        Some(RadialDimension::Diameter(value)) => Ok(format!(
+            "({}) / 2",
+            super::expr::dimension(Some(value), names, literal, " mm")?
+        )),
+        None => Err(refuse("a primitive has no radius")),
+    }
+}
+
+/// The `SolidCraft` boolean of a primitive. A record names no targets.
+fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecError> {
+    let unstated = Targets::unread(Anchor::Input);
+    let unnamed =
+        |targets: &Option<Targets>| targets.as_ref().is_none_or(|targets| *targets == unstated);
+    Ok(match &primitive.output.boolean {
+        Some(Boolean::NewBody) => "new_body",
+        Some(Boolean::Apply { op, targets }) if unnamed(targets) => match op {
+            BooleanOp::Join => "join",
+            BooleanOp::Cut => "cut",
+            BooleanOp::Intersect => "intersect",
+            _ => {
+                return Err(refuse(format!(
+                    "{label} has a primitive operation which has no serializer"
+                )))
+            }
+        },
+        _ => {
+            return Err(refuse(format!(
+                "{label} has a primitive operation which has no serializer"
+            )))
+        }
+    })
+}
+
+/// The `SolidCraft` feature record of one neutral feature.
+fn feature(
+    names: &super::expr::Names,
+    neutral: &Feature,
+    id: u64,
+    index: usize,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
+    let name = neutral.name.as_deref();
+    let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
+    let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
+        return Err(refuse(format!("{label} has no serializer")));
+    };
+    // An absent placement is the model frame.
+    let (origin, [x, y, z]) = match &primitive.placement {
+        None => (
+            [0.0; 3],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        ),
+        Some(placement) => {
+            let frame = placement
+                .resolved
+                .as_ref()
+                .ok_or_else(|| refuse(format!("{label} has an unresolved placement")))?;
+            let origin = frame.origin.get();
+            (
+                [origin.x, origin.y, origin.z],
+                [frame.x_axis, frame.y_axis, frame.z_axis].map(|axis| {
+                    let axis = cadmpeg_ir::math::Vector3::from(axis);
+                    [axis.x, axis.y, axis.z]
+                }),
+            )
+        }
+    };
+    let upright = near(z[0], 0.0) && near(z[1], 0.0) && near(z[2], 1.0);
+    let square = upright && near(x[0], 1.0) && near(y[1], 1.0);
+    let kind = match &primitive.shape {
+        PrimitiveShape::Box { .. } => "box",
+        PrimitiveShape::Cylinder { .. } => "cylinder",
+        PrimitiveShape::Cone { .. } => "cone",
+        PrimitiveShape::Sphere { .. } => "sphere",
+        PrimitiveShape::Torus { .. } => "torus",
+        _ => {
+            return Err(refuse(format!(
+                "{label} is a primitive which has no serializer"
+            )))
+        }
+    };
+    let mut fields = Map::from_iter([
+        ("id".to_owned(), json!(id)),
+        (
+            "name".to_owned(),
+            json!(name.map_or_else(|| format!("{kind}{id}"), str::to_owned)),
+        ),
+        ("suppressed".to_owned(), json!(suppressed)),
+        ("type".to_owned(), json!(kind)),
+        ("operation".to_owned(), json!(operation(primitive, &label)?)),
+    ]);
+    let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| match value {
+        Some(Dimension::Literal(value)) => Ok(near(value.get(), target)),
+        _ => Err(refuse(
+            "a primitive has an unresolved or parameterized angular range",
+        )),
+    };
+    let partial = || {
+        refuse(format!(
+            "{label} is a partial {kind}, which has no serializer"
+        ))
+    };
+    let tilted = || {
+        refuse(format!(
+            "{label} is a tilted {kind}, which has no serializer"
+        ))
+    };
+    match &primitive.shape {
+        PrimitiveShape::Box { size } => {
+            if !square {
+                return Err(refuse(format!(
+                    "{label} is a rotated box, which has no serializer"
+                )));
+            }
+            fields.insert("corner".into(), point(origin));
+            for (key, side) in ["length", "width", "height"].iter().zip(size) {
+                let side = super::expr::dimension(
+                    side.as_ref(),
+                    names,
+                    cadmpeg_ir::scalar::PositiveLength::get,
+                    " mm",
+                )?;
+                fields.insert((*key).into(), Value::String(side));
+            }
+        }
+        PrimitiveShape::Cylinder {
+            radius: r,
+            height,
+            angle,
+        } => {
+            if !full(angle.as_ref(), TAU)? {
+                return Err(partial());
+            }
+            fields.insert("base".into(), point(origin));
+            fields.insert("axis".into(), point(z));
+            let height = super::expr::dimension(
+                height.as_ref(),
+                names,
+                cadmpeg_ir::scalar::PositiveLength::get,
+                " mm",
+            )?;
+            fields.insert("height".into(), Value::String(height));
+            let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+            fields.insert("radius".into(), Value::String(r));
+        }
+        PrimitiveShape::Cone {
+            radii,
+            height,
+            angle,
+        } => {
+            if !full(angle.as_ref(), TAU)? {
+                return Err(partial());
+            }
+            fields.insert("base".into(), point(origin));
+            fields.insert("axis".into(), point(z));
+            let height = super::expr::dimension(
+                height.as_ref(),
+                names,
+                cadmpeg_ir::scalar::PositiveLength::get,
+                " mm",
+            )?;
+            fields.insert("height".into(), Value::String(height));
+            for (key, r) in ["radius", "top_radius"].iter().zip(radii) {
+                let r = radius_expression(
+                    r.as_ref(),
+                    names,
+                    cadmpeg_ir::scalar::NonNegativeLength::get,
+                )?;
+                fields.insert((*key).into(), Value::String(r));
+            }
+        }
+        PrimitiveShape::Sphere {
+            radius: r,
+            latitudes,
+            longitude,
+        } => {
+            let [low, high] = latitudes.as_ref().ok_or_else(partial)?;
+            if !(full(low.as_ref(), -FRAC_PI_2)?
+                && full(high.as_ref(), FRAC_PI_2)?
+                && full(longitude.as_ref(), TAU)?)
+            {
+                return Err(partial());
+            }
+            if !upright {
+                return Err(tilted());
+            }
+            fields.insert("center".into(), point(origin));
+            let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+            fields.insert("radius".into(), Value::String(r));
+        }
+        PrimitiveShape::Torus {
+            radii,
+            latitudes,
+            longitude,
+        } => {
+            let [low, high] = latitudes.as_ref().ok_or_else(partial)?;
+            if !(full(low.as_ref(), -PI)?
+                && full(high.as_ref(), PI)?
+                && full(longitude.as_ref(), TAU)?)
+            {
+                return Err(partial());
+            }
+            if !upright {
+                return Err(tilted());
+            }
+            fields.insert("center".into(), point(origin));
+            for (key, r) in ["major", "minor"].iter().zip(radii) {
+                let r =
+                    radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
+                fields.insert((*key).into(), Value::String(r));
+            }
+        }
+        _ => {}
+    }
+    Ok(Value::Object(fields))
+}
+
+type GeneratedDocument = (
+    Value,
+    Vec<super::import::Blob>,
+    bool,
+    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+);
+
+fn serialize_features(
+    ir: &CadIr,
+    lowered: &mut super::lower::LoweredDesign,
+    start: usize,
+    failed_at: &std::cell::Cell<usize>,
+    assembly: &super::assembly::AssemblyPlan,
+    joints: &mut Vec<Value>,
+    body_components: &mut std::collections::BTreeMap<String, u64>,
+) -> Result<Vec<Value>, CodecError> {
+    lowered
+        .features
+        .iter()
+        .enumerate()
+        .skip(start)
+        .filter_map(|(index, item)| {
+            if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
+                return match super::assembly::joint_record(joint, item.id, item.feature.name.as_deref().unwrap_or("Joint"), assembly) {
+                    Ok(mut record) => { record["suppressed"] = json!(item.suppressed); joints.push(record); None },
+                    Err(error) => { failed_at.set(index); Some(Err(error)) },
+                };
+            }
+            let before = lowered.lineage.body_counter;
+            let result = (|| -> Result<Value, CodecError> {
+            failed_at.set(index);
+            if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
+                let name = item.feature.name.as_deref().unwrap_or("Sketch");
+                let (record, entities) = super::sketch::record(
+                    ir,
+                    sketch,
+                    item.id,
+                    name,
+                    item.suppressed,
+                    item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).is_some_and(|&id| id != 0),
+                    &lowered.lineage,
+                )?;
+                let sketch_data = ir
+                    .design
+                    .sketches
+                    .iter()
+                    .find(|s| s.id == *sketch)
+                    .ok_or_else(|| refuse("sketch missing"))?;
+                if let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
+                    &sketch_data.plane
+                {
+                    if let Some(frame) = &plane.resolved {
+                        let o = frame.origin.get();
+                        let n = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                        lowered
+                            .lineage
+                            .sketch_frames
+                            .insert(sketch.clone(), ([o.x, o.y, o.z], [n.x, n.y, n.z]));
+                    }
+                }
+                lowered.lineage.sketches.insert(sketch.clone(), entities);
+                return Ok(record);
+            }
+            if let FeatureOperation::Datum(datum) = &item.feature.definition.operation {
+                let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
+                    return Err(refuse("unsupported datum"));
+                };
+                let plane = plane.resolved.as_ref().ok_or_else(|| refuse("datum plane is unresolved"))?;
+                let origin = plane.origin.get();
+                let x = cadmpeg_ir::math::Vector3::from(plane.x_axis);
+                let normal = cadmpeg_ir::math::Vector3::from(plane.normal);
+                let y = normal.cross(x);
+                lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
+                return Ok(json!({"id": item.id, "name": item.feature.name.as_deref().unwrap_or("Plane"), "suppressed": item.suppressed, "type": "construction_plane", "plane": {"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}}));
+            }
+            if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
+                use cadmpeg_ir::design::ops::shared::ToolDisposition;
+                use cadmpeg_ir::design::selection::Picks;
+                let target = combine.target.as_ref().ok_or_else(|| refuse("combine target missing"))?;
+                let Picks::Named(targets) = &target.picks else { return Err(refuse("combine target unsupported")); };
+                let [target] = targets.as_slice() else { return Err(refuse("combine requires one target")); };
+                let target = super::extrude::resolve_body(&lowered.lineage, target, true).cloned().ok_or_else(|| refuse("combine target unresolved"))?;
+                let Picks::Named(tools) = &combine.tools.picks else { return Err(refuse("combine tools unsupported")); };
+                let tools = tools.as_slice().iter().map(|pick| super::extrude::resolve_body(&lowered.lineage, pick, false).cloned().ok_or_else(|| refuse("combine tool unresolved"))).collect::<Result<Vec<_>, _>>()?;
+                if tools.is_empty() || combine.new_component.is_some() || !combine.native_options.is_empty() { return Err(refuse("combine options unsupported")); }
+                let operation = match combine.op { Some(BooleanOp::Join) => "join", Some(BooleanOp::Cut) => "cut", Some(BooleanOp::Intersect) => "intersect", _ => return Err(refuse("combine operation unsupported")) };
+                let keep_tools = match combine.tools_after { Some(ToolDisposition::Kept) => true, Some(ToolDisposition::Consumed) => false, _ => return Err(refuse("combine tool disposition unsupported")) };
+                if !keep_tools && !item.suppressed { lowered.lineage.active_bodies.retain(|body| !tools.contains(body)); }
+                if !item.suppressed { lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone()); }
+                return Ok(json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools}));
+            }
+            if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
+                return super::body_ops::remove(&mut lowered.lineage, delete, item.id, item.feature.name.as_deref().unwrap_or("Remove"), item.suppressed);
+            }
+            if let FeatureOperation::Pattern(pattern) = &item.feature.definition.operation {
+                if !item.suppressed && index + 1 < lowered.features.len() {
+                    return Err(refuse("SolidCraft pattern result body lineage is unavailable for downstream features"));
+                }
+                return super::body_ops::pattern(&lowered.lineage, pattern, item.id, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
+            }
+            if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
+                if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {
+                    return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
+                }
+                if !item.suppressed && index + 1 < lowered.features.len() { return Err(refuse("SolidCraft moved body lineage is unavailable for downstream features")); }
+                return super::body_ops::motion(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
+            }
+            let record = if let FeatureOperation::Extrude(extrude) =
+                &item.feature.definition.operation
+            {
+                let name = item.feature.name.as_deref().unwrap_or("Extrude");
+                super::extrude::record(
+                    ir,
+                    &lowered.lineage,
+                    extrude,
+                    item.id,
+                    name,
+                    item.suppressed,
+                )?
+            } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
+                super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
+            } else if let FeatureOperation::Shell(shell) = &item.feature.definition.operation {
+                super::dressup::shell(ir, &lowered.lineage, shell, item.id, item.feature.name.as_deref().unwrap_or("Shell"), item.suppressed)?
+            } else if let FeatureOperation::Offset(offset) = &item.feature.definition.operation {
+                super::dressup::offset(ir, &lowered.lineage, offset, item.id, item.feature.name.as_deref().unwrap_or("Offset"), item.suppressed)?
+            } else if let FeatureOperation::Draft(draft) = &item.feature.definition.operation {
+                super::dressup::draft(ir, &lowered.lineage, draft, item.id, item.feature.name.as_deref().unwrap_or("Draft"), item.suppressed)?
+            } else if let FeatureOperation::Hole(hole) = &item.feature.definition.operation {
+                super::dressup::hole(ir, &lowered.lineage, hole, item.id, item.feature.name.as_deref().unwrap_or("Hole"), item.suppressed)?
+            } else if let FeatureOperation::Fillet(fillet) = &item.feature.definition.operation {
+                super::dressup::fillet(
+                    ir,
+                    &lowered.lineage,
+                    fillet,
+                    item.id,
+                    item.feature.name.as_deref().unwrap_or("Fillet"),
+                    item.suppressed,
+                )
+                .map_err(|error| {
+                    name_refusal(error, item.feature.name.as_deref().unwrap_or("Fillet"))
+                })?
+            } else if let FeatureOperation::Chamfer(chamfer) = &item.feature.definition.operation {
+                super::dressup::chamfer(
+                    ir,
+                    &lowered.lineage,
+                    chamfer,
+                    item.id,
+                    item.feature.name.as_deref().unwrap_or("Chamfer"),
+                    item.suppressed,
+                )
+                .map_err(|error| {
+                    name_refusal(error, item.feature.name.as_deref().unwrap_or("Chamfer"))
+                })?
+            } else {
+                feature(
+                    &lowered.lineage.parameters,
+                    &item.feature,
+                    item.id,
+                    index,
+                    item.suppressed,
+                )?
+            };
+            let body = if item.suppressed {
+                None
+            } else if record["operation"] == "new_body" {
+                lowered.lineage.body_counter += 1;
+                let body = format!("Body{}", lowered.lineage.body_counter);
+                lowered.lineage.active_bodies.push(body.clone());
+                let position = cadmpeg_ir::design::refs::Position::After(
+                    cadmpeg_ir::design::refs::Member::Feature(item.feature.id.clone()),
+                );
+                if let Some(scope) = &lowered.scope {
+                    if let Some(state) = super::lower::admit_state(
+                        ir,
+                        scope,
+                        lowered.configuration.as_ref(),
+                        &position,
+                        &cadmpeg_core::decode::ResourceLimits::default(),
+                    ) {
+                        for record in &state.records().bodies {
+                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
+                        }
+                        for (entity, entry) in state.names() {
+                            if let (
+                                cadmpeg_ir::design::refs::EntityRef::Body(id),
+                                Some(cadmpeg_ir::design::names::TopoName::Generated {
+                                    kind: cadmpeg_ir::design::names::NameKind::Body,
+                                    feature,
+                                    ..
+                                }),
+                            ) = (entity, &entry.name)
+                            {
+                                if feature == &item.feature.id {
+                                    lowered.lineage.body_ids.entry(id.clone()).or_insert_with(|| body.clone());
+                                }
+                            }
+                        }
+                    } else if let Some(content) = ir.design.evaluations.iter().find(|evaluation| {
+                        &evaluation.scope == scope
+                            && evaluation.configuration == lowered.configuration
+                            && evaluation.of == cadmpeg_ir::design::refs::Evaluated::State(position.clone())
+                            && evaluation.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                    }).and_then(|evaluation| evaluation.content.as_ref()) {
+                        for record in &content.delta.records.bodies {
+                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
+                        }
+                    }
+                }
+                Some(body)
+            } else if let Some(targets) = record.get("targets").and_then(Value::as_array) {
+                if targets.len() == 1 {
+                    targets[0].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            } else if lowered.lineage.active_bodies.len() == 1 {
+                lowered.lineage.active_bodies.first().cloned()
+            } else {
+                None
+            };
+            if let Some(body) = body {
+                lowered
+                    .lineage
+                    .feature_bodies
+                    .insert(item.feature.id.clone(), body.clone());
+                let meta = match &item.feature.definition.operation {
+                    FeatureOperation::Extrude(_) => {
+                        let sketch = ir
+                            .design
+                            .sketches
+                            .iter()
+                            .find(|s| {
+                                lowered.lineage.features.get(&s.owner)
+                                    == record["sketch"].as_u64().as_ref()
+                            })
+                            .ok_or_else(|| refuse("extrude sketch missing"))?;
+                        let (plane_origin, plane_normal) = *lowered
+                            .lineage
+                            .sketch_frames
+                            .get(&sketch.id)
+                            .ok_or_else(|| refuse("extrude sketch frame missing"))?;
+                        let extent = &record["extent"];
+                        Some(super::lower::ProducerMeta::Extrude {
+                            target_id: item.id,
+                            sketch: sketch.id.clone(),
+                            body,
+                            plane_origin,
+                            plane_normal,
+                            reversed: extent["direction"] == "negative",
+                            symmetric: extent["direction"] == "symmetric",
+                            start_offset: extent.get("start_offset").is_some(),
+                            two_sided: extent.get("distance2").is_some(),
+                        })
+                    }
+                    FeatureOperation::Primitive(primitive) => match &primitive.shape {
+                        PrimitiveShape::Box { size } => {
+                            let corner = record["corner"]
+                                .as_array()
+                                .ok_or_else(|| refuse("primitive frame missing"))?;
+                            let corner = [
+                                corner.first().and_then(Value::as_f64),
+                                corner.get(1).and_then(Value::as_f64),
+                                corner.get(2).and_then(Value::as_f64),
+                            ];
+                            let corner = [
+                                corner[0].ok_or_else(|| refuse("primitive frame missing"))?,
+                                corner[1].ok_or_else(|| refuse("primitive frame missing"))?,
+                                corner[2].ok_or_else(|| refuse("primitive frame missing"))?,
+                            ];
+                            let size = size
+                                .iter()
+                                .map(|dimension| match dimension.as_ref()? {
+                                    Dimension::Literal(value) => Some(value.get()),
+                                    Dimension::Parameter(id) => ir
+                                        .design
+                                        .parameters
+                                        .iter()
+                                        .find(|parameter| &parameter.id == id)
+                                        .and_then(|parameter| parameter.value.as_ref())
+                                        .and_then(|value| match value {
+                                            cadmpeg_ir::design::parameter::ParameterValue::Number(
+                                                value,
+                                            ) => Some(value.get()),
+                                            _ => None,
+                                        }),
+                                    Dimension::Negated(_) => None,
+                                })
+                                .collect::<Option<Vec<_>>>()
+                                .and_then(|values| <[f64; 3]>::try_from(values).ok());
+                            Some(super::lower::ProducerMeta::PrimitiveBox {
+                                target_id: item.id,
+                                body,
+                                corner,
+                                size,
+                            })
+                        }
+                        PrimitiveShape::Cylinder { .. } => {
+                            let vector = |key: &str| -> Result<[f64; 3], CodecError> {
+                                let a = record[key]
+                                    .as_array()
+                                    .ok_or_else(|| refuse("primitive frame missing"))?;
+                                Ok([
+                                    a.first()
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                    a.get(1)
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                    a.get(2)
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                ])
+                            };
+                            Some(super::lower::ProducerMeta::PrimitiveCylinder {
+                                target_id: item.id,
+                                body,
+                                base: vector("base")?,
+                                axis: vector("axis")?,
+                            })
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(meta) = meta {
+                    lowered
+                        .lineage
+                        .producers
+                        .insert(item.feature.id.clone(), meta);
+                }
+            }
+            Ok(record)
+            })();
+            Some(result.map(|mut record| {
+                if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
+                    record["component"] = json!(component);
+                    for id in before + 1..=lowered.lineage.body_counter {
+                        body_components.insert(format!("Body{id}"), component);
+                    }
+                }
+                record
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()
+}
+
+/// The document of `ir`.
+fn document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<GeneratedDocument, CodecError> {
+    let assembly = super::assembly::AssemblyPlan::build(ir)?;
+    let mut joints = Vec::new();
+    let mut body_components = std::collections::BTreeMap::new();
+    let mut lowered = super::lower::lower(ir)?;
+    if lowered
+        .features
+        .iter()
+        .skip_while(|f| !f.rolled_back)
+        .any(|f| !f.rolled_back)
+    {
+        return Err(refuse(
+            "nested rollback cannot be represented by one SolidCraft marker",
+        ));
+    }
+    let params: Vec<_> = lowered
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let mut record =
+                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+            let inferred_unit = || {
+                let expression = parameter.expression.trim();
+                if expression.parse::<f64>().is_ok() {
+                    return Some("");
+                }
+                ["mm", "cm", "in", "ft", "rad", "deg", "m"]
+                    .into_iter()
+                    .find(|unit| {
+                        expression
+                            .strip_suffix(unit)
+                            .is_some_and(|number| number.trim().parse::<f64>().is_ok())
+                    })
+            };
+            if let Some(unit) = parameter.unit.or_else(inferred_unit) {
+                record["unit"] = json!(unit);
+            }
+            record
+        })
+        .collect();
+    if lowered.features.is_empty() {
+        if ir.geometry.bodies.is_empty()
+            || ir
+                .geometry
+                .bodies
+                .iter()
+                .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Solid)
+        {
+            return Err(refuse(
+                "the model has no feature history or exportable solid bodies",
+            ));
+        }
+        let (record, blob) = super::import::record(ir, encoding, &[], step_exporter)?;
+        let name = ir
+            .source
+            .as_ref()
+            .and_then(|source| source.attributes.get("document_name"))
+            .map_or(DEFAULT_NAME, String::as_str);
+        return Ok((
+            json!({
+                "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+                "name": name, "units": "mm", "params": params, "features": [record],
+                "marker": null, "appearances": {"bodies": {}}
+            }),
+            blob.into_iter().collect(),
+            true,
+            std::collections::BTreeSet::new(),
+        ));
+    }
+    let failed_at = std::cell::Cell::new(0);
+    let (records, blob, imported, cut) = match serialize_features(
+        ir,
+        &mut lowered,
+        0,
+        &failed_at,
+        &assembly,
+        &mut joints,
+        &mut body_components,
+    ) {
+        Ok(records) => (records, Vec::new(), false, 0),
+        Err(native_err) => {
+            if !assembly.component_records.is_empty() || !assembly.occurrence_records.is_empty() {
+                return Err(native_err);
+            }
+            let mut result = None;
+            'cuts: for cut in failed_at.get()..lowered.features.len() {
+                if lowered.features[cut].rolled_back {
+                    break;
+                }
+                let position = cadmpeg_ir::design::refs::Position::After(
+                    cadmpeg_ir::design::refs::Member::Feature(
+                        lowered.features[cut].feature.id.clone(),
+                    ),
+                );
+                let Some(scope) = lowered.scope.as_ref() else {
+                    break;
+                };
+                let state = super::lower::admit_state(
+                    ir,
+                    scope,
+                    lowered.configuration.as_ref(),
+                    &position,
+                    &cadmpeg_core::decode::ResourceLimits::default(),
+                );
+                let final_current = cut + 1 == lowered.features.len()
+                    && !lowered.features.iter().any(|item| item.rolled_back)
+                    && ir
+                        .design
+                        .scopes
+                        .iter()
+                        .find(|item| {
+                            &item.definition == scope
+                                && item.active_configuration == lowered.configuration
+                        })
+                        .is_some_and(|scope| {
+                            scope.current.iter().any(|current| {
+                                current.at == position
+                                    && current.status
+                                        == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                                    && current.poses.is_empty()
+                                    && !current.bodies.is_empty()
+                                    && current
+                                        .bodies
+                                        .iter()
+                                        .collect::<std::collections::BTreeSet<_>>()
+                                        .len()
+                                        == current.bodies.len()
+                                    && current.bodies.len() == ir.geometry.bodies.len()
+                                    && current.bodies.iter().all(|id| {
+                                        ir.geometry.bodies.iter().any(|body| &body.id == id)
+                                    })
+                            })
+                        });
+                let admitted = state
+                    .as_ref()
+                    .filter(|s| {
+                        !s.records().bodies.is_empty()
+                            && s.poses().is_empty()
+                            && s.instance_bodies().is_empty()
+                    })
+                    .map(cadmpeg_ir::design::edit::state_view::ResolvedState::records);
+                for topology in admitted
+                    .into_iter()
+                    .chain(final_current.then_some(&ir.geometry))
+                {
+                    let boundary = super::import::boundary_ir(ir, topology, scope);
+                    let names: Vec<_> = (1..=topology.bodies.len())
+                        .map(|i| format!("Body{i}"))
+                        .collect();
+                    let Ok((import, blob)) =
+                        super::import::record(&boundary, encoding, &names, step_exporter)
+                    else {
+                        continue;
+                    };
+                    let Ok(mut trial) = super::lower::lower(ir) else {
+                        continue;
+                    };
+                    let parameters = std::mem::take(&mut trial.lineage.parameters);
+                    trial.lineage = super::lower::Lineage {
+                        parameters,
+                        body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
+                        active_bodies: names.clone(),
+                        ..Default::default()
+                    };
+                    for (body, name) in topology.bodies.iter().zip(&names) {
+                        trial.lineage.body_ids.insert(body.id.clone(), name.clone());
+                    }
+                    for (index, item) in trial.features.iter_mut().enumerate().skip(cut + 1) {
+                        item.id = cadmpeg_core::decode::u64_from_index(index - cut + 1);
+                        trial
+                            .lineage
+                            .features
+                            .insert(item.feature.id.clone(), item.id);
+                    }
+                    joints.clear();
+                    body_components.clear();
+                    if let Ok(downstream) = serialize_features(
+                        ir,
+                        &mut trial,
+                        cut + 1,
+                        &failed_at,
+                        &assembly,
+                        &mut joints,
+                        &mut body_components,
+                    ) {
+                        let mut records = vec![import];
+                        records.extend(downstream);
+                        lowered = trial;
+                        result = Some((records, blob.into_iter().collect(), true, cut + 1));
+                        break 'cuts;
+                    }
+                }
+            }
+            result.ok_or(native_err)?
+        }
+    };
+    let marker = lowered
+        .features
+        .iter()
+        .skip(cut)
+        .filter(|item| {
+            !matches!(
+                item.feature.definition.operation,
+                FeatureOperation::Joint(_)
+            )
+        })
+        .position(|item| item.rolled_back)
+        .map(|index| index + usize::from(imported));
+    let name = ir
+        .source
+        .as_ref()
+        .and_then(|source| source.attributes.get("document_name"))
+        .map_or(DEFAULT_NAME, String::as_str);
+    let mut document = json!({
+        "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+        "name": name,
+        "units": "mm",
+        "params": params,
+        "features": records,
+        "marker": marker,
+        "appearances": super::assembly::body_appearances(ir, &lowered.lineage.body_ids),
+    });
+    if !assembly.component_records.is_empty() {
+        document["components"] = json!(assembly.component_records);
+    }
+    if !assembly.occurrence_records.is_empty() {
+        document["occurrences"] = json!(assembly.occurrence_records);
+    }
+    if !body_components.is_empty() {
+        document["body_components"] = json!(body_components);
+    }
+    if !joints.is_empty() {
+        document["assembly"] = json!({"joints": joints});
+    }
+    Ok((
+        document,
+        blob,
+        imported,
+        lowered.lineage.sketches.keys().cloned().collect(),
+    ))
+}
+
+fn zip_error(error: &zip::result::ZipError) -> CodecError {
+    CodecError::malformed(format_args!("SolidCraft container: {error}"))
+}
+
+fn options(method: CompressionMethod) -> SimpleFileOptions {
+    SimpleFileOptions::default()
+        .compression_method(method)
+        .system(System::Unix)
+}
+
+/// The disposition of each arena in the generated document.
+///
+/// The root product and its one occurrence are what every design has: a
+/// design with only those is written whole, since `SolidCraft` makes them on
+/// open. More than one is a component tree this writer has no serializer for.
+fn coverage(
+    ir: &CadIr,
+    imported: bool,
+    sketches: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    assembly_written: bool,
+) -> ArenaDispositions {
+    use ArenaDisposition::{Omitted, Written};
+    let geometry = if imported {
+        ArenaDisposition::Written
+    } else {
+        ArenaDisposition::Omitted
+    };
+    ArenaDispositions {
+        bodies: geometry,
+        regions: geometry,
+        shells: geometry,
+        faces: geometry,
+        loops: geometry,
+        coedges: geometry,
+        edges: geometry,
+        vertices: geometry,
+        points: geometry,
+        surfaces: geometry,
+        curves: geometry,
+        subds: Omitted,
+        pcurves: geometry,
+        procedural_surfaces: Omitted,
+        procedural_curves: Omitted,
+        assets: Omitted,
+        product_definitions: if assembly_written || ir.model.product_definitions.len() <= 1 {
+            Written
+        } else {
+            Omitted
+        },
+        occurrences: if assembly_written || ir.model.occurrences.len() <= 1 {
+            Written
+        } else {
+            Omitted
+        },
+        drawings: Omitted,
+        tessellations: Omitted,
+        point_clouds: Omitted,
+        appearances: Omitted,
+        appearance_bindings: Omitted,
+        attributes: Omitted,
+        pmi: Omitted,
+        presentation_layers: Omitted,
+        physical_materials: Omitted,
+        mass_properties: Omitted,
+        rigid_bodies: Omitted,
+        colliders: Omitted,
+        articulations: Omitted,
+        physics_scenes: Omitted,
+        solver_settings: Omitted,
+        declared_measures: Omitted,
+        design: DesignArenaDispositions {
+            scopes: Written,
+            containers: Written,
+            features: Written,
+            parameters: Written,
+            sketches: if ir
+                .design
+                .sketches
+                .iter()
+                .all(|sketch| sketches.contains(&sketch.id))
+            {
+                Written
+            } else {
+                Omitted
+            },
+            sketch_entities: if ir
+                .design
+                .sketch_entities
+                .iter()
+                .all(|entity| sketches.contains(&entity.sketch))
+            {
+                Written
+            } else {
+                Omitted
+            },
+            sketch_constraints: if ir.design.sketch_constraints.iter().all(|constraint| {
+                sketches.contains(&constraint.sketch)
+                    && !matches!(constraint.active, Some(Dimension::Literal(false)))
+            }) {
+                Written
+            } else {
+                Omitted
+            },
+            ..DesignArenaDispositions::uniform(Omitted)
+        },
+        process: ProcessArenaDispositions::uniform(Omitted),
+    }
+}
+
+/// Generate a design of `encoding` from the model alone.
+pub(super) fn write(
+    input: EncodeInput<'_>,
+    encoding: Encoding,
+    consumption: Consumption,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<ExportBody, CodecError> {
+    let (document, blob, imported, sketches) = document(input.ir, encoding, step_exporter)?;
+    let features = if imported {
+        Some(super::lower::lower(input.ir)?.features)
+    } else {
+        None
+    };
+    let feature_outcomes =
+        if let Some(features) = features.as_ref().filter(|features| !features.is_empty()) {
+            let live = document["features"]
+                .as_array()
+                .and_then(|features| features.len().checked_sub(1))
+                .ok_or_else(|| refuse("import timeline is missing"))?;
+            let joints = document["assembly"]["joints"]
+                .as_array()
+                .map_or(0, Vec::len);
+            let cut = features
+                .len()
+                .checked_sub(live + joints)
+                .ok_or_else(|| refuse("invalid feature outcome count"))?;
+            let live = features[cut..]
+                .iter()
+                .filter(|feature| !feature.rolled_back && !feature.suppressed)
+                .count();
+            Some(format!(
+                "feature outcomes: {live} live native, 1 frozen import ({cut} subsumed)"
+            ))
+        } else {
+            None
+        };
+    let bytes = match encoding {
+        Encoding::Json => {
+            let mut out =
+                serde_json::to_vec_pretty(&document).map_err(|error| refuse(error.to_string()))?;
+            out.push(b'\n');
+            out
+        }
+        Encoding::Container => {
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file(MARKER_MEMBER, options(CompressionMethod::Stored))
+                .map_err(|error| zip_error(&error))?;
+            zip.write_all(format!("{{\"format\":\"{CONTAINER_FORMAT}\"}}").as_bytes())?;
+            zip.start_file(DOCUMENT_MEMBER, options(CompressionMethod::Deflated))
+                .map_err(|error| zip_error(&error))?;
+            zip.write_all(
+                &serde_json::to_vec(&document).map_err(|error| refuse(error.to_string()))?,
+            )?;
+            let mut written_blobs = std::collections::BTreeSet::new();
+            for (path, bytes) in blob {
+                if !written_blobs.insert(path.clone()) {
+                    continue;
+                }
+                zip.start_file(path, options(CompressionMethod::Deflated))
+                    .map_err(|error| zip_error(&error))?;
+                zip.write_all(&bytes)?;
+            }
+            zip.finish()
+                .map_err(|error| zip_error(&error))?
+                .into_inner()
+        }
+    };
+    let mut body = ExportBody::new(
+        bytes,
+        EntityCensus {
+            basis: CensusBasis::IrArenas,
+            counts: input.ir.census(),
+        },
+        WritePath::Synthesized { consumption },
+        ArenaCoverage::Declared(coverage(
+            input.ir,
+            imported,
+            &sketches,
+            document.get("components").is_some() || document.get("occurrences").is_some(),
+        )),
+        NativeDispositions::dropped("is not written by SolidCraft generation"),
+    );
+    body.notes = vec![format!(
+        "a {CURRENT_FORMAT} design was generated from {} parameters and {} features",
+        input.ir.design.parameters.len(),
+        input.ir.design.features.len()
+    )];
+    if let Some(note) = feature_outcomes {
+        body.notes.push(note);
+    } else if imported {
+        body.notes.push("feature outcome: 1 frozen import".into());
+    }
+    Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ops::body::Combine;
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
+    use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::design;
+
+    #[test]
+    fn nested_rollback_refuses_before_dependency_cut() {
+        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+        let mut ir = design::cube_with_extrusion();
+        let first = ir.design.features[0].id.clone();
+        let second = ir.design.features[1].id.clone();
+        ir.design.features[0].definition.operation =
+            crate::integration_tests::sketch_writer::dependency_cut_ir()
+                .design
+                .features[0]
+                .definition
+                .operation
+                .clone();
+        let nested: cadmpeg_ir::design::ids::ContainerId =
+            "synthetic:test:container#nested".try_into().unwrap();
+        ir.design.containers.push(Container::Ordered {
+            id: nested.clone(),
+            name: None,
+            kind: OrderedKind::Body,
+            members: vec![Member::Feature(first.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::Before(Member::Feature(first))),
+            placement: None,
+        });
+        let root = &ir.design.scopes[0].roots[0];
+        let Container::Ordered { members, .. } = ir
+            .design
+            .containers
+            .iter_mut()
+            .find(|c| c.id() == root)
+            .unwrap()
+        else {
+            panic!()
+        };
+        *members = vec![Member::Container(nested), Member::Feature(second)];
+        assert!(
+            matches!(document(&ir, Encoding::Json, Some(super::super::import::test_step_exporter)), Err(CodecError::NotImplemented(reason)) if reason.contains("nested rollback"))
+        );
+    }
+
+    #[test]
+    fn rollback_marker_excludes_preceding_joint() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use cadmpeg_ir::design::container::{Container, Rollback};
+        let mut source = crate::test_support::box_document("solidcraft/87");
+        source["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
+        source["occurrences"] =
+            json!([{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}]);
+        source["assembly"] = json!({"joints": [{"id": 10, "name": "Joint", "kind": "rigid", "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}, "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}}]});
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let mut ir = cadmpeg_test_support::EditableDecodeResult::from(decoded)
+            .ir()
+            .clone();
+        let joint = ir
+            .design
+            .features
+            .iter()
+            .find(|f| matches!(f.definition.operation, FeatureOperation::Joint(_)))
+            .unwrap()
+            .id
+            .clone();
+        let box_id = ir
+            .design
+            .features
+            .iter()
+            .find(|f| matches!(f.definition.operation, FeatureOperation::Primitive(_)))
+            .unwrap()
+            .id
+            .clone();
+        let root = &ir.design.scopes[0].roots[0];
+        let Container::Ordered {
+            members, rollback, ..
+        } = ir
+            .design
+            .containers
+            .iter_mut()
+            .find(|c| c.id() == root)
+            .unwrap()
+        else {
+            panic!()
+        };
+        *members = vec![Member::Feature(joint), Member::Feature(box_id.clone())];
+        *rollback = Some(Rollback::Before(Member::Feature(box_id)));
+        ir.design.scopes[0].roots.truncate(1);
+        let (output, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["marker"], 0);
+        assert_eq!(output["features"].as_array().unwrap().len(), 1);
+        assert_eq!(output["assembly"]["joints"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn parameter_unit_uses_quantity_or_expression_inference() {
+        let mut ir = design::cube_with_extrusion();
+        design::push_length::<f64>(&mut ir, "Boss", "length", 10.0);
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let parameter = &output["params"][0];
+        assert_eq!(parameter["expr"], "10 mm");
+        assert_eq!(parameter["unit"], "mm");
+
+        ir.design.parameters[0].kind = None;
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let parameter = &output["params"][0];
+        assert_eq!(parameter["expr"], "10 mm");
+        assert_eq!(parameter["unit"], "mm");
+
+        ir.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::REAL,
+        ));
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert_eq!(output["params"][0]["unit"], "mm");
+    }
+
+    #[test]
+    fn writes_remove_after_its_body_producer() {
+        use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+        let mut ir = design::cube_with_extrusion();
+        let producer = ir.design.features.last().unwrap().id.clone();
+        let bodies = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target: PickTarget::FeatureResult(producer),
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        };
+        design::push_feature(
+            &mut ir,
+            "Remove",
+            FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
+                bodies,
+                retain: Some(Retention::DeleteSelected),
+                native_options: std::collections::BTreeMap::new(),
+                source_settings: std::collections::BTreeMap::new(),
+            })),
+        );
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let remove = output["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(remove["type"], "remove");
+        assert_eq!(remove["bodies"], json!(["Body1"]));
+    }
+
+    #[test]
+    fn cut_subsumes_native_prefix() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+        let mut native_box = crate::test_support::box_document("solidcraft/87");
+        native_box["features"][0]["length"] = json!("20 mm");
+        let bytes = serde_json::to_vec(&native_box).unwrap();
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(bytes),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let mut first = ir.design.features[0].clone();
+        first.id = "synthetic:test:feature#box".try_into().unwrap();
+        first.definition.operation = decoded.ir().design.features[0].definition.operation.clone();
+        ir.design.features.truncate(1);
+        ir.design.features.insert(0, first.clone());
+        let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+            &mut ir.design.containers[0]
+        else {
+            panic!()
+        };
+        members.truncate(1);
+        members.insert(0, Member::Feature(first.id));
+        let (document, _, imported, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(imported);
+        assert_eq!(document["features"].as_array().unwrap().len(), 1);
+        assert_eq!(document["features"][0]["type"], "import");
+    }
+
+    #[test]
+    fn cut_refuses_stale_or_failed_boundary() {
+        for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
+            let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+            ir.design.evaluations[0].status = status;
+            assert!(matches!(
+                document(
+                    &ir,
+                    Encoding::Json,
+                    Some(super::super::import::test_step_exporter)
+                ),
+                Err(CodecError::NotImplemented(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn historyless_cube_is_stored_as_a_step_blob() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use std::io::Read;
+        let ir = design::cube();
+        let body = write(
+            EncodeInput::new(&ir, None),
+            Encoding::Container,
+            Consumption::NotConsumed,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(body
+            .notes
+            .iter()
+            .any(|note| note == "feature outcome: 1 frozen import"));
+        let decoded = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&body.bytes), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.code.local_code().starts_with("container.blob")));
+        let mut zip = zip::ZipArchive::new(Cursor::new(body.bytes)).unwrap();
+        let mut text = String::new();
+        zip.by_name(DOCUMENT_MEMBER)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        let document: Value = serde_json::from_str(&text).unwrap();
+        let feature = &document["features"][0];
+        assert_eq!(feature["type"], "import");
+        assert_eq!(feature["step"], "");
+        let path = feature["step_blob"].as_str().unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name(path).unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(
+            path,
+            format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes))
+        );
+    }
+
+    #[test]
+    fn backward_deltas_preserve_body_lineage_for_combine() {
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+        );
+        design::push_extrusion(&mut ir, "Extrude1", "Sketch", Boolean::NewBody, 10.0);
+        design::push_extrusion(&mut ir, "Extrude2", "Sketch", Boolean::NewBody, 10.0);
+        let first = ir.design.features[1].id.clone();
+        let second = ir.design.features[2].id.clone();
+        let body1 = ir.geometry.bodies[0].clone();
+        let mut body2 = body1.clone();
+        body2.id = "synthetic:test:body#second".try_into().unwrap();
+        let pick = |id| Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: Some(vec![EntityRef::Body(id)]),
+        };
+        let target = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
+            native: None,
+        };
+        let tools = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
+            native: None,
+        };
+        design::push_feature(
+            &mut ir,
+            "Combine",
+            FeatureOperation::Combine(Box::new(Combine {
+                target: Some(target),
+                tools,
+                op: Some(BooleanOp::Cut),
+                tools_after: Some(ToolDisposition::Kept),
+                new_component: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+        );
+        let scope = ir.design.scopes[0].definition.clone();
+        let later: cadmpeg_ir::design::ids::EvaluationId =
+            "synthetic:test:evaluation#later".try_into().unwrap();
+        let mut full = StateDelta::default();
+        full.records.bodies = vec![body1, body2.clone()];
+        let mut earlier = StateDelta::default();
+        earlier.removed.push(RecordRef::Body(body2.id));
+        ir.design.evaluations = vec![
+            Evaluation {
+                id: "synthetic:test:evaluation#earlier".try_into().unwrap(),
+                scope: scope.clone(),
+                configuration: None,
+                of: Evaluated::State(Position::After(Member::Feature(first))),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Evaluation(later.clone()),
+                    delta: earlier,
+                }),
+                native_ref: None,
+            },
+            Evaluation {
+                id: later,
+                scope,
+                configuration: None,
+                of: Evaluated::State(Position::After(Member::Feature(second))),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Empty,
+                    delta: full,
+                }),
+                native_ref: None,
+            },
+        ];
+        let (output, _, _, _) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        let combine = output["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(combine["target"], "Body1");
+        assert_eq!(combine["tools"], json!(["Body2"]));
+    }
+}

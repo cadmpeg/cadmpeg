@@ -213,6 +213,7 @@ impl NativeAssembly {
             losses: self.losses,
             given_up: self.given_up,
             mates: Vec::new(),
+            joints: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
             root_instances: self.root_instances,
@@ -259,6 +260,24 @@ impl NativeDefinition {
         );
         Some(Self {
             id,
+            kind: ProductDefinitionKind::Assembly,
+            root: false,
+            source_name,
+            bodies_site: None,
+        })
+    }
+
+    /// The definition of the `swModel` `model` that holds the placements
+    /// solved for the occurrence `occurrence`, or `None` when the model
+    /// identity is not a valid identity key.
+    pub(super) fn solved_model(
+        model: &str,
+        occurrence: &IdentityKey,
+        source_name: Option<String>,
+    ) -> Option<Self> {
+        let key = IdentityKey::try_new(model).ok()?.dash(occurrence.clone());
+        Some(Self {
+            id: ProductDefinitionId::compose(&solved_definition_namespace(), key),
             kind: ProductDefinitionKind::Assembly,
             root: false,
             source_name,
@@ -354,6 +373,18 @@ impl NativePlacement {
         Some((key, occurrence))
     }
 
+    /// The key and identity of a component instance in the definition that
+    /// only the occurrence `owner` places. One `swReference` places such an
+    /// instance and the instance of its model's definition.
+    pub(super) fn solved_occurrence_id(
+        reference: &str,
+        owner: &IdentityKey,
+    ) -> Option<(IdentityKey, OccurrenceId)> {
+        let key = IdentityKey::try_new(reference).ok()?.dash(owner.clone());
+        let occurrence = OccurrenceId::compose(&solved_occurrence_namespace(), key.clone());
+        Some((key, occurrence))
+    }
+
     /// A component instance that the definition `owner` places.
     pub(super) fn tree_child(
         (key, occurrence): (IdentityKey, OccurrenceId),
@@ -445,6 +476,14 @@ impl NativePlacement {
 
 fn definition_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
     cadmpeg_ir::identity_namespace!("sldprt", "assembly", "model")
+}
+
+fn solved_definition_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
+    cadmpeg_ir::identity_namespace!("sldprt", "assembly", "solved-model")
+}
+
+fn solved_occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
+    cadmpeg_ir::identity_namespace!("sldprt", "assembly", "solved-occurrence")
 }
 
 fn external_namespace() -> cadmpeg_ir::ids::IdentityNamespace {

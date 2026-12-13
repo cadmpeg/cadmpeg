@@ -953,6 +953,7 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         };
         let line_entity = crate::design::sketches::SpatialSketchEntity::new(
             cadmpeg_ir::design::ids::SpatialSketchEntityId::mint("synthetic:test:id#spatial-line")
@@ -1022,6 +1023,7 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     };
     let axis_entity = crate::design::sketches::SpatialSketchEntity::new(
         cadmpeg_ir::design::ids::SpatialSketchEntityId::mint("synthetic:test:id#spatial-axis")

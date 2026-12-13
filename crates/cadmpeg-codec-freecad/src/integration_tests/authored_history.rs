@@ -327,6 +327,44 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
             })
         })
         .expect("the Pocket state holds the edge Fillet.Edge1 names");
+    let resolved = fillet["value"]["sets"][0]["edges"]["picks"]["value"][0]["resolved"]
+        .as_array()
+        .expect("Fillet.Edge1 resolves to its Pocket state edge");
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0]["kind"], "edge");
+    assert_eq!(resolved[0]["value"], edge.id.as_str());
+    assert!(!design.names.entries().is_empty());
+    let pocket_eval = design
+        .evaluations
+        .iter()
+        .find(|eval| {
+            eval.of
+                == cadmpeg_ir::design::refs::Evaluated::State(
+                    cadmpeg_ir::design::refs::Position::After(
+                        cadmpeg_ir::design::refs::Member::Feature(
+                            cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Pocket")
+                                .unwrap(),
+                        ),
+                    ),
+                )
+        })
+        .unwrap();
+    let pocket_resolved = decoded
+        .ir()
+        .resolved_evaluation_state(
+            &pocket_eval.id,
+            &cadmpeg_core::decode::ResourceLimits::default(),
+        )
+        .unwrap();
+    let edge_name = pocket_resolved
+        .names()
+        .get(&cadmpeg_ir::design::refs::EntityRef::Edge(edge.id.clone()))
+        .and_then(|entry| entry.native.as_ref())
+        .expect("Pocket state names Fillet.Edge1");
+    assert!(matches!(
+        &edge_name.value,
+        cadmpeg_ir::design::names::NativeNameValue::Text(text) if text.as_str() == "#18:1;:H1,E"
+    ));
     let curve_id = edge.curve().unwrap();
     let curve = geometry
         .curves

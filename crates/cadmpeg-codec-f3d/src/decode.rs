@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -325,6 +326,7 @@ struct DesignProjectionGaps {
     native_sketch_relations: usize,
     native_equal_ellipses: usize,
     withheld_equal_ellipse_groups: usize,
+    one_operand_offset_frames: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -486,6 +488,27 @@ fn design_projection_gaps(
                 })
         })
         .count();
+    let one_operand_frames = native
+        .design_dimension_annotation_frames
+        .iter()
+        .filter(|frame| {
+            matches!(frame.operands(), [operand] if operand.geometry_record_index.is_some())
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let one_operand_offset_frames = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Offset { .. }
+            ) && constraint
+                .native_ref
+                .as_deref()
+                .is_some_and(|native_ref| one_operand_frames.contains(native_ref))
+        })
+        .count();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -576,6 +599,7 @@ fn design_projection_gaps(
         native_sketch_relations,
         native_equal_ellipses,
         withheld_equal_ellipse_groups,
+        one_operand_offset_frames,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -1203,6 +1227,14 @@ fn report_design_projection_gaps(
         ),
     )?;
     push(
+        F3dLossCode::SketchOffsetOneOperandAssumed,
+        gaps.one_operand_offset_frames,
+        format_args!(
+            "{} offset dimension(s) come from a `Linear Dimension*` annotation frame with one curve operand and no null locus, read as the single-source offset form.",
+            gaps.one_operand_offset_frames
+        ),
+    )?;
+    push(
         F3dLossCode::SketchDimensionNativeRetained,
         gaps.native_dimensions,
         format_args!(
@@ -1663,7 +1695,8 @@ impl<'a> F3dDecodeSession<'a> {
             &mut ir.up_axis,
             &mut report.losses,
         );
-        geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        let projected_ends = geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        geometry_admission::record_projected(&mut report.coverage, projected_ends);
         // ASM transfer already charged its delta; keep the running counter in
         // sync so a later admit_entities call cannot double-count those bodies.
         let mut admitted_entities = u64_from_index(ir.entity_count());
@@ -1890,6 +1923,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.joints.clear();
                 }
                 self.note_undecoded_design()?;
+                self.project_scope_images(prereqs)?;
                 return Ok(DesignState::Absent);
             }
             self.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -2027,11 +2061,40 @@ impl<'a> F3dDecodeSession<'a> {
                     && prereqs.design_body_members.is_empty()
             }
         };
-        cuts_design_intent(
-            &self.report_scope,
-            &prereqs.design_parameter_scopes,
-            bodyless_without_body_source,
-        )
+        cuts_design_intent(&self.report_scope, bodyless_without_body_source)
+    }
+
+    /// Add the Canvas and Decal image assets that phase 2 projects into the
+    /// model to a decode that stops before phase 2. Where phase 2 would have
+    /// failed to read them, design intent holds them as undecoded Design
+    /// content, and the model keeps no image.
+    fn project_scope_images(
+        &mut self,
+        prereqs: &prereqs::ProductPrereqs,
+    ) -> Result<(), CodecError> {
+        let Ok(timelines) = &prereqs.design_feature_timelines else {
+            return Ok(());
+        };
+        match design_intent::decode_scope_images(
+            self.ctx,
+            self.scan,
+            prereqs,
+            timelines,
+            &self.ir.model.assets,
+        ) {
+            Ok((assets, losses)) => {
+                self.ir.model.assets.extend(assets);
+                self.report.losses.extend(losses);
+                Ok(())
+            }
+            Err(error)
+                if matches!(error, CodecError::ResourceLimit(_))
+                    || self.ctx.resource_refusal().is_some() =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(()),
+        }
     }
 
     /// Phase 1: take the geometry body bindings and decode the other product
@@ -2127,20 +2190,6 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
         let act = crate::act::decode(scan)?;
-        let unresolved_links = act
-            .component_links
-            .iter()
-            .filter(|link| link.references.tracked_entity != 3)
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -2286,6 +2335,39 @@ impl<'a> F3dDecodeSession<'a> {
             external,
         );
         self.report.losses.extend(external_losses);
+        let has_assembly = self.ir.model.product_definitions.len() > 1
+            || self.ir.model.occurrences.len() > 1
+            || !prereqs.design_component_occurrences.is_empty()
+            || self.native.act_component_links.len() > 1
+            || local_components
+                .values()
+                .map(|components| components.roots.len())
+                .sum::<usize>()
+                > 1;
+        let unresolved_links = self
+            .native
+            .act_component_links
+            .iter()
+            .filter(|link| {
+                !act_roles::resolved(
+                    link.stream(),
+                    link.references.tracked_entity,
+                    &local_components,
+                    &prereqs.design_component_occurrences,
+                    has_assembly,
+                )
+            })
+            .count();
+        if unresolved_links != 0 {
+            push_loss_vec(
+                &mut self.report.losses,
+                F3dLossCode::ActComponentLinkUnresolved,
+                format_args!(
+                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
+                ),
+            );
+        }
+
         crate::xref::api_export::state_file_identity(
             &mut self.ir.model,
             prereqs.xref_table(),
@@ -2655,27 +2737,19 @@ impl<'a> F3dDecodeSession<'a> {
 }
 
 /// Whether a decode below full depth can stop before phase 2 and still agree
-/// with the full decode on every model arena and loss.
+/// with the full decode on every model arena.
 ///
-/// Phase 2 projects Canvas and Decal images into model assets. A bodyless
+/// Phase 2 projects Canvas and Decal images into model assets; a decode that
+/// stops reads those images alone from the phase-1 scopes. A bodyless
 /// document without a mesh, BREP stream, or declared body classifies itself
 /// by the sketch entities and canvas images phase 2 projects. An F3Z member
 /// merges into one document with the rest of its archive, so no member decides
 /// the archive's depth alone.
 fn cuts_design_intent(
     report_scope: &crate::report::ReportScope,
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
     bodyless_without_body_source: bool,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind;
-    matches!(report_scope, crate::report::ReportScope::Standalone)
-        && !bodyless_without_body_source
-        && !scopes.iter().any(|scope| {
-            matches!(
-                scope.kind(),
-                DesignFeatureKind::Canvas | DesignFeatureKind::Decal
-            )
-        })
+    matches!(report_scope, crate::report::ReportScope::Standalone) && !bodyless_without_body_source
 }
 
 pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
@@ -2767,12 +2841,23 @@ pub(crate) fn decode_scanned(
                         crate::design_v11::Reads {
                             document: Some(&sources),
                             walk: Some(&walk),
+                            retain_member_scopes: false,
+                            member_scope_histories: None,
                         },
                         losses,
                     )?;
                     Ok(())
                 },
             )?;
+            if projected.states_omitted {
+                decoded
+                    .body
+                    .omit(cadmpeg_core::decode::Product::StoredStates);
+            }
+            geometry_admission::record_projected(
+                &mut decoded.body.coverage,
+                projected.line_endpoints,
+            );
             refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
             decoded.source_fidelity.attach_native_unknown_records(
                 &mut decoded.ir,
@@ -2802,7 +2887,6 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember(dialects.clone()),
     )?;
-    decoded.records = crate::design_v11::records::Records::default();
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
@@ -3720,6 +3804,18 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    for source in table
+        .references
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+    {
+        for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            report.losses.push(code.note(format!(
+                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                source.carrier_record_index
+            )));
+        }
+    }
     let native_metadata = table
         .references
         .iter()
@@ -3731,7 +3827,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefPlacementMetadataNative,
             format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator and ordinal in native source frames"
+                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements and ordinal in native source frames"
             ),
         );
     }
@@ -4376,6 +4472,20 @@ fn populate_annotations(
             );
         }};
     }
+    // A history record's annotation key shares the text of its id.
+    macro_rules! note_shared {
+        ($id:expr, $tag:expr $(,)?) => {{
+            let id: &crate::history_records::SharedText = $id;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::from_shared(id.shared())
+                    .map_err(CodecError::malformed)?,
+                id,
+                $tag,
+            );
+        }};
+    }
     macro_rules! note_projected {
         ($id:expr, $source:expr, $tag:expr $(,)?) => {{
             note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
@@ -4491,6 +4601,11 @@ fn populate_annotations(
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_entity");
             }
+            if constraints_by_native.contains_key(entity.id.as_str()) {
+                let constraint =
+                    crate::ids::neutral_sketch_constraint_id(&entity.id, entity.record_index);
+                note_projected!(&constraint, &entity.id, "sketch_constraint");
+            }
         }
         for entity in &native.sketch_curve_identities {
             note!(&entity.id, "sketch_curve");
@@ -4503,6 +4618,9 @@ fn populate_annotations(
                         annotations.derived(*projected, field)?;
                     }
                 }
+            }
+            if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.sketch_surfaces {
@@ -4540,13 +4658,13 @@ fn populate_annotations(
             for state in history.states() {
                 note!(&state.id, "delta_state");
                 for board in &state.bulletin_boards {
-                    note!(&board.id, "BulletinBoard");
+                    note_shared!(&board.id, "BulletinBoard");
                     for change in &board.changes {
-                        note!(&change.id, "entity_change");
+                        note_shared!(&change.id, "entity_change");
                     }
                 }
                 for record in &state.records {
-                    note!(&record.id, record.name());
+                    note_shared!(&record.id, record.name());
                 }
             }
         }

@@ -6212,6 +6212,21 @@ fn native_support_pcurve_for_range(
             {
                 Point2::new(point.u - std::f64::consts::PI, -point.v)
             }
+            // A reversed parameter frame places `(u, v)` at `(u + π, π − v)`
+            // of the standard frame.
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
+                if torus_surface.parameter_frame_reversed() =>
+            {
+                let standard = Point2::new(
+                    point.u + std::f64::consts::PI,
+                    std::f64::consts::PI - point.v,
+                );
+                if torus_surface.minor_radius().get() < 0.0 {
+                    Point2::new(standard.u, standard.v - std::f64::consts::PI)
+                } else {
+                    standard
+                }
+            }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
                 if torus_surface.minor_radius().get() < 0.0 =>
             {
@@ -6357,6 +6372,26 @@ mod pcurve_chart_tests {
                 neutral.map(|p| Point2::new(p.v - std::f64::consts::PI, p.u)),
             ),
         ];
+        for (minor, latitude) in [(3.0, 0.0), (-3.0, std::f64::consts::PI)] {
+            let standard = TorusSurface::try_new(origin, axis, reference, 12.0, minor).unwrap();
+            cases.push((
+                solved(SolvedSurfaceGeometry::Torus(
+                    TorusSurface::with_parameter_frame_reversed(
+                        standard.center(),
+                        *standard.frame(),
+                        standard.major_radius(),
+                        standard.minor_radius(),
+                        true,
+                    ),
+                )),
+                neutral.map(|p| {
+                    Point2::new(
+                        std::f64::consts::PI - p.v - latitude,
+                        p.u + std::f64::consts::PI,
+                    )
+                }),
+            ));
+        }
         for half_angle in [0.5_f64, -0.5] {
             cases.push((
                 solved(SolvedSurfaceGeometry::Cone(

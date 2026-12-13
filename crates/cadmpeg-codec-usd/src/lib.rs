@@ -37,7 +37,7 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -119,9 +119,10 @@ impl CodecBackend for UsdCodec {
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "USD";
-    /// Writes topology, geometry, tessellations, appearances, and placements;
-    /// design arenas are not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    /// Writes topology, geometry, tessellations, appearances, placements,
+    /// and the joint features of the design; no stored state is read.
+    const DEMAND: DecodeDemand =
+        DecodeDemand::at(DecodeDepth::Design).without(Product::StoredStates);
     const REUSES_SOURCE: bool = false;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;

@@ -691,6 +691,85 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
 }
 
 #[test]
+fn occurrence_material_and_strength_round_trip() {
+    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    let source = decode(&format!(
+        r#"#usda 1.0
+def Mesh "Part" {{
+    {MESH}
+    rel material:binding = </Red> (bindMaterialAs = "strongerThanDescendants")
+}}
+def Material "Red" {{
+    token outputs:surface.connect = </Red/S.outputs:surface>
+    def Shader "S" {{
+        uniform token info:id = "UsdPreviewSurface"
+    }}
+}}
+"#
+    ));
+    let (text, report) = encode(source.ir());
+    assert!(
+        text.contains("bindMaterialAs = \"strongerThanDescendants\""),
+        "{text}"
+    );
+    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+    let round = decode(&text);
+    let binding = round
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| matches!(binding.target.entity, AppearanceTarget::Occurrence(_)))
+        .unwrap();
+    assert_eq!(binding.precedence, Some(AppearancePrecedence::Outer));
+    assert_eq!(
+        round
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.id == binding.appearance)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Red")
+    );
+}
+
+#[test]
+fn a_binding_inside_an_instance_prototype_is_written_and_not_a_loss() {
+    let source = decode(&format!(
+        r#"#usda 1.0
+class "Proto" {{
+    def Mesh "Part" {{
+        {MESH}
+        rel material:binding = </Proto/Blue>
+    }}
+    def Material "Blue" {{
+        token outputs:surface.connect = </Proto/Blue/S.outputs:surface>
+        def Shader "S" {{
+            uniform token info:id = "UsdPreviewSurface"
+        }}
+    }}
+}}
+def "I1" (instanceable = true; references = </Proto>) {{
+}}
+def "I2" (instanceable = true; references = </Proto>) {{
+}}
+"#
+    ));
+    let (text, report) = encode(source.ir());
+    assert!(
+        !has_loss(&report, UsdLossCode::ExportAppearanceReduced),
+        "{text}"
+    );
+    assert!(
+        text.contains("rel material:binding = </Looks/Blue>"),
+        "{text}"
+    );
+}
+
+#[test]
 fn authored_srgb_material_writes_linear_values() {
     let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
     let (text, _) = encode(source.ir());

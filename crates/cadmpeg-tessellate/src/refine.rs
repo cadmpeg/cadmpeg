@@ -67,24 +67,33 @@ fn key(a: usize, b: usize) -> (usize, usize) {
 /// lookups scan a vertex's few neighbours and iteration runs in edge order.
 #[derive(Default)]
 struct Edges {
-    by_low: Vec<Vec<(usize, Vec<usize>)>>,
+    by_low: Vec<Vec<Edge>>,
+}
+
+struct Edge {
+    high: usize,
+    triangles: Vec<usize>,
+    changed: bool,
 }
 
 impl Edges {
+    fn find_mut(&mut self, (low, high): (usize, usize)) -> Option<&mut Edge> {
+        self.by_low
+            .get_mut(low)?
+            .iter_mut()
+            .find(|edge| edge.high == high)
+    }
+
     fn get(&self, (low, high): (usize, usize)) -> Option<&Vec<usize>> {
         self.by_low
             .get(low)?
             .iter()
-            .find(|(other, _)| *other == high)
-            .map(|(_, triangles)| triangles)
+            .find(|edge| edge.high == high)
+            .map(|edge| &edge.triangles)
     }
 
-    fn get_mut(&mut self, (low, high): (usize, usize)) -> Option<&mut Vec<usize>> {
-        self.by_low
-            .get_mut(low)?
-            .iter_mut()
-            .find(|(other, _)| *other == high)
-            .map(|(_, triangles)| triangles)
+    fn get_mut(&mut self, edge: (usize, usize)) -> Option<&mut Vec<usize>> {
+        self.find_mut(edge).map(|edge| &mut edge.triangles)
     }
 
     /// The triangles of edge `(low, high)`, listed empty when it is new.
@@ -93,11 +102,18 @@ impl Edges {
             self.by_low.resize_with(low + 1, Vec::new);
         }
         let neighbours = &mut self.by_low[low];
-        let at = neighbours.partition_point(|(other, _)| *other < high);
-        if neighbours.get(at).is_none_or(|(other, _)| *other != high) {
-            neighbours.insert(at, (high, Vec::new()));
+        let at = neighbours.partition_point(|edge| edge.high < high);
+        if neighbours.get(at).is_none_or(|edge| edge.high != high) {
+            neighbours.insert(
+                at,
+                Edge {
+                    high,
+                    triangles: Vec::new(),
+                    changed: false,
+                },
+            );
         }
-        &mut neighbours[at].1
+        &mut neighbours[at].triangles
     }
 
     /// Every edge with its triangles, in ascending edge order.
@@ -108,12 +124,29 @@ impl Edges {
             .flat_map(|(low, neighbours)| {
                 neighbours
                     .iter()
-                    .map(move |(high, triangles)| ((low, *high), triangles))
+                    .map(move |edge| ((low, edge.high), &edge.triangles))
             })
     }
 
     fn keys(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.iter().map(|(edge, _)| edge)
+    }
+
+    fn mark_all_changed(&mut self) {
+        for edge in self.by_low.iter_mut().flatten() {
+            edge.changed = true;
+        }
+    }
+
+    fn take_changed(&mut self, edge: (usize, usize)) -> bool {
+        self.find_mut(edge)
+            .is_some_and(|edge| std::mem::take(&mut edge.changed))
+    }
+
+    fn mark_changed(&mut self, edge: (usize, usize)) {
+        if let Some(edge) = self.find_mut(edge) {
+            edge.changed = true;
+        }
     }
 }
 
@@ -184,7 +217,8 @@ impl Mesh {
         &mut self,
         carrier: &Carrier<'_, '_>,
         limits: &Limits,
-    ) -> Result<(), Refusal> {
+    ) -> Result<bool, Refusal> {
+        let mut exhausted = false;
         let total: f64 = self
             .triangles
             .iter()
@@ -196,14 +230,12 @@ impl Mesh {
         let mut queue: Vec<usize> = (0..self.triangles.len()).collect();
         while let Some(at) = queue.pop() {
             if self.uv.len() >= limits.max_vertices {
+                exhausted = true;
                 break;
             }
             let Some([a, b, c]) = self.triangles[at] else {
                 continue;
             };
-            if cross2(self.uv[a], self.uv[b], self.uv[c]).abs() <= smallest {
-                continue;
-            }
             // A triangle with every side within the chord limit sags less
             // than it on a smooth surface; an error past the limit comes
             // from boundary samples off the surface, which no split removes.
@@ -266,6 +298,10 @@ impl Mesh {
             {
                 continue;
             }
+            if cross2(self.uv[a], self.uv[b], self.uv[c]).abs() <= smallest {
+                exhausted = true;
+                continue;
+            }
             // In a stretched mesh the longest interior edge that misses a
             // limit splits, which keeps an edge that already lies on the
             // surface, as one along a ruling does. Otherwise the longest
@@ -291,7 +327,7 @@ impl Mesh {
                 None => self.split_centre(carrier, &mut edges, &mut queue, at, centre)?,
             }
         }
-        Ok(())
+        Ok(exhausted)
     }
 
     /// Flips interior edges toward a Delaunay triangulation of the model
@@ -301,18 +337,20 @@ impl Mesh {
         let mut ignored = Vec::new();
         // An edge whose two triangles are unchanged since it last held keeps
         // holding, so only an edge of a flipped quadrilateral is judged again.
-        let mut changed: BTreeSet<(usize, usize)> = edges.keys().collect();
+        edges.mark_all_changed();
         for _ in 0..FLIP_PASSES {
             let mut flipped = false;
             let candidates: Vec<(usize, usize)> = edges.keys().collect();
             for edge in candidates {
-                if !changed.remove(&edge) {
+                if !edges.take_changed(edge) {
                     continue;
                 }
                 if let Some((c, d)) = self.try_flip(&mut edges, &mut ignored, edge) {
                     flipped = true;
                     let (a, b) = edge;
-                    changed.extend([key(a, c), key(c, b), key(b, d), key(d, a), key(c, d)]);
+                    for edge in [key(a, c), key(c, b), key(b, d), key(d, a), key(c, d)] {
+                        edges.mark_changed(edge);
+                    }
                 }
             }
             if !flipped {

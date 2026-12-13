@@ -485,8 +485,8 @@ fn try_parse_canonical_asm_entity_change(
         return None;
     }
     Some(crate::history_records::AsmEntityChange {
-        id: id.to_owned(),
-        parent: parent.to_owned(),
+        id: id.into(),
+        parent: parent.into(),
         byte_offset,
         kind,
     })
@@ -556,8 +556,8 @@ fn try_parse_canonical_asm_history_record(
         return None;
     }
     Some(crate::history_records::AsmHistoryRecord {
-        id: id.to_owned(),
-        parent: parent.to_owned(),
+        id: id.into(),
+        parent: parent.into(),
         revision_id,
         byte_offset,
         framing: crate::history_records::AsmHistoryRecordFraming::Framed {
@@ -627,6 +627,14 @@ fn emit_asm_bulletin_boards(
     )
 }
 
+/// The identity of a history record that keeps the model's text.
+fn shared_identity(
+    id: &crate::history_records::SharedText,
+) -> Result<cadmpeg_ir::ids::Identity, cadmpeg_ir::NativeConvertError> {
+    cadmpeg_ir::ids::Identity::from_shared(id.shared())
+        .map_err(cadmpeg_ir::NativeConvertError::InvalidIdentity)
+}
+
 fn emit_asm_entity_changes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     model: &F3dNative,
@@ -667,7 +675,9 @@ fn emit_asm_entity_changes(
         json.push_str(",\"parent\":");
         cadmpeg_ir::native::push_json_str(&mut json, &change.parent);
         json.push('}');
-        let record = match cadmpeg_ir::NativeRecord::from_canonical_flat(ctx, &change.id, json, 1) {
+        let record = match shared_identity(&change.id)
+            .and_then(|id| cadmpeg_ir::NativeRecord::from_canonical_identity(ctx, id, json, 1))
+        {
             Ok(record) => record,
             Err(source)
                 if matches!(
@@ -763,29 +773,30 @@ fn emit_asm_history_records(
             push_i64(&mut json, revision_id);
         }
         json.push('}');
-        let native_record =
-            match cadmpeg_ir::NativeRecord::from_canonical_flat(ctx, &record.id, json, depth) {
-                Ok(native_record) => native_record,
-                Err(source)
-                    if matches!(
-                        source,
-                        cadmpeg_ir::NativeConvertError::Resource(
-                            cadmpeg_core::CodecError::ResourceLimit(_)
-                        )
-                    ) =>
-                {
-                    return Err(source);
-                }
-                Err(source) => {
-                    return Err(cadmpeg_ir::NativeConvertError::Arena {
-                        arena: row.arena.to_owned(),
-                        source: Box::new(cadmpeg_ir::NativeConvertError::WriteRecord {
-                            ordinal,
-                            source: Box::new(source),
-                        }),
-                    });
-                }
-            };
+        let native_record = match shared_identity(&record.id)
+            .and_then(|id| cadmpeg_ir::NativeRecord::from_canonical_identity(ctx, id, json, depth))
+        {
+            Ok(native_record) => native_record,
+            Err(source)
+                if matches!(
+                    source,
+                    cadmpeg_ir::NativeConvertError::Resource(
+                        cadmpeg_core::CodecError::ResourceLimit(_)
+                    )
+                ) =>
+            {
+                return Err(source);
+            }
+            Err(source) => {
+                return Err(cadmpeg_ir::NativeConvertError::Arena {
+                    arena: row.arena.to_owned(),
+                    source: Box::new(cadmpeg_ir::NativeConvertError::WriteRecord {
+                        ordinal,
+                        source: Box::new(source),
+                    }),
+                });
+            }
+        };
         out.push(native_record);
     }
     namespace.set_arena_records(row.arena, out)?;
@@ -2357,7 +2368,11 @@ impl F3dNative {
             skipped.as_deref_mut(),
         )?;
         let mut attached_boards = Vec::new();
-        for (mut board, changes) in boards.into_iter().zip(changes_by_board) {
+        for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
+            // Grouping matched each parent to this board's id; share its text.
+            for change in &mut changes {
+                change.parent = board.id.clone();
+            }
             board.changes = changes;
             attached_boards.push(board);
         }

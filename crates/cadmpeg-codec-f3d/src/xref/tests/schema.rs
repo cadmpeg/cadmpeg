@@ -21,7 +21,7 @@ fn unsupported_redirections_schema_preserves_error_kind() {
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let error = F3dCodec
