@@ -427,6 +427,8 @@ fn project(
         )?)),
         Operation::Contour { .. }
         | Operation::Wall { .. }
+        | Operation::WallWithUnreadAttachment { .. }
+        | Operation::BendWithUnreadLine { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
         | Operation::CornerSeam { .. }
@@ -434,7 +436,7 @@ fn project(
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: sheet_metal::kind(operation, sketches, nodes)?,
-            native_options: BTreeMap::default(),
+            native_options: sheet_metal::native_options(operation)?,
             source_settings: BTreeMap::default(),
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
