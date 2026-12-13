@@ -129,3 +129,53 @@ fn sketch_plane_pointers_name_their_plane_object() {
     reader.restore(snapshot);
     assert!(reader.sketch_planes.is_empty());
 }
+
+#[test]
+fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let snap = reader.snapshot();
+
+    // First id-rep object (index 10 at position 100) and moFR_c (index 9 at 90).
+    reader.open.push(("moFR_c".into(), 90));
+    reader.positions.insert(9, 90);
+    reader.note_fr(42, 0x1234_5678);
+    reader.open.pop();
+
+    reader.open.push(("moFromSktEntSurfIdRep_c".into(), 100));
+    reader.positions.insert(10, 100);
+    reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 0x1234_5678, vec![3, 0, 0, 0]);
+    reader.open.pop();
+
+    // Inside moCompRefPlane_c (200) -> moFaceRef_c (250) reading an inline hop and a Ptr::Ref hop.
+    reader.open.push((PLANE_CLASS.into(), 200));
+    reader.positions.insert(11, 200);
+    reader.open.push(("moFaceRef_c".into(), 250));
+    reader.positions.insert(12, 250);
+    reader.begin_face_ref(250, 272);
+    reader.note_id_rep("moSurfaceIdRep_c", 43, 0x1234_5679, Vec::new());
+    reader.note_ref_pointer(10);
+    reader.p = 320;
+    reader.end_face_ref(true);
+    reader.open.pop();
+    reader.open.pop();
+
+    assert_eq!(reader.face_refs.len(), 1);
+    assert_eq!(reader.face_refs[0].start, 250);
+    assert_eq!(reader.face_refs[0].end, 320);
+    assert_eq!(reader.face_refs[0].marker, 272);
+    assert_eq!(reader.face_refs[0].hops.len(), 2);
+    assert_eq!(reader.face_refs[0].hops[0].fid, 43);
+    assert_eq!(reader.face_refs[0].hops[1].fid, 42);
+    assert_eq!(reader.plane_face_refs.get(&200), Some(&vec![0]));
+
+    // A second moCompRefPlane_c (400) referencing the earlier plane (index 11) via Ptr::Ref.
+    reader.open.push((PLANE_CLASS.into(), 400));
+    reader.note_ref_pointer(11);
+    reader.open.pop();
+    assert_eq!(reader.plane_face_refs.get(&400), Some(&vec![0]));
+
+    reader.restore(snap);
+    assert!(reader.face_refs.is_empty());
+    assert!(reader.plane_face_refs.is_empty());
+}

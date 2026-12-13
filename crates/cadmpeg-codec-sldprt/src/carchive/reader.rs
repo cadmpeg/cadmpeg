@@ -406,6 +406,28 @@ pub(crate) struct PlaneObject {
     pub(crate) feature: Option<u32>,
 }
 
+/// One identity-hop object (`*IdRep_c` or `*IdRep2_c`) read inside an archive walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedFaceHop {
+    pub(crate) class: String,
+    pub(crate) fid: u32,
+    pub(crate) ts: u32,
+    pub(crate) own: Vec<u8>,
+}
+
+/// One `moFaceRef_c` object read inside an archive walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedFaceReference {
+    /// Tag position where the `moFaceRef_c` object opened.
+    pub(crate) start: usize,
+    /// Stream position immediately after the `moFaceRef_c` body ended.
+    pub(crate) end: usize,
+    /// Offset of the 16-byte marker (`h + 20`) inside the object.
+    pub(crate) marker: usize,
+    /// Identity hops read inside this reference, in stream order.
+    pub(crate) hops: Vec<WalkedFaceHop>,
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -458,6 +480,15 @@ pub(crate) struct Reader<'b> {
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     /// The `moCompRefPlane_c` objects read, by their tag position.
     plane_objects: HashMap<usize, PlaneObject>,
+    /// Every `moFaceRef_c` object read, in stream order.
+    pub(crate) face_refs: Vec<WalkedFaceReference>,
+    /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
+    /// position, including targets reached via `Ptr::Ref`.
+    pub(crate) plane_face_refs: HashMap<usize, Vec<usize>>,
+    scoped_face_refs: HashMap<usize, Vec<usize>>,
+    id_reps: HashMap<usize, WalkedFaceHop>,
+    fr_ids: HashMap<usize, (u32, u32)>,
+    active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
     /// The name each named object's header gave, by the object's tag position.
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
@@ -552,6 +583,12 @@ pub(crate) struct Snapshot {
     profile_bodies: Vec<ProfileBody>,
     sketch_planes: usize,
     plane_objects: HashMap<usize, PlaneObject>,
+    face_refs: usize,
+    plane_face_refs: HashMap<usize, Vec<usize>>,
+    scoped_face_refs: HashMap<usize, Vec<usize>>,
+    id_reps: HashMap<usize, WalkedFaceHop>,
+    fr_ids: HashMap<usize, (u32, u32)>,
+    active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
@@ -595,6 +632,12 @@ impl<'b> Reader<'b> {
             profile_bodies: Vec::new(),
             sketch_planes: Vec::new(),
             plane_objects: HashMap::new(),
+            face_refs: Vec::new(),
+            plane_face_refs: HashMap::new(),
+            scoped_face_refs: HashMap::new(),
+            id_reps: HashMap::new(),
+            fr_ids: HashMap::new(),
+            active_face_refs: Vec::new(),
             names: HashMap::new(),
             marks: Vec::new(),
             native_body_lists: Vec::new(),
@@ -651,6 +694,12 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.clone(),
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
+            face_refs: self.face_refs.len(),
+            plane_face_refs: self.plane_face_refs.clone(),
+            scoped_face_refs: self.scoped_face_refs.clone(),
+            id_reps: self.id_reps.clone(),
+            fr_ids: self.fr_ids.clone(),
+            active_face_refs: self.active_face_refs.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
@@ -683,6 +732,12 @@ impl<'b> Reader<'b> {
         self.profile_bodies = snapshot.profile_bodies;
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
+        self.face_refs.truncate(snapshot.face_refs);
+        self.plane_face_refs = snapshot.plane_face_refs;
+        self.scoped_face_refs = snapshot.scoped_face_refs;
+        self.id_reps = snapshot.id_reps;
+        self.fr_ids = snapshot.fr_ids;
+        self.active_face_refs = snapshot.active_face_refs;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
         self.native_body_lists = snapshot.native_body_lists;
@@ -1125,6 +1180,7 @@ impl<'b> Reader<'b> {
         } else if w == 0x7fff {
             let v = self.u32()?;
             if v & 0x8000_0000 == 0 {
+                self.note_ref_pointer(v);
                 return Ok(Ptr::Ref {
                     index: v,
                     class: self.objs.get(&v).cloned(),
@@ -1147,6 +1203,7 @@ impl<'b> Reader<'b> {
                 })?
         } else {
             let index = u32::from(w);
+            self.note_ref_pointer(index);
             return Ok(Ptr::Ref {
                 index,
                 class: self.objs.get(&index).cloned(),
@@ -1269,6 +1326,122 @@ impl<'b> Reader<'b> {
         };
         let plane = start.and_then(|start| self.plane_objects.get(&start).copied());
         self.sketch_planes.push(SketchPlanePointer { site, plane });
+    }
+
+    pub(crate) fn note_fr(&mut self, fid: u32, ts: u32) {
+        if let Some((class, at)) = self.open.last() {
+            if &**class == "moFR_c" {
+                self.fr_ids.insert(*at, (fid, ts));
+            }
+        }
+    }
+
+    pub(crate) fn fr_ids_of(&self, pointer: &Ptr) -> Option<(u32, u32)> {
+        match pointer {
+            Ptr::Obj { value, .. } => match (value.get("fid"), value.get("ts")) {
+                (V::Int(fid), V::Int(ts)) => {
+                    Some((u32::try_from(*fid).ok()?, u32::try_from(*ts).ok()?))
+                }
+                _ => None,
+            },
+            Ptr::Ref { index, .. } => self
+                .positions
+                .get(index)
+                .and_then(|at| self.fr_ids.get(at).copied()),
+            Ptr::Null => None,
+        }
+    }
+
+    pub(crate) fn note_id_rep(&mut self, class: &str, fid: u32, ts: u32, own: Vec<u8>) {
+        let hop = WalkedFaceHop {
+            class: class.to_owned(),
+            fid,
+            ts,
+            own,
+        };
+        if let Some((_, at)) = self.open.last() {
+            self.id_reps.insert(*at, hop.clone());
+        }
+        self.push_active_face_hop(hop);
+    }
+
+    pub(crate) fn begin_face_ref(&mut self, start: usize, marker: usize) {
+        self.active_face_refs.push((start, marker, Vec::new()));
+    }
+
+    pub(crate) fn end_face_ref(&mut self, commit: bool) {
+        let Some((start, marker, hops)) = self.active_face_refs.pop() else {
+            return;
+        };
+        if !commit {
+            return;
+        }
+        let idx = self.face_refs.len();
+        self.face_refs.push(WalkedFaceReference {
+            start,
+            end: self.p,
+            marker,
+            hops,
+        });
+        self.attach_face_ref_to_open_scopes(start, &[idx]);
+    }
+
+    fn push_active_face_hop(&mut self, hop: WalkedFaceHop) {
+        let innermost_face_ref = self
+            .open
+            .iter()
+            .rev()
+            .find(|(cls, _)| &**cls == "moFaceRef_c")
+            .map(|&(_, at)| at);
+        if let Some(active) = self.active_face_refs.last_mut() {
+            if Some(active.0) == innermost_face_ref {
+                active.2.push(hop);
+            }
+        }
+    }
+
+    fn note_ref_pointer(&mut self, index: u32) {
+        let Some(&target_at) = self.positions.get(&index) else {
+            return;
+        };
+        if let Some(hop) = self.id_reps.get(&target_at).cloned() {
+            self.push_active_face_hop(hop);
+        }
+        if let Some(indices) = self.scoped_face_refs.get(&target_at).cloned() {
+            self.attach_face_ref_to_open_scopes(target_at, &indices);
+        }
+    }
+
+    fn attach_face_ref_to_open_scopes(&mut self, origin_at: usize, indices: &[usize]) {
+        const FACE_SCOPES: &[&str] = &[
+            PLANE_CLASS,
+            "moFaceRefPlnData_c",
+            "moCompFace_c",
+            "moFaceRef_c",
+        ];
+        let push_unique = |slot: &mut Vec<usize>, idx: usize| {
+            if !slot.contains(&idx) {
+                slot.push(idx);
+            }
+        };
+        let origin_slot = self.scoped_face_refs.entry(origin_at).or_default();
+        for &idx in indices {
+            push_unique(origin_slot, idx);
+        }
+        for (class, at) in &self.open {
+            if FACE_SCOPES.contains(&&**class) {
+                let slot = self.scoped_face_refs.entry(*at).or_default();
+                for &idx in indices {
+                    push_unique(slot, idx);
+                }
+                if &**class == PLANE_CLASS {
+                    let plane_slot = self.plane_face_refs.entry(*at).or_default();
+                    for &idx in indices {
+                        push_unique(plane_slot, idx);
+                    }
+                }
+            }
+        }
     }
 
     /// The name of the innermost open named object other than the object
