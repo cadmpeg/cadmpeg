@@ -256,6 +256,20 @@ fn unreported_carrier(face: &Face) -> CarrierMeasures {
     }
 }
 
+/// Only a finite NURBS domain or a polygonal boundary can supply an
+/// open edge beyond the edges stated by the coedges.
+pub(crate) fn can_open_shell(owners: &Owners<'_>, face: &Face, placement: Placement) -> bool {
+    let Some(surface) = owners.surface(face.surface.as_str()) else {
+        return false;
+    };
+    Carrier::resolve_in(owners, surface, placement).is_ok_and(|carrier| {
+        matches!(
+            carrier.leaf,
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
+        ) || matches!(carrier.chart(), Ok(Chart::Nurbs(_)))
+    })
+}
+
 impl<'ir> FaceInput<'_, 'ir> {
     /// Measure one face.
     pub(crate) fn measure(

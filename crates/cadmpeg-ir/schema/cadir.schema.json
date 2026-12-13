@@ -34678,7 +34678,7 @@
       }
     },
     "Omitted": {
-      "description": "The name of a product the decode skipped: `stored_states`, or a name a later release adds, which a reader keeps.",
+      "description": "The name of a product the decode skipped: `stored_states`, `modeling_history`, or a name a later release adds, which a reader keeps.",
       "type": "string",
       "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
     },

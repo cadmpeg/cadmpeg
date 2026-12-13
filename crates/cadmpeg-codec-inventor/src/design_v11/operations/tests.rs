@@ -31,7 +31,6 @@ fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
     cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
-
 fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     cadmpeg_ir::units::UnitVector3::normalized_nonzero(
         cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
@@ -39,19 +38,15 @@ fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     )
     .expect("unit")
 }
-
 fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteVector3 {
     cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
 }
-
 fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
 }
-
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(name).expect("id")
 }
-
 fn blind(value: f64) -> operation::Side {
     operation::Side {
         termination: operation::Termination::Blind(
@@ -60,7 +55,6 @@ fn blind(value: f64) -> operation::Side {
         draft: None,
     }
 }
-
 fn native_profile(name: &str) -> maps::ProfileRead {
     maps::ProfileRead::Native(name.to_owned())
 }
@@ -223,7 +217,6 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         native_ref: None,
     }
 }
-
 #[test]
 fn extrude_keeps_direction_sides_and_output() {
     let FeatureOperation::Extrude(value) = admit(&extrude_record()) else {
@@ -253,7 +246,6 @@ fn extrude_keeps_direction_sides_and_output() {
     };
     assert_eq!(direction.resolved.expect("direction").as_raw().z, -1.0);
 }
-
 #[test]
 fn symmetric_extrude_keeps_total_travel() {
     let mut recorded = extrude_record();
@@ -272,7 +264,6 @@ fn symmetric_extrude_keeps_total_travel() {
         })
     );
 }
-
 #[test]
 fn revolve_keeps_axis_angles_and_output() {
     let result = admit(&operation::Operation::Revolve {
@@ -310,7 +301,6 @@ fn revolve_keeps_axis_angles_and_output() {
     );
     assert_eq!(value.output.boolean, Some(Boolean::NewBody));
 }
-
 #[test]
 fn fillet_keeps_every_set_and_radius() {
     let FeatureOperation::Fillet(value) = admit(&operation::Operation::Fillet {
@@ -344,7 +334,6 @@ fn fillet_keeps_every_set_and_radius() {
         )
     );
 }
-
 #[test]
 fn chamfer_keeps_size_and_flip() {
     for size in [
@@ -525,8 +514,9 @@ fn hole_keeps_drilling_positions_head_bottom_and_extent() {
 }
 
 #[test]
-fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
+fn thicken_keeps_its_thickness_and_join_with_unread_side_and_targets() {
     let (FeatureOperation::Thicken(value), None) = marked(&operation::Operation::Thicken {
+        controls: None,
         faces: faces(),
         thickness: positive(2.0),
     }) else {
@@ -539,7 +529,13 @@ fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
             side: None
         })
     );
-    assert_eq!(value.boolean, None);
+    assert!(matches!(
+        value.boolean,
+        Some(Boolean::Apply {
+            op: cadmpeg_ir::design::options::BooleanOp::Join,
+            targets: Some(_),
+        })
+    ));
 }
 
 #[test]
@@ -693,6 +689,7 @@ fn body_operations_keep_tools_motion_and_healing() {
         })
     );
     let FeatureOperation::Offset(value) = admit(&operation::Operation::OffsetFaces {
+        unread_controls: false,
         faces: faces(),
         distance: length(-2.0),
     }) else {

@@ -14,6 +14,9 @@
 //! resolve an instance's placement, visibility, and colour. They read any
 //! document.
 //!
+//! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
+//! the history, dependency edges, and states for read-only queries.
+//!
 //! The edit helpers are the methods of an [`Editor`], which
 //! [`CadIr::edit`](crate::CadIr::edit) returns over a document with the
 //! findings validation reports on it. Each changes one canonical fact and keeps
@@ -66,6 +69,8 @@ use crate::CadIr;
 pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
 pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
+pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
+pub use history::{ContainerOrder, DependencyEdgeKind, DependencyNode};
 
 /// Why an edit helper or a resolver refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

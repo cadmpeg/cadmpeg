@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::HashSet;
+use super::HashSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use cadmpeg_ir::transform::Transform;
@@ -84,7 +84,7 @@ fn repeated_visited_state_is_deduplicated_and_still_consumes_work() {
     with_locations(|ctx, tables| {
         let mut locations = Locations::new(ctx, tables).unwrap();
         let datum = locations.source(tables, 1).unwrap();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         locations.work = WorkBudget::new(2);
         assert!(locations.visit(ctx, &mut visited, 7, datum).unwrap());
         assert!(!locations.visit(ctx, &mut visited, 7, datum).unwrap());

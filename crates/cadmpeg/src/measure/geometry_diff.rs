@@ -142,9 +142,20 @@ impl GeometryDiff {
         }
     }
 
+    pub(crate) fn print(&self, args: &GeometryArgs, paths: [&Path; 2]) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        if args.tsv {
+            let mut out = io::BufWriter::new(stdout);
+            self.tsv(&mut out)?;
+            out.flush()
+        } else {
+            self.text(&mut stdout, paths)
+        }
+    }
+
     /// Human-readable blocks: inputs, pairs, unpaired bodies, document rows
     /// and the verdict.
-    pub(crate) fn text(&self, out: &mut impl Write, paths: [&Path; 2]) -> io::Result<()> {
+    fn text(&self, out: &mut impl Write, paths: [&Path; 2]) -> io::Result<()> {
         let comparison = &self.comparison;
         let count = |report: &MeasureReport| match report.bodies().len() {
             1 => "1 body".to_owned(),
@@ -217,52 +228,46 @@ impl GeometryDiff {
     /// The comparison table: one row per compared value, document rows with
     /// `document` in both ID cells, signature pairs, unmatched and ambiguous
     /// bodies.
-    pub(crate) fn tsv(&self) -> String {
+    fn tsv(&self, out: &mut impl Write) -> io::Result<()> {
         let comparison = &self.comparison;
-        let mut lines = vec![HEADER.join("\t")];
+        writeln!(out, "{}", HEADER.join("\t"))?;
         for pair in comparison.pairs() {
             for row in pair.quantities() {
-                lines.push(row_cells(pair.a(), pair.b(), row).join("\t"));
+                writeln!(out, "{}", row_cells(pair.a(), pair.b(), row).join("\t"))?;
             }
         }
         for row in comparison.document() {
-            lines.push(row_cells("document", "document", row).join("\t"));
+            writeln!(out, "{}", row_cells("document", "document", row).join("\t"))?;
         }
-        let marker = |a: &str, b: &str, quantity: &str| {
-            [a, b, quantity]
-                .into_iter()
-                .chain(HEADER.iter().skip(3).map(|_| ""))
-                .collect::<Vec<&str>>()
-                .join("\t")
-        };
+        let padding = "\t".repeat(HEADER.len() - 3);
+        let mut marker =
+            |a: &str, b: &str, quantity: &str| writeln!(out, "{a}\t{b}\t{quantity}{padding}");
         for pair in comparison.pairs() {
             if pair.pairing() == Pairing::Signature {
-                lines.push(marker(pair.a(), pair.b(), "signature_pair"));
+                marker(pair.a(), pair.b(), "signature_pair")?;
             }
         }
         for id in comparison.unmatched_a() {
-            lines.push(marker(id, "", "unmatched"));
+            marker(id, "", "unmatched")?;
         }
         for id in comparison.unmatched_b() {
-            lines.push(marker("", id, "unmatched"));
+            marker("", id, "unmatched")?;
         }
         for id in comparison.unmeasured_a() {
-            lines.push(marker(id, "", "unmeasured"));
+            marker(id, "", "unmeasured")?;
         }
         for id in comparison.unmeasured_b() {
-            lines.push(marker("", id, "unmeasured"));
+            marker("", id, "unmeasured")?;
         }
         for class in comparison.ambiguous() {
             for id in class.a() {
-                lines.push(marker(id, "", "ambiguous"));
+                marker(id, "", "ambiguous")?;
             }
             for id in class.b() {
-                lines.push(marker("", id, "ambiguous"));
+                marker("", id, "ambiguous")?;
             }
         }
-        let mut text = lines.join("\n");
-        text.push('\n');
-        text
+        Ok(())
     }
 }
 

@@ -377,10 +377,28 @@ struct DecodeTransferProbe {
 
 #[derive(Deserialize)]
 struct CheckReportProbe {
+    #[serde(default, deserialize_with = "deserialize_check_coverage")]
+    coverage: Option<ValidationCoverageProbe>,
     #[serde(default)]
     entity_counts: BTreeMap<String, u64>,
     #[serde(default)]
     findings: Vec<FindingProbe>,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_check_coverage,
+    ValidationCoverageProbe,
+    "coverage"
+);
+
+#[derive(Deserialize)]
+struct ValidationCoverageProbe {
+    #[serde(default)]
+    excluded_classes: Vec<String>,
+    #[serde(default)]
+    omitted: Vec<String>,
+    #[serde(default)]
+    skipped_native: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -904,6 +922,21 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         )
                         .into(),
                     ));
+                    if let Some(coverage) = &validation.coverage {
+                        rows.push(("check_coverage".to_owned(), "partial".to_owned().into()));
+                        for (key, values) in [
+                            ("check_excluded_classes", &coverage.excluded_classes),
+                            ("check_omitted", &coverage.omitted),
+                            ("check_skipped_native", &coverage.skipped_native),
+                        ] {
+                            if !values.is_empty() {
+                                rows.push((
+                                    key.to_owned(),
+                                    serde_json::value::to_raw_value(values)?.into(),
+                                ));
+                            }
+                        }
+                    }
                     rows.push((
                         "entity_count_rows".to_owned(),
                         validation.entity_counts.len().to_string().into(),

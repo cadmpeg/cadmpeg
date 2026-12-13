@@ -42,7 +42,7 @@ pub use budget::{
 };
 pub use companion::{Companion, CompanionLoad, Companions};
 pub use context::{DecodeContext, ExpandSpec, ExpandWriter};
-pub use demand::{DecodeDemand, Omissions, Omitted, Product};
+pub use demand::{DecodeDemand, NativeDemand, Omissions, Omitted, Product};
 pub use depth::DecodeDepth;
 pub use error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit, SourceLocation};
 pub use fork::{ForkOptions, Forked};

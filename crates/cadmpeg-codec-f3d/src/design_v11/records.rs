@@ -73,6 +73,12 @@ macro_rules! declare_records {
         }
 
         impl Records {
+            pub(crate) fn reads(arena: &str) -> bool {
+                matches!(arena, $(stringify!($field) |)* "design_parameter_scopes"
+                    | "design_dimension_locus_pairs" | "design_dimension_null_locus_pairs"
+                    | "design_configurations" | HISTORIES)
+            }
+
             /// The records of a merged archive.
             pub(crate) fn load(
                 ctx: &DecodeContext<'_>,
