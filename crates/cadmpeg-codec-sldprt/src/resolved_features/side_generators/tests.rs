@@ -290,7 +290,7 @@ fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
 #[test]
 fn the_declared_classes_take_the_cells_in_ascending_order() {
     let lane = surface_lane(0x814e, 0x814b);
-    let classes = SurfaceClasses::of(&lane).expect("classes");
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
     assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
     assert_eq!(classes.face(Some(0x814e), Some(4)), Some(PathFace::Side(4)));
     assert_eq!(classes.face(Some(0x814b), Some(1)), Some(PathFace::End));
@@ -303,7 +303,7 @@ fn the_declared_classes_take_the_cells_in_ascending_order() {
 #[test]
 fn the_first_inline_identity_of_the_side_class_is_a_side_face() {
     let lane = surface_lane(0x814e, 0x814b);
-    let classes = SurfaceClasses::of(&lane).expect("classes");
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
     let sides = lane
         .generated_surface_identities
         .iter()
@@ -320,7 +320,7 @@ fn a_class_with_no_inline_identity_still_takes_its_cell() {
     // cells in order.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities.remove(0);
-    let classes = SurfaceClasses::of(&lane).expect("classes");
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
     assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
 }
 
@@ -329,14 +329,14 @@ fn a_cell_with_no_declared_class_states_no_classes() {
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities
         .push(identity(500, Some(0x8150), 3));
-    assert_eq!(SurfaceClasses::of(&lane), None);
+    assert_eq!(SurfaceClasses::of(&lane, None), None);
 }
 
 #[test]
 fn a_cell_first_used_before_its_declaration_states_no_classes() {
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities[2].offset = 150;
-    assert_eq!(SurfaceClasses::of(&lane), None);
+    assert_eq!(SurfaceClasses::of(&lane, None), None);
 }
 
 fn path(entries: [(u16, u32); 4]) -> FeatureInputEdgeSelection {
@@ -631,12 +631,12 @@ fn inline_identity_reuse_leaves_one_end_face_cell() {
     ];
     // The two declared classes pair with the two cells in turn, so the end
     // cell is stated, not assumed.
-    let classes = SurfaceClasses::of(&lane).expect("declared classes pair with cells");
+    let classes = SurfaceClasses::of(&lane, None).expect("declared classes pair with cells");
     assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
     assert!(!classes.assumed);
     lane.generated_surface_identities
         .push(identity(420, Some(0x8150), 3));
-    assert!(SurfaceClasses::of(&lane).is_none());
+    assert!(SurfaceClasses::of(&lane, None).is_none());
 }
 
 #[test]
@@ -655,12 +655,12 @@ fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assume
         identity(527, None, 9),
         identity(627, None, 10),
     ];
-    let classes = SurfaceClasses::of(&lane).expect("one unbound end cell");
+    let classes = SurfaceClasses::of(&lane, None).expect("one unbound end cell");
     assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
     assert!(classes.assumed);
     lane.generated_surface_identities
         .push(identity(700, Some(0x8150), 3));
-    assert!(SurfaceClasses::of(&lane).is_none());
+    assert!(SurfaceClasses::of(&lane, None).is_none());
 }
 
 #[test]
@@ -691,7 +691,7 @@ fn cached_result_classes_do_not_take_repeated_cells() {
     lane.classes.push(result);
     lane.generated_surface_identities
         .push(identity(first, None, 9));
-    let classes = SurfaceClasses::of(&lane).expect("inline identity joins");
+    let classes = SurfaceClasses::of(&lane, None).expect("inline identity joins");
     assert_eq!((classes.side, classes.end), (0x8120, 0x8110));
     assert!(!classes.assumed);
 }
@@ -787,7 +787,7 @@ fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
         .collect();
     let refs = entities.iter().collect::<Vec<_>>();
     let mut generators = SideGenerators::default();
-    generators.extrusion(45, &refs, &markers);
+    generators.extrusion(45, &refs, &markers, &super::LaneTagClasses::new());
     for (index, entity) in (0u32..).zip(entities.iter()) {
         assert_eq!(generators.generator(45, 6 + index), Some(entity.id()));
     }

@@ -834,11 +834,12 @@ pub(crate) fn note_blend_edge_generators(
     lanes: &[crate::records::FeatureInputLane],
     histories: &[crate::records::FeatureHistory],
     generators: &super::side_generators::SideGenerators,
+    tags: &super::side_generators::LaneTagClasses,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut classes_by_lane = HashMap::new();
     for lane in lanes {
-        let classes = super::side_generators::SurfaceClasses::of(lane);
+        let classes = super::side_generators::SurfaceClasses::of(lane, tags.get(&lane.id));
         if classes.is_some_and(|classes| classes.assumed) {
             losses.push(crate::loss::SldprtLossCode::FeatureSurfaceClassCellAssumed.note(
                 "the sole unmatched surface class cell is taken as the end-face class after inline identity joins".to_owned()));

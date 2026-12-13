@@ -38,6 +38,13 @@ const INLINE_IDENTITY_GAP: u64 = 2;
 const SIDE_CLASSES: [&str; 2] = ["moFromSktEntSurfIdRep_c", "moFromSktEnt3IntSurfIdRep_c"];
 const END_CLASSES: [&str; 2] = ["moEndFaceSurfIdRep_c", "moEndFace3IntSurfIdRep_c"];
 
+/// Bit 15 of a class tag word (§2.2).
+const CLASS_TAG_BIT: u16 = 0x8000;
+
+/// The class each identity-hop tag of a lane names, by the tag's map index
+/// (bit 15 clear), by lane id ([`crate::resolved_features::hops::SelectionHops`]).
+pub(crate) type LaneTagClasses = HashMap<String, HashMap<u16, String>>;
+
 /// The instance cells that mark the two classes of generated surface of a
 /// lane, and the offset of the side-face identity declared inline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +53,9 @@ pub(crate) struct SurfaceClasses {
     pub(crate) side: u16,
     /// The instance cell of an end-face identity.
     pub(crate) end: u16,
-    side_inline: u64,
+    /// The offset of the side-face identity declared inline, where the lane
+    /// declares the side-face class.
+    side_inline: Option<u64>,
     pub(crate) assumed: bool,
 }
 
@@ -65,11 +74,68 @@ impl SurfaceClasses {
     /// Each class of the surface-identity family whose first identity the
     /// lane declares inline takes, in stream order, the next instance cell in
     /// ascending order among the cells the lane's identities carry, where
-    /// that cell is first used after the inline identity. A lane whose
-    /// classes and cells do not pair one to one, or that holds no side-face or
-    /// no end-face class, states none.
-    pub(crate) fn of(lane: &FeatureInputLane) -> Option<Self> {
-        Self::inline_classes(lane).or_else(|| Self::anchored_classes(lane))
+    /// that cell is first used after the inline identity. A class declared
+    /// after the first use of every cell takes none. Where the classes and
+    /// cells do not pair one to one, `tags`, the classes that the lane's
+    /// identity hops give their tags, name the cells. A lane that holds no
+    /// side-face or no end-face class states none.
+    pub(crate) fn of(lane: &FeatureInputLane, tags: Option<&HashMap<u16, String>>) -> Option<Self> {
+        Self::inline_classes(lane)
+            .or_else(|| Self::anchored_classes(lane))
+            .or_else(|| Self::tagged_classes(lane, tags?))
+    }
+
+    /// The cells whose tags `tags` name a side-face and an end-face class,
+    /// where every cell of the lane's identities has a class there and one
+    /// cell takes each of the two. Where the lane declares the side-face
+    /// class, the identity declared inline after the declaration is a side
+    /// face.
+    fn tagged_classes(lane: &FeatureInputLane, tags: &HashMap<u16, String>) -> Option<Self> {
+        let cells = lane
+            .generated_surface_identities
+            .iter()
+            .filter_map(last_instance)
+            .collect::<BTreeSet<_>>();
+        let mut side = None;
+        let mut end = None;
+        for cell in cells {
+            if cell & CLASS_TAG_BIT == 0 {
+                return None;
+            }
+            let class = tags.get(&(cell & !CLASS_TAG_BIT))?;
+            let role = if SIDE_CLASSES.contains(&class.as_str()) {
+                &mut side
+            } else if END_CLASSES.contains(&class.as_str()) {
+                &mut end
+            } else {
+                continue;
+            };
+            if role.replace((cell, class)).is_some() {
+                return None;
+            }
+        }
+        let ((side, side_class), (end, _)) = (side?, end?);
+        let side_inline = match lane.classes.iter().find(|class| &class.name == side_class) {
+            Some(class) => {
+                let first = class
+                    .offset
+                    .checked_add(DECLARATION_PREFIX)?
+                    .checked_add(u64::try_from(class.name.len()).ok()?)?
+                    .checked_add(INLINE_IDENTITY_GAP)?;
+                let inline = lane
+                    .generated_surface_identities
+                    .iter()
+                    .any(|identity| identity.offset == first && last_instance(identity).is_none());
+                Some(inline.then_some(first)?)
+            }
+            None => None,
+        };
+        Some(Self {
+            side,
+            end,
+            side_inline,
+            assumed: false,
+        })
     }
 
     fn anchored_classes(lane: &FeatureInputLane) -> Option<Self> {
@@ -126,7 +192,7 @@ impl SurfaceClasses {
                     return None;
                 }
                 if SIDE_CLASSES.contains(&class.name.as_str())
-                    && side.replace((cell, first)).is_some()
+                    && side.replace((cell, Some(first))).is_some()
                 {
                     return None;
                 }
@@ -183,6 +249,9 @@ impl SurfaceClasses {
         }
         let last_first_use = first_use.values().copied().max()?;
         inline.retain(|(_, first, _)| *first < last_first_use);
+        // A class declared after the first use of every cell names none of
+        // them: each cell is first used after its class's declaration.
+        declared.retain(|(_, first, _)| *first < last_first_use);
         // Where the inline identities do not pair with the cells but the
         // declared classes do, every declared class takes a cell: a class
         // whose first identity the lane does not hold inline still takes the
@@ -200,7 +269,7 @@ impl SurfaceClasses {
                 return None;
             }
             if SIDE_CLASSES.contains(&name) {
-                side = Some((cell, inline_at));
+                side = Some((cell, Some(inline_at)));
             } else if END_CLASSES.contains(&name) {
                 end = Some((cell, inline_at));
             }
@@ -219,7 +288,7 @@ impl SurfaceClasses {
     fn is_side(&self, identity: &FeatureInputGeneratedSurfaceIdentity) -> bool {
         match last_instance(identity) {
             Some(cell) => cell == self.side,
-            None => identity.offset == self.side_inline,
+            None => self.side_inline == Some(identity.offset),
         }
     }
 
@@ -241,7 +310,7 @@ impl SurfaceClasses {
         Self {
             side,
             end,
-            side_inline: 0,
+            side_inline: None,
             assumed: false,
         }
     }
@@ -467,6 +536,7 @@ impl SideGenerators {
         read: &DesignRead,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
+        tags: &LaneTagClasses,
     ) -> Self {
         let history = HistoryFeatures::new(histories);
         let mut markers = HashMap::<&str, (&FeatureInputLane, &SketchInputEntity)>::new();
@@ -502,7 +572,7 @@ impl SideGenerators {
             let Some(entities) = entities.get(sketch) else {
                 continue;
             };
-            out.extrusion(source, entities, &markers);
+            out.extrusion(source, entities, &markers, tags);
         }
         out
     }
@@ -512,6 +582,7 @@ impl SideGenerators {
         source: u32,
         entities: &[&SketchEntity],
         markers: &HashMap<&str, (&FeatureInputLane, &SketchInputEntity)>,
+        tags: &LaneTagClasses,
     ) {
         let Some((lane, first)) = entities
             .iter()
@@ -522,7 +593,7 @@ impl SideGenerators {
         let Some(owner) = first.feature_ref.as_deref() else {
             return;
         };
-        let Some(classes) = SurfaceClasses::of(lane) else {
+        let Some(classes) = SurfaceClasses::of(lane, tags.get(&lane.id)) else {
             return;
         };
         let sides = lane

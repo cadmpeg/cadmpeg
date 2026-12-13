@@ -112,7 +112,7 @@ pub(super) fn project<'a>(
         .iter()
         .map(|entity| &entity.id)
         .collect::<HashSet<_>>();
-    let generators = SideGenerators::derive(stated, read.histories, read.lanes)
+    let generators = SideGenerators::derive(stated, read.histories, read.lanes, read.tag_classes())
         .retain_stated(|id| designed.contains(id));
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
         .with_generators(generators.clone().into_stated(|_| true));
@@ -248,6 +248,7 @@ pub(super) fn project<'a>(
         read.lanes,
         read.histories,
         &generators,
+        read.tag_classes(),
         &mut notes,
     );
     notes.extend(sheet.notes);
