@@ -169,5 +169,8 @@ fn stored_carriers_supply_witnesses_without_input_extents() {
     names.edges.clear();
     names.witnesses.clear();
     names.retain_witnesses(&ir);
-    assert_eq!(names.pick(NameKind::Edge, 9, &feature(11)).witness, Some(edge));
+    assert_eq!(
+        names.pick(NameKind::Edge, 9, &feature(11)).witness,
+        Some(edge)
+    );
 }
