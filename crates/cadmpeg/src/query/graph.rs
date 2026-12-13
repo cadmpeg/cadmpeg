@@ -7,14 +7,14 @@
 //! already on the current path is not expanded.
 
 use cadmpeg_ir::reference_walk::visit_edges;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use anyhow::{bail, Result};
 use cadmpeg_core::json;
 use clap::Args;
 use serde_json::Value;
 
-use super::document::{CadirDocument, RecordRef, RecordSelection};
+use super::document::{CadirDocument, RecordArgs, RecordRef};
 use super::item::{emit_values, ArenaTarget};
 use super::output::OutputArgs;
 
@@ -33,7 +33,7 @@ pub(crate) struct GraphArgs {
     arena: String,
     /// Which records of the arena to walk from.
     #[command(flatten)]
-    records: RecordSelection,
+    records: RecordArgs,
     /// Maximum edge length from a start. `0` emits only the start records.
     /// Default is 1 (the start and its immediate references).
     #[arg(long, value_name = "N", default_value_t = 1)]
@@ -77,10 +77,10 @@ struct WalkOutcome {
 /// Runs `query graph` against one CADIR document.
 pub(super) fn run(args: &GraphArgs) -> Result<()> {
     let output = args.output.mode();
-    let mut doc = CadirDocument::load(&args.file, "graph")?;
     let target = ArenaTarget::parse(&args.arena)?;
-    let (start_nodes, errors) = doc.select_records(&target, &args.records)?;
-    if args.hops > 0 && args.max_paths > 0 {
+    let mut doc = CadirDocument::load(&args.file, "graph")?;
+    let (start_nodes, errors) = doc.select_records(&target, args.records.selection())?;
+    if !args.reverse && args.hops > 0 && args.max_paths > 0 && !start_nodes.is_empty() {
         doc.index_ids();
     }
 
@@ -108,6 +108,42 @@ pub(super) fn run(args: &GraphArgs) -> Result<()> {
     }
 }
 
+enum Direction<'a> {
+    Forward,
+    ReverseScan,
+    Incoming(BTreeMap<&'a str, Vec<AdjEdge>>),
+}
+
+fn incoming_edges<'a>(
+    doc: &'a CadirDocument,
+    follow: Option<&[String]>,
+) -> BTreeMap<&'a str, Vec<AdjEdge>> {
+    let ids = doc.all_ids();
+    let mut incoming = BTreeMap::<_, Vec<AdjEdge>>::new();
+    for (from, record) in doc.records() {
+        visit_edges(
+            record,
+            "",
+            true,
+            &|id| ids.get(id).copied().into_iter().collect(),
+            &mut |field, id| {
+                if follows(follow, field) {
+                    incoming.entry(id).or_default().push(AdjEdge {
+                        field: field.to_owned(),
+                        to: from,
+                    });
+                }
+                true
+            },
+        );
+    }
+    incoming
+}
+
+fn follows(follow: Option<&[String]>, field: &str) -> bool {
+    follow.is_none_or(|paths| paths.iter().any(|candidate| candidate == field))
+}
+
 fn walk(
     doc: &CadirDocument,
     starts: &[RecordRef],
@@ -116,6 +152,13 @@ fn walk(
     reverse: bool,
     max_paths: usize,
 ) -> WalkOutcome {
+    let direction = if !reverse {
+        Direction::Forward
+    } else if starts.is_empty() || hops == 0 || max_paths <= 1 || (starts.len() == 1 && hops == 1) {
+        Direction::ReverseScan
+    } else {
+        Direction::Incoming(incoming_edges(doc, follow))
+    };
     let mut results = Vec::new();
     let mut truncated = false;
 
@@ -135,8 +178,7 @@ fn walk(
         while let Some(path) = queue.pop_front() {
             let node = path.last().map_or(*start, |edge| edge.to);
             let remaining = max_paths - results.len();
-            let cap = remaining + usize::from(remaining < usize::MAX);
-            let neighbors = neighbors(doc, node, *start, &path, follow, reverse, cap);
+            let neighbors = neighbors(doc, node, *start, &path, follow, &direction, remaining);
             for edge in neighbors {
                 if results.len() >= max_paths {
                     truncated = true;
@@ -188,18 +230,13 @@ fn neighbors(
     start: RecordRef,
     path: &[AdjEdge],
     follow: Option<&[String]>,
-    reverse: bool,
-    cap: usize,
+    direction: &Direction<'_>,
+    remaining: usize,
 ) -> Vec<AdjEdge> {
     let mut edges = Vec::new();
     let mut visit = |field: &str, to: RecordRef| {
         if to == start || path.iter().any(|step| step.to == to) {
             return true;
-        }
-        if let Some(paths) = follow {
-            if !paths.iter().any(|candidate| candidate == field) {
-                return true;
-            }
         }
         #[cfg(test)]
         ADJ_EDGES_BUILT.with(|count| count.set(count.get() + 1));
@@ -207,46 +244,49 @@ fn neighbors(
             field: field.to_owned(),
             to,
         });
-        edges.len() < cap
+        // One extra edge distinguishes a full page from a truncated walk.
+        edges.len() <= remaining
     };
 
-    if reverse {
-        for (from, rec) in doc.records() {
-            if from == node {
-                continue;
-            }
-            let mut incoming = |field: &str, to: RecordRef| {
-                if to == node {
-                    visit(field, from)
-                } else {
-                    true
-                }
-            };
-            if !visit_edges(
-                rec,
+    match direction {
+        Direction::Forward => {
+            visit_edges(
+                doc.record(node),
                 "",
                 true,
                 &|id| doc.id_locations(id).unwrap_or_default().to_vec(),
-                &mut incoming,
-            ) {
-                break;
+                &mut |field, to| !follows(follow, field) || visit(field, to),
+            );
+        }
+        Direction::ReverseScan => {
+            if let Some(target) = doc.record(node).get("id").and_then(Value::as_str) {
+                for (from, rec) in doc.records() {
+                    if !visit_edges(
+                        rec,
+                        "",
+                        true,
+                        &|id| (id == target).then_some(from).into_iter().collect(),
+                        &mut |field, to| !follows(follow, field) || visit(field, to),
+                    ) {
+                        break;
+                    }
+                }
             }
         }
-    } else {
-        let mut outgoing = |field: &str, to: RecordRef| {
-            if to == node {
-                true
-            } else {
-                visit(field, to)
+        Direction::Incoming(incoming) => {
+            if let Some(refs) = doc
+                .record(node)
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| incoming.get(id))
+            {
+                for edge in refs {
+                    if !visit(&edge.field, edge.to) {
+                        break;
+                    }
+                }
             }
-        };
-        visit_edges(
-            doc.record(node),
-            "",
-            true,
-            &|id| doc.id_locations(id).unwrap_or_default().to_vec(),
-            &mut outgoing,
-        );
+        }
     }
     edges
 }
@@ -268,9 +308,12 @@ mod tests {
     fn start_nodes(document: &CadirDocument, arena: &str, ids: &[&str]) -> Vec<RecordRef> {
         let target = ArenaTarget::parse(arena).unwrap();
         let ids: Vec<String> = ids.iter().map(|s| (*s).to_owned()).collect();
-        let selection = crate::query::document::RequestedIds::new(ids)
-            .map_or(RecordSelection::Head(1), RecordSelection::Ids);
-        let (recs, errors) = document.select_records(&target, &selection).unwrap();
+        let selection = if ids.is_empty() {
+            RecordSelection::Head(1)
+        } else {
+            RecordSelection::Ids(&ids)
+        };
+        let (recs, errors) = document.select_records(&target, selection).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         recs
     }
@@ -408,6 +451,23 @@ mod tests {
         let results = walk_ids(&document, "native.rhino.unknowns", &["n1"], 1, None, true);
         assert_eq!(reached_ids(&results), vec!["n1", "f1"]);
         assert_eq!(paths_to(&results, "f1"), vec![vec!["links"]]);
+    }
+
+    #[test]
+    fn reverse_walk_preserves_routes_filters_and_cycles() {
+        let document = doc(&json!({"model": {"nodes": [
+            {"id":"a", "links":["b", "c"], "other":"d"},
+            {"id":"b", "links":["d"]},
+            {"id":"c", "links":["d"]},
+            {"id":"d", "links":["a", "d"]}
+        ]}}));
+        let follow = ["links".to_owned()];
+        let rows = walk_ids(&document, "nodes", &["d"], 3, Some(&follow), true);
+        assert_eq!(reached_ids(&rows), ["d", "b", "c", "a", "a"]);
+        let starts = start_nodes(&document, "nodes", &["d"]);
+        let limited = walk(&document, &starts, 3, Some(&follow), true, 3);
+        assert!(limited.truncated);
+        assert_eq!(limited.results, rows[..3]);
     }
 
     #[test]

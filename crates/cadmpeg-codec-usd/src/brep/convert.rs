@@ -14,6 +14,7 @@ use super::{
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
+mod sphere_cap;
 mod torus_band;
 
 /// The largest angle one rational quadratic arc segment spans.
@@ -385,6 +386,11 @@ fn widen(range: &mut [f64; 2], value: f64) {
 
 const EMPTY: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
+/// Whether `travel` is `turns` whole turns, within [`FULL_TURN`] turns.
+fn whole_turns(travel: f64, turns: f64) -> bool {
+    (travel - turns * std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU
+}
+
 /// The control points of the pcurves of `face`, or `None` when an oriented
 /// edge of the face has none.
 fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
@@ -427,6 +433,8 @@ struct LoopTrace {
     ends: [[f64; 2]; 2],
     /// The smallest and largest `u` of the control points of the pcurves.
     u_span: [f64; 2],
+    /// The smallest and largest `v` of the control points of the pcurves.
+    v_span: [f64; 2],
     /// Whether the loop has a pole: a vertex loop, a pole of the loop, a
     /// pcurve that starts on the axis, or a loop with no pcurve.
     pole: bool,
@@ -472,6 +480,7 @@ fn exact_points(
         let mut end: Option<[f64; 2]> = None;
         let mut begin: Option<[f64; 2]> = None;
         let mut u_span = EMPTY;
+        let mut v_span = EMPTY;
         let mut pole = loop_.vertex.is_some() || !loop_.poles.is_empty();
         for index in &loop_.oriented_edges {
             let oriented = brep.oriented_edges.get(*index)?;
@@ -520,6 +529,7 @@ fn exact_points(
             begin = begin.or(traced.points.first().copied());
             for point in &traced.points {
                 widen(&mut u_span, point[0]);
+                widen(&mut v_span, point[1]);
             }
             out.extend(traced.points);
         }
@@ -531,6 +541,7 @@ fn exact_points(
                 uses: loop_.oriented_edges.clone(),
                 ends: [begin, end],
                 u_span,
+                v_span,
                 pole,
             });
         } else {
@@ -538,6 +549,7 @@ fn exact_points(
                 uses: Vec::new(),
                 ends: [[0.0; 2]; 2],
                 u_span,
+                v_span,
                 pole: true,
             });
         }
@@ -808,7 +820,9 @@ fn extruded(
 /// oriented edge has one, and otherwise from the surface's natural range and
 /// the edge curves, with the [`Turns`] of its exact pcurves. A face on a
 /// cylinder, cone or torus with a seamless full-turn loop takes the `u`
-/// domain of [`one_turn`], and its turns include the shifts into it.
+/// domain of [`one_turn`], and its turns include the shifts into it. A face
+/// on a sphere that one loop around the axis bounds takes the `v` range of
+/// [`sphere_cap::pole_cap`].
 fn face_box(
     brep: &Brep,
     face: usize,
@@ -825,17 +839,22 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let (pcurves, mut turns, whole) = match exact_points(brep, face, surface, converted, tolerance)
-    {
-        Some(exact) => {
-            let listed = brep.faces.get(face).map(|face| face.loops.len());
-            let whole = (listed == Some(exact.loops.len()))
-                .then(|| one_turn(surface, &exact.loops))
-                .flatten();
-            (Some(exact.points), exact.turns, whole)
-        }
-        None => (pcurve_points(brep, face), Vec::new(), None),
-    };
+    let (pcurves, mut turns, whole, cap) =
+        match exact_points(brep, face, surface, converted, tolerance) {
+            Some(exact) => {
+                let record = brep.faces.get(face);
+                let listed = record.is_some_and(|record| record.loops.len() == exact.loops.len());
+                let whole = listed.then(|| one_turn(surface, &exact.loops)).flatten();
+                let cap = match record.filter(|_| listed) {
+                    Some(record) => {
+                        sphere_cap::pole_cap(face, surface, record.same_sense, &exact.loops)?
+                    }
+                    None => None,
+                };
+                (Some(exact.points), exact.turns, whole, cap)
+            }
+            None => (pcurve_points(brep, face), Vec::new(), None, None),
+        };
     let u_domain = whole.as_ref().map(|whole| whole.domain);
     add_turns(
         &mut turns,
@@ -863,7 +882,7 @@ fn face_box(
                 .ok_or_else(missing)?,
         ],
         SurfaceKind::Sphere => {
-            let mut v_range = from_pcurves(1).unwrap_or(latitude);
+            let mut v_range = cap.or_else(|| from_pcurves(1)).unwrap_or(latitude);
             v_range = [v_range[0].max(latitude[0]), v_range[1].min(latitude[1])];
             [from_pcurves(0).unwrap_or(full), v_range]
         }

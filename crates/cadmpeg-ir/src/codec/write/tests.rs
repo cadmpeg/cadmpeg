@@ -438,11 +438,34 @@ fn a_plan_notes_the_omitted_products_its_demand_reads() {
           it holds"
         ]
     );
+    assert!(!design
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "product.omitted"));
     let geometry = CatalogEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let losses = geometry
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| code_name(&loss.code) == "export:product.omitted")
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].severity, Severity::Warning);
+    assert!(losses[0].message.contains("stored_states"));
+    assert_eq!(losses[0].count, None);
     assert_eq!(
         omits(&geometry.report().notes),
         ["the document omits display_meshes; the test writer plans from what it holds"]
     );
+}
+
+#[test]
+fn an_empty_cadir_keeps_the_input_omissions() {
+    let mut ir = CadIr::empty();
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Product::ModelingHistory);
+    assert_eq!(super::without_records(&ir).omitted(), ir.omitted());
 }
 
 /// A displaced write is written and reported under a pinned strictness:
@@ -1046,6 +1069,7 @@ fn finding(entity: Option<&str>, message: &str, severity: Severity) -> Finding {
 
 fn validation_report(findings: Vec<Finding>) -> ValidationReport {
     ValidationReport {
+        coverage: crate::report::check::ValidationCoverage::default(),
         entity_counts: std::collections::BTreeMap::new(),
         findings,
     }

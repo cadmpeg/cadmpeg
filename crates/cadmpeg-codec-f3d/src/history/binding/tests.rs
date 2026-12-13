@@ -1074,7 +1074,10 @@ fn historical_curve_cache_uses_source_definition_indices() {
         .into_iter()
         .map(|record| (i64::try_from(record.index).unwrap(), record))
         .collect();
-    let slots: Slots = archive.keys().copied().collect();
+    let slots: Slots = archive
+        .values()
+        .map(|record| i64::try_from(record.index).unwrap())
+        .collect();
     let versions = slots.iter().map(|&slot| (slot, slot)).collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);

@@ -328,7 +328,7 @@ fn entities(ctx: &DecodeContext<'_>) -> u64 {
 fn fan_out<'i, I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     pool: &WorkerPool,
-    options: ForkOptions,
+    options: impl Into<super::ForkSchedule>,
     items: &'i [I],
     weigh: impl Fn(&I) -> u64,
     fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
@@ -666,20 +666,110 @@ fn weighted_fan_outs_match_the_items_run_in_order() {
         let ops: Vec<Vec<Op>> = items.iter().map(|(_, ops)| ops.clone()).collect();
         let expected = in_order(&limits, &ops);
         for (workers, bound) in [(2, None), (4, Some(8)), (16, Some(1)), (8, Some(30))] {
-            let arena = DecodeArena::new();
-            let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
-            let forks = ctx.fork_each_with(
-                options(workers, bound),
-                &items,
-                |(weight, _)| *weight,
-                |ctx, (_, ops)| Some(run(ctx, ops)),
-            );
-            let results = commit_in_order(&ctx, forks, &items, |ctx, (_, ops)| run(ctx, ops));
-            assert_eq!(
-                ending(&ctx, results),
-                expected,
-                "case {case}, {workers} workers"
-            );
+            for schedule in [
+                options(workers, bound).into(),
+                options(workers, bound).with_heavy_weight(8),
+            ] {
+                let arena = DecodeArena::new();
+                let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+                let forks = ctx.fork_each_with(
+                    schedule,
+                    &items,
+                    |(weight, _)| *weight,
+                    |ctx, (_, ops)| Some(run(ctx, ops)),
+                );
+                let results = commit_in_order(&ctx, forks, &items, |ctx, (_, ops)| run(ctx, ops));
+                assert_eq!(
+                    ending(&ctx, results),
+                    expected,
+                    "case {case}, {workers} workers"
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn heavy_items_leave_workers_for_nested_forks() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let pool = worker_pool(3);
+    let arrived = Mutex::new(0);
+    let ready = std::sync::Condvar::new();
+    let rendezvous = || {
+        let mut count = arrived.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (count, _) = ready
+            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .unwrap();
+        assert_eq!(*count, 4);
+    };
+    let done = AtomicUsize::new(0);
+    let weights = [10, 1, 11, 2];
+    let forks = fan_out(
+        &ctx,
+        &pool,
+        options(4, Some(2)).with_heavy_weight(10),
+        &weights,
+        |&weight| weight,
+        |ctx, &weight| {
+            if weight < 10 {
+                done.fetch_add(1, Ordering::SeqCst);
+            } else {
+                assert_eq!(done.load(Ordering::SeqCst), 2);
+                if weight == 10 {
+                    rendezvous();
+                    return Some(weight);
+                }
+                let inner = fan_out(
+                    ctx,
+                    &pool,
+                    options(3, None),
+                    &[0, 1, 2],
+                    |_| 0,
+                    |ctx, _| {
+                        rendezvous();
+                        ctx.charge_entities(1, "nested entity").ok()
+                    },
+                );
+                assert_eq!(inner.len(), 3);
+                assert!(inner.iter().all(|fork| ctx.commit_fork(fork)));
+            }
+            Some(weight)
+        },
+    );
+    assert_eq!(forks.iter().map(|f| f.value).collect::<Vec<_>>(), weights);
+    assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
+    assert_eq!(entities(&ctx), 3);
+}
+
+#[test]
+fn both_tiers_stop_at_the_earliest_uncommitted_item() {
+    let weights = [10, 1, 11, 2, 10];
+    for stop in 0..=weights.len() {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let items: Vec<_> = weights.iter().enumerate().collect();
+        let mut schedule = options(4, Some(2)).with_heavy_weight(10);
+        schedule.max_heavy_concurrent = 0;
+        let forks = fan_out(
+            &ctx,
+            &worker_pool(2),
+            schedule,
+            &items,
+            |&(_, &w)| w,
+            |ctx, &(at, &w)| {
+                ctx.charge_entities(w, "item").ok()?;
+                (at != stop).then_some(w)
+            },
+        );
+        assert_eq!(forks.len(), stop);
+        let values = commit_in_order(&ctx, forks, &items, |ctx, &(_, &w)| {
+            ctx.charge_entities(w, "item").unwrap();
+            w
+        });
+        assert_eq!(values, weights);
+        assert_eq!(entities(&ctx), weights.iter().sum::<u64>());
     }
 }
