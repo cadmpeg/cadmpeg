@@ -237,12 +237,49 @@ fn sum_active<const N: usize>(
     }
 }
 
+/// What an integral evaluates ahead of its subdivision.
+pub(crate) trait Ahead {
+    /// The number of panels, from the worst, whose splits to evaluate ahead
+    /// before the subdivision, after `splits` splits, splits `[a, b]`;
+    /// `None` to evaluate none.
+    fn panels(&mut self, splits: usize, a: f64, b: f64) -> Option<usize>;
+
+    /// Evaluate ahead the nodes of the splits of `panels`, worst first.
+    fn evaluate(&mut self, panels: &[[f64; 2]]);
+}
+
+/// An integral that evaluates nothing ahead.
+struct InOrder;
+
+impl Ahead for InOrder {
+    fn panels(&mut self, _: usize, _: f64, _: f64) -> Option<usize> {
+        None
+    }
+
+    fn evaluate(&mut self, _: &[[f64; 2]]) {}
+}
+
 /// Integrate `f` from `start` to `end` over the panels between consecutive
 /// `breaks` inside the interval. `charge` pays one unit per integrand node.
 /// An integrand failure ends the integral with that failure.
 pub(crate) fn integrate<const N: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
+    start: f64,
+    end: f64,
+    breaks: &[f64],
+    target: Target<N>,
+) -> Measure<Integral<N>> {
+    integrate_ahead(charge, f, &mut InOrder, start, end, breaks, target)
+}
+
+/// [`integrate`], with `ahead` told the panels the subdivision splits next
+/// before each split. The panels split, and the nodes `f` is called at and
+/// their order, do not depend on `ahead`.
+pub(crate) fn integrate_ahead<const N: usize>(
+    charge: &mut dyn FnMut(usize) -> Measure<()>,
+    f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
+    ahead: &mut dyn Ahead,
     start: f64,
     end: f64,
     breaks: &[f64],
@@ -293,7 +330,7 @@ pub(crate) fn integrate<const N: usize>(
     }
 
     let mut sums = ActiveSums { value, error, goal };
-    subdivide(charge, f, &mut panels, active, &mut sums, target)?;
+    subdivide(charge, f, ahead, &mut panels, active, &mut sums, target)?;
     Ok(finish(&panels, target, sign))
 }
 
@@ -306,6 +343,7 @@ struct ActiveSums<const N: usize> {
 fn subdivide<const N: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
+    ahead: &mut dyn Ahead,
     panels: &mut Vec<Panel<N>>,
     active: &[usize],
     sums: &mut ActiveSums<N>,
@@ -326,6 +364,7 @@ fn subdivide<const N: usize>(
         })
         .collect();
     let mut splits_since_resum = 0_usize;
+    let mut splits = 0_usize;
 
     loop {
         for &k in active {
@@ -367,6 +406,22 @@ fn subdivide<const N: usize>(
             }
         };
         let (a, b) = (panels[worst].a, panels[worst].b);
+        if let Some(count) = ahead.panels(splits, a, b) {
+            let mut next = vec![[a, b]];
+            let mut valid = Vec::new();
+            while next.len() < count {
+                let Some(entry) = heap.pop() else {
+                    break;
+                };
+                if entry.generation == generations[entry.index] {
+                    next.push([panels[entry.index].a, panels[entry.index].b]);
+                    valid.push(entry);
+                }
+            }
+            heap.extend(valid);
+            ahead.evaluate(&next);
+        }
+        splits += 1;
         let middle = a.midpoint(b);
         if middle <= a || middle >= b || charge(2 * NODES).is_err() {
             return Ok(());

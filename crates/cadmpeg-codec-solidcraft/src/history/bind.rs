@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bind a dimension to a parameter when the whole expression is that parameter.
+//!
+//! A compound expression stays a literal: a dimension holds one parameter, not
+//! an expression tree. A count parameter is an integer only when a count
+//! dimension binds it and no real dimension does.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::scalar::{Angle, Length};
+use serde_json::Value;
+
+use super::expr::{Kind, Scope};
+use super::make;
+
+/// How close a stored number must lie to a parameter before the link replaces it.
+const BIND_TOLERANCE: f64 = 1.0e-9;
+
+/// A trimmed expression that is one parameter, or the negation of one.
+struct Bare {
+    negated: bool,
+    name: String,
+    id: ParameterId,
+    value: f64,
+    kind: Kind,
+}
+
+/// The parameter an expression names as its whole text.
+fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
+    let text = value.as_str()?.trim();
+    let (negated, name) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest.trim()),
+        None => (false, text),
+    };
+    let mut chars = name.chars();
+    let named = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !named || !scope.knows(name) {
+        return None;
+    }
+    let (value, kind) = scope.parameter_value(name)?;
+    Some(Bare {
+        negated,
+        name: name.to_owned(),
+        id: make::parameter_id(name),
+        value,
+        kind,
+    })
+}
+
+/// A positive whole number that can be a count, or `None`.
+pub(super) fn whole_count(value: f64) -> Option<i64> {
+    if !value.is_finite() {
+        return None;
+    }
+    let rounded = value.round();
+    if (value - rounded).abs() > BIND_TOLERANCE || !(1.0..=f64::from(u32::MAX)).contains(&rounded) {
+        return None;
+    }
+    format!("{rounded:.0}").parse().ok()
+}
+
+/// The length link of an expression whose value is `stored`.
+///
+/// The link is the parameter itself. A leading minus, a negative value, or a
+/// stored amount that is not the parameter (a doubled symmetric total, an
+/// absolute value of a negative parameter) stays a literal, so a later
+/// direction flag is not combined with a second sign.
+pub(super) fn length_link(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
+    let bare = bare(scope, expr)?;
+    if bare.negated || bare.kind != Kind::Length || (bare.value - stored).abs() > BIND_TOLERANCE {
+        return None;
+    }
+    Some(Dimension::Parameter(bare.id))
+}
+
+/// The length link of a signed expression: the parameter, or its negation.
+pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Length>> {
+    let bare = bare(scope, expr)?;
+    if bare.kind != Kind::Length {
+        return None;
+    }
+    let evaluated = scope.eval_json(expr, Kind::Length)?;
+    let target = if bare.negated {
+        -bare.value
+    } else {
+        bare.value
+    };
+    if (target - evaluated).abs() > BIND_TOLERANCE {
+        return None;
+    }
+    Some(if bare.negated {
+        Dimension::Negated(bare.id)
+    } else {
+        Dimension::Parameter(bare.id)
+    })
+}
+
+/// An angle link of a non-negative angle parameter.
+pub(super) fn angle_link(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>> {
+    let bare = bare(scope, expr)?;
+    if bare.negated || bare.kind != Kind::Angle || bare.value < 0.0 {
+        return None;
+    }
+    Some(Dimension::Parameter(bare.id))
+}
+
+/// The count dimension of an expression. A bare integer count parameter is a
+/// link; every other expression is its evaluated count.
+pub(super) fn count_dimension(
+    scope: &Scope,
+    value: &Value,
+    integers: &BTreeSet<String>,
+) -> Option<Dimension<u32>> {
+    let number = scope.eval_json(value, Kind::Unitless)?.round();
+    if !(1.0..=f64::from(u32::MAX)).contains(&number) {
+        return None;
+    }
+    let count = format!("{number:.0}").parse::<u32>().ok()?;
+    if let Some(bare) = bare(scope, value) {
+        if !bare.negated
+            && integers.contains(&bare.name)
+            && (bare.value - f64::from(count)).abs() <= BIND_TOLERANCE
+        {
+            return Some(Dimension::Parameter(bare.id));
+        }
+    }
+    Some(Dimension::Literal(count))
+}
+
+/// Unitless parameters that a count field binds and a real factor does not.
+pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<String> {
+    let mut counts = BTreeSet::new();
+    let mut reals = BTreeSet::new();
+    for feature in features {
+        match feature.get("type").and_then(Value::as_str) {
+            Some("pattern") => {
+                if let Some(pattern) = feature.get("pattern") {
+                    for key in ["count", "count1", "count2"] {
+                        if let Some(name) = count_name(scope, pattern.get(key)) {
+                            counts.insert(name);
+                        }
+                    }
+                }
+            }
+            Some("scale") => {
+                if let Some(name) = unitless_name(scope, feature.get("factor")) {
+                    reals.insert(name);
+                }
+                if let Some(factors) = feature.get("factors").and_then(Value::as_array) {
+                    for factor in factors {
+                        if let Some(name) = unitless_name(scope, Some(factor)) {
+                            reals.insert(name);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    counts.retain(|name| !reals.contains(name));
+    counts
+}
+
+fn count_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
+    let bare = bare(scope, value?)?;
+    if bare.negated || bare.kind != Kind::Unitless || whole_count(bare.value).is_none() {
+        return None;
+    }
+    Some(bare.name)
+}
+
+fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
+    let bare = bare(scope, value?)?;
+    (bare.kind == Kind::Unitless && !bare.negated).then_some(bare.name)
+}
+
+/// The feature that creates each body name, in the order a new body is made.
+///
+/// A suppressed feature is not executed. An explicit `body_names` entry is
+/// used as stored and does not consume the next `BodyN`, except that a
+/// counted `BodyN` raises the counter to `N`. An import with no stored names
+/// has an unknown body count, so later features are not given implicit
+/// `BodyN` names.
+pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
+    const MAKERS: &[&str] = &[
+        "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",
+        "coil", "import",
+    ];
+    let mut creators = BTreeMap::new();
+    let mut next = 0_u64;
+    let mut implicit_open = true;
+    for record in features {
+        if record.get("suppressed").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+        if !MAKERS.contains(&kind) {
+            continue;
+        }
+        let import = kind == "import";
+        if !import
+            && record
+                .get("operation")
+                .and_then(Value::as_str)
+                .unwrap_or("new_body")
+                != "new_body"
+        {
+            continue;
+        }
+        let Some(id) = record.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let names = explicit_body_names(record);
+        if names.is_empty() {
+            if import || !implicit_open {
+                implicit_open = false;
+                continue;
+            }
+            let name = next_implicit(&mut next, &creators);
+            creators.entry(name).or_insert(id);
+            continue;
+        }
+        if import {
+            for name in names {
+                register_explicit(&mut creators, &mut next, name, id);
+            }
+        } else if let Some(name) = names.into_iter().next() {
+            if !register_explicit(&mut creators, &mut next, name, id) && implicit_open {
+                let name = next_implicit(&mut next, &creators);
+                creators.entry(name).or_insert(id);
+            }
+        }
+    }
+    creators
+}
+
+fn explicit_body_names(record: &Value) -> Vec<String> {
+    record
+        .get("body_names")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn counted_body_number(name: &str) -> Option<u64> {
+    let rest = name.strip_prefix("Body")?;
+    if rest.is_empty() || !rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+fn register_explicit(
+    creators: &mut BTreeMap<String, u64>,
+    next: &mut u64,
+    name: String,
+    id: u64,
+) -> bool {
+    if creators.contains_key(&name) {
+        return false;
+    }
+    if let Some(number) = counted_body_number(&name) {
+        *next = (*next).max(number);
+    }
+    creators.insert(name, id);
+    true
+}
+
+fn next_implicit(next: &mut u64, creators: &BTreeMap<String, u64>) -> String {
+    loop {
+        *next += 1;
+        let name = format!("Body{next}");
+        if !creators.contains_key(&name) {
+            return name;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_core::json;
+
+    fn scope(params: &Value) -> Scope {
+        Scope::of(params.as_array().unwrap())
+    }
+
+    #[test]
+    fn only_count_parameters_become_integers() {
+        let params = json!([
+            {"name": "pat_count", "expr": "4", "unit": ""},
+            {"name": "unused", "expr": "7", "unit": ""},
+            {"name": "shared", "expr": "3", "unit": ""},
+            {"name": "plate_h", "expr": "10 mm", "unit": "mm"}
+        ]);
+        let scope = scope(&params);
+        let features = json!([
+            {"type": "pattern", "pattern": {"count1": "pat_count", "count2": "plate_h"}},
+            {"type": "scale", "factor": "shared"}
+        ]);
+        let names = integer_names(&scope, features.as_array().unwrap());
+        assert!(names.contains("pat_count"));
+        assert!(!names.contains("unused"));
+        assert!(!names.contains("shared"));
+        assert!(!names.contains("plate_h"));
+        let count = count_dimension(&scope, &json!("pat_count"), &names).unwrap();
+        assert!(matches!(count, Dimension::Parameter(_)));
+        let shared = count_dimension(&scope, &json!("shared"), &names).unwrap();
+        assert!(matches!(shared, Dimension::Literal(3)));
+    }
+
+    fn cut_target(features: &Value, index: usize) -> Option<String> {
+        use cadmpeg_ir::design::options::{Boolean, Targets};
+        use cadmpeg_ir::design::selection::{PickTarget, Picks};
+        let creators = body_creators(features.as_array().unwrap());
+        let output = super::super::make::output(&features[index], &creators);
+        let Boolean::Apply {
+            targets: Some(Targets::Selected(selection)),
+            ..
+        } = output.boolean?
+        else {
+            return None;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        let [pick] = picks.as_slice() else {
+            return None;
+        };
+        let PickTarget::FeatureResult(id) = &pick.target else {
+            return None;
+        };
+        Some(id.as_str().to_owned())
+    }
+
+    #[test]
+    fn body_names_follow_the_counter_solidcraft_hands_out() {
+        let suppressed = json!([
+            {"id": 1, "type": "box", "name": "Box1", "suppressed": true, "operation": "new_body"},
+            {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
+            {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
+        ]);
+        assert_eq!(
+            cut_target(&suppressed, 2).as_deref(),
+            Some("solidcraft:design:feature#2")
+        );
+
+        let named = json!([
+            {"id": 1, "type": "box", "name": "Box1", "operation": "new_body", "body_names": ["Plate"]},
+            {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
+            {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
+        ]);
+        let creators = body_creators(named.as_array().unwrap());
+        assert_eq!(creators.get("Plate").copied(), Some(1));
+        assert_eq!(
+            cut_target(&named, 2).as_deref(),
+            Some("solidcraft:design:feature#2")
+        );
+
+        let pinned = json!([
+            {"id": 1, "type": "box", "body_names": ["Body5"]},
+            {"id": 2, "type": "box"}
+        ]);
+        let creators = body_creators(pinned.as_array().unwrap());
+        assert_eq!(creators.get("Body5").copied(), Some(1));
+        assert_eq!(creators.get("Body6").copied(), Some(2));
+
+        let imported = json!([
+            {"id": 1, "type": "import", "name": "Import1"},
+            {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
+            {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
+        ]);
+        assert!(body_creators(imported.as_array().unwrap()).is_empty());
+        assert!(cut_target(&imported, 2).is_none());
+
+        let named_import = json!([
+            {"id": 1, "type": "import", "body_names": ["Plate", "Body3"]},
+            {"id": 2, "type": "box", "operation": "new_body"}
+        ]);
+        let creators = body_creators(named_import.as_array().unwrap());
+        assert_eq!(creators.get("Plate").copied(), Some(1));
+        assert_eq!(creators.get("Body3").copied(), Some(1));
+        assert_eq!(creators.get("Body4").copied(), Some(2));
+    }
+
+    #[test]
+    fn a_negative_length_parameter_stays_literal() {
+        let params = json!([{"name": "depth", "expr": "-4 mm", "unit": "mm"}]);
+        let scope = scope(&params);
+        assert!(length_link(&scope, &json!("depth"), 4.0).is_none());
+        assert!(matches!(
+            signed_length(&scope, &json!("-depth")).unwrap(),
+            Dimension::Negated(_)
+        ));
+    }
+}

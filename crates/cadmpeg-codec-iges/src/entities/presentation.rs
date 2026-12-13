@@ -247,6 +247,15 @@ fn text_font_definition(
     (cursor == parameter_end).then_some(TextFontDefinition { supersedes })
 }
 
+/// What the passes before the presentation pass state.
+#[derive(Clone, Copy)]
+pub(super) struct Earlier<'a> {
+    /// The Directory sequence of each projected record.
+    pub(super) sequences: &'a super::geometry::SourceSequences,
+    /// The entities those passes admitted.
+    pub(super) admitted: &'a BTreeSet<u32>,
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -254,8 +263,12 @@ pub(super) fn project(
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
-    sequences: &super::geometry::SourceSequences,
+    earlier: &Earlier<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
+    let Earlier {
+        sequences,
+        admitted,
+    } = *earlier;
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
@@ -642,40 +655,40 @@ pub(super) fn project(
         let Some(sequence) = sequences.body(&body.id) else {
             continue;
         };
-        let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-            trailing_pointer_analysis.get(&sequence)
+        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
+            NameProperty::Conflicting => {
+                if let Some(entry) = entries.get(&sequence) {
+                    push_attributed_loss(
+                        &mut losses,
+                        entry,
+                        IgesLossCode::BodyNameAmbiguous,
+                        format_args!(
+                            "IGES body owner D{sequence} has conflicting valid Type 406 Form 15 names"
+                        ),
+                    );
+                }
+            }
+            NameProperty::Name(name) => body.name = Some(name.to_owned()),
+            NameProperty::None => {}
+        }
+    }
+    for face in &mut ir.geometry.faces {
+        let Some((sequence, entry)) = sequences
+            .face(&face.id)
+            .and_then(|sequence| Some((sequence, entries.get(&sequence)?)))
+            .filter(|(_, entry)| entry.entity_type == 510)
         else {
             continue;
         };
-        let mut names = groups.properties().iter().filter_map(|pointer| {
-            entries
-                .get(pointer)
-                .filter(|entry| entry.entity_type == 406 && entry.form == 15)?;
-            let record = records.get(pointer)?;
-            (record.integer(1) == Some(1))
-                .then(|| record.string(2))
-                .flatten()
-                .filter(|name| !name.is_empty())
-                .filter(|name| {
-                    name.iter()
-                        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-                })
-                .and_then(|name| std::str::from_utf8(name).ok())
-        });
-        let first = names.next();
-        if first.is_some_and(|first| names.any(|name| name != first)) {
-            if let Some(entry) = entries.get(&sequence) {
-                push_attributed_loss(
-                    &mut losses,
-                    entry,
-                    IgesLossCode::BodyNameAmbiguous,
-                    format_args!(
-                        "IGES body owner D{sequence} has conflicting valid Type 406 Form 15 names"
-                    ),
-                );
-            }
-        } else {
-            body.name = first.map(str::to_owned);
+        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
+            NameProperty::Conflicting => push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::FaceNameAmbiguous,
+                format_args!("IGES face D{sequence} has conflicting valid Type 406 Form 15 names"),
+            ),
+            NameProperty::Name(name) => face.name = Some(name.to_owned()),
+            NameProperty::None => {}
         }
     }
 
@@ -717,6 +730,7 @@ pub(super) fn project(
             entries: &entries,
             records: &records,
             decoded: &decoded,
+            admitted,
             sequences,
         },
         &resolve,
@@ -725,6 +739,48 @@ pub(super) fn project(
     )?;
 
     Ok(ProjectionOutcome { decoded, losses })
+}
+
+/// What the Type 406 Form 15 Name properties of one entity state.
+enum NameProperty<'a> {
+    None,
+    Name(&'a str),
+    Conflicting,
+}
+
+/// The name that the valid Name properties (Type 406 Form 15) in the
+/// property group of the entity of Directory sequence `sequence` state.
+fn name_property<'a>(
+    sequence: u32,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+) -> NameProperty<'a> {
+    let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
+        trailing_pointer_analysis.get(&sequence)
+    else {
+        return NameProperty::None;
+    };
+    let mut names = groups.properties().iter().filter_map(|pointer| {
+        entries
+            .get(pointer)
+            .filter(|entry| entry.entity_type == 406 && entry.form == 15)?;
+        let record = records.get(pointer)?;
+        (record.integer(1) == Some(1))
+            .then(|| record.string(2))
+            .flatten()
+            .filter(|name| !name.is_empty())
+            .filter(|name| {
+                name.iter()
+                    .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+            })
+            .and_then(|name| std::str::from_utf8(name).ok())
+    });
+    match names.next() {
+        None => NameProperty::None,
+        Some(first) if names.any(|name| name != first) => NameProperty::Conflicting,
+        Some(first) => NameProperty::Name(first),
+    }
 }
 
 mod carriers;

@@ -192,6 +192,27 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
 /// planes `z = 0` and `x = 0`: rails on both planes and quarter arcs about
 /// the spine `(BALL, y, BALL)` at its two ends.
 fn plane_fillet() -> CadIr {
+    fillet_on_floor(|builder| builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]))
+}
+
+/// [`plane_fillet`] with its floor the bilinear NURBS patch of `z = 0` over
+/// `[−BALL, 3·BALL] × [−BALL, LENGTH + BALL]`, whose foot points start from
+/// the patch's parameter grid.
+fn nurbs_floor_fillet() -> CadIr {
+    fillet_on_floor(|builder| {
+        let knots = vec![0.0, 0.0, 1.0, 1.0];
+        let row = |x: f64| vec![([x, -BALL, 0.0], 1.0), ([x, LENGTH + BALL, 0.0], 1.0)];
+        builder.nurbs(
+            (1, knots.clone()),
+            (1, knots),
+            &[row(-BALL), row(3.0 * BALL)],
+        )
+    })
+}
+
+/// The fillet of radius `BALL` along `+y` between the floor `floor` makes
+/// on `z = 0` and the wall `x = 0`.
+fn fillet_on_floor(floor: impl FnOnce(&mut Builder) -> SurfaceId) -> CadIr {
     let mut builder = Builder::new();
     let start_floor = builder.vertex([BALL, 0.0, 0.0]);
     let end_floor = builder.vertex([BALL, LENGTH, 0.0]);
@@ -209,7 +230,7 @@ fn plane_fillet() -> CadIr {
     let end_arc = builder.arc(arc_at(LENGTH), [0.0, PI / 2.0], &end_floor, &end_wall);
     let wall_rail = builder.line(&end_wall, &start_wall);
     let start_arc = builder.arc(arc_at(0.0), [0.0, PI / 2.0], &start_floor, &start_wall);
-    let floor = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let floor = floor(&mut builder);
     let wall = builder.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let surface = builder.plane([0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     builder.face(
@@ -281,6 +302,340 @@ fn a_rolling_ball_blend_between_perpendicular_planes_measures_a_quarter_cylinder
         assert!(lower[axis] <= [0.0, 0.0, 0.0][axis]);
         assert!(upper[axis] >= [BALL, LENGTH, BALL][axis]);
     }
+}
+
+#[test]
+fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
+    let ir = nurbs_floor_fillet();
+    let report = measure(&ir, &faces());
+    let expected = BALL * PI / 2.0 * LENGTH;
+    assert_measured(only_face(&report).measures().area(), expected, expected);
+}
+
+/// The canal chart of the only face of `ir`.
+fn only_canal<'ir>(
+    owners: &crate::owners::Owners<'ir>,
+) -> crate::canonical::surface::canal::CanalChart<'ir> {
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+
+    let face = &owners.ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(owners, surface, Placement::identity()).unwrap();
+    let Chart::Canal(canal) = carrier.chart().unwrap() else {
+        panic!("a canal chart");
+    };
+    (**canal).clone()
+}
+
+#[test]
+fn a_reused_foot_grid_charges_and_refuses_as_evaluating_it_again() {
+    use crate::budget::PassAllowance;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let ir = nurbs_floor_fillet();
+    let owners = Owners::new(&ir);
+    let canal = only_canal(&owners);
+    let ctx = crate::test_support::builders::service_context();
+    let centres = [
+        [0.5, 1.0, 4.0],
+        [3.0, 7.0, 2.0],
+        [-0.5, 12.0, 5.0],
+        [2.0, 19.0, 1.0],
+    ];
+    let points = centres.map(|[x, y, z]| Point3::new(x, y, z));
+    let recorder = PassAllowance::new(1 << 30);
+    let slice = recorder.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let mut boundaries = vec![0];
+    for point in points {
+        canal.evaluated_grid_start(&eval, 0, point).unwrap();
+        boundaries.push(recorder.used());
+    }
+    let total = recorder.used();
+    let stride = (total / 256).max(1);
+    let mut allowances: Vec<usize> = (0..=total + 1).step_by(stride).collect();
+    for boundary in boundaries {
+        allowances.extend(boundary.saturating_sub(1)..=boundary + 1);
+    }
+    for allowance in allowances {
+        let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
+        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+        let at = |work| Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work,
+        };
+        for point in points {
+            let expected = canal.evaluated_grid_start(&at(&fresh_slice), 0, point);
+            let got = canal.kept_grid_start(&at(&reused_slice), 0, point);
+            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
+            assert_eq!(
+                (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
+                (reused.used(), reused_slice.exhausted(), reused.exhausted()),
+                "{allowance}"
+            );
+        }
+    }
+    let key = (canal.blend, canal.placement);
+    let (fresh, kept) = (recorder.face_slice(), recorder.face_slice());
+    let at = |work| Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work,
+    };
+    canal
+        .evaluated_grid_start(&at(&fresh), 0, points[0])
+        .unwrap();
+    canal.kept_grid_start(&at(&kept), 0, points[0]).unwrap();
+    assert!(fresh.known_foot_grid(&ctx, key, 0).is_none());
+    assert!(kept.known_foot_grid(&ctx, key, 0).is_some());
+    ctx.finish_session().expect("session stays unrefused");
+}
+
+/// A loop of four segments that cross a canal's parameters slantwise.
+fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
+    use crate::boundary::piece::Piece;
+    use crate::boundary::{LoopKind, ResolvedLoop};
+
+    let corners = [[0.05, 0.1], [0.9, 0.02], [0.75, 0.95], [0.2, 0.7]];
+    ResolvedLoop {
+        kind: LoopKind::Ring,
+        pieces: (0..4)
+            .map(|i| {
+                Piece::segment(
+                    corners[i],
+                    corners[(i + 1) % 4],
+                    Point3::new(0.0, 0.0, 0.0),
+                    false,
+                )
+            })
+            .collect(),
+        net_shift: [0, 0],
+        max_gap: 0.0,
+        off_surface: 0.0,
+        deviations: Vec::new(),
+        directed: true,
+        pcurve_order: Vec::new(),
+    }
+}
+
+/// [`nurbs_floor_fillet`] with the quarter ellipse where the plane
+/// `y − 2z = 6` cuts the fillet, from the floor at `θ = 0` to the wall at
+/// `θ = π/2`, as its last curve.
+fn fillet_with_slanted_ellipse() -> CadIr {
+    use cadmpeg_ir::geometry::analytic::{EllipseCurve, OrderedMajorRadius};
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+
+    let root = 5.0_f64.sqrt();
+    let frame = OrthonormalFrame3::new(
+        Vector3::new(0.0, 1.0 / root, -2.0 / root),
+        Vector3::new(0.0, -2.0 / root, -1.0 / root),
+    )
+    .unwrap();
+    let radii = OrderedMajorRadius::new(
+        PositiveLength::new(BALL * root).unwrap(),
+        PositiveLength::new(BALL).unwrap(),
+    )
+    .unwrap();
+    let centre = FinitePoint3::new(Point3::new(BALL, 12.0, BALL)).unwrap();
+    let mut ir = nurbs_floor_fillet();
+    let ellipse = SolvedCurveGeometry::Ellipse(EllipseCurve::new(centre, frame, radii));
+    add_curve(&mut ir, "slanted", ellipse);
+    ir
+}
+
+/// The last curve of `owners`' document inverted onto `chart` over
+/// `[0, π/2]`, as a loop.
+fn last_curve_loop<'ir>(
+    owners: &crate::owners::Owners<'ir>,
+    chart: &crate::canonical::surface::Chart<'ir>,
+) -> crate::boundary::ResolvedLoop<'ir> {
+    use std::sync::Arc;
+
+    use crate::boundary::piece::{CoedgeUse, Piece};
+    use crate::boundary::{LoopKind, ResolvedLoop};
+    use crate::budget::PassAllowance;
+    use crate::canonical::curve::CurveChart;
+    use crate::canonical::placement::Placement;
+    use crate::context::Eval;
+    use crate::report::UvSource;
+
+    let ir = owners.ir;
+    let curve = ir.geometry.curves.last().unwrap();
+    let curve = Arc::new(CurveChart::new(curve, Placement::identity()).unwrap());
+    let ctx = crate::test_support::builders::service_context();
+    let pass = PassAllowance::new(1 << 30);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let use_ = CoedgeUse {
+        coedge: &ir.geometry.coedges[0],
+        uv_source: UvSource::InvertedEdgeCurve,
+        alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
+    };
+    ResolvedLoop {
+        kind: LoopKind::Ring,
+        pieces: Piece::inverted(&eval, chart, &curve, [0.0, PI / 2.0], use_).unwrap(),
+        net_shift: [0, 0],
+        max_gap: 0.0,
+        off_surface: 0.0,
+        deviations: Vec::new(),
+        directed: true,
+        pcurve_order: Vec::new(),
+    }
+}
+
+/// Assert that the loop integral over `boundary()` on `chart`, to the
+/// target of `scale`, reads, charges, refuses and keeps the same with
+/// nodes evaluated ahead as in order: at every allowance where `scale` is
+/// `converging`, and where it is `failing`, at which the integral fails
+/// after nodes evaluated ahead.
+fn assert_ahead_matches_in_order<'ir>(
+    owners: &crate::owners::Owners<'ir>,
+    chart: &crate::canonical::surface::Chart<'ir>,
+    boundary: &dyn Fn() -> crate::boundary::ResolvedLoop<'ir>,
+    [converging, failing]: [f64; 2],
+) {
+    use crate::ahead::tally::Tally;
+    use crate::ahead::Schedule;
+    use crate::area::loop_integral;
+    use crate::budget::PassAllowance;
+    use crate::context::Eval;
+    use crate::test_support::ahead::{scheduled, AHEAD, IN_ORDER, ONE_THREAD};
+
+    let integrate = |scale: f64, allowance: usize, schedule: Schedule| {
+        let boundary = boundary();
+        let ctx = crate::test_support::builders::service_context();
+        let pass = PassAllowance::new(allowance);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let (area, tally) = scheduled(schedule, || {
+            loop_integral(&eval, chart, &boundary, 0.0, scale)
+        });
+        let outcome = (
+            format!("{area:?}"),
+            pass.used(),
+            slice.exhausted(),
+            pass.exhausted(),
+        );
+        (outcome, tally)
+    };
+    let (in_order, tally) = integrate(converging, usize::MAX, IN_ORDER);
+    assert_eq!(tally, Tally::default());
+    assert!(in_order.0.starts_with("Ok"), "{in_order:?}");
+    let (one_thread, tally) = integrate(converging, usize::MAX, ONE_THREAD);
+    assert_eq!(one_thread, in_order);
+    assert_eq!(tally, Tally::default());
+    let (ahead, tally) = integrate(converging, usize::MAX, AHEAD);
+    assert_eq!(ahead, in_order);
+    assert!(tally.batches > 1 && tally.committed > 0, "{tally:?}");
+    let full = in_order.1;
+    let mut exhausted = 0;
+    for allowance in (0..full)
+        .step_by((full / 48).max(1))
+        .chain([full - 1, full])
+    {
+        let (expected, _) = integrate(converging, allowance, IN_ORDER);
+        let (got, _) = integrate(converging, allowance, AHEAD);
+        assert_eq!(got, expected, "{allowance}");
+        exhausted += usize::from(expected.2);
+    }
+    assert!(exhausted > 0);
+    for allowance in [usize::MAX, 1 << 24, (1 << 24) + 1] {
+        let (expected, _) = integrate(failing, allowance, IN_ORDER);
+        let (got, tally) = integrate(failing, allowance, AHEAD);
+        assert_eq!(got, expected, "{allowance}");
+        assert!(expected.0.starts_with("Err"), "{expected:?}");
+        assert!(tally.committed > 0, "{tally:?}");
+    }
+}
+
+#[test]
+fn a_canal_loop_integral_evaluated_ahead_charges_refuses_and_keeps_as_in_order() {
+    use std::sync::Arc;
+
+    use crate::canonical::surface::Chart;
+    use crate::owners::Owners;
+
+    let ir = fillet_with_slanted_ellipse();
+    let owners = Owners::new(&ir);
+    let chart = Chart::Canal(Arc::new(only_canal(&owners)));
+    assert_ahead_matches_in_order(&owners, &chart, &canal_quadrilateral, [1.5e-3, 1.0e-3]);
+    assert_ahead_matches_in_order(
+        &owners,
+        &chart,
+        &|| last_curve_loop(&owners, &chart),
+        [1.0e-3, 1.0e-4],
+    );
+}
+
+#[test]
+fn a_point_the_nearest_spine_start_inverts_takes_less_work_than_the_spine_grid() {
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let ir = nurbs_floor_fillet();
+    let owners = Owners::new(&ir);
+    let face = &ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let chart = carrier.chart().unwrap();
+    let Chart::Canal(canal) = &chart else {
+        panic!("a canal chart");
+    };
+    let ctx = crate::test_support::builders::service_context();
+    let run = |allowance: usize, measure: &dyn Fn(&Eval<'_, '_>)| {
+        let pass = PassAllowance::new(allowance);
+        let slice = pass.face_slice();
+        measure(&Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        });
+        (pass.used(), slice.exhausted())
+    };
+    for (t, s) in [(0.25, 0.3), (0.6, 0.8)] {
+        let point = std::cell::Cell::new(Point3::new(0.0, 0.0, 0.0));
+        run(1 << 30, &|eval| {
+            point.set(chart.partials(eval, t, s).unwrap().point);
+        });
+        let inverted = std::cell::Cell::new(None);
+        let invert = |eval: &Eval<'_, '_>| {
+            inverted.set(
+                canal
+                    .invert(eval, chart, point.get(), None, 1.0e-6)
+                    .unwrap(),
+            );
+        };
+        let (used, _) = run(1 << 30, &invert);
+        let uv = inverted.get().expect("an inverted point");
+        assert!(
+            (uv[0] - t).abs() < 1.0e-9 && (uv[1] - s).abs() < 1.0e-9,
+            "{uv:?}"
+        );
+        let (grid, _) = run(1 << 30, &|eval| canal.spine_grid_frames(eval).unwrap());
+        assert!(used < grid, "{used} {grid}");
+    }
+    ctx.finish_session().expect("session stays unrefused");
 }
 
 /// The fillet of radius `BALL` between the floor `z = 0` and the inside of

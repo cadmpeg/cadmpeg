@@ -55,6 +55,24 @@ fn diff_reports_modified_entities_and_uses_diff_exit_codes() {
 }
 
 #[test]
+fn diff_names_omitted_products_even_without_records() {
+    let dir = tempdir().unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let full = fixture(dir.path(), "full.json", &ir);
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Product::ModelingHistory);
+    let partial = fixture(dir.path(), "partial.json", &ir);
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .arg("diff")
+        .arg(full)
+        .arg(partial)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("omitted: none → modeling_history"));
+}
+
+#[test]
 fn diff_reports_a_scope_change_and_notes_the_sub_full_scope() {
     let dir = tempdir().unwrap();
     let left = unit_cube().expect("unit cube fixture is admitted");

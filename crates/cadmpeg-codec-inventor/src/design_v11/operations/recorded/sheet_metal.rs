@@ -52,11 +52,15 @@ pub(super) fn kind(
             side,
             attachment,
         } => {
-            if !matches!(profile, ProfileRead::Regions { regions, .. } if !regions.is_empty()) {
-                return Err("the attached plate closed sketch profile is unresolved");
+            let profile = selections::state_profile(Some(profile), sketches)?;
+            if !matches!(
+                &profile.picks,
+                cadmpeg_ir::design::selection::Picks::Named(items) if !items.as_slice().is_empty()
+            ) {
+                return Err("the attached plate profile is unresolved");
             }
             sheet::SheetMetalKind::AttachedPlate {
-                profile: selections::state_profile(Some(profile), sketches)?,
+                profile,
                 thickness: Dimension::Literal(*thickness),
                 side: normal(*side),
                 attachment: attachment_edges(attachment, nodes)?,

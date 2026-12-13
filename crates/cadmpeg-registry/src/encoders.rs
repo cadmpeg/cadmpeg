@@ -22,7 +22,7 @@ pub fn build_encoder(format: Format) -> Box<dyn Encoder> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, Product};
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand, Product};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::FormatId;
@@ -76,7 +76,10 @@ mod tests {
                 "step" | "iges" | "rhino" | "xt" => DecodeDemand::at(DecodeDepth::Geometry),
                 "cadir" => DecodeDemand::everything(),
                 "f3d" | "sldprt" | "fcstd" | "solidcraft" => DecodeDemand::at(DecodeDepth::Design),
-                "usd" => DecodeDemand::at(DecodeDepth::Design).without(Product::StoredStates),
+                "usd" => DecodeDemand::at(DecodeDepth::Design)
+                    .without(Product::StoredStates)
+                    .without(Product::ModelingHistory)
+                    .with_native(NativeDemand::None),
                 other => panic!("{other}: no pinned decode demand"),
             };
             assert_eq!(encoder.demand(), expected, "{}", encoder.id());
