@@ -1077,6 +1077,7 @@ pub(crate) enum F3dLossCode {
     MeshScopePrefixUninterpreted,
     XrefLineageDisagrees,
     XrefIdentityBlank,
+    XrefPropertyUninterpreted,
     XrefArchiveIdentityDisagrees,
     /// A reference resolved to its archive member by lineage and version
     /// URNs because the document has no redirection table.
@@ -2118,6 +2119,7 @@ impl F3dLossCode {
             Self::MeshOwnerBytesUninterpreted => "mesh.owner-bytes-uninterpreted",
             Self::MeshScopePrefixUninterpreted => "mesh.scope-prefix-uninterpreted",
             Self::XrefLineageDisagrees => "xref.lineage-disagrees",
+            Self::XrefPropertyUninterpreted => "xref.property-uninterpreted",
             Self::XrefIdentityBlank => "xref.identity-blank",
             Self::XrefArchiveIdentityDisagrees => "xref.archive-identity-disagrees",
             Self::XrefRedirectionFromLineage => "xref.redirection-from-lineage",
@@ -2834,6 +2836,7 @@ impl F3dLossCode {
             | Self::MeshBodyWordsNative
             | Self::MeshCollectionWordsNative
             | Self::XrefLineageDisagrees
+            | Self::XrefPropertyUninterpreted
             | Self::XrefIdentityBlank
             | Self::XrefRedirectionFromLineage
             | Self::XrefLineageAmbiguous
@@ -3050,6 +3053,7 @@ impl F3dLossCode {
             | Self::MeshScopePrefixUninterpreted
             | Self::SketchConicConstructionAssumed
             | Self::XrefLineageDisagrees
+            | Self::XrefPropertyUninterpreted
             | Self::XrefIdentityBlank
             | Self::SketchRelationFinalByteAssumed
             | Self::XrefArchiveIdentityDisagrees => LossTaxonomy::MetadataNotTransferred,
@@ -4179,6 +4183,7 @@ mod tests {
                 "mesh.scope-prefix-uninterpreted",
                 "xref.lineage-disagrees",
                 "xref.identity-blank",
+                "xref.property-uninterpreted",
                 "xref.archive-identity-disagrees",
                 "xref.redirection-from-lineage",
                 "xref.lineage-ambiguous",
