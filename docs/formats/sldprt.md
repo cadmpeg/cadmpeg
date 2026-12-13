@@ -3234,18 +3234,25 @@ on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
 A side-face name carries its sketch-entity generator when the profile join
 resolves it. Otherwise its index carries the local side-face identifier.
-An unresolved blend generator loss names the selection and the zero-based
-component position. It identifies a side face without a unique sketch
-generator, an unresolved face class or local identifier, or an incomplete
-four-face path. An unresolved surface-class table or terminal producer
-source is reported at selection scope.
+The entries of one path can name faces of different producers: an edge
+between two side faces of a cut that ends on a side face of the extrusion
+before it lists the cut's two faces, then that side face. Each hop of the
+selection's vector states its own producer, so a face takes the generator
+of its own producer's join.
+The blend generator loss (`feature.blend-edge-generator-unstated`) states
+what the blend's edge picks leave unnamed: a pick that keeps its native
+component path, a face beside or at an end of a picked edge that is a side
+face without a unique sketch generator, with its local identifier, and a
+face whose class has no established role.
 
 An ordered list of singleton face references equal to the four component-path
 entries carries the same face path and the same sketch generators.
 
 An entry's instance cell is the tag of its class in the feature-input stream.
-Only inline class declarations before the last first use of a repeated
-instance cell participate in the inline class-to-cell pairing. Later cached
+Only class declarations before the last first use of a repeated instance cell
+participate in the class-to-cell pairing: a cell is first used after its
+class is declared, so a class declared after the first use of every cell,
+such as the surface class of a later blend, takes no cell. Later cached
 result classes without repeated cells do not take a cell in that pairing.
 The classes of this family that the stream declares take, in stream order, the
 cells that its identities carry, in ascending order. A class takes its cell in
@@ -3253,6 +3260,13 @@ its turn also where the stream holds no first identity of the class inline
 after the declaration: a part whose end-face class is declared before its
 side-face class and holds no inline end-face identity pairs the lower cell with
 the end faces.
+Where the declarations and the cells do not pair, as in a lane whose cells
+include classes that `Config-N` declares or both the one-integer and the
+three-integer side-face classes, a cell takes the class that the hop join
+(§2.3) gives the tag `0x8000 | index` it carries. A cell whose tag no hop
+names stays without a class, and the side identifiers of a producer are read
+only where every cell of its generated-surface identities has a class, so the
+first-record rule above never settles on a list that lacks a side face.
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:
 instance, 0), `moMirPatternSurfIdRep_c` (59: none), `moMirPatternSurfIdRep2_c`

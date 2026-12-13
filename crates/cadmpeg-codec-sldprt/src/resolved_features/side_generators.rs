@@ -9,7 +9,7 @@
 //! that no `+84` names. The decoder states nothing for a face the rule does
 //! not settle.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::layout::profile_line_side_words as side_words;
 use cadmpeg_core::decode::View;
@@ -21,8 +21,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 use crate::records::{
-    FeatureHistory, FeatureInputEdgeSelection, FeatureInputGeneratedSurfaceIdentity,
-    FeatureInputLane, HistoryFeatures, LineSides, SketchInputEntity, SketchInputKind,
+    FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, HistoryFeatures,
+    LineSides, SketchInputEntity, SketchInputKind,
 };
 
 /// Distance within which two profile endpoints are one corner, in the units
@@ -45,31 +45,20 @@ const CLASS_TAG_BIT: u16 = 0x8000;
 /// (bit 15 clear), by lane id ([`crate::resolved_features::hops::SelectionHops`]).
 pub(crate) type LaneTagClasses = HashMap<String, HashMap<u16, String>>;
 
-/// The instance cells that mark the two classes of generated surface of a
-/// lane, and the offset of the side-face identity declared inline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The classes of the instance cells of a lane's generated-surface
+/// identities: whether each cell's class is a side-face class, and the
+/// offsets of the side-face identities declared inline.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceClasses {
-    /// The instance cell of a side-face identity.
-    pub(crate) side: u16,
-    /// The instance cell of an end-face identity.
-    pub(crate) end: u16,
-    /// The offset of the side-face identity declared inline, where the lane
-    /// declares the side-face class.
-    side_inline: Option<u64>,
+    /// Each classified cell, `true` where its class is a side-face class.
+    cells: BTreeMap<u16, bool>,
+    /// The offsets of the side-face identities declared inline.
+    side_inline: BTreeSet<u64>,
     pub(crate) assumed: bool,
 }
 
-/// What a path entry of an extrusion's blend names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PathFace {
-    /// A side face, by its local identifier.
-    Side(u32),
-    /// An end face, local identifier 0 or 1.
-    End,
-}
-
 impl SurfaceClasses {
-    /// The side-face and end-face instance cells of `lane`.
+    /// The classes of the instance cells of `lane`.
     ///
     /// Each class of the surface-identity family whose first identity the
     /// lane declares inline takes, in stream order, the next instance cell in
@@ -78,61 +67,47 @@ impl SurfaceClasses {
     /// after the first use of every cell takes none. Where the classes and
     /// cells do not pair one to one, `tags`, the classes that the lane's
     /// identity hops give their tags, name the cells. A lane that holds no
-    /// side-face or no end-face class states none.
+    /// side-face cell states none.
     pub(crate) fn of(lane: &FeatureInputLane, tags: Option<&HashMap<u16, String>>) -> Option<Self> {
         Self::inline_classes(lane)
             .or_else(|| Self::anchored_classes(lane))
             .or_else(|| Self::tagged_classes(lane, tags?))
     }
 
-    /// The cells whose tags `tags` name a side-face and an end-face class,
-    /// where every cell of the lane's identities has a class there and one
-    /// cell takes each of the two. Where the lane declares the side-face
-    /// class, the identity declared inline after the declaration is a side
-    /// face.
+    /// The classes `tags` gives the cells of the lane's identities. A cell
+    /// whose tag `tags` does not name stays unclassified. Where the lane
+    /// declares a side-face class, the identity declared inline after the
+    /// declaration is a side face; a lane whose declaration has no such
+    /// identity states none.
     fn tagged_classes(lane: &FeatureInputLane, tags: &HashMap<u16, String>) -> Option<Self> {
-        let cells = lane
+        let mut cells = BTreeMap::new();
+        for cell in lane
             .generated_surface_identities
             .iter()
             .filter_map(last_instance)
-            .collect::<BTreeSet<_>>();
-        let mut side = None;
-        let mut end = None;
-        for cell in cells {
+        {
             if cell & CLASS_TAG_BIT == 0 {
-                return None;
-            }
-            let class = tags.get(&(cell & !CLASS_TAG_BIT))?;
-            let role = if SIDE_CLASSES.contains(&class.as_str()) {
-                &mut side
-            } else if END_CLASSES.contains(&class.as_str()) {
-                &mut end
-            } else {
                 continue;
-            };
-            if role.replace((cell, class)).is_some() {
-                return None;
+            }
+            if let Some(class) = tags.get(&(cell & !CLASS_TAG_BIT)) {
+                cells.insert(cell, SIDE_CLASSES.contains(&class.as_str()));
             }
         }
-        let ((side, side_class), (end, _)) = (side?, end?);
-        let side_inline = match lane.classes.iter().find(|class| &class.name == side_class) {
-            Some(class) => {
-                let first = class
-                    .offset
-                    .checked_add(DECLARATION_PREFIX)?
-                    .checked_add(u64::try_from(class.name.len()).ok()?)?
-                    .checked_add(INLINE_IDENTITY_GAP)?;
-                let inline = lane
-                    .generated_surface_identities
+        let mut side_inline = BTreeSet::new();
+        for (cell, _) in cells.iter().filter(|(_, side)| **side) {
+            let class = tags.get(&(cell & !CLASS_TAG_BIT))?;
+            if let Some(declaration) = lane.classes.iter().find(|declared| &declared.name == class)
+            {
+                let first = inline_identity_offset(declaration)?;
+                lane.generated_surface_identities
                     .iter()
-                    .any(|identity| identity.offset == first && last_instance(identity).is_none());
-                Some(inline.then_some(first)?)
+                    .any(|identity| identity.offset == first && last_instance(identity).is_none())
+                    .then_some(())?;
+                side_inline.insert(first);
             }
-            None => None,
-        };
-        Some(Self {
-            side,
-            end,
+        }
+        cells.values().any(|side| *side).then_some(Self {
+            cells,
             side_inline,
             assumed: false,
         })
@@ -140,7 +115,7 @@ impl SurfaceClasses {
 
     fn anchored_classes(lane: &FeatureInputLane) -> Option<Self> {
         let mut cells = BTreeSet::new();
-        let mut bound = BTreeSet::new();
+        let mut bound = BTreeMap::new();
         let mut side = None;
         let mut missing_end = 0;
         for identity in &lane.generated_surface_identities {
@@ -152,11 +127,7 @@ impl SurfaceClasses {
             if !class.name.ends_with("SurfIdRep_c") {
                 continue;
             }
-            let first = class
-                .offset
-                .checked_add(DECLARATION_PREFIX)?
-                .checked_add(u64::try_from(class.name.len()).ok()?)?
-                .checked_add(INLINE_IDENTITY_GAP)?;
+            let first = inline_identity_offset(class)?;
             let inline = lane
                 .generated_surface_identities
                 .iter()
@@ -188,25 +159,24 @@ impl SurfaceClasses {
                 return None;
             }
             if let Some(&cell) = matches.first() {
-                if !bound.insert(cell) {
+                let is_side = SIDE_CLASSES.contains(&class.name.as_str());
+                if bound.insert(cell, is_side).is_some() {
                     return None;
                 }
-                if SIDE_CLASSES.contains(&class.name.as_str())
-                    && side.replace((cell, Some(first))).is_some()
-                {
+                if is_side && side.replace(first).is_some() {
                     return None;
                 }
             }
         }
-        let mut unbound = cells.difference(&bound);
+        let mut unbound = cells.iter().filter(|cell| !bound.contains_key(cell));
         let end = *unbound.next()?;
         if missing_end != 1 || unbound.next().is_some() {
             return None;
         }
-        let (side, side_inline) = side?;
+        let side_inline = BTreeSet::from([side?]);
+        bound.insert(end, false);
         Some(Self {
-            side,
-            end,
+            cells: bound,
             side_inline,
             assumed: true,
         })
@@ -219,12 +189,7 @@ impl SurfaceClasses {
             if !class.name.ends_with("SurfIdRep_c") {
                 continue;
             }
-            let length = u64::try_from(class.name.len()).ok()?;
-            let first = class
-                .offset
-                .checked_add(DECLARATION_PREFIX)?
-                .checked_add(length)?
-                .checked_add(INLINE_IDENTITY_GAP)?;
+            let first = inline_identity_offset(class)?;
             declared.push((class.offset, first, class.name.as_str()));
             if lane
                 .generated_surface_identities
@@ -262,58 +227,53 @@ impl SurfaceClasses {
             }
             inline = declared;
         }
-        let mut side = None;
-        let mut end = None;
+        let mut classified = BTreeMap::new();
+        let mut side_inline = None;
+        let mut end = false;
         for ((_, inline_at, name), cell) in inline.into_iter().zip(cells) {
             if first_use.get(&cell).is_none_or(|first| *first <= inline_at) {
                 return None;
             }
-            if SIDE_CLASSES.contains(&name) {
-                side = Some((cell, Some(inline_at)));
-            } else if END_CLASSES.contains(&name) {
-                end = Some((cell, inline_at));
+            let is_side = SIDE_CLASSES.contains(&name);
+            if is_side {
+                side_inline = Some(inline_at);
             }
+            end |= END_CLASSES.contains(&name);
+            classified.insert(cell, is_side);
         }
-        let ((side, side_inline), (end, _)) = (side?, end?);
+        end.then_some(())?;
         Some(Self {
-            side,
-            end,
-            side_inline,
+            cells: classified,
+            side_inline: BTreeSet::from([side_inline?]),
             assumed: false,
         })
     }
 
     /// Whether `identity` is a side-face identity of a lane with these
-    /// classes.
-    fn is_side(&self, identity: &FeatureInputGeneratedSurfaceIdentity) -> bool {
+    /// classes, `None` where its cell has no class.
+    fn is_side(&self, identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<bool> {
         match last_instance(identity) {
-            Some(cell) => cell == self.side,
-            None => self.side_inline == Some(identity.offset),
+            Some(cell) => self.cells.get(&cell).copied(),
+            None => Some(self.side_inline.contains(&identity.offset)),
         }
     }
 
-    /// What the path entry with instance cell `instance` and local identifier
-    /// `local` names, or `None` where its class is not one of the two.
-    pub(crate) fn face(&self, instance: Option<u16>, local: Option<u32>) -> Option<PathFace> {
-        let cell = instance?;
-        if cell == self.side {
-            local.map(PathFace::Side)
-        } else if cell == self.end {
-            local.filter(|local| *local <= 1).map(|_| PathFace::End)
-        } else {
-            None
-        }
-    }
-
+    /// Whether `cell` is classified as a side-face cell, `None` where it has
+    /// no class.
     #[cfg(test)]
-    pub(crate) fn for_test(side: u16, end: u16) -> Self {
-        Self {
-            side,
-            end,
-            side_inline: None,
-            assumed: false,
-        }
+    pub(crate) fn side_cell(&self, cell: u16) -> Option<bool> {
+        self.cells.get(&cell).copied()
     }
+}
+
+/// The offset of the identity that a class declaration `class` declares
+/// inline: the declaration, then the identity's two zero bytes.
+fn inline_identity_offset(class: &crate::records::FeatureInputClass) -> Option<u64> {
+    class
+        .offset
+        .checked_add(DECLARATION_PREFIX)?
+        .checked_add(u64::try_from(class.name.len()).ok()?)?
+        .checked_add(INLINE_IDENTITY_GAP)
 }
 
 fn last_instance(identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<u16> {
@@ -596,14 +556,22 @@ impl SideGenerators {
         let Some(classes) = SurfaceClasses::of(lane, tags.get(&lane.id)) else {
             return;
         };
-        let sides = lane
-            .generated_surface_identities
-            .iter()
-            .filter(|identity| {
-                identity.feature_source_id.value() == source && classes.is_side(identity)
-            })
-            .map(|identity| identity.local_identity)
-            .collect::<BTreeSet<_>>();
+        // Every identity of the extrusion needs a class: a side face of a
+        // cell left unclassified would be missing from the sides the join
+        // settles the first record by.
+        let mut sides = BTreeSet::new();
+        for identity in &lane.generated_surface_identities {
+            if identity.feature_source_id.value() != source {
+                continue;
+            }
+            match classes.is_side(identity) {
+                Some(true) => {
+                    sides.insert(identity.local_identity);
+                }
+                Some(false) => {}
+                None => return,
+            }
+        }
         let by_marker = entities
             .iter()
             .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity)))
@@ -734,46 +702,12 @@ impl SideGenerators {
 
     /// The one sketch entity that generates the side face with local
     /// identifier `face` of the feature with source identifier `source`.
+    #[cfg(test)]
     pub(crate) fn generator(&self, source: u32, face: u32) -> Option<&SketchEntityId> {
         match self.by_face.get(&(source, face))?.as_slice() {
             [one] => Some(one),
             _ => None,
         }
-    }
-
-    pub(crate) fn unresolved_components(
-        &self,
-        selection: &FeatureInputEdgeSelection,
-        classes: &SurfaceClasses,
-        source: u32,
-    ) -> Vec<String> {
-        let mut reasons = Vec::new();
-        let face_references = selection.references.len() == selection.components.len()
-            && selection.references.iter().zip(&selection.components).all(
-                |(reference, component)| reference.as_slice() == std::slice::from_ref(component),
-            );
-        if !selection.references.is_empty() && !face_references {
-            reasons.push("component path carries edge references".into());
-        }
-        if selection.components.len() != 4 {
-            reasons.push("component path does not have four face entries".into());
-        }
-        for (index, entry) in selection.components.iter().enumerate() {
-            let reason = match classes.face(entry.instance, entry.local_id) {
-                Some(PathFace::Side(face)) if self.generator(source, face).is_none() => {
-                    Some(format!("side face {face} has no unique sketch generator"))
-                }
-                None => Some(format!(
-                    "unresolved face class or local identifier (instance {:?}, local {:?})",
-                    entry.instance, entry.local_id
-                )),
-                _ => None,
-            };
-            if let Some(reason) = reason {
-                reasons.push(format!("component {index}: {reason}"));
-            }
-        }
-        reasons
     }
 
     #[cfg(test)]

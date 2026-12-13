@@ -246,9 +246,6 @@ pub(super) fn project<'a>(
     crate::resolved_features::projections::note_blend_edge_generators(
         &timeline.features,
         read.lanes,
-        read.histories,
-        &generators,
-        read.tag_classes(),
         &mut notes,
     );
     notes.extend(sheet.notes);
