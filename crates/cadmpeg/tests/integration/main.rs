@@ -9,6 +9,7 @@ mod convert;
 mod corpus_manifest;
 mod diff;
 mod dry_run;
+mod edit;
 #[cfg(all(feature = "f3d", feature = "fcstd"))]
 mod f3d_freecad;
 #[cfg(all(feature = "f3d", feature = "solidcraft"))]
@@ -21,8 +22,10 @@ mod query;
 mod query_fidelity;
 mod query_graph;
 mod query_join;
+mod query_lowering;
 mod query_native;
 mod query_schema_relations;
+mod query_semantic;
 mod query_support;
 mod refusals;
 #[cfg(feature = "rhino")]

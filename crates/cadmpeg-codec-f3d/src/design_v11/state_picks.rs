@@ -1647,6 +1647,16 @@ impl FeatureWalker<'_> {
                             );
                         }
                     }
+                    HolePositions::PointsAndPlaced { points, placed, .. } => {
+                        self.selection("positions.points", points, ExpectedKind::Any);
+                        for (index, point) in placed.iter_mut().enumerate() {
+                            self.construction(
+                                &format!("positions.placed.{index}"),
+                                point,
+                                ExpectedKind::Any,
+                            );
+                        }
+                    }
                 }
                 if let Some(start) = &mut hole.start {
                     self.selection("start", start, ExpectedKind::Face);

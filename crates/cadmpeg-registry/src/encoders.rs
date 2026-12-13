@@ -86,6 +86,24 @@ mod tests {
         }
     }
 
+    /// Each encoder's edit support, pinned: a geometry writer that starts
+    /// admitting parameter edits, or a history writer whose cache-free edit
+    /// reopen becomes verified, must change the pin here, where review sees it.
+    #[test]
+    fn every_encoder_declares_its_edit_support() {
+        use cadmpeg_ir::codec::write::EditSupport;
+        for format in Format::all() {
+            let encoder = build_encoder(format);
+            let expected = match encoder.id().as_str() {
+                "step" | "iges" | "rhino" | "xt" | "usd" => EditSupport::EvaluatedOnly,
+                "f3d" | "sldprt" | "fcstd" | "solidcraft" => EditSupport::UnverifiedHistory,
+                "cadir" => EditSupport::VerifiedHistory,
+                other => panic!("{other}: no pinned edit support"),
+            };
+            assert_eq!(encoder.edit_support(), expected, "{}", encoder.id());
+        }
+    }
+
     /// An explicit id the catalog does not carry is refused, and the refusal
     /// names the catalog so the caller can correct the request.
     ///

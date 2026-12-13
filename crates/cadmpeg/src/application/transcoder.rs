@@ -58,6 +58,18 @@ impl ExportTarget {
             _ => demand,
         }
     }
+
+    /// How the selected encoder persists a parametric edit.
+    #[must_use]
+    pub(crate) fn edit_support(&self) -> cadmpeg_ir::codec::write::EditSupport {
+        self.encoder.edit_support()
+    }
+
+    /// The selected output format.
+    #[must_use]
+    pub(crate) fn format(&self) -> Format {
+        self.selection.format
+    }
 }
 
 /// The output format and target token selected by the command line.
@@ -398,6 +410,8 @@ pub(crate) struct ConversionPolicy {
     pub(crate) missing_states: MissingStateForm,
     /// Output destination rules.
     pub(crate) destination: DestinationPolicy,
+    /// Loss codes the write refuses in addition to [`StrictnessFlags`].
+    pub(crate) write_codes: &'static [&'static str],
 }
 
 #[derive(Debug, Clone)]
@@ -462,18 +476,27 @@ impl Validation {
     }
 }
 
-/// Loads and validates a conversion without planning or writing it.
+/// A loaded conversion before validation, so a caller can edit the document.
+pub(crate) struct OpenedConversion {
+    /// Loaded source document.
+    pub(crate) document: LoadedDocument,
+    /// The spool of a CADIR payload.
+    pub(crate) spool: Option<PayloadSpool>,
+    destination: ResolvedDestination,
+    assets: loader::companions::Directory,
+}
+
+/// Loads a conversion without validating, planning, or writing it.
 ///
-/// Applies destination admission. The load applies the decode's strictness. Runs
-/// validation. Plan refusals and the write's strictness apply in `plan`.
+/// Applies destination admission. The load applies the decode's strictness.
 /// Prints only the load's notices (see `loader::load_artifact`); does not
 /// print reports or write destination artifacts.
-pub(crate) fn prepare(
+pub(crate) fn open_conversion(
     inputs: &InputCatalog,
     source: &SourceRequest<'_>,
-    target: ExportTarget,
+    target: &ExportTarget,
     policy: &ConversionPolicy,
-) -> Result<PreparedConversion, ApplicationError> {
+) -> Result<OpenedConversion, ApplicationError> {
     let format = target.selection.format;
     policy.destination.admit_format(format)?;
     let destination = policy
@@ -494,7 +517,7 @@ pub(crate) fn prepare(
     } else {
         loader::DigestReaders::None
     };
-    let loaded = loader::load_artifact_spooled(
+    let document = loader::load_artifact_spooled(
         inputs,
         source.path,
         &source.options,
@@ -502,10 +525,33 @@ pub(crate) fn prepare(
         spool.as_ref(),
         readers,
     )?;
+    Ok(OpenedConversion {
+        document,
+        spool,
+        destination,
+        assets: loader::companions::Directory::beside(source.path),
+    })
+}
 
+/// Validates an opened conversion.
+///
+/// Plan refusals and the write's strictness apply in `plan`.
+pub(crate) fn prepare_opened(
+    opened: OpenedConversion,
+    inputs: &InputCatalog,
+    source: &SourceRequest<'_>,
+    target: ExportTarget,
+    policy: &ConversionPolicy,
+) -> Result<PreparedConversion, ApplicationError> {
+    let OpenedConversion {
+        document,
+        spool,
+        destination,
+        assets,
+    } = opened;
     let validation = match validate_loaded_with_demand(
         inputs,
-        &loaded,
+        &document,
         &source.options.policy,
         source.work,
         source.geometry,
@@ -515,20 +561,40 @@ pub(crate) fn prepare(
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
             Validation::Incomplete(error.to_string())
         }
-        Err(error) => return Err(error.with_load(&loaded)),
+        Err(error) => return Err(error.with_load(&document)),
     };
+    let mut write_strictness = policy.strictness.write();
+    for code in policy.write_codes {
+        write_strictness = write_strictness.with_code(code);
+    }
     Ok(PreparedConversion {
-        document: loaded,
+        document,
         validation,
         encoder: target.encoder,
         selection: target.selection,
-        assets: loader::companions::Directory::beside(source.path),
+        assets,
         destination,
         spool,
-        write_strictness: policy.strictness.write(),
+        write_strictness,
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
     })
+}
+
+/// Loads and validates a conversion without planning or writing it.
+///
+/// Applies destination admission. The load applies the decode's strictness. Runs
+/// validation. Plan refusals and the write's strictness apply in `plan`.
+/// Prints only the load's notices (see `loader::load_artifact`); does not
+/// print reports or write destination artifacts.
+pub(crate) fn prepare(
+    inputs: &InputCatalog,
+    source: &SourceRequest<'_>,
+    target: ExportTarget,
+    policy: &ConversionPolicy,
+) -> Result<PreparedConversion, ApplicationError> {
+    let opened = open_conversion(inputs, source, &target, policy)?;
+    prepare_opened(opened, inputs, source, target, policy)
 }
 
 fn is_resource_limit(error: &ApplicationError) -> bool {

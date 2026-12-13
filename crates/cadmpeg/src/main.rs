@@ -7,6 +7,7 @@
 
 mod application;
 mod commands;
+mod edit;
 mod input_format;
 mod inspect;
 #[cfg(test)]
@@ -274,6 +275,64 @@ enum Command {
         #[command(flatten)]
         decode: DecodeArgs,
     },
+    /// Edit a parameter or the active configuration, then write the target.
+    ///
+    /// `--set` and `--config` are mutually exclusive. The output path's
+    /// extension selects the format. Pass `--to` when the path has no
+    /// recognized extension or when writing to standard output.
+    /// `--dry-run` runs the edit, the check, and the export plan, and writes
+    /// no CAD file, temporary file, or decode sidecar.
+    #[command(
+        display_order = 1,
+        after_help = "Examples:\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --report -\n  cadmpeg edit part.cadir.json --config Machined -o part.edited.cadir.json\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --dry-run --report -"
+    )]
+    Edit {
+        #[command(flatten)]
+        file: inspect::FileArg,
+        #[command(flatten)]
+        _reject_json: crate::reject_json::RejectJson,
+        /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
+        /// dialect of the format the output path implies. Inferred from the
+        /// output extension when omitted.
+        #[arg(short, long, visible_alias = "to", value_name = "FORMAT[:DIALECT]")]
+        format: Option<String>,
+        #[command(flatten)]
+        destinations: ConversionDestinations,
+        /// Run the edit, the check, and the export plan. Write no CAD file,
+        /// temporary file, or decode sidecar.
+        #[arg(long)]
+        dry_run: bool,
+        /// Set a parameter to a value. Repeat the flag for each parameter.
+        /// `PARAM` is an id, one unique id suffix, or one unique parameter
+        /// name. `VALUE` is `true`, `false`, a JSON string, or a number with
+        /// an optional unit (`30mm`, `30 mm`, `-3.5 deg`).
+        #[arg(
+            long,
+            value_name = "PARAM=VALUE",
+            action = clap::ArgAction::Append,
+            required_unless_present = "config",
+            conflicts_with = "config"
+        )]
+        set: Vec<String>,
+        /// Make this configuration active. The value is an id, one unique id
+        /// suffix, or one unique configuration name.
+        #[arg(
+            long,
+            value_name = "CONFIG",
+            required_unless_present = "set",
+            conflicts_with = "set"
+        )]
+        config: Option<String>,
+        /// The product definition of `--config`. The value is an id, one
+        /// unique id suffix, the source name, or the label. One design scope
+        /// selects that scope.
+        #[arg(long, value_name = "SCOPE", requires = "config")]
+        scope: Option<String>,
+        #[command(flatten)]
+        input_args: InputArgs,
+        #[command(flatten)]
+        decode: DecodePolicyArgs,
+    },
     /// List the formats this build reads and writes.
     #[command(display_order = 8)]
     Formats,
@@ -328,13 +387,15 @@ enum Command {
     },
     /// Print a table from a report, CADIR JSON, or a native CAD file.
     ///
-    /// `summary`, `counts`, `item`, `graph`, `join`, and `schema file` decode
-    /// a native CAD file at design depth. `coverage`, `findings`, `losses`,
-    /// and `fidelity` read a command report or a decode sidecar.
+    /// `summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`,
+    /// `features`, `history`, `assembly`, and `dependents` decode a native
+    /// CAD file at design depth. `coverage`, `findings`, `losses`, and
+    /// `fidelity` read a command report or a decode sidecar. `lowering`
+    /// reads `export.lowering` from a `convert` or `edit` report.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",
-        after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
+        after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query lowering report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
     )]
     Query {
         /// Table to print.
@@ -643,6 +704,35 @@ fn main() -> ExitCode {
                 &decode,
             )
         }
+        .map(|()| ExitCode::SUCCESS),
+        Command::Edit {
+            file,
+            _reject_json: _,
+            format,
+            destinations,
+            dry_run,
+            set,
+            config,
+            scope,
+            input_args,
+            decode,
+        } => edit::edit(
+            &inputs,
+            &edit::EditCommand {
+                path: file.path(),
+                to: format.as_deref(),
+                destinations: &destinations,
+                dry_run,
+                sets: &set,
+                config: config.as_deref(),
+                scope: scope.as_deref(),
+                forced: input_args.input_format,
+                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                )),
+                work: decode.limits.work_profile(),
+            },
+        )
         .map(|()| ExitCode::SUCCESS),
         Command::Measure {
             file,

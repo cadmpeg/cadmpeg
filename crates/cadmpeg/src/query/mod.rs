@@ -4,20 +4,29 @@
 //! `cadmpeg query` reads a decoded CADIR document, a CLI command report, a
 //! `<stem>.fidelity.json` decode sidecar, or, for the CADIR views, a native
 //! CAD file. It detects which one it was given and prints one named view.
-//! Aggregate views print tab-separated rows; `item`, `graph`, and `join`
-//! print pretty-printed JSON records (or a TSV projection with `--fields`).
+//! Aggregate views print tab-separated rows. `params`, `features`, `history`,
+//! `assembly`, and `dependents` print TSV from the typed design. `item`,
+//! `graph`, and `join` print pretty-printed JSON records (or a TSV projection
+//! with `--fields`).
 //! It replaces ad-hoc `jq` path exploration: the view names are stable and
 //! each view's help states which artifact kinds it accepts.
 
+mod assembly;
+mod dependents;
 mod document;
+mod features;
 mod fidelity;
 mod graph;
+mod history;
 mod item;
 mod join;
 mod load;
+mod lowering;
 mod output;
+mod params;
 mod schema;
 mod schema_infer;
+mod semantic;
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
@@ -35,10 +44,15 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use assembly::AssemblyArgs;
+use dependents::DependentsArgs;
+use features::FeaturesArgs;
 use fidelity::FidelityArgs;
 use graph::GraphArgs;
+use history::HistoryArgs;
 use item::ItemArgs;
 use join::JoinArgs;
+use params::ParamsArgs;
 use schema::SchemaArgs;
 
 /// One named projection over a cadmpeg JSON artifact.
@@ -109,6 +123,49 @@ pub(crate) enum QueryView {
     ///
     /// `--fields left.id,right.links` projects paths relative to each joined row.
     Join(JoinArgs),
+    /// One row per parameter.
+    ///
+    /// `--scope` matches an exact product-definition id, a unique definition
+    /// name, or a unique id suffix. `--config` matches an exact configuration
+    /// id, a unique configuration name, or a unique id suffix. Values come from
+    /// `configured_parameters` when a configuration is in force. With none, an
+    /// arrangement in force supplies a stated value or expression and the base
+    /// `parameter_cache` supplies the rest. `driver` is `expression`, `driven`,
+    /// `assigned`, or `unset`. `overridden` is `yes` when the selected
+    /// configuration or an arrangement in force states the parameter.
+    Params(ParamsArgs),
+    /// Timeline features in timeline order.
+    ///
+    /// A feature that no container places is omitted. `suppressed` is `yes` or
+    /// `no` under a configuration, and `yes`, `no`, or `unknown` on the base.
+    /// `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`.
+    Features(FeaturesArgs),
+    /// Current states and stored evaluations.
+    ///
+    /// Rows follow scope order, then timeline position. `kind` is `current` or
+    /// `evaluation`. JSON rows add `base_depth` and `name`. `base_depth` is the
+    /// length of an evaluation's base chain, `0` for a current state or an
+    /// evaluation with no content, and `null` on a cycle or a missing evaluation.
+    History(HistoryArgs),
+    /// Placed occurrences, or a bill of materials with `--bom`.
+    ///
+    /// The walk starts at each root product definition. `--config` resolves one
+    /// configuration and applies to occurrences whose owner scope holds it.
+    /// `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`.
+    /// `--bom` prints `count` and `active_count`.
+    Assembly(AssemblyArgs),
+    /// What reads a parameter or a feature, or what that seed reads.
+    ///
+    /// `--parameter` and `--feature` name the seed. Exactly one is required.
+    /// `--upstream` lists what the seed reads. The default lists what reads the
+    /// seed. `via` is `expression_ref`, `feature_ref`, `state_read`,
+    /// `override_ref`, `program_ref`, `transitive`, or `seed`.
+    ///
+    /// `query graph` walks raw JSON ID fields. `query dependents` resolves
+    /// canonical expression `$i` and `@i` references, `StateRead` anchors,
+    /// timeline order, owned sketch and sheet rollup, and configuration and
+    /// occurrence overrides.
+    Dependents(DependentsArgs),
     /// Retained source bytes.
     ///
     /// Validates the sidecar before listing or extracting anything.
@@ -146,6 +203,15 @@ pub(crate) enum AggregateView {
     ///
     /// Accepts a command report or a decode sidecar.
     Losses(QueryArgs),
+    /// Feature lowering rows of an export.
+    ///
+    /// Reads `export.lowering` from a command report written by `convert` or
+    /// `edit`, including a dry-run report. `-` reads standard input.
+    /// A report with no export section exits 2. An export that omits lowering
+    /// exits 2 and names the target writer when the report states one.
+    /// The table is one row per source feature. Freeze boundaries follow as a
+    /// second table when the report has any.
+    Lowering(QueryArgs),
     /// Entity counts.
     ///
     /// Accepts a CADIR document or a native CAD file (arena lengths, including
@@ -648,6 +714,11 @@ pub(crate) fn run(
         QueryView::Schema(args) => schema::run(inputs, args),
         QueryView::Graph(args) => graph::run(inputs, args),
         QueryView::Join(args) => join::run(inputs, args),
+        QueryView::Params(args) => params::run(inputs, args),
+        QueryView::Features(args) => features::run(inputs, args),
+        QueryView::History(args) => history::run(inputs, args),
+        QueryView::Assembly(args) => assembly::run(inputs, args),
+        QueryView::Dependents(args) => dependents::run(inputs, args),
         QueryView::Fidelity(args) => fidelity::run(inputs, &args.file, args.mode()?)
             .map_err(crate::application::refusal::ApplicationError::from),
     }
@@ -681,6 +752,7 @@ fn run_aggregate(
             "a command report or a .fidelity.json decode sidecar",
             losses,
         ),
+        AggregateView::Lowering(args) => lowering::run(inputs, args),
     }
 }
 
@@ -832,7 +904,7 @@ fn json_payload_start(reader: &mut (impl Read + Seek)) -> Result<u64> {
 
 /// Artifact kind decided from top-level keys alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ArtifactKind {
+pub(super) enum ArtifactKind {
     Report,
     Cadir,
     Sidecar,
@@ -843,7 +915,7 @@ enum ArtifactKind {
 ///
 /// The sniff skips every value it does not name, so a view that goes on to
 /// materialize the document pays for one body parse, not two.
-fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
+pub(super) fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
     let sniff: KindProbe = json::from_slice(bytes).with_context(|| {
         format!(
             "{} is not a JSON object; query reads a command report (--report/-o), \
@@ -869,6 +941,11 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
             path.display()
         )
     };
+    gate_ir_version(sniff, path)?;
+    Ok(kind)
+}
+
+fn gate_ir_version(sniff: &KindProbe, path: &Path) -> Result<()> {
     let found = sniff.ir_version.as_ref().and_then(Value::as_str);
     if found != Some(cadmpeg_ir::IR_VERSION) {
         bail!(
@@ -878,7 +955,7 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
             cadmpeg_ir::IR_VERSION
         );
     }
-    Ok(kind)
+    Ok(())
 }
 
 fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {

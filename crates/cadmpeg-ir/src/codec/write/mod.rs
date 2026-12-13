@@ -78,6 +78,20 @@ pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
 
+/// How a target encoder handles parametric edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditSupport {
+    /// Writes evaluated geometry/scene only (`step`, `iges`, `rhino`, `xt`, `usd`).
+    /// Refuses `--set`; admits `--config` when no exported state is stale.
+    EvaluatedOnly,
+    /// Writes construction history, but cache-free edit reopen is not yet oracle-verified.
+    /// Refused by `edit` until verified.
+    UnverifiedHistory,
+    /// Writes construction history with verified cache-free edit reopen (or neutral CADIR).
+    /// Admits both `--set` and `--config`.
+    VerifiedHistory,
+}
+
 /// Implementation surface for one output format.
 ///
 /// Backends declare one target domain and receive only a request already
@@ -99,6 +113,9 @@ pub trait EncoderBackend {
     /// a writer [`ExportReport::synthesis_cause`] records why a file of a
     /// same-format source was synthesized.
     const REUSES_SOURCE: bool;
+
+    /// How this encoder handles parametric edits.
+    const EDIT_SUPPORT: EditSupport;
 
     /// Whether the wrapper reports stale current states for this target.
     const REPORT_STALE_CURRENT: bool = true;
@@ -166,6 +183,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// [`EncoderBackend::COMPARES_UNEDITED`].
     fn compares_unedited(&self) -> bool;
 
+    /// [`EncoderBackend::EDIT_SUPPORT`].
+    fn edit_support(&self) -> EditSupport;
+
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
     /// states no root definition. The caller names each one in
@@ -201,6 +221,10 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn compares_unedited(&self) -> bool {
         E::COMPARES_UNEDITED
+    }
+
+    fn edit_support(&self) -> EditSupport {
+        E::EDIT_SUPPORT
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
@@ -1766,6 +1790,7 @@ impl EncoderBackend for CadirEncoder {
     /// faithful CADIR document.
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     const REPORT_STALE_CURRENT: bool = false;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR

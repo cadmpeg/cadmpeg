@@ -61,16 +61,23 @@ const UNPROJECTED_BODY_LINKS: [&str; 7] = [
 ];
 
 /// The fields of each framed BODY node, by XMT, that hold a value the decode
-/// does not project: a non-null `child` or link of [`UNPROJECTED_BODY_LINKS`],
-/// and a nonzero `lowest_node_id`.
-fn body_unprojected_fields(primary: &PrimaryRecords<'_>) -> BTreeMap<u32, Vec<&'static str>> {
+/// does not project: a non-null link of [`UNPROJECTED_BODY_LINKS`], a
+/// non-null `child` whose list `parts` does not read, and a nonzero
+/// `lowest_node_id`.
+fn body_unprojected_fields(
+    primary: &PrimaryRecords<'_>,
+    parts: &ChildParts,
+) -> BTreeMap<u32, Vec<&'static str>> {
     primary
         .nodes()
         .filter(|node| node.kind() == crate::records::node_type::BODY)
         .filter_map(|node| {
+            let read_child = parts
+                .get(&node.index())
+                .is_some_and(|list| !list.is_empty());
             let fields: Vec<_> = UNPROJECTED_BODY_LINKS
                 .into_iter()
-                .chain(["child"])
+                .chain((!read_child).then_some("child"))
                 .filter(|name| {
                     node.pointer(name)
                         .is_some_and(|xmt| NonNullXmt::try_from(xmt).is_ok())
@@ -354,7 +361,7 @@ impl Graph {
         graph.primary_limit_term_use = limit_term_use;
         graph.assumed_schema = assumed_schema;
         (graph.body_linear_resolutions, graph.body_types) = body_records(primary, &graph, stream);
-        graph.body_unprojected_fields = body_unprojected_fields(primary);
+        graph.body_unprojected_fields = body_unprojected_fields(primary, &child_parts);
         graph.body_child_parts = child_parts;
         Ok(graph)
     }

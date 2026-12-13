@@ -291,7 +291,10 @@ fn each_termination_states_its_limit() {
     assert!(boss.noted(SldprtLossCode::DesignExtrudeThroughNextUnmapped));
 
     let boss = ended(&[("Depth", "10mm")], Some(Termination::Symmetric));
-    let Some(Span::Symmetric { amount, measure }) = &boss.extrude.span else {
+    let Some(Span::Symmetric {
+        amount, measure, ..
+    }) = &boss.extrude.span
+    else {
         panic!("a symmetric span: {:?}", boss.extrude.span);
     };
     assert!(amount

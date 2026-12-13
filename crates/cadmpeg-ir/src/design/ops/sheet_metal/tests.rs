@@ -255,6 +255,7 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             extent: Some(Span::Symmetric {
                 amount: Some(lit(length(4.0))),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }),
             thickness: Some(Thickness::Symmetric(lit(positive(1.0)))),
             bend: bend_spec_samples().remove(0),
@@ -820,19 +821,46 @@ fn hem_side_samples() -> Vec<HemSide> {
     vec![HemSide::SelectedEdgeFace, HemSide::OppositeFace]
 }
 
+fn hem_length_basis_samples() -> Vec<HemLengthBasis> {
+    vec![HemLengthBasis::OuterApex, HemLengthBasis::Developed]
+}
+
 fn hem_form_samples() -> Vec<HemForm> {
     vec![
         HemForm::Flat {
             length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::OuterApex),
             gap: Some(lit(nonnegative(0.0))),
         },
         HemForm::Flat {
             length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::Developed),
+            gap: None,
+        },
+        HemForm::Flat {
+            length: Some(lit(positive(2.0))),
+            length_basis: None,
             gap: None,
         },
         HemForm::Open {
             length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::OuterApex),
             gap: Some(lit(positive(2.0))),
+        },
+        HemForm::Open {
+            length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::Developed),
+            gap: Some(lit(positive(2.0))),
+        },
+        HemForm::FlatOrOpen {
+            length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::OuterApex),
+            gap: Some(lit(nonnegative(0.5))),
+        },
+        HemForm::FlatOrOpen {
+            length: Some(lit(positive(2.0))),
+            length_basis: None,
+            gap: Some(lit(nonnegative(0.0))),
         },
         HemForm::Teardrop {
             radius: Some(lit(positive(2.0))),
@@ -904,6 +932,7 @@ fn every_sheet_metal_type_round_trips() {
     report.check("DoubleBend", double_bend_samples());
     report.check("Hem", hem_samples());
     report.check("HemSide", hem_side_samples());
+    report.check("HemLengthBasis", hem_length_basis_samples());
     report.check("HemForm", hem_form_samples());
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
@@ -947,6 +976,9 @@ fn each_sheet_metal_enum_has_its_tag_form() {
     refuses::<ConvertFrom>(r#"{"kind": "thin_solid", "side": "inside"}"#);
     refuses::<OutsideGrid>(r#"{"kind": "backup_k_factor", "k_factor": null}"#);
     refuses::<BendSpec>(r#"{"radius_side": null}"#);
+    refuses::<HemForm>(r#"{"kind": "flat", "value": {"length_basis": null}}"#);
+    refuses::<HemForm>(r#"{"kind": "open", "value": {"length_basis": null}}"#);
+    refuses::<HemForm>(r#"{"kind": "flat_or_open", "value": {"length_basis": null}}"#);
     for extra in [r#""value": null"#, r#""value": {}"#, r#""x": 1"#] {
         refuses::<BendTableValue>(&format!(r#"{{"kind": "allowance", {extra}}}"#));
         refuses::<BendTableValue>(&format!(r#"{{"kind": "k_factor", {extra}}}"#));

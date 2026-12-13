@@ -727,6 +727,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Limit::Amount(amount) if symmetric => Span::Symmetric {
             amount: Some(amount),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
         end => Span::Between {
             start: Box::new(if second {
@@ -994,6 +995,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }
         }
         end => Span::Between {

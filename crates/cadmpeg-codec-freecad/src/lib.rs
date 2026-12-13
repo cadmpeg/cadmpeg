@@ -47,7 +47,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, Vi
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    EncodeInput, EncoderBackend, ExportBody,
+    EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
@@ -1608,6 +1608,7 @@ impl EncoderBackend for FcstdCodec {
     /// topology when no `FCStd` graph is present.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
+    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     const REPORT_STALE_CURRENT: bool = false;
     const COMPARES_UNEDITED: bool = false;
     type Target = Catalog;
