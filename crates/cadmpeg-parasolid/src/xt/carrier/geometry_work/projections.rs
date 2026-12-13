@@ -187,6 +187,10 @@ impl Drop for Scope {
 }
 
 impl Projections {
+    pub(crate) fn current() -> Option<Arc<Self>> {
+        CURRENT.with(|current| current.borrow().clone())
+    }
+
     pub(crate) fn next_state(&self) {
         let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
         store.generation = store.generation.saturating_add(1);
@@ -209,8 +213,7 @@ pub(in crate::xt::carrier) fn solve(
     budget: &WorkBudget,
     run: impl FnOnce(&WorkBudget) -> Result<Option<FinitePoint2>, ResourceLimit>,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let shared = CURRENT.with(|current| current.borrow().clone());
-    let Some(shared) = shared else {
+    let Some(shared) = Projections::current() else {
         return run(budget);
     };
     if budget.exhausted() || budget.remaining() == 0 {

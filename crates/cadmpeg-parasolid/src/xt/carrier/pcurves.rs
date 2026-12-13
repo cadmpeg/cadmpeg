@@ -2057,6 +2057,274 @@ fn reverse_blend_boundary_transfer_available(
     Ok(false)
 }
 
+/// Each attempt reads the grids and blend certificates at the start of its batch.
+/// Accept its charges only if the preceding attempts left those reads valid.
+fn boundary_attempts<T: Sync, R: Send, S>(
+    tasks: &[T],
+    geometry: &GeometryWorkBudget<'_>,
+    transfers: &WorkBudget,
+    state: &mut S,
+    needed: impl Fn(&mut S, &T) -> bool,
+    run: impl Fn(
+            &T,
+            &GeometryWorkBudget<'_>,
+            &WorkBudget,
+            &mut LaneGrids<'_>,
+        ) -> Result<R, cadmpeg_core::CodecError>
+        + Sync,
+    commit: impl Fn(&mut S, &T, R),
+) -> Result<(), cadmpeg_core::CodecError> {
+    let projections = super::geometry_work::projections::Projections::current();
+    attempt_in_order(
+        (geometry.ctx, cadmpeg_core::parallelism()),
+        tasks,
+        &mut BlendGrids::new(),
+        || {
+            if geometry.exhausted() || transfers.exhausted() {
+                return None;
+            }
+            Some((
+                geometry.frozen_blend_frame_cache()?,
+                geometry.remaining(),
+                transfers.remaining(),
+            ))
+        },
+        |ctx, (frozen, available, samples), grids, task| {
+            let work = GeometryWorkBudget::forked(ctx, *available, frozen);
+            let transfer = WorkBudget::new(*samples);
+            let mut local = LaneGrids::new(grids);
+            let mut evaluate = || run(task, &work, &transfer, &mut local);
+            let value = match &projections {
+                Some(shared) => shared.scope(evaluate),
+                None => evaluate(),
+            }
+            .ok()?;
+            if work.exhausted() || transfer.exhausted() {
+                return None;
+            }
+            Some((
+                value,
+                work.consumed(),
+                transfer.consumed(),
+                work.into_blend_frame_fork()?,
+                local.into_parts(),
+            ))
+        },
+        |grids, task, fork| {
+            if !needed(state, task) {
+                return Ok(std::ops::ControlFlow::Continue(()));
+            }
+            let accepted = fork.filter(|fork| {
+                let (_, work, samples, frames, (_, reads)) = &fork.value;
+                !geometry.exhausted()
+                    && !transfers.exhausted()
+                    && geometry.remaining() >= *work
+                    && transfers.remaining() >= *samples
+                    && geometry.admits_blend_frame_fork(frames)
+                    && reads
+                        .iter()
+                        .all(|(surface, present)| grids.contains_key(surface) == *present)
+                    && geometry.ctx.commit_fork(fork)
+            });
+            let value = if let Some(fork) = accepted {
+                let (value, work, samples, frames, (built, _)) = fork.value;
+                let charged = geometry.consume_work(work).is_ok() && transfers.charge_by(samples);
+                debug_assert!(charged);
+                geometry.absorb_blend_frame_fork(frames);
+                grids.extend(built);
+                value
+            } else {
+                let mut local = LaneGrids::new(grids);
+                let value = run(task, geometry, transfers, &mut local)?;
+                grids.extend(local.into_parts().0);
+                value
+            };
+            commit(state, task, value);
+            Ok(std::ops::ControlFlow::Continue(()))
+        },
+    )
+}
+
+type FinCheck<'a> = (
+    u32,
+    &'a EdgeId,
+    &'a SurfaceId,
+    &'a cadmpeg_ir::geometry::pcurve::Pcurve,
+    Option<[f64; 2]>,
+);
+
+/// Check the endpoints in FIN order, each with its own geometry allowance.
+pub(crate) fn check_fin_endpoints(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    tasks: &[FinCheck<'_>],
+    fin_pcurve_check_budget: &GeometryWorkBudget<'_>,
+) -> Result<Vec<PcurveEndpointCheck>, cadmpeg_core::CodecError> {
+    let mut checks = Vec::new();
+    boundary_attempts(
+        tasks,
+        fin_pcurve_check_budget,
+        &WorkBudget::new(0),
+        &mut checks,
+        |_, _| true,
+        |&(_, edge, support, carrier, parameter_range), work, _, _| {
+            Ok(pcurve_endpoint_check_with_index_and_budget(
+                index,
+                edge,
+                support,
+                &carrier.geometry,
+                parameter_range,
+                carrier
+                    .fit_tolerance()
+                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                &work.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
+            )?)
+        },
+        |checks, _, check| checks.push(check),
+    )?;
+    Ok(checks)
+}
+
+struct ExactBoundary<'a> {
+    id: &'a ProceduralCurveId,
+    owner: &'a CurveId,
+    supports: [&'a SurfaceId; 2],
+    endpoints: [Point3; 2],
+    range: [f64; 2],
+    tolerance: cadmpeg_ir::scalar::NonNegativeReal,
+}
+
+fn exact_boundary_pair<'a>(
+    model_index: &cadmpeg_ir::index::ModelIndex<'a>,
+    task: &ExactBoundary<'a>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    transfer_budget: &WorkBudget,
+    blend_parameter_grids: &mut LaneGrids<'_>,
+) -> Result<Option<[PcurveGeometry; 2]>, cadmpeg_core::CodecError> {
+    let ExactBoundary {
+        owner,
+        supports,
+        endpoints,
+        range,
+        tolerance: admitted_tolerance,
+        ..
+    } = *task;
+    let tolerance = admitted_tolerance.get();
+    let [first_surface, second_surface] = supports;
+    let candidates = [
+        exact_boundary_pcurve_with_index(
+            model_index,
+            owner,
+            first_surface,
+            endpoints,
+            range,
+            admitted_tolerance,
+            geometry_budget,
+        )?,
+        exact_boundary_pcurve_with_index(
+            model_index,
+            owner,
+            second_surface,
+            endpoints,
+            range,
+            admitted_tolerance,
+            geometry_budget,
+        )?,
+    ];
+    let pcurves = match candidates {
+        [Some(first), Some(second)] => {
+            if coincident_pcurve_pair_with_index(
+                model_index,
+                [first_surface, second_surface],
+                [&first, &second],
+                range,
+                admitted_tolerance,
+                geometry_budget,
+            )? {
+                [first, second]
+            } else {
+                let transferred = [
+                    transfer_intersection_pcurve(
+                        model_index,
+                        &PcurveTransfer {
+                            curve: owner,
+                            source_surface: first_surface,
+                            source_pcurve: &first,
+                            target_surface: second_surface,
+                            parameter_range: range,
+                            tolerance,
+                        },
+                        transfer_budget,
+                        geometry_budget,
+                        blend_parameter_grids,
+                    )?
+                    .map(|transferred| [first.clone(), transferred]),
+                    transfer_intersection_pcurve(
+                        model_index,
+                        &PcurveTransfer {
+                            curve: owner,
+                            source_surface: second_surface,
+                            source_pcurve: &second,
+                            target_surface: first_surface,
+                            parameter_range: range,
+                            tolerance,
+                        },
+                        transfer_budget,
+                        geometry_budget,
+                        blend_parameter_grids,
+                    )?
+                    .map(|transferred| [transferred, second.clone()]),
+                ];
+                match transferred {
+                    [Some(pair), None] | [None, Some(pair)] => pair,
+                    _ => return Ok(None),
+                }
+            }
+        }
+        [Some(first), None] => {
+            let Some(transferred) = transfer_intersection_pcurve(
+                model_index,
+                &PcurveTransfer {
+                    curve: owner,
+                    source_surface: first_surface,
+                    source_pcurve: &first,
+                    target_surface: second_surface,
+                    parameter_range: range,
+                    tolerance,
+                },
+                transfer_budget,
+                geometry_budget,
+                blend_parameter_grids,
+            )?
+            else {
+                return Ok(None);
+            };
+            [first, transferred]
+        }
+        [None, Some(second)] => {
+            let Some(transferred) = transfer_intersection_pcurve(
+                model_index,
+                &PcurveTransfer {
+                    curve: owner,
+                    source_surface: second_surface,
+                    source_pcurve: &second,
+                    target_surface: first_surface,
+                    parameter_range: range,
+                    tolerance,
+                },
+                transfer_budget,
+                geometry_budget,
+                blend_parameter_grids,
+            )?
+            else {
+                return Ok(None);
+            };
+            [transferred, second]
+        }
+        [None, None] => return Ok(None),
+    };
+    Ok(Some(pcurves))
+}
+
 /// Complete exact-boundary intersection pcurves within the transfer and geometry budgets.
 ///
 /// Both boundary pcurves derive from the supports and the edge vertices, so a
@@ -2081,8 +2349,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
 
         procedural_indices.entry(procedural_key).or_insert(index);
     }
-    let wave_grids = BlendGrids::new();
-    let mut blend_parameter_grids = LaneGrids::new(&wave_grids);
+    let mut tasks = Vec::new();
     let owners = ir.geometry.procedural_curve_owners();
     let mut replacements = Vec::new();
     for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
@@ -2161,132 +2428,37 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
             }
             _ => continue,
         };
-        let tolerance = admitted_tolerance.get();
-        let [first_surface, second_surface] = supports;
-        let candidates = [
-            exact_boundary_pcurve_with_index(
-                &model_index,
-                owner,
-                first_surface,
-                endpoints,
-                range,
-                admitted_tolerance,
-                geometry_budget,
-            )?,
-            exact_boundary_pcurve_with_index(
-                &model_index,
-                owner,
-                second_surface,
-                endpoints,
-                range,
-                admitted_tolerance,
-                geometry_budget,
-            )?,
-        ];
-        let pcurves = match candidates {
-            [Some(first), Some(second)] => {
-                if coincident_pcurve_pair_with_index(
-                    &model_index,
-                    [first_surface, second_surface],
-                    [&first, &second],
-                    range,
-                    admitted_tolerance,
-                    geometry_budget,
-                )? {
-                    [first, second]
-                } else {
-                    let transferred = [
-                        transfer_intersection_pcurve(
-                            &model_index,
-                            &PcurveTransfer {
-                                curve: owner,
-                                source_surface: first_surface,
-                                source_pcurve: &first,
-                                target_surface: second_surface,
-                                parameter_range: range,
-                                tolerance,
-                            },
-                            transfer_budget,
-                            geometry_budget,
-                            &mut blend_parameter_grids,
-                        )?
-                        .map(|transferred| [first.clone(), transferred]),
-                        transfer_intersection_pcurve(
-                            &model_index,
-                            &PcurveTransfer {
-                                curve: owner,
-                                source_surface: second_surface,
-                                source_pcurve: &second,
-                                target_surface: first_surface,
-                                parameter_range: range,
-                                tolerance,
-                            },
-                            transfer_budget,
-                            geometry_budget,
-                            &mut blend_parameter_grids,
-                        )?
-                        .map(|transferred| [transferred, second.clone()]),
-                    ];
-                    match transferred {
-                        [Some(pair), None] | [None, Some(pair)] => pair,
-                        _ => continue,
-                    }
-                }
-            }
-            [Some(first), None] => {
-                let Some(transferred) = transfer_intersection_pcurve(
-                    &model_index,
-                    &PcurveTransfer {
-                        curve: owner,
-                        source_surface: first_surface,
-                        source_pcurve: &first,
-                        target_surface: second_surface,
-                        parameter_range: range,
-                        tolerance,
-                    },
-                    transfer_budget,
-                    geometry_budget,
-                    &mut blend_parameter_grids,
-                )?
-                else {
-                    continue;
-                };
-                [first, transferred]
-            }
-            [None, Some(second)] => {
-                let Some(transferred) = transfer_intersection_pcurve(
-                    &model_index,
-                    &PcurveTransfer {
-                        curve: owner,
-                        source_surface: second_surface,
-                        source_pcurve: &second,
-                        target_surface: first_surface,
-                        parameter_range: range,
-                        tolerance,
-                    },
-                    transfer_budget,
-                    geometry_budget,
-                    &mut blend_parameter_grids,
-                )?
-                else {
-                    continue;
-                };
-                [transferred, second]
-            }
-            [None, None] => continue,
-        };
-        let fit_tolerance =
-            cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(admitted_tolerance);
-
-        replacements.push((
-            procedural.id.clone(),
-            pcurves,
-            fit_tolerance,
-            curve_is_cache_backed_with_index(&model_index, owner),
-            owner.clone(),
+        tasks.push(ExactBoundary {
+            id: &procedural.id,
+            owner,
+            supports,
+            endpoints,
             range,
-        ));
+            tolerance: admitted_tolerance,
+        });
     }
+    boundary_attempts(
+        &tasks,
+        geometry_budget,
+        transfer_budget,
+        &mut replacements,
+        |_, _| true,
+        |task, work, transfers, grids| {
+            exact_boundary_pair(&model_index, task, work, transfers, grids)
+        },
+        |replacements, task, result| {
+            if let Some(pcurves) = result {
+                replacements.push((
+                    task.id.clone(),
+                    pcurves,
+                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(task.tolerance),
+                    curve_is_cache_backed_with_index(&model_index, task.owner),
+                    task.owner.clone(),
+                    task.range,
+                ));
+            }
+        },
+    )?;
     drop(model_index);
     let mut bounded_tolerant_curves = Vec::new();
     for (procedural_id, pcurves, tolerance, cache_backed, curve, range) in replacements {
@@ -4746,11 +4918,29 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let candidates = {
+        struct Probe<'a> {
+            edge: usize,
+            surface: &'a SurfaceId,
+            point: Point3,
+            tolerance: f64,
+            outside: bool,
+        }
+        impl<'a> Probe<'a> {
+            fn key(&self) -> (&'a SurfaceId, [u64; 3], u64) {
+                (
+                    self.surface,
+                    [
+                        self.point.x.to_bits(),
+                        self.point.y.to_bits(),
+                        self.point.z.to_bits(),
+                    ],
+                    self.tolerance.to_bits(),
+                )
+            }
+        }
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let mut endpoint_surface_fits = BTreeMap::<(&SurfaceId, [u64; 3], u64), bool>::new();
+        let mut probes = Vec::new();
         let mut nurbs_surface_bounds = BTreeMap::<&SurfaceId, Option<([f64; 3], [f64; 3])>>::new();
-        let wave_grids = BlendGrids::new();
-        let mut blend_parameter_grids = LaneGrids::new(&wave_grids);
         let mut candidates = Vec::new();
         for (&xmt, edge_id) in edges {
             let Some(edge_fields) = graph.get(NodeKind::Edge, xmt).and_then(Node::edge_fields)
@@ -4839,21 +5029,8 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             };
             let endpoints = [start, end];
             let supports = [first_support, second_support];
-            let mut endpoints_bound_supports = true;
-            'supports: for surface in &supports {
+            for surface in &supports {
                 for point in &endpoints {
-                    let key = (
-                        *surface,
-                        [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
-                        tolerance.to_bits(),
-                    );
-                    if let Some(fits) = endpoint_surface_fits.get(&key) {
-                        if !fits {
-                            endpoints_bound_supports = false;
-                            break 'supports;
-                        }
-                        continue;
-                    }
                     let outside_nurbs_bounds = if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) =
                         model_index
                             .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
@@ -4876,46 +5053,15 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
                     } else {
                         false
                     };
-                    let fits = if outside_nurbs_bounds {
-                        false
-                    } else {
-                        let parameters =
-                            surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
-                                &model_index,
-                                surface,
-                                *point,
-                                None,
-                                tolerance,
-                                geometry_budget,
-                                &mut blend_parameter_grids,
-                            )?;
-                        let support_point = if let Some(uv) = parameters {
-                            decoded_surface_point_inner_with_budget(
-                                &model_index,
-                                surface,
-                                uv.u,
-                                uv.v,
-                                0,
-                                geometry_budget,
-                            )?
-                        } else {
-                            None
-                        };
-                        support_point.is_some_and(|support_point| {
-                            Point3::distance(*point, support_point) <= tolerance
-                        })
-                    };
-                    endpoint_surface_fits.insert(key, fits);
-                    if !fits {
-                        endpoints_bound_supports = false;
-                        break 'supports;
-                    }
+                    probes.push(Probe {
+                        edge: candidates.len(),
+                        surface,
+                        point: *point,
+                        tolerance,
+                        outside: outside_nurbs_bounds,
+                    });
                 }
             }
-            if !endpoints_bound_supports {
-                continue;
-            }
-
             candidates.push((
                 xmt,
                 edge_id.clone(),
@@ -4924,7 +5070,58 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
                 tolerance,
             ));
         }
+        let mut results = (vec![true; candidates.len()], BTreeMap::new());
+        boundary_attempts(
+            &probes,
+            geometry_budget,
+            &WorkBudget::new(0),
+            &mut results,
+            |(valid, fits), probe| {
+                if !valid[probe.edge] {
+                    return false;
+                }
+                if let Some(&known) = fits.get(&probe.key()) {
+                    valid[probe.edge] = known;
+                    return false;
+                }
+                true
+            },
+            |probe, work, _, grids| {
+                if probe.outside {
+                    return Ok(false);
+                }
+                let Some(uv) = surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+                    &model_index,
+                    probe.surface,
+                    probe.point,
+                    None,
+                    probe.tolerance,
+                    work,
+                    grids,
+                )?
+                else {
+                    return Ok(false);
+                };
+                let support = decoded_surface_point_inner_with_budget(
+                    &model_index,
+                    probe.surface,
+                    uv.u,
+                    uv.v,
+                    0,
+                    work,
+                )?;
+                Ok(support.is_some_and(|point| probe.point.distance(point) <= probe.tolerance))
+            },
+            |(valid, fits), probe, fits_surface| {
+                fits.insert(probe.key(), fits_surface);
+                valid[probe.edge] = fits_surface;
+            },
+        )?;
         candidates
+            .into_iter()
+            .zip(results.0)
+            .filter_map(|(candidate, valid)| valid.then_some(candidate))
+            .collect::<Vec<_>>()
     };
 
     for (xmt, edge_id, supports, endpoints, tolerance) in candidates {

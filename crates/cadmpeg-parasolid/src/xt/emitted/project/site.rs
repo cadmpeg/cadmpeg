@@ -1745,9 +1745,25 @@ fn solve_blend_faces(
                             state.stamp(&mut key, vertex.as_str())?;
                             key.points(&[*vertex_points.get(vertex)?])?;
                         }
-                        let carrier = edge.curve()?;
+                        // Only a stored line can infer its span from the two
+                        // vertices. A procedural line requires a stated range.
+                        let Some(carrier) = edge.curve() else {
+                            key.add([0].into_iter())?;
+                            continue;
+                        };
+                        let geometry = *curves.get(carrier)?;
+                        match geometry {
+                            CurveGeometry::Solved(_) => key.add([1].into_iter())?,
+                            CurveGeometry::Procedural { cache: Some(_), .. } => {
+                                key.add([2].into_iter())?;
+                            }
+                            CurveGeometry::Procedural { cache: None, .. } => {
+                                key.add([0].into_iter())?;
+                                continue;
+                            }
+                        }
                         state.stamp(&mut key, carrier.as_str())?;
-                        key.solved_curve(curves.get(carrier)?.solved()?)?;
+                        key.solved_curve(geometry.solved()?)?;
                         if let Some(range) = edge.param_range() {
                             key.add([1].into_iter())?;
                             key.numbers(&range.get())?;
@@ -2287,6 +2303,13 @@ impl<'a> RollingIndex<'a> {
                     construction,
                     cache,
                 } => {
+                    // A non-blend support supplies just its cache. A sweep
+                    // without one may depend on vertices of another face.
+                    if !self.blends.contains_key(construction) {
+                        key.add([2].into_iter())?;
+                        key.surface(cache.as_ref()?)?;
+                        continue;
+                    }
                     key.add([1, u64::from(cache.is_some())].into_iter())?;
                     if let Some(cache) = cache {
                         key.surface(cache)?;
