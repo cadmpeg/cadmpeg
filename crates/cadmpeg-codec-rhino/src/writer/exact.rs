@@ -18,7 +18,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 /// Relative slack within which a range end counts as a knot-domain end.
-const DOMAIN_END_SLACK: f64 = 1e-12;
+pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
 /// Relative spread within which a pcurve coordinate counts as constant.
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
 /// Relative distance within which a rebuilt conic pcurve meets its source.

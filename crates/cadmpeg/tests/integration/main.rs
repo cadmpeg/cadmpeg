@@ -27,4 +27,6 @@ mod reports;
 mod resource_refusals;
 #[cfg(all(feature = "f3d", feature = "sldprt"))]
 mod sldprt_design_synthesis;
+#[cfg(feature = "solidcraft")]
+mod split_face_pattern;
 mod support;

@@ -512,17 +512,17 @@ pub(crate) fn convert(
             }
         }
 
-        let demand = if conversion.full_decode || conversion.strictness.needs_full_decode() {
-            DecodeDemand::everything()
+        let options = if conversion.full_decode || conversion.strictness.needs_full_decode() {
+            args.policy.options_for(DecodeDemand::everything())
         } else {
-            target.demand()
+            args.options_for(target.demand())
         };
         let source = SourceRequest {
             path,
             forced: conversion.forced_input,
             options: cadmpeg_ir::DecodeOptions {
                 strictness: conversion.strictness.decode(),
-                ..args.options_for(demand)
+                ..options
             },
             work: args.policy.limits.work_profile(),
             geometry: if conversion.geometry_findings {
@@ -680,6 +680,13 @@ pub(crate) fn diff(
                 "  scope: {} → {}",
                 reporting::render_scope(before),
                 reporting::render_scope(after)
+            );
+        }
+        if let Some((before, after)) = &result.omitted_change {
+            println!(
+                "  omitted: {} → {}",
+                reporting::render_omissions(before),
+                reporting::render_omissions(after)
             );
         }
         if let Some((before, after)) = result.fragment_change {

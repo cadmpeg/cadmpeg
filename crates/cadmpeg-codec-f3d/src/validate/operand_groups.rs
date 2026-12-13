@@ -2,42 +2,32 @@
 //! Validation of edge identity, body recipe, and operand group carriers.
 
 use super::assembly::body_recipe_reference_table_is_admitted;
-use super::{
-    design_stream, native_edge_recipe_faces, push_constant_finding, reload_native_arena, Ctx,
-};
+use super::{design_stream, push_constant_finding, reload_native_arena, Ctx};
 use crate::{design, history, records};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Validate edge identity operands; returns their backing record set.
 pub(super) fn validate_edge_identity_operands<'a>(
-    decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
     expected_face_operands: &[records::topology::face::DesignFaceOperand],
+    scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let mut expected_edge_identity_operands =
-        reload_native_arena(decode, ctx.ir, "design_edge_identity_operands")?;
-    let scope_histories = history::scope_histories::bind_scope_histories(
-        &native.design_parameter_scopes,
-        &native.design_body_bindings,
-        &native.design_body_recipe_operands,
-        native_edge_recipe_faces(native),
-        &native.asm_histories,
-        &mut Vec::new(),
-    );
+        reload_native_arena(ctx.decode, ctx.ir, "design_edge_identity_operands")?;
     history::selection::bind_edge_identity_history(
         &mut expected_edge_identity_operands,
         &native.design_construction_operand_identities,
         &native.design_parameter_scopes,
         history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-        &scope_histories,
+        scope_histories,
         &HashSet::new(),
     );
     history::selection::bind_edge_identity_bounded_face_rules(

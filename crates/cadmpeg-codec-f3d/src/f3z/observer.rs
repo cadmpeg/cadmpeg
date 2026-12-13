@@ -96,6 +96,11 @@ pub(super) fn observed<T>(
 
 /// Notifies preparation progress before the archive kind is known.
 /// A single-document F3D input also emits the scan pair.
+/// Whether an observer is installed on this thread.
+pub(super) fn installed() -> bool {
+    OBSERVER.with(|slot| slot.borrow().is_some())
+}
+
 pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -103,7 +108,7 @@ pub(crate) fn scan<'a>(
     phase(F3zPhase::Scan, || crate::container::scan(ctx, root))
 }
 
-pub(super) fn phase<T>(
+pub(crate) fn phase<T>(
     phase: F3zPhase,
     work: impl FnOnce() -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {
