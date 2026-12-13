@@ -187,10 +187,14 @@ pub(crate) fn bind_extrude_profile_selections(
                 profile_work,
                 ctx,
             } = resolution;
-            let workers = cadmpeg_core::parallelism().min(extrusions.len());
             let mut done = 0;
-            if let Some(forks) = (workers > 1).then(|| profile_work.forks(workers)).flatten() {
-                let results = ctx.fork_each(workers, extrusions, |ctx, extrusion| {
+            for _ in 0..PROFILE_FORK_ROUNDS {
+                let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
+                let Some(forks) = (workers > 1).then(|| profile_work.forks(workers)).flatten()
+                else {
+                    break;
+                };
+                let results = ctx.fork_each(workers, &extrusions[done..], |ctx, extrusion| {
                     let local = forks.local();
                     let mut extrusion = extrusion.clone();
                     let mut notes = Vec::new();
@@ -224,6 +228,11 @@ pub(crate) fn bind_extrude_profile_selections(
                     done += 1;
                     losses.extend(notes);
                 }
+                let Some(extrusion) = extrusions.get_mut(done) else {
+                    break;
+                };
+                bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
+                done += 1;
             }
             for extrusion in &mut extrusions[done..] {
                 bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
@@ -233,6 +242,11 @@ pub(crate) fn bind_extrude_profile_selections(
     )?;
     Ok(losses)
 }
+
+/// Fork rounds over the extrusions of one call. A round ends at the first
+/// fork that the serial order does not admit; that extrusion binds serially
+/// before the next round.
+const PROFILE_FORK_ROUNDS: usize = 4;
 
 pub(crate) struct ExtrudeBindInputs<'a> {
     pub(crate) groups: &'a [DesignExtrudeSelectionGroup],
