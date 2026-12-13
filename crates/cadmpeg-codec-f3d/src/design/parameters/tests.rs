@@ -126,3 +126,117 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         super::Owner::Unresolved(30)
     );
 }
+
+#[test]
+fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
+    use crate::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+    };
+    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+    use crate::records::identity::Located;
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+
+    let thread = |record: u32, owner: u32| {
+        let mut construction: DesignThreadConstruction =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "form": "standard_extended", "designation_offset": 100,
+                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+                "profile": "ISO Metric profile", "major_diameter": 0.4,
+                "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
+                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+                "extended": {"class": "6H", "external": false, "right_handed": true}
+            }))
+            .unwrap();
+        construction.form = DesignThreadForm::CompactExtended(Located {
+            value: std::num::NonZeroU32::new(owner).unwrap(),
+            offset: 0,
+        });
+        DesignParameterScope::empty(
+            &format!("f3d:Design/BulkStream.dat:thread#{record}"),
+            DesignScopePayload::Thread(Some(construction)),
+            record,
+        )
+    };
+    let hole = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:hole#10",
+        DesignFeatureKind::Hole,
+        10,
+    );
+    let extrude = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:extrude#20",
+        DesignFeatureKind::Extrude,
+        20,
+    );
+    let owner = |record: u32, scope: u32| {
+        DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
+            byte_offset: 0,
+            frame_length: 99,
+            class_tag: "302".to_owned().try_into().unwrap(),
+            record_index: record,
+            scope_record_index: scope,
+            local_ordinal: 0,
+            evaluated_value: 0.4,
+            evaluated_value_offset: 40,
+            parameter_record_index: record - 1,
+            owned_ordinal: 0,
+            variant: None,
+            companion_record_index: record + 1,
+        })
+        .unwrap()
+    };
+    let parameters = [
+        parameter(41, "d5", "4 mm", Some(42)),
+        parameter(51, "d6", "4 mm", Some(52)),
+        parameter(61, "d7", "4 mm", Some(62)),
+    ];
+    let owners = [owner(42, 40), owner(52, 50), owner(62, 60)];
+    let holes = |scopes: &[DesignParameterScope]| {
+        let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes[..2]);
+        let inputs = Inputs {
+            parameters: &parameters,
+            owners: &owners,
+            scopes,
+            ordinals: crate::design::features::ordinals(scopes, &timelines),
+            ..Inputs::default()
+        };
+        let stated = read(&inputs, &mut vec![]).unwrap();
+        ["d5", "d6", "d7"].map(|name| {
+            let parameter = stated.iter().find(|parameter| parameter.name == name);
+            parameter.and_then(|parameter| parameter.hole.clone())
+        })
+    };
+    let hole_feature = Some(crate::ids::neutral_feature_id(&hole));
+    let one = [
+        hole.clone(),
+        extrude.clone(),
+        thread(40, 10),
+        thread(50, 20),
+    ];
+    assert_eq!(holes(&one), [hole_feature.clone(), None, None]);
+    let two = [
+        hole.clone(),
+        extrude.clone(),
+        thread(40, 10),
+        thread(50, 20),
+        thread(60, 10),
+    ];
+    assert_eq!(holes(&two), [None, None, None]);
+    let undecoded = |stream: &str| {
+        [
+            hole.clone(),
+            extrude.clone(),
+            thread(40, 10),
+            thread(50, 20),
+            DesignParameterScope::empty(
+                &format!("f3d:{stream}/BulkStream.dat:thread#60"),
+                DesignScopePayload::Thread(None),
+                60,
+            ),
+        ]
+    };
+    assert_eq!(holes(&undecoded("Design")), [None, None, None]);
+    assert_eq!(holes(&undecoded("Design2")), [hole_feature, None, None]);
+    let unlisted = [extrude, thread(40, 10), hole, thread(50, 20)];
+    assert_eq!(holes(&unlisted), [None, None, None]);
+}

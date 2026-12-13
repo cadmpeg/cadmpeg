@@ -188,6 +188,8 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
         let current = state(if missing_transition { 2 } else { 1 });
         let history = AsmHistory::new("f3d:test:history#1".into(), 0, None, false, Vec::new());
         let states = HashMap::new();
+        let histories = Vec::new();
+        let held = crate::history_records::HeldTopologies::new(&histories);
         let transition = FaceOperandTransition {
             scope: &scope,
             history: &history,
@@ -195,6 +197,7 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
             previous: &previous,
             topology: &topology,
             states: &states,
+            held: &held,
         };
         let mut withdrawals = Withdrawals::default();
         bind_historical_face_operand_candidates(

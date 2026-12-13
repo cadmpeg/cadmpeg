@@ -739,7 +739,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
         vec![
             (
                 history.states()[0].clone(),
-                history.topology(&history.states()[0]).cloned(),
+                history.topology(&history.states()[0]).as_deref().cloned(),
                 history.entity_versions(&history.states()[0]),
             ),
             (
@@ -781,7 +781,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
 #[test]
 fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
     let record = |index, name: &str, revision_id| AsmHistoryRecord {
-        id: format!("record-{index}-{name}"),
+        id: format!("record-{index}-{name}").into(),
         parent: "state".into(),
         revision_id,
         byte_offset: 0,
@@ -821,6 +821,15 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
         )
     };
 
+    let mut compact = history(vec![
+        record(3, "edge", Some(17)),
+        record(4, "edge", Some(18)),
+        record(4, "face", Some(19)),
+    ]);
+    compact.retain_state_headers();
+    assert!(compact.holds_state_headers_only());
+    assert_eq!(snapshot_edge_identity_revision(3, &compact), Some(17));
+    assert_eq!(snapshot_edge_identity_revision(4, &compact), None);
     assert_eq!(
         snapshot_edge_identity_revision(3, &history(vec![record(3, "edge", Some(17))])),
         Some(17)

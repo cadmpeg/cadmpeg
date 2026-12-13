@@ -910,7 +910,7 @@ impl SourceFidelity {
         self.annotations.append(other.annotations)?;
         self.file_digests.append(&mut other.file_digests);
         self.codec_digests.append(&mut other.codec_digests);
-        self.retained_records.append(&mut other.retained_records);
+        crate::annotations::merge_disjoint(&mut self.retained_records, &mut other.retained_records);
         self.cadir_stubs.append(&mut other.cadir_stubs);
         self.cadir_dropped.append(&mut other.cadir_dropped);
         self.cadir_parts.append(&mut other.cadir_parts);

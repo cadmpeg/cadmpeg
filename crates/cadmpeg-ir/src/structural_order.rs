@@ -127,6 +127,12 @@ impl<T: StructuralOrd + ?Sized> StructuralOrd for &T {
     }
 }
 
+impl<T: StructuralOrd + ?Sized> StructuralOrd for std::sync::Arc<T> {
+    fn structural_cmp(&self, other: &Self) -> Ordering {
+        (**self).structural_cmp(&**other)
+    }
+}
+
 impl<T: StructuralOrd + ?Sized> StructuralOrd for Box<T> {
     fn structural_cmp(&self, other: &Self) -> Ordering {
         (**self).structural_cmp(&**other)

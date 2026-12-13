@@ -95,8 +95,11 @@ fn parasolid_schema_evidence_emits_a_kernel_layer() {
         .find(|matched| matched.format() == PARASOLID_FORMAT)
         .expect("the framed Parasolid stream emits a layer");
 
-    assert_eq!(kernel.dialect().as_str(), "parasolid:sch-sw-33103");
-    assert_eq!(kernel.declared()["schema"], "SCH_SW_33103_11000");
+    assert_eq!(kernel.dialect().as_str(), "parasolid:format-13006");
+    assert_eq!(
+        kernel.declared()["schema"],
+        crate::test_support::parasolid::BODY_SCHEMA
+    );
     assert_eq!(kernel.instance(), None);
     assert_eq!(kernel.admission(), &Admission::Admitted);
 }
@@ -105,14 +108,18 @@ fn parasolid_schema_evidence_emits_a_kernel_layer() {
 fn format_13006_is_admitted_for_a_versioned_solidworks_host() {
     let description = b"boundary_polyline mesh";
     let schema = b"SCH_3201255_32001_13006";
-    let mut stream = b"PS\0\0".to_vec();
+    let mut stream = b"PS".to_vec();
     stream.extend(
-        u16::try_from(description.len())
-            .expect("description fits u16")
+        u32::try_from(description.len())
+            .expect("description fits u32")
             .to_be_bytes(),
     );
     stream.extend_from_slice(description);
-    stream.push(u8::try_from(schema.len()).expect("schema fits u8"));
+    stream.extend(
+        u32::try_from(schema.len())
+            .expect("schema fits u32")
+            .to_be_bytes(),
+    );
     stream.extend_from_slice(schema);
     stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
     stream.extend(6u32.to_be_bytes());
@@ -690,4 +697,32 @@ fn envelope_version_wins_and_each_storage_disagreement_is_reported() {
             .iter()
             .any(|loss| loss.message.contains(&format!("swVersion {version:?}"))));
     }
+}
+
+fn outer_version_losses(version: u32) -> Vec<String> {
+    let mut source = synthetic_sldprt();
+    source[4..8].copy_from_slice(&version.to_be_bytes());
+    let scan = scan(&source);
+    assert_eq!(scan.version, Some(version));
+    let mut losses = Vec::new();
+    classify_layers(&scan).append_losses(&mut losses);
+    losses
+        .into_iter()
+        .filter(|loss| loss.code == SldprtLossCode::SourceDialectUnverified.kind())
+        .map(|loss| loss.message)
+        .filter(|message| message.starts_with("the outer version word"))
+        .collect()
+}
+
+#[test]
+fn the_observed_outer_version_word_charges_no_assumption() {
+    assert!(outer_version_losses(4).is_empty());
+}
+
+#[test]
+fn another_outer_version_word_decodes_as_an_assumption() {
+    assert_eq!(
+        outer_version_losses(0x1234_5678),
+        ["the outer version word is 0x12345678, not the observed 0x00000004; the native block envelope grammar is applied as an assumption"]
+    );
 }

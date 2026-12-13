@@ -1,0 +1,300 @@
+//! The macro feature rule: a feature whose parts hold identity hops, strings, a frame and a
+//! component or a mesh.
+
+use super::super::reader::{bad, Reader, Res, V};
+use super::feature::{
+    block, body_selector, f64s, feature, isclass, objat, FFFEFF, PLANE_SELECTOR_TAIL, PMARK,
+};
+use super::sketch;
+
+/// The bytes between a macro feature's block and its mark record.
+const MACRO_HEAD: usize = 58;
+/// The most zero bytes before one of a macro feature part's icon names.
+const MACRO_ICON_GAP: usize = 64;
+/// The most bytes between a macro feature's hops and its mark record.
+const MACRO_HEAD_REACH: usize = 256;
+/// The most u32 words before one of a macro feature's further hops.
+const MACRO_HOP_WORDS: usize = 8;
+/// The largest of those words.
+const MACRO_HOP_WORD_MAX: u32 = 4096;
+/// The strings a macro feature writes after its mark record.
+const MACRO_STRINGS: usize = 12;
+/// The most zero bytes before a macro feature's component lead.
+const MACRO_ZERO_REACH: usize = 64;
+/// The words that open a macro feature's counted component lead: u32 `4`, `16` and `1`.
+const MACRO_LEAD_HEAD: [u8; 12] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
+/// The most words a macro feature's counted component lead lists.
+const MACRO_LEAD_WORDS: u32 = 64;
+
+/// The word count of a macro feature's counted component lead at `at`: the head, a u32 count *k*,
+/// *k* u32 words and u16 *k* before the *k* components.
+fn macro_lead_words(r: &Reader<'_>, at: usize) -> Option<usize> {
+    if !r.eq(at, &MACRO_LEAD_HEAD) {
+        return None;
+    }
+    let k = r
+        .pu32(at + MACRO_LEAD_HEAD.len())
+        .ok()
+        .filter(|k| (1..=MACRO_LEAD_WORDS).contains(k))?;
+    let words = usize::try_from(k).ok()?;
+    let end = at + MACRO_LEAD_HEAD.len() + 4 + 4 * words;
+    (r.pu16(end).ok().map(u32::from) == Some(k) && objat(r, end + 2)).then_some(words)
+}
+
+/// The words before a macro feature's component, before a u32 flag and u16 `1`.
+const MACRO_COMPONENT_LEAD: [u8; 16] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+
+/// `moMacroFeature_c`: a feature whose block is followed by one or more
+/// parts; each later part opens with its own feature block.
+pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
+    let head = feature(r, "moMacroFeature_c")?;
+    if r.p >= r.len() {
+        return Ok(head);
+    }
+    let mut parts = vec![macro_part(r)?];
+    loop {
+        let mut z = 0;
+        while r.zeros(r.p + z, 1) && z < MACRO_ZERO_REACH {
+            z += 1;
+        }
+        if r.p + z + 2 > r.len() || objat(r, r.p + z) {
+            r.skip(z);
+            break;
+        }
+        let saved = r.snapshot();
+        if block(r, "moMacroFeature_c", false).is_err() {
+            r.restore(saved);
+            break;
+        }
+        parts.push(macro_part(r)?);
+    }
+    Ok(V::map([("head", head), ("parts", V::List(parts))]))
+}
+
+/// A macro-feature part's mesh: the vertex count twice, the vertices (u32
+/// `3` and three f64), the face count twice and the faces (u32 `3` and three
+/// u32 vertex indices).
+fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
+    let mut counts = Vec::new();
+    for (stride, what) in [(MESH_VERTEX, "mesh vertex"), (MESH_FACE, "mesh face")] {
+        let n = r.u32()?;
+        if r.u32()? != n {
+            return Err(bad(format!("{what} counts differ at +{}", r.p)));
+        }
+        let len = usize::try_from(n)
+            .ok()
+            .and_then(|n| n.checked_mul(stride))
+            .filter(|&len| r.p + len <= r.len())
+            .ok_or_else(|| bad(format!("{what} count {n}")))?;
+        if n != 0 && !r.eq(r.p, &[3, 0, 0, 0]) {
+            return Err(bad(format!("{what} record at +{}", r.p)));
+        }
+        r.skip(len);
+        counts.push(V::from(n));
+    }
+    Ok(V::map([("mesh", V::List(counts))]))
+}
+
+/// The bytes one mesh vertex writes: u32 `3` and three f64.
+const MESH_VERTEX: usize = 28;
+/// The bytes one mesh face writes: u32 `3` and three u32.
+const MESH_FACE: usize = 16;
+
+/// One macro-feature part: 58 bytes, a mark record, twelve strings, u32 `0`,
+/// a 3x3 rotation, u32 `1` or `0`, an identifier, a translation, a scale, zero
+/// bytes, the component lead and a component, zero bytes, u32 `1` and the
+/// icon paths.
+fn macro_part(r: &mut Reader<'_>) -> Res<V> {
+    let mut hops = Vec::new();
+    let n = r.pu16(r.p)?;
+    if n != 0 && super::refs::hop_at(r, r.p + 2) {
+        // A u16 count and that many identity hops of the macro's faces.
+        r.skip(2);
+        for _ in 0..n {
+            hops.push(V::from(r.ptr(None)?));
+        }
+        // Further hops, each after up to eight small u32 words, and further counted hop lists.
+        loop {
+            if r.pu16(r.p).is_ok_and(|n| n != 0 && n & 0x8000 == 0)
+                && super::refs::hop_at(r, r.p + 2)
+                && !super::refs::hop_at(r, r.p)
+            {
+                hops.push(V::from(r.u16()?));
+                continue;
+            }
+            let Some(words) = (0..=MACRO_HOP_WORDS).find(|&k| {
+                (0..k).all(|i| r.pu32(r.p + 4 * i).is_ok_and(|w| w <= MACRO_HOP_WORD_MAX))
+                    && super::refs::hop_at(r, r.p + 4 * k)
+            }) else {
+                break;
+            };
+            for _ in 0..words {
+                hops.push(V::from(r.u32()?));
+            }
+            hops.push(V::from(r.ptr(None)?));
+        }
+        let Some(at) =
+            (r.p..r.p + MACRO_HEAD_REACH).find(|&q| isclass(r, q, PMARK).unwrap_or(false))
+        else {
+            return Err(bad(format!(
+                "macro feature mark record after the hops at +{}",
+                r.p
+            )));
+        };
+        r.p = at;
+    } else {
+        r.skip(MACRO_HEAD);
+    }
+    r.ptr(Some(PMARK))?;
+    let mut strings = Vec::new();
+    for _ in 0..MACRO_STRINGS {
+        while r.zeros(r.p, 1) && !r.eq(r.p, &FFFEFF) {
+            r.skip(1);
+        }
+        strings.push(V::Str(r.cstring()?));
+    }
+    let word = r.u32()?;
+    let rotation = f64s(r, 9)?;
+    if r.u32()? > 1 {
+        return Err(bad(format!("macro feature u32 1 at +{}", r.p - 4)));
+    }
+    r.u32()?;
+    let translation = f64s(r, 3)?;
+    let scale = r.f64()?;
+    let mut z = 0;
+    while r.zeros(r.p + z, 1) && z < MACRO_ZERO_REACH {
+        z += 1;
+    }
+    let lead = r.p + z;
+    let ids = r.pu16(lead).map_or(0, usize::from);
+    let counted = if macro_lead_words(r, lead).is_some() {
+        Some(None)
+    } else {
+        (ids > 0 && macro_lead_words(r, lead + 2 + 2 * ids).is_some()).then_some(Some(ids))
+    };
+    let component = if let Some(ids) = counted {
+        // An optional u16 count and that many u16 identifiers, then the counted lead.
+        r.skip(z);
+        let mut values = Vec::new();
+        if let Some(ids) = ids {
+            r.skip(2);
+            for _ in 0..ids {
+                values.push(V::from(r.u16()?));
+            }
+        }
+        let k = macro_lead_words(r, r.p).ok_or_else(|| bad("macro feature lead"))?;
+        r.skip(MACRO_LEAD_HEAD.len() + 4);
+        for _ in 0..k {
+            values.push(V::from(r.u32()?));
+        }
+        let components = r.u16()?;
+        for _ in 0..components {
+            if !objat(r, r.p) {
+                // The icon names follow the last component.
+                break;
+            }
+            values.push(V::from(r.ptr(None)?));
+        }
+        V::List(values)
+    } else if r.eq(lead, &MACRO_COMPONENT_LEAD)
+        && r.pu32(lead + MACRO_COMPONENT_LEAD.len())? <= 1
+        && r.eq(lead + MACRO_COMPONENT_LEAD.len() + 4, &[1, 0])
+    {
+        r.skip(z + MACRO_COMPONENT_LEAD.len() + 6);
+        V::from(r.ptr(None)?)
+    } else {
+        r.skip(z);
+        macro_mesh(r)?
+    };
+    let mut maps = Vec::new();
+    loop {
+        let mut z = 0;
+        while r.zeros(r.p + z, 1) {
+            z += 1;
+        }
+        if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &FFFEFF)) {
+            break;
+        }
+        // A named value map: u16 *n* and *n* names, the counted lead, u16 *k* and *k* values.
+        r.skip(z);
+        let n = r.u16()?;
+        let mut names = Vec::new();
+        for _ in 0..n {
+            names.push(V::Str(r.cstring()?));
+        }
+        if !r.eq(r.p, &MACRO_LEAD_HEAD) {
+            return Err(bad(format!("macro feature map lead at +{}", r.p)));
+        }
+        r.skip(MACRO_LEAD_HEAD.len());
+        let k = r.u32()?;
+        if k > MACRO_LEAD_WORDS {
+            return Err(bad("macro feature map word count"));
+        }
+        let mut words = Vec::new();
+        for _ in 0..k {
+            words.push(V::from(r.u32()?));
+        }
+        let values = r.u16()?;
+        let mut strings = Vec::new();
+        for _ in 0..values {
+            strings.push(V::Str(r.cstring()?));
+        }
+        maps.push(V::map([
+            ("names", V::List(names)),
+            ("words", V::List(words)),
+            ("values", V::List(strings)),
+        ]));
+    }
+    while r.zeros(r.p, 1) {
+        r.skip(1);
+    }
+    if !r.eq(r.p, &FFFEFF) {
+        r.expect_bytes(&[1, 0, 0, 0], "macro feature icons u32 1")?;
+    }
+    let mut objects = Vec::new();
+    if !maps.is_empty() {
+        // The part's bodies, dimensions and reference planes before its icon names.
+        loop {
+            let mut z = 0;
+            while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {
+                z += 1;
+            }
+            if !objat(r, r.p + z) {
+                break;
+            }
+            r.skip(z);
+            objects.push(V::from(r.ptr(None)?));
+            if sketch::body_selector_at(r, r.p) {
+                // A body's selector, then u16 `0`, a u32 flag, a byte and a u16.
+                body_selector(r)?;
+                if r.zeros(r.p, 2) && objat(r, r.p + PLANE_SELECTOR_TAIL) {
+                    r.skip(PLANE_SELECTOR_TAIL);
+                }
+            }
+        }
+    }
+    let mut icons = Vec::new();
+    loop {
+        let mut z = 0;
+        while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {
+            z += 1;
+        }
+        if !r.eq(r.p + z, &FFFEFF) {
+            break;
+        }
+        r.skip(z);
+        icons.push(V::Str(r.cstring()?));
+    }
+    Ok(V::map([
+        ("strings", V::List(strings)),
+        ("word", V::from(word)),
+        ("hops", V::List(hops)),
+        ("maps", V::List(maps)),
+        ("objects", V::List(objects)),
+        ("rotation", V::List(rotation)),
+        ("translation", V::List(translation)),
+        ("scale", V::from(scale)),
+        ("component", component),
+        ("icons", V::List(icons)),
+    ]))
+}

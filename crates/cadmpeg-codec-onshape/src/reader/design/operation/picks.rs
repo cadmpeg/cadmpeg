@@ -282,11 +282,12 @@ pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<Ordere
         path.entities
             .iter()
             .map(|curve| {
-                context
+                let owner = context
                     .entities
-                    .contains_key(curve.as_str())
-                    .then(|| pick(PickTarget::SketchEntity(curve.clone())))
-                    .ok_or("a path curve is not stated in the design")
+                    .get(curve.as_str())
+                    .ok_or("a path curve is not stated in the design")?;
+                stated_before(owner, context)?;
+                Ok(pick(PickTarget::SketchEntity(curve.clone())))
             })
             .collect::<Mapping<_>>()?,
     )

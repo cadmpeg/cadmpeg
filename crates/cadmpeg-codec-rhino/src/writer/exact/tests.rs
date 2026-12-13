@@ -122,6 +122,27 @@ fn analytic_patches_equal_their_carriers() {
 }
 
 #[test]
+fn a_torus_with_a_reversed_parameter_frame_has_the_patch_of_its_stated_parameters() {
+    let origin = Point3::new(1.0, -2.0, 0.5);
+    for minor in [1.0, -1.0] {
+        let standard =
+            TorusSurface::try_new(origin, axis(), reference(), 4.0, minor).expect("torus fixture");
+        let reversed = TorusSurface::with_parameter_frame_reversed(
+            standard.center(),
+            *standard.frame(),
+            standard.major_radius(),
+            standard.minor_radius(),
+            true,
+        );
+        assert_patch_equals(
+            &SolvedSurfaceGeometry::Torus(reversed),
+            [-0.5, 2.5],
+            [0.2, 4.0],
+        );
+    }
+}
+
+#[test]
 fn a_periodic_curve_is_clamped_across_its_seam() {
     let points = [
         Point3::new(1.0, 0.0, 0.0),

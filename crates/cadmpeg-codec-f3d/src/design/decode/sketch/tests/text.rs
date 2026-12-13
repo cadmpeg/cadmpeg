@@ -645,6 +645,44 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_and_construction_reading
 }
 
 #[test]
+fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
+    let (bytes, meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
+    let tail_at = live_curve_at + 133 + 96;
+    for fixed in [0, 1] {
+        let mut tail = Vec::new();
+        for reference in [10u32, 11] {
+            tail.push(1);
+            tail.extend_from_slice(&reference.to_le_bytes());
+            tail.extend_from_slice(&[0; 6]);
+        }
+        tail.extend_from_slice(&[0, 0, fixed, 7, 8, 9, 0]);
+        tail.extend_from_slice(&1u32.to_le_bytes());
+        tail.push(0);
+        let mut line = bytes.clone();
+        line.splice(tail_at..tail_at, tail.iter().copied());
+        let mut line_meta = meta.clone();
+        for record in &mut line_meta.records {
+            if record.bulk_offset > u64_from_index(tail_at) {
+                record.bulk_offset += u64_from_index(tail.len());
+            }
+        }
+        let mut losses = Vec::new();
+        let curves = decode_sketch_curve_identities_from_stream(
+            &line,
+            &line_meta,
+            "Design/BulkStream.dat",
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .expect("indexed sketch curves with a two-reference tail");
+        assert_eq!(curves[0].tail_marker, Some(0), "fixed byte {fixed}");
+        assert_eq!(curves[0].construction, Some(false), "fixed byte {fixed}");
+        assert_eq!(curves[0].fixed, Some(fixed == 1), "fixed byte {fixed}");
+        assert!(losses.is_empty(), "fixed byte {fixed}: {losses:?}");
+    }
+}
+
+#[test]
 fn sketch_text_record_decodes_typed_content_and_metrics() {
     let bytes = sketch_text_record(
         &[

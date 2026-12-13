@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for archive metadata without object decoding. `RhinoCodec::inspect` returns chunk and table structure.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for archive metadata without object decoding. `RhinoCodec::inspect` returns chunk and table structure.
 
 ## Format and transfer
 

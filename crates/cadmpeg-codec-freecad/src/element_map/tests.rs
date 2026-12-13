@@ -208,7 +208,7 @@ fn parses_side_entry_headers() {
     assert_eq!(map.map_id, 1);
 }
 
-fn legacy_entry(name: &str, data: &[u8]) -> EntryRecord {
+fn legacy_entry(name: &str, data: &[u8]) -> EntryRecord<'static> {
     crate::test_support::entry_record(
         crate::native::native_id("entry", name),
         name.into(),

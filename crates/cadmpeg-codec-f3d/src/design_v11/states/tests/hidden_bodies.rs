@@ -341,6 +341,7 @@ fn head_reads(
     let pairs = std::collections::HashMap::new();
     let mut losses = Vec::new();
     let reader = Reader {
+        projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,
         fidelity: &no_fidelity(),

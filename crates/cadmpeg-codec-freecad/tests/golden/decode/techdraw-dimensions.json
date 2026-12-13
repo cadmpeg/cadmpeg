@@ -5512,7 +5512,6 @@
           "applications": 20,
           "attachments": 3,
           "byte_coverage": 1,
-          "carrier_census": 3,
           "document": 1,
           "drawings": 17,
           "element_maps": 0,
@@ -5527,7 +5526,6 @@
           "physical_ledger": 134,
           "product_nodes": 0,
           "properties": 559,
-          "shape_payloads": 3,
           "string_tables": 1
         }
       },
@@ -5536,11 +5534,10 @@
           "annotations": "6526a82697f7a9c88ee92044c6107869531a9189865fdbd58bdb2b5425b0abb5",
           "applications": "4119a580abd3591ba024dd71d8067e02b3943a874e2da1d87bf04d1bbff5ebed",
           "byte_coverage": "f6c582ff783391222c9ec61ace1b63e8f304e04520ed54c95fd80e055361d9cb",
-          "carrier_census": "cf6a7b2be57c23d78f613764e483a421c8bbe0ac8148b0ada4508952599e7f5f",
           "document": "fad8d8e5f9dbccc60a4db48872ff2b15db30e79404f30425ae309e44002b119b",
           "drawings": "1b708ba9f3697272722e1595775fcba3c50f77bfaa94722c72008a0d482f2b56",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "cd53d52cd56f4e3cef9b6a3efc7e4b69ce064e207e4298fff4236a866afe21a5",
+          "entries": "9f14582f8e09a64b13026a5aaa097ec61f16b3fcddf3abca98508978caf79c6b",
           "extensions": "ba8bbc286e43722b4b1599f5e34612afb47138a3f59e8bc3e759bdb3b94ca958",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -5551,7 +5548,6 @@
           "physical_ledger": "2d969352ad52050acca2a18d93f9a05060e6dd80257942365b822c235edd1bc4",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "74863c73baa0bfa397dce4fc41f2a06d71cd03483c26951886a9e668fead1792",
-          "shape_payloads": "deeb3f3c99cbde37767d9313ddc2793993ae27296801dcd804836af0d44e28a2",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
       },

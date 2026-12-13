@@ -521,9 +521,9 @@ fn construction_role_string_on_a_body_charges_a_construction_loss() {
 #[test]
 fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
     let entries = [
-        test_support::body_entry(0x0020_0803, 2, 7, "Body_A"),
-        test_support::body_entry(0x0020_0003, 2, 8, "Body_B"),
-        test_support::body_entry(0x0020_0003, 1, 1, "Block_1"),
+        test_support::body_entry(0x0030_0803, 2, 7, "Body_A"),
+        test_support::body_entry(0x0030_0003, 2, 8, "Body_B"),
+        test_support::body_entry(0x0030_0003, 1, 1, "Block_1"),
     ]
     .concat();
     let visible = |identifier: Option<f64>, entries: &[u8]| {
@@ -592,13 +592,55 @@ fn unreadable_partition_preserves_another_partition() {
 }
 
 #[test]
-fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists() {
     let mut partition = test_support::sphere_partition();
     let schema = partition
         .windows(13)
         .position(|window| window == b"SCH_999_13006")
         .unwrap();
     partition[schema + 8..schema + 13].copy_from_slice(b"12006");
+    let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_geometry_valid(result.ir());
+    let losses = &result.report().losses;
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()),
+        "{losses:?}"
+    );
+    let assumed: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code
+                == crate::loss::SolidEdgeLossCode::KernelSchemaFieldsAssumed
+                    .note("")
+                    .code
+        })
+        .collect();
+    let [assumed] = assumed.as_slice() else {
+        panic!("one loss states the assumed field lists: {losses:?}");
+    };
+    assert!(assumed.message.contains("12006"), "{}", assumed.message);
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let pinned = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("a pinned decode admits assumed field lists");
+    assert_eq!(pinned.ir().geometry.bodies.len(), 2);
+}
+
+#[test]
+fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+    let mut partition = test_support::sphere_partition();
+    let schema = partition
+        .windows(13)
+        .position(|window| window == b"SCH_999_13006")
+        .unwrap();
+    partition[schema + 8..schema + 13].copy_from_slice(b"14006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
     let result = SolidEdgeCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
@@ -934,7 +976,7 @@ fn a_container_decode_states_the_modeller_precision() {
                 test_support::sphere_partition(),
             ])),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1380,7 +1422,7 @@ fn full_decode_states_the_feature_order_as_one_timeline() {
     let codes = loss_codes(&result);
     for code in [
         "feature.operands-pending",
-        "feature.rollback-unread",
+        "feature.suppression-unread",
         "feature.kind-unknown",
         "body.decode-pending",
     ] {
@@ -1391,6 +1433,7 @@ fn full_decode_states_the_feature_order_as_one_timeline() {
         );
     }
     assert!(!codes.iter().any(|code| code == "feature.storage-unread"));
+    assert!(!codes.iter().any(|code| code == "feature.rollback-unread"));
 }
 
 #[test]
@@ -1478,6 +1521,307 @@ fn full_decode_states_folder_members_as_features_and_reports_the_folder() {
     let codes = loss_codes(&result);
     assert!(codes.iter().any(|code| code == "feature.folder-unread"));
     assert!(!codes.iter().any(|code| code == "feature.kind-unknown"));
+}
+
+/// The timeline container and the suppressed state of its features.
+fn timeline_of(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> (&cadmpeg_ir::design::container::Container, Vec<Option<bool>>) {
+    use cadmpeg_ir::design::dimension::Dimension;
+    let design = &result.ir().design;
+    let suppressed = design
+        .features
+        .iter()
+        .map(|feature| match &feature.suppressed {
+            Some(Dimension::Literal(value)) => Some(*value),
+            _ => None,
+        })
+        .collect();
+    (&design.containers[0], suppressed)
+}
+
+#[test]
+fn full_decode_states_suppression_from_the_part_state_word() {
+    use test_support::Feature;
+
+    let result = decode(test_support::feature_document(&[
+        Feature::PartState("JMProtrusionFunction", 0x10),
+        Feature::PartState("JMCutoutFunction", 0x00),
+        Feature::PartState("JMHoleFunction", 0x02),
+    ]));
+    let (_, suppressed) = timeline_of(&result);
+    assert_eq!(suppressed, vec![Some(true), Some(false), Some(false)]);
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "feature.suppression-unread"));
+}
+
+#[test]
+fn full_decode_states_group_suppression_from_the_group_state_word() {
+    use test_support::Feature;
+
+    let result = decode(test_support::feature_document(&[
+        Feature::GroupState(1),
+        Feature::GroupState(0),
+        Feature::PartState("JMHoleFunction", 0x10),
+    ]));
+    let (_, suppressed) = timeline_of(&result);
+    assert_eq!(suppressed, vec![Some(true), Some(false), Some(true)]);
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "feature.suppression-unread"));
+}
+
+#[test]
+fn full_decode_names_a_folder_from_the_names_stream() {
+    use cadmpeg_ir::design::container::Container;
+    use test_support::Feature;
+
+    // The folder is object 11.
+    let features = [
+        Feature::Part("JMProtrusionFunction"),
+        Feature::Folder(&[12, 13]),
+        Feature::Part("JMCutoutFunction"),
+        Feature::Part("JMHoleFunction"),
+    ];
+    let result = decode(test_support::feature_document_named(
+        &features,
+        None,
+        &[(10, "Protrusion 1"), (11, "Housing"), (12, "Cut 1")],
+    ));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&result) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].name.as_deref(), Some("Housing"));
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "feature.folder-name-unread"));
+    // A names stream with no record of the folder leaves it unnamed.
+    let result = decode(test_support::feature_document_named(
+        &features,
+        None,
+        &[(10, "Protrusion 1")],
+    ));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&result) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert_eq!(folders[0].name, None);
+    assert_eq!(
+        loss_codes(&result)
+            .iter()
+            .filter(|code| *code == "feature.folder-name-unread")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn full_decode_reports_one_suppression_note_for_unreadable_states() {
+    use test_support::Feature;
+
+    let result = decode(test_support::feature_document(&[
+        Feature::Group,
+        Feature::Group,
+    ]));
+    let (_, suppressed) = timeline_of(&result);
+    assert_eq!(suppressed, vec![None, None]);
+    let codes = loss_codes(&result);
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| *code == "feature.suppression-unread")
+            .count(),
+        1
+    );
+}
+
+fn rollback_of(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> Option<cadmpeg_ir::design::container::Rollback> {
+    use cadmpeg_ir::design::container::Container;
+    let (Container::Ordered { rollback, .. }, _) = timeline_of(result) else {
+        panic!("the timeline is an ordered container");
+    };
+    rollback.clone()
+}
+
+#[test]
+fn full_decode_states_rollback_from_the_navigator_last_feature() {
+    use cadmpeg_ir::design::container::{Container, Rollback};
+    use test_support::Feature;
+
+    let features = [
+        Feature::Part("JMProtrusionFunction"),
+        Feature::Part("JMCutoutFunction"),
+        Feature::Part("JMHoleFunction"),
+    ];
+    // The middle feature is the last built one: the final feature is rolled
+    // back.
+    let result = decode(test_support::feature_document_last(&features, Some(11)));
+    let (Container::Ordered { members, .. }, _) = timeline_of(&result) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert_eq!(
+        rollback_of(&result),
+        Some(Rollback::Before(members[2].clone()))
+    );
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "feature.rollback-unread"));
+    // The final feature is the last built one: nothing is rolled back.
+    let result = decode(test_support::feature_document_last(&features, Some(12)));
+    assert_eq!(rollback_of(&result), Some(Rollback::End));
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "feature.rollback-unread"));
+    // An identifier that no listed feature carries states no rollback and a loss.
+    let result = decode(test_support::feature_document_last(&features, Some(99)));
+    assert_eq!(rollback_of(&result), None);
+    assert_eq!(
+        loss_codes(&result)
+            .iter()
+            .filter(|code| *code == "feature.rollback-unread")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn full_decode_states_a_folder_over_consecutive_features() {
+    use cadmpeg_ir::design::container::Container;
+    use test_support::Feature;
+
+    // Object identifiers are 10 + the listed position: the folder is 11, its
+    // members 12 and 13 are timeline features 1 and 2.
+    let result = decode(test_support::feature_document(&[
+        Feature::Part("JMProtrusionFunction"),
+        Feature::Folder(&[12, 13]),
+        Feature::Part("JMCutoutFunction"),
+        Feature::Part("JMHoleFunction"),
+    ]));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&result) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert_eq!(folders.len(), 1);
+    assert_eq!((folders[0].first, folders[0].last), (1, 2));
+    assert_eq!(folders[0].name, None);
+    let codes = loss_codes(&result);
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| *code == "feature.folder-name-unread")
+            .count(),
+        1
+    );
+    assert!(!codes.iter().any(|code| code == "feature.folder-unread"));
+}
+
+#[test]
+fn full_decode_reports_a_folder_that_is_not_a_run_of_features() {
+    use cadmpeg_ir::design::container::Container;
+    use test_support::Feature;
+
+    let cases: [&[Feature<'_>]; 2] = [
+        // Members 10 and 13 are timeline features 0 and 2.
+        &[
+            Feature::Part("JMProtrusionFunction"),
+            Feature::Folder(&[10, 13]),
+            Feature::Part("JMCutoutFunction"),
+            Feature::Part("JMHoleFunction"),
+        ],
+        // The pair marker is 2.
+        &[
+            Feature::FolderBadMarker(&[11]),
+            Feature::Part("JMCutoutFunction"),
+        ],
+    ];
+    for features in cases {
+        let result = decode(test_support::feature_document(features));
+        let (Container::Ordered { folders, .. }, _) = timeline_of(&result) else {
+            panic!("the timeline is an ordered container");
+        };
+        assert!(folders.is_empty());
+        let codes = loss_codes(&result);
+        assert_eq!(
+            codes
+                .iter()
+                .filter(|code| *code == "feature.folder-unread")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn full_decode_reports_each_unreadable_feature_when_none_decode() {
+    let objects = [test_support::Object {
+        id: 5,
+        form: 0,
+        flags: 0,
+        body: test_support::navigator_body([1, 2, 3], &[44, 45]),
+    }];
+    let (cluster, map) = test_support::cluster_and_map(&objects);
+    let result = decode(test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", test_support::type_table(&["Nav"], &[])),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert_eq!(
+        loss_codes(&result)
+            .iter()
+            .filter(|code| *code == "feature.storage-unread")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn only_folder_navigator_reports_no_feature() {
+    let result = decode(test_support::feature_document(&[
+        test_support::Feature::Other("CLSID_JMFeatureGroup"),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"
+            && loss.message.contains("state no feature")));
+}
+
+#[test]
+fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
+    for number in [5, 87, 106] {
+        let result = decode_partition(test_support::role_partition(
+            "MONIKER/BODY_ID_ATTRIB",
+            &format!("SE 7.0.0.1 Type{number}"),
+        ));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::BodyRoleAssumed
+        ));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "body.role-assumed"
+                && loss.message.contains(&number.to_string())));
+    }
+}
+
+#[test]
+fn empty_display_stream_reports_unread_state() {
+    let result = decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PartsLiteData", Vec::new()),
+    ]));
+    assert!(charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::BodyDisplayUnread
+    ));
 }
 
 #[test]

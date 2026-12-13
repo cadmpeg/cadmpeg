@@ -5,6 +5,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -27,6 +28,11 @@ pub(crate) struct AsmHistory {
     states: Vec<AsmDeltaState>,
     pub(crate) topology_scope: AsmTopologyScope,
     pub(crate) materialized: MaterializedTopologies,
+    /// Framing errors of the history records that
+    /// [`Self::retain_state_headers`] dropped, in record order.
+    framing_errors: Vec<String>,
+    pub(crate) changes: Vec<cadmpeg_asm::history::DeltaStateView<'static>>,
+    snapshot_edges: Vec<(u64, u64)>,
 }
 
 impl AsmHistory {
@@ -45,6 +51,9 @@ impl AsmHistory {
             states,
             topology_scope: AsmTopologyScope::Complete,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         }
     }
 
@@ -63,6 +72,85 @@ impl AsmHistory {
 
     pub(crate) fn history_entry_count(&self) -> Option<i64> {
         self.preamble.map(|preamble| preamble.history_entry_count)
+    }
+
+    /// The errors of the history records whose framing failed, in record
+    /// order, including those of records that were dropped.
+    pub(crate) fn framing_errors(&self) -> impl Iterator<Item = &str> {
+        self.framing_errors.iter().map(String::as_str).chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .filter_map(AsmHistoryRecord::framing_error),
+        )
+    }
+
+    /// Drops the bulletin boards and history records of every state and
+    /// keeps the framing errors of the records. The source image holds the
+    /// bytes of both verbatim.
+    pub(crate) fn retain_state_headers(&mut self) {
+        self.snapshot_edges = self.snapshot_records().collect();
+        self.changes = self
+            .states
+            .iter()
+            .map(|state| cadmpeg_asm::history::DeltaStateView {
+                state_id: state.state_id,
+                node_index: state.node_index,
+                previous_ref: state.previous_ref,
+                next_ref: state.next_ref,
+                changes: state
+                    .bulletin_boards
+                    .iter()
+                    .flat_map(|board| &board.changes)
+                    .map(|change| crate::history::entity_change(change.kind))
+                    .collect(),
+                records: Vec::new(),
+            })
+            .collect();
+        for state in &mut self.states {
+            self.framing_errors.extend(
+                state
+                    .records
+                    .iter()
+                    .filter_map(AsmHistoryRecord::framing_error)
+                    .map(str::to_owned),
+            );
+            state.bulletin_boards = Vec::new();
+            state.records = Vec::new();
+        }
+    }
+
+    pub(crate) fn snapshot_records(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.snapshot_edges.iter().copied().chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .map(|record| {
+                    let index = match &record.framing {
+                        AsmHistoryRecordFraming::Framed { index, .. } => *index,
+                        AsmHistoryRecordFraming::Opaque { .. } => 0,
+                    };
+                    // Non-edges also disqualify a duplicate index.
+                    let revision = record
+                        .revision_id
+                        .filter(|_| record.name() == "edge")
+                        .and_then(|id| u64::try_from(id).ok())
+                        .unwrap_or_default();
+                    (index, revision)
+                }),
+        )
+    }
+
+    pub(crate) fn release_selection_inputs(&mut self) {
+        self.snapshot_edges = Vec::new();
+        self.changes = Vec::new();
+    }
+
+    /// Whether the states keep no bulletin board and no history record.
+    pub(crate) fn holds_state_headers_only(&self) -> bool {
+        self.states
+            .iter()
+            .all(|state| state.bulletin_boards.is_empty() && state.records.is_empty())
     }
 }
 
@@ -114,6 +202,9 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
             states: wire.states,
             topology_scope: wire.topology_scope,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         })
     }
 }
@@ -712,8 +803,8 @@ pub(crate) struct AsmHistoricalTopologyDelta {
 #[cfg_attr(not(test), derive(Clone))]
 #[serde(try_from = "AsmHistoryRecordWire")]
 pub(crate) struct AsmHistoryRecord {
-    pub(crate) id: String,
-    pub(crate) parent: String,
+    pub(crate) id: SharedText,
+    pub(crate) parent: SharedText,
     pub(crate) revision_id: Option<i64>,
     pub(crate) byte_offset: u64,
     pub(crate) framing: AsmHistoryRecordFraming,
@@ -814,8 +905,8 @@ impl AsmHistoryRecord {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 struct AsmHistoryRecordWire {
-    id: String,
-    parent: String,
+    id: SharedText,
+    parent: SharedText,
     /// Construction-history revision identity paired from the ordered
     /// old-reference run; absent only for the stream terminator or an opaque
     /// snapshot whose pairing cannot be established.
@@ -902,10 +993,92 @@ impl From<AsmHistoryRecord> for AsmHistoryRecordWire {
     }
 }
 
+/// The text of a native record id or parent reference.
+///
+/// A clone shares the text: a record's parent shares its owner's id, and the
+/// native record and annotation of a record share its id
+/// ([`cadmpeg_ir::ids::Identity::from_shared`]). Validation as an identity
+/// happens where the native record is built, as for any other record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SharedText(Arc<str>);
+
+impl SharedText {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The shared text, for an identity that keeps the same allocation.
+    pub(crate) fn shared(&self) -> Arc<str> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl std::ops::Deref for SharedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for SharedText {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SharedText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl From<&str> for SharedText {
+    fn from(text: &str) -> Self {
+        Self(Arc::from(text))
+    }
+}
+
+impl From<String> for SharedText {
+    fn from(text: String) -> Self {
+        Self(Arc::from(text))
+    }
+}
+
+impl PartialEq<str> for SharedText {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for SharedText {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for SharedText {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl Serialize for SharedText {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AsmBulletinBoard {
-    pub(crate) id: String,
-    pub(crate) parent: String,
+    pub(crate) id: SharedText,
+    pub(crate) parent: SharedText,
     pub(crate) byte_offset: u64,
     pub(crate) owner_ref: i64,
     pub(crate) number: i64,
@@ -916,8 +1089,8 @@ pub(crate) struct AsmBulletinBoard {
 #[cfg_attr(not(test), derive(Clone))]
 #[serde(try_from = "AsmEntityChangeSerde")]
 pub(crate) struct AsmEntityChange {
-    pub(crate) id: String,
-    pub(crate) parent: String,
+    pub(crate) id: SharedText,
+    pub(crate) parent: SharedText,
     pub(crate) byte_offset: u64,
     pub(crate) kind: AsmEntityChangeKind,
 }
@@ -1007,8 +1180,8 @@ impl AsmEntityChange {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 struct AsmEntityChangeSerde {
-    id: String,
-    parent: String,
+    id: SharedText,
+    parent: SharedText,
     byte_offset: u64,
     kind: AsmEntityChangeKindWire,
     #[serde(
@@ -1587,5 +1760,7 @@ pub(crate) enum AsmTransitionError {
     Allocation,
 }
 
-pub(crate) use chain::{AsmStateSnapshot, CachedRecordArchive, MaterializedTopologies};
+pub(crate) use chain::{
+    AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
+};
 mod chain;

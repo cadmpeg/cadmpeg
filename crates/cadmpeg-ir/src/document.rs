@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
 use cadmpeg_core::CodecError;
 
@@ -45,6 +45,7 @@ mod legacy;
 mod one_zero;
 pub mod procedural;
 pub mod read;
+mod records;
 
 struct UnknownProjection<T>(T);
 
@@ -410,13 +411,7 @@ macro_rules! model_write_value {
         if $model.procedural_surfaces.is_empty() {
             Vec::new()
         } else {
-            let owners =
-                crate::hash::procedural_owners($model.surfaces.iter().filter_map(|carrier| {
-                    carrier
-                        .geometry
-                        .procedural_construction()
-                        .map(|construction| (construction.as_str(), &carrier.id))
-                }));
+            let owners = $model.procedural_surface_owners();
             $model
                 .procedural_surfaces
                 .iter()
@@ -431,13 +426,7 @@ macro_rules! model_write_value {
         if $model.procedural_curves.is_empty() {
             Vec::new()
         } else {
-            let owners =
-                crate::hash::procedural_owners($model.curves.iter().filter_map(|carrier| {
-                    carrier
-                        .geometry
-                        .procedural_construction()
-                        .map(|construction| (construction.as_str(), &carrier.id))
-                }));
+            let owners = $model.procedural_curve_owners();
             $model
                 .procedural_curves
                 .iter()
@@ -728,6 +717,7 @@ macro_rules! declare_topology {
         struct TopologyWriteWire<'a> {
             $(
                 $(#[$attribute])*
+                #[serde(serialize_with = "crate::document::records::records")]
                 $field: model_write_type!($field, $ty, 'a),
             )*
         }
@@ -875,7 +865,7 @@ macro_rules! declare_topology {
         /// Every topology arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedTopology<'a> {
-            $($(#[$attribute])* $field: sorted_model_type!($field, $ty, 'a),)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::document::records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
         }
 
         impl Topology {
@@ -1011,8 +1001,26 @@ macro_rules! declare_design {
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedDesign<'a> {
-            $($field: Vec<&'a $ty>,)*
+            $(#[serde(serialize_with = "crate::document::records::records")] $field: Vec<&'a $ty>,)*
             names: &'a crate::design::names::NameTable,
+        }
+
+        /// The JSON of a [`Design`] whose arenas are in canonical identity
+        /// order.
+        #[derive(Serialize)]
+        #[serde(rename = "Design")]
+        struct DesignWriteWire<'a> {
+            $(#[serde(serialize_with = "crate::document::records::records")] $field: &'a Vec<$ty>,)*
+            names: &'a crate::design::names::NameTable,
+        }
+
+        impl Design {
+            fn write_wire(&self) -> DesignWriteWire<'_> {
+                DesignWriteWire {
+                    $($field: &self.$field,)*
+                    names: &self.names,
+                }
+            }
         }
 
         impl Design {
@@ -1079,7 +1087,23 @@ macro_rules! declare_process {
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedProcess<'a> {
-            $($field: Vec<&'a $ty>,)*
+            $(#[serde(serialize_with = "crate::document::records::records")] $field: Vec<&'a $ty>,)*
+        }
+
+        /// The JSON of a [`Process`] whose arenas are in canonical identity
+        /// order.
+        #[derive(Serialize)]
+        #[serde(rename = "Process")]
+        struct ProcessWriteWire<'a> {
+            $(#[serde(serialize_with = "crate::document::records::records")] $field: &'a Vec<$ty>,)*
+        }
+
+        impl Process {
+            fn write_wire(&self) -> ProcessWriteWire<'_> {
+                ProcessWriteWire {
+                    $($field: &self.$field,)*
+                }
+            }
         }
 
         impl Process {
@@ -1734,6 +1758,7 @@ macro_rules! declare_model_wire {
         struct ModelWriteWire<'a> {
             $(
                 $(#[$attribute])*
+                #[serde(serialize_with = "crate::document::records::records")]
                 $field: model_write_type!($field, $ty, 'a),
             )*
         }
@@ -1826,7 +1851,7 @@ macro_rules! declare_model_wire {
         /// order.
         #[derive(Serialize)]
         pub(crate) struct SortedModel<'a> {
-            $($(#[$attribute])* $field: sorted_model_type!($field, $ty, 'a),)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::document::records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
         }
 
         impl Model {
@@ -2185,6 +2210,26 @@ impl ProceduralCarrierError {
     }
 }
 
+/// Procedural construction identities mapped to their unique owning carrier.
+pub struct ProceduralOwners<'a, Id> {
+    owners: crate::hash::ProceduralOwners<'a, Id>,
+}
+
+impl<'a, Id> ProceduralOwners<'a, Id> {
+    fn collect(carriers: impl Iterator<Item = (&'a str, &'a Id)>) -> Self {
+        Self {
+            owners: crate::hash::procedural_owners(carriers),
+        }
+    }
+
+    /// Returns the unique carrier that owns `construction`, absent when more
+    /// than one carrier claims it.
+    #[must_use]
+    pub fn get(&self, construction: &str) -> Option<&'a Id> {
+        self.owners.get(construction)
+    }
+}
+
 impl Topology {
     /// Adds `surface`, a cage that the source holds as an object of its own,
     /// with the body, region, and shell that hold it (§5.6): the shell's
@@ -2248,6 +2293,28 @@ impl Topology {
             .filter(|curve| curve.geometry.procedural_construction() == Some(construction));
         let owner = &owners.next()?.id;
         owners.next().is_none().then_some(owner)
+    }
+
+    /// Returns the unique owning surface of every procedural surface construction.
+    ///
+    /// Each lookup equals [`Model::procedural_surface_owner`].
+    #[must_use]
+    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, SurfaceId> {
+        ProceduralOwners::collect(self.surfaces.iter().filter_map(|surface| {
+            let construction = surface.geometry.procedural_construction()?;
+            Some((construction.as_str(), &surface.id))
+        }))
+    }
+
+    /// Returns the unique owning curve of every procedural curve construction.
+    ///
+    /// Each lookup equals [`Model::procedural_curve_owner`].
+    #[must_use]
+    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, CurveId> {
+        ProceduralOwners::collect(self.curves.iter().filter_map(|curve| {
+            let construction = curve.geometry.procedural_construction()?;
+            Some((construction.as_str(), &curve.id))
+        }))
     }
 
     /// Attach a procedural surface to its owning carrier.
@@ -2494,6 +2561,7 @@ pub struct CadIr {
     /// Closed fragment of a larger document.
     pub fragment: bool,
     scope: ContentScope,
+    omitted: Omissions,
     /// Source-container metadata.
     pub source: Option<SourceMeta>,
     /// Document-wide tolerances.
@@ -2517,6 +2585,7 @@ impl crate::one_zero::OneZero for CadIr {
         let Self {
             fragment: _,
             scope: _,
+            omitted: _,
             source: _,
             tolerances,
             up_axis: _,
@@ -2589,6 +2658,9 @@ struct CadIrWriteWire<'a> {
     fragment: bool,
     /// The classes the document holds.
     scope: ContentScope,
+    /// The products the decode skipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omitted: Option<&'a Omissions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a SourceMeta>,
     units: CanonicalUnitsWire,
@@ -2615,7 +2687,7 @@ enum DesignWrite<'a> {
 impl Serialize for DesignWrite<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Direct(design) => design.serialize(serializer),
+            Self::Direct(design) => design.write_wire().serialize(serializer),
             Self::Sorted(design) => design.serialize(serializer),
         }
     }
@@ -2629,7 +2701,7 @@ enum ProcessWrite<'a> {
 impl Serialize for ProcessWrite<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Direct(process) => process.serialize(serializer),
+            Self::Direct(process) => process.write_wire().serialize(serializer),
             Self::Sorted(process) => process.serialize(serializer),
         }
     }
@@ -2677,6 +2749,8 @@ struct CadIrReadWire {
     ir_version: Option<serde_json::Value>,
     fragment: bool,
     scope: ContentScope,
+    #[serde(default)]
+    omitted: Omissions,
     #[serde(default, deserialize_with = "deserialize_source")]
     source: Option<SourceMeta>,
     #[serde(rename = "units")]
@@ -2721,6 +2795,7 @@ impl CadIr {
             ir_version: IrVersion,
             fragment: self.fragment,
             scope: self.scope,
+            omitted: (!self.omitted.is_empty()).then_some(&self.omitted),
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
             tolerances: &self.tolerances,
@@ -2847,6 +2922,7 @@ impl From<CadIrReadWire> for CadIr {
         Self {
             fragment: wire.fragment,
             scope: wire.scope,
+            omitted: wire.omitted,
             source: wire.source,
             tolerances: wire.tolerances,
             up_axis: wire.up_axis,
@@ -3044,6 +3120,7 @@ impl CadIr {
         Self {
             fragment: false,
             scope: ContentScope::full(),
+            omitted: Omissions::new(),
             source: None,
             tolerances: Tolerances::default(),
             up_axis: None,
@@ -3082,6 +3159,18 @@ impl CadIr {
     /// [`ScopeViolation`].
     pub fn set_scope(&mut self, scope: ContentScope) {
         self.scope = scope;
+    }
+
+    /// The products this document does not hold because its decode skipped
+    /// them (§2.1).
+    #[must_use]
+    pub const fn omitted(&self) -> &Omissions {
+        &self.omitted
+    }
+
+    /// The products this document does not hold, to edit.
+    pub fn omitted_mut(&mut self) -> &mut Omissions {
+        &mut self.omitted
     }
 
     /// Every breach of the scope rules of §2.1, in this order: the held

@@ -379,7 +379,7 @@ pub(crate) fn transfers_part_construction_geometry_features() {
             .collect::<Vec<_>>(),
         ["fcstd:native:object#Line", "fcstd:native:object#Circle"]
     );
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1089,7 +1089,7 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
         assert!(link.object().unwrap().ends_with("#Path"));
         assert_eq!(link.subelements(), [subelement]);
     }
-    let losses = &result.report().losses;
+    let losses = &crate::test_support::non_component_losses(result.report());
     assert_eq!(losses.len(), 2);
     for owner in ["Pipe", "SurfaceSweep"] {
         assert!(losses.iter().any(|loss| {
@@ -1400,12 +1400,17 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
             matches!(&feature(name).definition.operation, Operation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
         );
     }
-    assert_eq!(result.report().losses.len(), 7);
-    assert!(result.report().losses.iter().all(|loss| {
-        loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    assert_eq!(
+        crate::test_support::non_component_losses(result.report()).len(),
+        7
+    );
+    assert!(crate::test_support::non_component_losses(result.report())
+        .iter()
+        .all(|loss| {
+            loss.code.namespace() == "fcstd"
+                && loss.code.local_code() == "feature.native-kind-retained"
+                && loss.severity == cadmpeg_ir::report::Severity::Blocking
+        }));
 }
 
 #[test]
@@ -1470,7 +1475,7 @@ TShapes 0
             "{name}"
         );
     }
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]

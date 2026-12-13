@@ -7,7 +7,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveR
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
+use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection};
 use super::{DesignReferenceGraph, PropertyRecord};
 
 /// The values `Mode` drives; the others follow from them.
@@ -27,8 +27,8 @@ pub(crate) struct ReadHelicalSweep {
     pub(super) axis_origin: FinitePoint3,
     /// The axis direction before `Reversed`.
     pub(super) axis_direction: UnitVector3,
-    /// The `ReferenceAxis` property, where it links an object.
-    pub(super) reference: Option<String>,
+    /// The `ReferenceAxis` selection, where it links an object.
+    pub(super) reference: Option<ReadSelection>,
     pub(super) mode: ReadHelixMode,
     pub(super) pitch: NonNegativeLength,
     /// `Height` and `Growth` are not both zero.
@@ -121,7 +121,7 @@ pub(super) fn read(
                 .iter()
                 .any(|link| super::nonempty_link(link.as_ref()))
         })
-        .map(|property| property.id.clone());
+        .map(|property| links.selection(property));
     Ok(Some(ReadHelicalSweep {
         profile,
         axis_origin,

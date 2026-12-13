@@ -112,7 +112,7 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
         .decode(
             &mut Cursor::new(container_only_file),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -217,7 +217,7 @@ fn decode_transfers_each_valid_model_view_jpeg_as_a_named_asset() {
         .decode(
             &mut Cursor::new(container_only_file),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

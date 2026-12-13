@@ -56,7 +56,15 @@ fn assert_from_face(bytes: &[u8], expected: f64) {
     let origin = &extrude["origin"];
     assert_eq!(origin["kind"], "faces", "{extrude}");
     let faces = &origin["value"]["faces"];
-    assert_eq!(faces["at"]["kind"], "input");
+    assert_eq!(faces["at"]["kind"], "pinned", "{extrude}");
+    let plate = rows(&ir["design"]["features"])
+        .iter()
+        .find(|feature| feature["definition"]["operation"]["kind"] == "extrude")
+        .expect("the plate Extrude");
+    assert_eq!(
+        faces["at"]["value"]["value"]["value"], plate["id"],
+        "{extrude}"
+    );
     assert_eq!(picks(faces).len(), 1, "{extrude}");
     let selections = pick_records(faces);
     let [records] = selections.as_slice() else {

@@ -768,3 +768,60 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
         assert_eq!(scope.display_name, None);
     });
 }
+
+#[test]
+fn work_plane_keeps_a_construction_bound_on_its_solved_frame_only() {
+    use crate::records::feature::scope::{DesignScopePayloadMut, DesignWorkPlaneTransform};
+    use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignWorkPlaneConstruction};
+    use crate::test_support::work_plane::{placements, scope};
+    let placement = placements().remove(0);
+    let frame = super::solved_frame(&scope(&placement), std::slice::from_ref(&placement))
+        .expect("checked solved frame");
+    let recipe: DesignVertexRecipe = json::from_value(cadmpeg_core::json!({
+        "record_index": 2, "byte_offset": 10, "class_tag": "369", "paired_byte_offset": 20,
+        "paired_class_tag": "261", "recipe_record_index": 5, "recipe_record_byte_offset": 30,
+        "recipe_id": "f3d:design:recipe#1", "recipe_prefix_offset": 41,
+        "recipe_prefix_bytes": "00ff", "recipe_references": [],
+        "recipe_program_offset": 43, "recipe_program": [0], "next_record_index": 7, "next_byte_offset": 50
+    }))
+    .unwrap();
+    let construction = DesignWorkPlaneConstruction::try_new(
+        21,
+        Box::new([recipe.clone(), recipe.clone(), recipe]),
+    )
+    .unwrap();
+    let bound = |frame: DesignWorkPlaneTransform| {
+        let mut bound = scope(&placement);
+        if let DesignScopePayloadMut::WorkPlane(slot) = bound.payload_mut() {
+            *slot = Some(DesignWorkPlaneTransform {
+                work_plane_construction: Some(construction.clone()),
+                ..frame
+            });
+        }
+        let losses = super::bind(
+            std::slice::from_mut(&mut bound),
+            std::slice::from_ref(&placement),
+        );
+        (bound, losses)
+    };
+    let (kept, losses) = bound(frame.clone());
+    assert!(losses.is_empty(), "{losses:#?}");
+    assert_eq!(kept.work_plane_construction(), Some(&construction));
+    assert_eq!(
+        kept.work_plane_transform(),
+        Some(frame.work_plane_transform)
+    );
+    let (moved, losses) = bound(DesignWorkPlaneTransform {
+        work_plane_transform_offset: frame.work_plane_transform_offset + 1,
+        ..frame.clone()
+    });
+    let [withheld] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        withheld.code,
+        crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.kind()
+    );
+    assert_eq!(moved.work_plane_construction(), None);
+    assert_eq!(moved.work_plane_frame(), Some(&frame));
+}

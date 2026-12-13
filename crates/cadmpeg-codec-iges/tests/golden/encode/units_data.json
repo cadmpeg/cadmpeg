@@ -33,7 +33,8 @@
             "namespace": "export"
           }
         },
-        "message": "the iges write does not represent model arena `attributes`: 1 record(s) omitted: iges:model:attribute#curve.D1",
+        "count": 1,
+        "message": "the iges write does not represent model arena `attributes`: 1 record(s) omitted",
         "severity": "warning"
       },
       {
@@ -45,7 +46,8 @@
             "namespace": "export"
           }
         },
-        "message": "the iges write does not represent model arena `presentation_layers`: 1 record(s) omitted: iges:model:layer#0",
+        "count": 1,
+        "message": "the iges write does not represent model arena `presentation_layers`: 1 record(s) omitted",
         "severity": "warning"
       },
       {
@@ -57,7 +59,8 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 5 native record(s) of `iges` arena `cards`: iges:physical:card#1, iges:physical:card#10, iges:physical:card#6, iges:physical:card#7, iges:physical:card#9; that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1; whose entity the semantic writer does not encode: iges:physical:card#10, iges:physical:card#6, iges:physical:card#7, iges:physical:card#9",
+        "count": 1,
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1",
         "severity": "warning"
       },
       {
@@ -69,6 +72,7 @@
             "namespace": "export"
           }
         },
+        "count": 1,
         "message": "the IGES write omits 1 native record(s) of `iges` arena `display_attributes` whose entity the semantic writer does not encode: iges:presentation:display-attributes#D3",
         "severity": "warning"
       },
@@ -81,6 +85,7 @@
             "namespace": "export"
           }
         },
+        "count": 1,
         "message": "the IGES write omits 1 native record(s) of `iges` arena `entities` whose entity the semantic writer does not encode: iges:entity:directory#3",
         "severity": "warning"
       },
@@ -93,7 +98,8 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 1 native record(s) of `iges` arena `product_occurrence_expansion` which the bounded semantic writer does not regenerate: iges:product:occurrence-expansion#state",
+        "count": 1,
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `product_occurrence_expansion` which the bounded semantic writer does not regenerate",
         "severity": "warning"
       },
       {
@@ -105,7 +111,8 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 1 native record(s) of `iges` arena `units_data` which the semantic writer does not encode: iges:metadata:units-data#D3",
+        "count": 1,
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `units_data` which the semantic writer does not encode",
         "severity": "warning"
       }
     ],

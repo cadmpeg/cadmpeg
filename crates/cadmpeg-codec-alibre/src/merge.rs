@@ -165,6 +165,12 @@ fn rescope_fidelity(
     Ok(rescoped)
 }
 
+/// The identity that `text`, an identity of the decode of a component file,
+/// takes in the assembly when the file merges under `key`.
+pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
+    Keyed { key, root: None }.rescope(text)
+}
+
 /// What a merged component leaves for the assembly to place.
 pub(crate) struct Merged {
     /// The product definition the component became.

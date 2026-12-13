@@ -5,10 +5,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result as AnyResult};
-use cadmpeg_core::decode::{DecodeDepth, ResourceLimits};
+use cadmpeg_core::decode::{DecodeDemand, NativeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
-    target::TargetRequest, EncodeError, EncodeInput, Encoder, ExportPlan, MissingStateForm,
-    OutputNames, Outputs,
+    target::TargetRequest, EncodeError, Encoder, ExportPlan, MissingStateForm, OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -24,7 +23,7 @@ use crate::application::artifact_store::{
 };
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
-use crate::application::validators::validate_loaded;
+use crate::application::validators::validate_loaded_with_demand;
 use crate::loader;
 
 /// Input path and decode options for one conversion.
@@ -48,10 +47,16 @@ pub(crate) struct ExportTarget {
 }
 
 impl ExportTarget {
-    /// The decode depth the selected encoder plans from.
+    /// What the selected encoder plans from.
     #[must_use]
-    pub(crate) fn request(&self) -> DecodeDepth {
-        self.encoder.request()
+    pub(crate) fn demand(&self) -> DecodeDemand {
+        let demand = self.encoder.demand();
+        match demand.native() {
+            NativeDemand::All if self.selection.format != Format::Cadir => {
+                demand.with_native(NativeDemand::Format(self.encoder.id().static_codec_id()))
+            }
+            _ => demand,
+        }
     }
 }
 
@@ -268,13 +273,10 @@ impl StrictnessFlags {
         strictness
     }
 
-    /// Whether the conversion decodes the whole source. A `--reject-lossy`
-    /// scope judges the source's design intent too, and a decode cut to the
-    /// depth the output needs reports no loss for the design records it
-    /// skips.
+    /// Loss and error policies need the findings of a full decode.
     #[must_use]
     pub(crate) const fn needs_full_decode(self) -> bool {
-        self.reject_lossy.is_some()
+        self.reject_lossy.is_some() || self.reject_errors
     }
 }
 
@@ -468,20 +470,27 @@ pub(crate) fn prepare(
         .path()
         .filter(|_| format == Format::Cadir)
         .and_then(PayloadSpool::beside);
+    let readers = if format == Format::Cadir {
+        loader::DigestReaders::Any
+    } else {
+        loader::DigestReaders::Writer(target.encoder.id())
+    };
     let loaded = loader::load_artifact_spooled(
         inputs,
         source.path,
         &source.options,
         source.forced,
         spool.as_ref(),
+        readers,
     )?;
 
-    let validation = match validate_loaded(
+    let validation = match validate_loaded_with_demand(
         inputs,
         &loaded,
         &source.options.policy,
         source.work,
         source.geometry,
+        source.options.demand,
     ) {
         Ok(report) => Validation::Complete(report),
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
@@ -520,7 +529,9 @@ impl PreparedConversion {
         // already names the requested id and the whole catalog, and it
         // reflects this build's feature set. Restating it here would be a
         // second vocabulary to keep in step with the first.
-        let mut input = EncodeInput::new(&self.document.ir, self.document.fidelity())
+        let mut input = self
+            .document
+            .encode_input()
             .with_assets(&self.assets)
             .with_target(self.selection.request())
             .with_limits(self.limits)
@@ -703,7 +714,7 @@ fn plan_refusal(
 /// This operation performs artifact I/O only. The returned outcome carries
 /// every fact the command layer needs for presentation.
 pub(crate) fn emit_export_plan(
-    plan: ExportPlan,
+    mut plan: ExportPlan,
     format: Format,
     destination: &ResolvedDestination,
     origin: &LoadOrigin,
@@ -715,7 +726,7 @@ pub(crate) fn emit_export_plan(
             LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
         );
     if let ResolvedDestination::File(path) = destination {
-        let annotations = plan.annotations().cloned();
+        let annotations = plan.take_annotations();
         let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
         let sidecar = match written.iter().find(|file| &file.path == path) {
             Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(

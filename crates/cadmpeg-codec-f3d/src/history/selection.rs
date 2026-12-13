@@ -461,14 +461,21 @@ pub(super) fn bind_face_selection(
             continue;
         }
         let previous_candidates = &operand.preceding_candidate_faces;
-        let candidate = match previous_candidates.as_slice() {
-            [face] => face,
-            _ => {
-                let [face] = operand.changed_candidate_faces.as_slice() else {
-                    return;
-                };
-                face
+        let candidate = match (
+            previous_candidates.as_slice(),
+            operand.changed_candidate_faces.as_slice(),
+        ) {
+            ([face], _) | (_, [face]) => face,
+            _ if !operand.resolved_face_slots.is_empty() => {
+                for slot in &operand.resolved_face_slots {
+                    let resolved = crate::ids::brep_face_id(*slot);
+                    if !faces.contains(&resolved) {
+                        faces.push(resolved);
+                    }
+                }
+                continue;
             }
+            _ => return,
         };
         if termination {
             let referenced: HashSet<_> = operand
@@ -558,6 +565,26 @@ pub(super) struct HistoricalIdentityIndex {
     revisions: HashMap<i64, HistoricalRevisionMembership>,
 }
 
+fn revision_entities(history: &AsmHistory) -> impl Iterator<Item = (i64, i64)> + '_ {
+    use cadmpeg_asm::history::EntityChange;
+    let compact = history
+        .changes
+        .iter()
+        .flat_map(|state| &state.changes)
+        .copied();
+    let explicit = history
+        .states()
+        .iter()
+        .flat_map(|state| &state.bulletin_boards)
+        .flat_map(|board| &board.changes)
+        .map(|change| super::entity_change(change.kind));
+    compact.chain(explicit).filter_map(|change| match change {
+        EntityChange::Insert { .. } => None,
+        EntityChange::Delete { old } => Some((old, old)),
+        EntityChange::Update { old, new } => Some((old, new)),
+    })
+}
+
 impl HistoricalIdentityIndex {
     pub(super) fn build<'a>(
         histories: impl IntoIterator<Item = &'a AsmHistory>,
@@ -600,17 +627,11 @@ impl HistoricalIdentityIndex {
                         .map(|version| version.entity_ref),
                 );
             }
+        }
+        for history in &histories {
             queried_entities.extend(
-                state
-                    .bulletin_boards
-                    .iter()
-                    .flat_map(|board| &board.changes)
-                    .filter(|change| {
-                        change
-                            .old_ref()
-                            .is_some_and(|old| record_refs.contains(&old))
-                    })
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
+                revision_entities(history)
+                    .filter_map(|(old, entity)| record_refs.contains(&old).then_some(entity)),
             );
         }
         let memberships: Vec<_> = histories
@@ -650,17 +671,10 @@ impl HistoricalIdentityIndex {
                     }
             })
         {
-            for change in history
-                .states()
-                .iter()
-                .flat_map(|state| &state.bulletin_boards)
-                .flat_map(|board| &board.changes)
-            {
-                let Some(record_ref) = change.old_ref().filter(|old| record_refs.contains(old))
-                else {
+            for (record_ref, entity_ref) in revision_entities(history) {
+                if !record_refs.contains(&record_ref) {
                     continue;
-                };
-                let entity_ref = change.new_ref().unwrap_or(record_ref);
+                }
                 let revision = revisions.entry(record_ref).or_default();
                 revision.entity_refs.insert(entity_ref);
                 if !versioned_revisions.contains(&record_ref) {
@@ -1010,7 +1024,7 @@ pub(crate) fn bind_entity_selection_history(
         let selections =
             std::iter::once((0, primary)).chain(secondary.map(|secondary| (1, secondary)));
         operand.historical_edge_candidates =
-            entity_selection_edge_candidates(selections, previous_state_id, &identities, topology);
+            entity_selection_edge_candidates(selections, previous_state_id, &identities, &topology);
         operand.resolved_edge_slot =
             unique_entity_selection_edge(&operand.historical_edge_candidates);
     }
@@ -1146,23 +1160,10 @@ pub(super) fn historical_pattern_identity_axes(
 
 pub(super) fn snapshot_edge_identity_revision(identity: u64, history: &AsmHistory) -> Option<u64> {
     let mut matches = history
-        .states()
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter(|record| match &record.framing {
-            crate::history_records::AsmHistoryRecordFraming::Framed { index, .. } => {
-                *index == identity
-            }
-            crate::history_records::AsmHistoryRecordFraming::Opaque { .. } => identity == 0,
-        });
-    let record = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    (record.name() == "edge")
-        .then_some(record.revision_id?)
-        .filter(|revision| *revision > 0)
-        .and_then(|revision| u64::try_from(revision).ok())
+        .snapshot_records()
+        .filter(|(index, _)| *index == identity);
+    let (_, revision) = matches.next()?;
+    (revision > 0 && matches.next().is_none()).then_some(revision)
 }
 
 pub(super) fn historical_pattern_identity_axes_for_selection(
@@ -1187,7 +1188,7 @@ pub(super) fn historical_pattern_identity_axes_for_selection(
             return Vec::new();
         };
         let state_axes =
-            historical_pattern_identity_axis_candidates(Some((kind, entity_ref)), topology)
+            historical_pattern_identity_axis_candidates(Some((kind, entity_ref)), &topology)
                 .into_iter()
                 .filter_map(|(origin, direction)| design_axis(origin, direction))
                 .collect::<Vec<_>>();
@@ -1745,12 +1746,12 @@ fn historical_mirror_plane_in_state(
     let topology = history.topology(state)?;
     match candidate.historical.kind {
         AsmHistoricalEntityKind::Coedge => {
-            historical_mirror_coedge_plane(candidate.historical.entity_ref, topology)
+            historical_mirror_coedge_plane(candidate.historical.entity_ref, &topology)
         }
         AsmHistoricalEntityKind::Loop => {
-            historical_loop_plane(candidate.historical.entity_ref, topology)
+            historical_loop_plane(candidate.historical.entity_ref, &topology)
         }
-        _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, topology),
+        _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, &topology),
     }
 }
 
@@ -1768,7 +1769,7 @@ fn historical_mirror_plane_for_face_slot(
         return None;
     }
     let topology = history.topology(state)?;
-    historical_mirror_plane_for_face_slot_in_topology(face_slot, topology)
+    historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
 fn historical_mirror_plane_for_face_slot_in_topology(
@@ -2002,7 +2003,7 @@ pub(super) fn entity_selection_face_candidates(
         .collect::<Vec<_>>();
     entity_selection_face_candidates_from_refs(local_id, &refs, |_, history, index, identity| {
         let topology = history.topology(history.states().get(index)?)?;
-        unique_identity_face(identity, topology)
+        unique_identity_face(identity, &topology)
     })
 }
 
@@ -2327,7 +2328,8 @@ pub(crate) fn bind_edge_identity_history(
             let Some(previous_state) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous_state) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous_state) else {
                 return;
             };
             let previous_state_id = previous_state.state_id;
@@ -2356,7 +2358,7 @@ pub(crate) fn bind_edge_identity_history(
                         let key = (history.id.clone(), current_state_id, previous_state_id);
                         if !treatment_candidates_by_transition.contains_key(&key) {
                             if let Some(result) =
-                                current_state.and_then(|state| history.topology(state))
+                                current_state.and_then(|state| held.topology(history, state))
                             {
                                 let mut preceding_faces = HashSet::new();
                                 for face in &topology.faces {
@@ -2811,12 +2813,15 @@ fn historical_identity_edges(
     candidates
 }
 
+/// Refs of historical entities, in a set with the fast deterministic hasher.
+type HistoricalRefs = HashSet<i64, cadmpeg_ir::index::FastBuildHasher>;
+
 fn historical_identity_faces(
     kind: AsmHistoricalEntityKind,
     entity_ref: i64,
     topology: &AsmHistoricalTopology,
-) -> HashSet<i64> {
-    let mut carriers = HashSet::new();
+) -> HistoricalRefs {
+    let mut carriers = HistoricalRefs::default();
     match kind {
         AsmHistoricalEntityKind::Face => {
             carriers.insert(entity_ref);
@@ -2836,7 +2841,7 @@ fn historical_identity_faces(
             }
         }
         AsmHistoricalEntityKind::Pcurve => {
-            let mut coedges = HashSet::new();
+            let mut coedges = HistoricalRefs::default();
             for coedge in topology
                 .coedge_pcurves
                 .iter()
@@ -2876,9 +2881,9 @@ fn historical_identity_faces(
         | AsmHistoricalEntityKind::Edge
         | AsmHistoricalEntityKind::Vertex
         | AsmHistoricalEntityKind::Point
-        | AsmHistoricalEntityKind::Curve => return HashSet::new(),
+        | AsmHistoricalEntityKind::Curve => return HistoricalRefs::default(),
     }
-    let mut faces = HashSet::new();
+    let mut faces = HistoricalRefs::default();
     for face in topology
         .face_loops
         .iter()
@@ -2894,3 +2899,6 @@ fn historical_identity_faces(
     }
     faces
 }
+
+#[cfg(test)]
+mod tests;

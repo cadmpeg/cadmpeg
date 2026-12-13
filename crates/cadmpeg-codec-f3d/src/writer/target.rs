@@ -102,11 +102,10 @@ fn preserve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<Preservation, CodecError> {
-    let Some((fidelity, record)) = input.fidelity.and_then(|sidecar| {
-        sidecar
-            .retained_record(ids::FILE_SOURCE_IMAGE_ID)
-            .map(|record| (sidecar, record))
-    }) else {
+    let Some(record) = input
+        .fidelity
+        .and_then(|sidecar| sidecar.retained_record(ids::FILE_SOURCE_IMAGE_ID))
+    else {
         return Ok(Preservation::SourceImageUnavailable);
     };
     let Some(data) = record.data() else {
@@ -116,7 +115,7 @@ fn preserve(
     let (write_path, dropped) = F3dCodec::write_preserved_bytes(
         ctx,
         input.ir,
-        fidelity,
+        input.edited(ctx)?,
         data,
         &mut bytes,
         &mut notes,
@@ -170,11 +169,64 @@ fn source_image_unavailable() -> Consumption {
     }
 }
 
+/// `ir` with the bulletin boards, entity changes and history records of its
+/// ASM histories read from the retained source image, for the generator
+/// that writes a history tail from them; `None` where `ir` holds them, holds
+/// no ASM history, or has no source image.
+pub(super) fn with_history_children(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<Option<CadIr>, CodecError> {
+    let Some(namespace) = input.ir.native.namespace("f3d") else {
+        return Ok(None);
+    };
+    let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
+    if arena_len("asm_histories") == 0 || arena_len("asm_history_records") != 0 {
+        return Ok(None);
+    }
+    let Some(source_image) = input
+        .fidelity
+        .and_then(|fidelity| fidelity.retained_record(ids::FILE_SOURCE_IMAGE_ID))
+        .and_then(cadmpeg_ir::source_fidelity::RetainedSourceRecord::data)
+    else {
+        return Ok(None);
+    };
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    ctx.with_arena(&arena, |ctx| {
+        let scan = match ctx
+            .open_input(source_image, "F3D retained source archive")
+            .and_then(|root| crate::container::scan_for_write(ctx, root))
+        {
+            Ok(scan) => scan,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => return Ok(None),
+        };
+        let mut native = crate::native::F3dNative::load_inner(ctx, namespace)?;
+        crate::history::restore_state_children(ctx, &scan, &mut native.asm_histories)?;
+        if native
+            .asm_histories
+            .iter()
+            .all(crate::history_records::AsmHistory::holds_state_headers_only)
+        {
+            return Ok(None);
+        }
+        let mut ir = input.ir.clone();
+        native
+            .store_history_children(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")))?;
+        Ok(Some(ir))
+    })
+}
+
 fn synthesized_body(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     input: EncodeInput<'_>,
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
+    let restored = with_history_children(ctx, input)?;
+    let mut input = input;
+    if let Some(restored) = &restored {
+        input.ir = restored;
+    }
     let mut bytes = Vec::new();
     let generated = super::generate::write_new(ctx, input.ir, input.missing_states, &mut bytes)?;
     let geometry_true = generated.geometry_true;

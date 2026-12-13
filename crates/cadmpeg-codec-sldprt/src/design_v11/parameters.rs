@@ -637,7 +637,7 @@ pub(super) fn typed_cache(
 /// The number of a dimension display that states no unit (see
 /// [`display_body`]): the number Keywords shows in the document's unit
 /// (`docs/formats/sldprt.md`).
-pub(super) fn bare_display_number(text: &str) -> Option<f64> {
+pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
     display_body(text)
         .parse::<f64>()
         .ok()
@@ -711,6 +711,10 @@ pub(super) struct Readings<'a> {
     /// The dimensions whose stored value the line that drives them gives,
     /// evaluated over the values stored beside the names it reads.
     pub(super) confirmed: HashSet<ParameterId>,
+    /// The length in metres that a record of the object stream states for a
+    /// dimension whose Keywords text rounds it: the thickness and bend radius
+    /// of a sheet-metal template.
+    pub(super) exact: HashMap<ParameterId, f64>,
 }
 
 impl<'a> Readings<'a> {
@@ -730,6 +734,7 @@ impl<'a> Readings<'a> {
             driven: HashSet::new(),
             manager,
             confirmed: HashSet::new(),
+            exact: HashMap::new(),
         }
     }
 }
@@ -1215,6 +1220,12 @@ fn entries<'a>(
             if owner.is_none() && !user_names.insert(name.clone()) {
                 continue;
             }
+            let alias = listed_feature
+                .dimension_properties
+                .get(name.as_str())
+                .and_then(|properties| properties.get("EquationId"))
+                .map(String::as_str);
+            let text = without_own_name(text, &[Some(name.as_str()), alias]);
             let Some(key) = NonBlankString::new(name) else {
                 continue;
             };
@@ -1249,6 +1260,42 @@ fn entries<'a>(
         }
     }
     Ok((entries, outside))
+}
+
+/// A dimension's text that is one literal followed by its own name
+/// (`0.13Port1 C`, `15°"Lg (E)"`) is that literal: the name states the
+/// dimension, not a reference to it. `names` are the names the dimension
+/// answers to, compared in any letter case, bare or double-quoted. A text
+/// whose head is not one literal, or that ends in another name, is unchanged.
+pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
+    let trimmed = text.trim_end();
+    for name in names.iter().flatten().filter(|name| !name.is_empty()) {
+        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        let unit = LITERAL_UNITS
+            .iter()
+            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
+        for suffix in [quoted.as_str(), name] {
+            if unit && suffix == *name {
+                continue;
+            }
+            let Some(at) = trimmed.len().checked_sub(suffix.len()) else {
+                continue;
+            };
+            let (Some(head), Some(tail)) = (trimmed.get(..at), trimmed.get(at..)) else {
+                continue;
+            };
+            let head = head.trim_end();
+            if tail.eq_ignore_ascii_case(suffix)
+                && head.starts_with(|first: char| {
+                    first.is_ascii_digit() || matches!(first, '-' | '+' | '.')
+                })
+                && literal(head, true).is_some()
+            {
+                return head;
+            }
+        }
+    }
+    text
 }
 
 fn parameter(
@@ -1499,13 +1546,37 @@ fn read(
                 } else if let Some(kind) = bound {
                     (kind.clone(), None)
                 } else {
+                    // A feature dimension's bare number is a display in the
+                    // document's unit; untyped, its stored text stays the value.
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-                        decoded.native_cache(&entry.id, name, bare),
+                        decoded.native_cache(&entry.id, name, bare).or_else(|| {
+                            feature
+                                .parameters
+                                .get(name)
+                                .filter(|raw| raw.trim() != text.trim())
+                                .map(|raw| ParameterValue::Text(raw.clone()))
+                        }),
                     )
                 }
             }
         },
+    };
+    let (kind, value) = match (kind, value) {
+        (kind @ (ValueKind::Quantity(Quantity::LENGTH) | ValueKind::Native(_)), None)
+            if !user && !references =>
+        {
+            let stated = shown
+                .zip(readings.exact.get(&entry.id))
+                .and_then(|(shown, stored)| {
+                    manager_rounded(shown, *stored, readings.length_unit, readings.length_places)
+                });
+            match stated {
+                Some(value) => (ValueKind::Quantity(Quantity::LENGTH), Some(value)),
+                None => (kind, None),
+            }
+        }
+        (kind, value) => (kind, value),
     };
     let (kind, value) = match (kind, value, places) {
         (

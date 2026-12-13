@@ -49,11 +49,12 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-/// The type GUIDs of the scopes that own a typed fixed scalar frame: `Extrude`
-/// and `Shell`.
-const TYPED_SCALAR_OWNER_TYPES: [&str; 2] = [
+/// The type GUIDs of the scopes that own a typed fixed scalar frame: `Extrude`,
+/// `Shell` and `SurfaceStitch`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 3] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
+    "16722593-7399-4963-9EB3-656FE1949577",
 ];
 
 pub(in crate::design) fn exact_fixed_scalar(
@@ -185,6 +186,7 @@ mod tests {
 
     const EXTRUDE_TYPE: &[u8; 36] = b"DD405BC2-D673-44F0-8833-5CB2A1C186C7";
     const SHELL_TYPE: &[u8; 36] = b"E8063467-BC05-4688-8196-AECB90F0EFEE";
+    const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
 
     /// A typed fixed scalar frame for record 30 whose owner scope is record 10
     /// of type `owner_type`.
@@ -214,8 +216,8 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_fixed_scalar_belongs_to_an_extrude_or_a_shell_scope() {
-        for owner in [EXTRUDE_TYPE, SHELL_TYPE] {
+    fn a_typed_fixed_scalar_belongs_to_an_extrude_shell_or_stitch_scope() {
+        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE] {
             let bytes = typed_scalar(owner);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
             let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
@@ -247,6 +249,12 @@ mod tests {
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
 
         bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
+        for offset in [24, 147, 252] {
+            bytes[offset + 13..offset + 49]
+                .copy_from_slice(b"E8063467-BC05-4688-8196-AECB90F0EFEE");
+        }
+        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
+
         bytes[265] = b'0';
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());

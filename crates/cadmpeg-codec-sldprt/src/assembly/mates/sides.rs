@@ -68,8 +68,9 @@ impl Tag {
 /// The state that resolves the wrapper classes of the sides of one list.
 pub(super) struct SideReader {
     marker: [u8; 2],
-    /// The class-map index the header states for the first class.
-    base: u32,
+    /// The class-map index the header states for the first class, or `None`
+    /// for a compact header that leaves it unstated.
+    base: Option<u32>,
     /// The declared classes by the offset where their tag ends.
     declarations: BTreeMap<usize, (usize, String)>,
     /// The wrapper classes the list declares, in order of appearance.
@@ -79,7 +80,7 @@ pub(super) struct SideReader {
 impl SideReader {
     /// The reader of a list, or `None` where the first mate does not hold the
     /// two class tags and the marker of its first side.
-    pub(super) fn new(bytes: &[u8], base: u32, first: &Head) -> Option<Self> {
+    pub(super) fn new(bytes: &[u8], base: Option<u32>, first: &Head) -> Option<Self> {
         let mut offset = first.name_end + name_tail::LEN + operand_head::LEN;
         for _ in 0..2 {
             offset += tag_length(bytes, offset)?;
@@ -176,7 +177,10 @@ impl SideReader {
 
     fn referenced(&self, index: u16) -> Option<String> {
         let first = self.wrappers.first()?;
-        if self.base.checked_add(FIRST_WRAPPER_OFFSET) == Some(u32::from(index)) {
+        let first_wrapper = self
+            .base
+            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET));
+        if first_wrapper == Some(u32::from(index)) {
             return Some(first.clone());
         }
         match &self.wrappers[1..] {

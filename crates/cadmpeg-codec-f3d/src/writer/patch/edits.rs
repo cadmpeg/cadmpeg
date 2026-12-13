@@ -6,7 +6,7 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_asm::brep::records::{EndpointSlot, EvaluatedToleranceSlot};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::history_records::{AsmBulletinBoard, AsmDeltaState, AsmEntityChange};
+use crate::history_records::{AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory};
 use crate::records::{
     act::{ActComponentLink, ActEntity, ActGuid, ActRegistryChannel},
     references::{DesignMaterialAssignment, LostEdgeReference},
@@ -2247,8 +2247,11 @@ pub(super) struct HistoryEdits {
     pub(super) changes: Vec<AsmEntityChange>,
 }
 
+/// `restore_children` fills the bulletin boards and history records of
+/// baseline histories that keep their state headers alone from the source.
 pub(super) fn validate_history_state_edits(
     native: PatchNatives<'_>,
+    restore_children: impl Fn(&mut [AsmHistory]) -> Result<(), CodecError>,
 ) -> Result<BTreeMap<String, HistoryEdits>, CodecError> {
     let baseline_native = native.baseline;
     let target_native = native.target;
@@ -2275,6 +2278,11 @@ pub(super) fn validate_history_state_edits(
     }
     let mut edits: BTreeMap<String, HistoryEdits> = BTreeMap::new();
     for history in target {
+        let stream = crate::history::history_stream(&history.id)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
+            })?;
         let before = baseline_by_id[history.id.as_str()];
         if before.states().len() != history.states().len() {
             return Err(CodecError::NotImplemented(format!(
@@ -2282,6 +2290,29 @@ pub(super) fn validate_history_state_edits(
                 history.id
             )));
         }
+        let adjusted;
+        let before = match (
+            before.holds_state_headers_only(),
+            history.holds_state_headers_only(),
+        ) {
+            (true, false) => {
+                let mut restored = before.clone();
+                restore_children(std::slice::from_mut(&mut restored))?;
+                if restored.holds_state_headers_only() {
+                    return Err(CodecError::malformed(format_args!(
+                        "the source stream of F3D history {} does not hold its states",
+                        history.id
+                    )));
+                }
+                adjusted = restored;
+                &adjusted
+            }
+            (false, true) => {
+                adjusted = state_headers(before);
+                &adjusted
+            }
+            _ => before,
+        };
         let mut normalized = history.clone();
         normalized.preamble = before.preamble;
         for (state, before_state) in normalized.states_mut().iter_mut().zip(before.states()) {
@@ -2323,14 +2354,6 @@ pub(super) fn validate_history_state_edits(
                 history.id
             )));
         }
-        let stream = history
-            .id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":asm-history#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
-            })?;
         if let Some(preamble) = history.preamble {
             if history
                 .states()
@@ -2397,6 +2420,16 @@ pub(super) fn validate_history_state_edits(
         }
     }
     Ok(edits)
+}
+
+/// `history` without the bulletin boards and history records of its states.
+fn state_headers(history: &AsmHistory) -> AsmHistory {
+    let mut headers = history.clone();
+    for state in headers.states_mut() {
+        state.bulletin_boards = Vec::new();
+        state.records = Vec::new();
+    }
+    headers
 }
 
 pub(super) fn validate_sketch_point_edits(

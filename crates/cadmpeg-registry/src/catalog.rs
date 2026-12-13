@@ -263,11 +263,13 @@ impl InputCatalog {
                             feature = "step",
                             feature = "iges",
                             feature = "sat",
+                            feature = "xt",
                             feature = "pvz",
                             feature = "edrawings",
                             feature = "alibre",
                             feature = "usd",
-                            feature = "onshape"
+                            feature = "onshape",
+                            feature = "solidcraft"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -551,6 +553,9 @@ mod tests {
         }
         if cfg!(feature = "onshape") {
             expected.push("onshape");
+        }
+        if cfg!(feature = "solidcraft") {
+            expected.push("solidcraft");
         }
         assert_eq!(
             tie.candidates()
