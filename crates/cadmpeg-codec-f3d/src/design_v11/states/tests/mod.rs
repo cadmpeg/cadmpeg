@@ -578,7 +578,7 @@ fn walks(
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
-    let native = std::cell::OnceCell::new();
+    let native = std::sync::OnceLock::new();
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
@@ -753,7 +753,7 @@ fn run_stopping(
         ir: &design.ir,
         fidelity,
     };
-    let walks = walks(
+    let mut walks = walks(
         stopping.then_some(&stops),
         reads,
         &histories,
@@ -773,7 +773,6 @@ fn run_stopping(
         wants: &wants,
         histories: &histories,
         heads: &heads,
-        reads: &walks,
         held: &held,
         owners: &owners,
         consumed,
@@ -786,6 +785,7 @@ fn run_stopping(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut reader = Reader {
+        workers: 1,
         projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,
@@ -799,7 +799,14 @@ fn run_stopping(
     };
     stops.extend(
         reader
-            .emit(&chain, None, &mut marks, &mut evaluations, &mut carried)
+            .emit(
+                &chain,
+                &mut walks,
+                None,
+                &mut marks,
+                &mut evaluations,
+                &mut carried,
+            )
             .expect("the states emit"),
     );
     losses.extend(

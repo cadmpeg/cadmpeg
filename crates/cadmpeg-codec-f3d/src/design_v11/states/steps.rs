@@ -94,7 +94,7 @@ enum Stopping<'c> {
 
 /// Steps one history along `targets` as the walk hands it the head and
 /// the wanted states.
-pub(super) struct Stepper<'c> {
+pub(super) struct Stepper<'c, 'r> {
     /// The targets, the first one first, with no target equal to the one
     /// before it.
     targets: Vec<Option<Want>>,
@@ -104,7 +104,7 @@ pub(super) struct Stepper<'c> {
     unnamed: bool,
     /// The wants of the head state are all taken.
     settled: bool,
-    current: &'c Current<'c>,
+    current: &'c Current<'r>,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
@@ -115,7 +115,7 @@ pub(super) struct Stepper<'c> {
     /// The sequence number of the head's records.
     head_sequence: u64,
     empty: Topology,
-    versions: Versions<'c>,
+    versions: Versions<'r>,
     /// The record ids of the head differ from those of `space` in the
     /// current geometry.
     differs: bool,
@@ -127,12 +127,14 @@ pub(super) struct Stepper<'c> {
     first: Target,
     changes: Vec<Change>,
     stop: Stopping<'c>,
+    reach: Option<(&'c std::sync::atomic::AtomicUsize, &'c [usize])>,
+    pub(super) cancelled: std::cell::Cell<bool>,
     /// The records of the released target, for the step over all records.
     #[cfg(test)]
     released: Option<Topology>,
 }
 
-impl Sink for Stepper<'_> {
+impl Sink for Stepper<'_, '_> {
     fn revisions(&mut self, state: i64, revisions: Revisions) {
         if !matches!(self.changes.last(), Some(Change::Failed(_))) {
             self.revisions.insert(state, revisions);
@@ -153,6 +155,20 @@ impl Sink for Stepper<'_> {
     /// No later state is used: the evaluations stop at or before the last
     /// step, or the last step reaches the last target.
     fn done(&self) -> bool {
+        if let Some((reach, items)) = self.reach {
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.stopped() {
+                if let Some(last) = self.changes.len().checked_sub(1) {
+                    reach.fetch_min(items[last], Relaxed);
+                }
+            } else if items
+                .get(self.changes.len())
+                .is_some_and(|item| *item > reach.load(Relaxed))
+            {
+                self.cancelled.set(true);
+                return true;
+            }
+        }
         self.stopped() || self.changes.len() + 1 >= self.targets.len()
     }
 
@@ -211,14 +227,14 @@ impl Sink for Stepper<'_> {
     }
 }
 
-impl<'c> Stepper<'c> {
+impl<'c, 'r> Stepper<'c, 'r> {
     /// A stepper along `targets` of a history whose states keep the
     /// `unnamed` bodies of the head, and whose record ids begin with
     /// `space`. The first target is the head of the history.
     pub(super) fn new(
         targets: Vec<Option<Want>>,
         unnamed: bool,
-        current: &'c Current<'c>,
+        current: &'c Current<'r>,
         names: &'c HashSet<&'c str>,
         space: &'c str,
     ) -> Self {
@@ -247,6 +263,8 @@ impl<'c> Stepper<'c> {
             first: Target::default(),
             changes: Vec::new(),
             stop: Stopping::Unchecked,
+            reach: None,
+            cancelled: std::cell::Cell::new(false),
             #[cfg(test)]
             released: None,
         }
@@ -256,6 +274,14 @@ impl<'c> Stepper<'c> {
     fn stopped(&self) -> bool {
         matches!(self.stop, Stopping::Stopped)
             || matches!(self.changes.last(), Some(Change::Failed(_)))
+    }
+
+    pub(super) fn set_reach(
+        &mut self,
+        reach: &'c std::sync::atomic::AtomicUsize,
+        items: &'c [usize],
+    ) {
+        self.reach = Some((reach, items));
     }
 
     /// Takes no step after one that `stop` says the evaluations stop at.
@@ -584,7 +610,7 @@ macro_rules! versions {
                 Self {
                     records,
                     firsts,
-                    sorted: std::cell::OnceCell::new(),
+                    sorted: std::sync::OnceLock::new(),
                 }
             }
 
@@ -608,7 +634,7 @@ topology_arenas!(versions);
 pub(super) struct Current<'c> {
     pub(super) records: &'c Topology,
     firsts: Firsts<'c>,
-    sorted: std::cell::OnceCell<Vec<&'c str>>,
+    sorted: std::sync::OnceLock<Vec<&'c str>>,
 }
 
 impl<'c> Current<'c> {

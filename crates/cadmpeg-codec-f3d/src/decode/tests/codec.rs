@@ -1023,7 +1023,7 @@ fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
             let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
             let available = ctx.retained_allowance();
             let mut faces = Vec::new();
-            for stream in selected.decode(&ctx, scan, &breps, workers) {
+            for stream in selected.decode(&ctx, scan, &breps, workers).0 {
                 match stream {
                     Ok(stream) => {
                         faces.extend(stream.part.unwrap().asm.faces.into_iter().map(|f| f.id))
