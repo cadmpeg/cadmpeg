@@ -352,6 +352,9 @@ enum Command {
     /// Show what is inside a CAD file.
     ///
     /// Prints the format, container layout, and stored streams.
+    /// `inspect features` lists native features under the scan budget.
+    /// `query features` reads the decoded design, configuration state, and
+    /// dependencies.
     ///
     /// Byte tools (hex, find, extract, ...) dump raw bytes. They work on any file.
     ///
@@ -360,8 +363,10 @@ enum Command {
         display_order = 2,
         args_conflicts_with_subcommands = true,
         subcommand_negates_reqs = true,
-        subcommand_help_heading = "Byte tools",
-        after_help = "Examples:\n  cadmpeg inspect part.sldprt"
+        subcommand_help_heading = "Tools",
+        after_help = "Examples:\n  cadmpeg inspect part.sldprt\n  \
+                      cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+                      cadmpeg query features corpus/alibre/box.stp"
     )]
     Inspect(inspect::InspectArgs),
     /// Write a CAD file as CADIR JSON.

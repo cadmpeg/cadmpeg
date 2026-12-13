@@ -27,8 +27,8 @@ impl Args for RejectJson {
             }
             _ => {
                 "this inspect tool has no JSON form; JSON lives on `inspect FILE --json` \
-         (the container summary), `inspect container --json`, and `inspect \
-         find --json`"
+         (the container summary), `inspect features --json`, `inspect container --json`, \
+         and `inspect find --json`"
             }
         };
         command.arg(
