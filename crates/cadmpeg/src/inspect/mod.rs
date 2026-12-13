@@ -531,7 +531,7 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
         let payload = crate::commands::reporting::Payload::Refused(
             cadmpeg_core::json!({ "subcommand": subcommand }), &refusal,
         );
-        match crate::commands::reporting::payload_report_json("inspect", payload) {
+        match crate::commands::reporting::payload_report_json("inspect", &payload) {
             Ok(report) => println!("{report}"),
             Err(error) => eprintln!("warning: could not serialize inspect refusal report: {error:#}; preserving the original refusal"),
         }
@@ -641,9 +641,12 @@ fn find(args: &FindArgs) -> Result<()> {
     };
     let pattern = pattern.map_err(|message| anyhow::anyhow!(message))?;
     let bytes = read_whole(file)?;
-    let limit = args.max;
-    let hits = search::find_all(&bytes, &pattern, limit);
-    let truncated = limit.is_some_and(|max| hits.len() >= max.get());
+    let probe = args.max.and_then(|max| max.checked_add(1));
+    let mut hits = search::find_all(&bytes, &pattern, probe);
+    let truncated = args.max.is_some_and(|max| hits.len() > max.get());
+    if truncated {
+        hits.pop();
+    }
     if args.json {
         let payload = cadmpeg_core::json!({
             "subcommand": "find",
@@ -678,11 +681,10 @@ fn find(args: &FindArgs) -> Result<()> {
                     len.checked_add(cadmpeg_core::decode::u64_from_index(pattern.len()))
                 })
                 .ok_or_else(|| anyhow!("inspection context length exceeds u64"))?;
-            if let Some(start) = offset.checked_sub(args.context) {
-                print!("{}", window(&bytes, start, len)?);
-            } else {
-                print!("{}", window(&bytes, 0, len)?);
-            }
+            print!(
+                "{}",
+                window(&bytes, *offset - args.context.min(*offset), len)?
+            );
         }
     }
     if truncated {
@@ -802,7 +804,7 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
 fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
     let a = read_whole(&args.a)?;
     let b = read_whole(&args.b)?;
-    let summary = diff::compare(&a, &b, args.gap);
+    let summary = diff::compare(&a, &b, args.gap, args.max_runs);
     println!(
         "a: {} ({} bytes)\nb: {} ({} bytes)",
         args.a.display(),
@@ -830,12 +832,9 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
         summary.differing(),
         summary.compared(),
         args.gap,
-        summary.runs().len()
+        summary.run_count
     );
-    let shown = args.max_runs.map_or(summary.runs().len(), |max| {
-        max.get().min(summary.runs().len())
-    });
-    for run in &summary.runs()[..shown] {
+    for run in summary.runs() {
         println!(
             "  0x{:08x}..0x{:08x}  {} bytes",
             run.start(),
@@ -843,24 +842,19 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
             run.len()
         );
     }
-    if shown < summary.runs().len() {
+    let shown = summary.runs().len();
+    if shown < summary.run_count {
         println!(
             "  … {} more runs (raise --max-runs)",
-            summary.runs().len() - shown
+            summary.run_count - shown
         );
     }
     if args.context > 0 {
-        if let Some(window_start) = first.checked_sub(args.context / 2) {
-            println!("\na @ 0x{window_start:x}:");
-            print!("{}", window(&a, window_start, args.context)?);
-            println!("b @ 0x{window_start:x}:");
-            print!("{}", window(&b, window_start, args.context)?);
-        } else {
-            println!("\na @ 0x0:");
-            print!("{}", window(&a, 0, args.context)?);
-            println!("b @ 0x0:");
-            print!("{}", window(&b, 0, args.context)?);
-        }
+        let window_start = first - (args.context / 2).min(first);
+        println!("\na @ 0x{window_start:x}:");
+        print!("{}", window(&a, window_start, args.context)?);
+        println!("b @ 0x{window_start:x}:");
+        print!("{}", window(&b, window_start, args.context)?);
     }
     Ok(ExitCode::from(1))
 }

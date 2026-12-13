@@ -468,8 +468,19 @@ impl<'ir> Measurer<'ir> {
             needed_faces.extend(self.owners.body_faces(body.id.as_str()));
             needed_edges.extend(self.owners.body_edges(body.id.as_str()));
         }
-        for face in &face_rows {
-            needed_faces.extend(self.witness_shell(face));
+        if face_rows.len() < geometry.faces.len() {
+            let shells: BTreeSet<_> = face_rows
+                .iter()
+                .filter_map(|id| self.witness_shell(id))
+                .collect();
+            for shell in shells {
+                needed_faces.extend(
+                    self.owners
+                        .stated_shell_faces(shell)
+                        .iter()
+                        .map(|face| face.id.as_str()),
+                );
+            }
         }
         for face in &needed_faces {
             if let Some(face) = self.owners.face(face) {
@@ -890,13 +901,9 @@ impl<'ir> Measurer<'ir> {
         Ok(placements)
     }
 
-    /// The faces of the shell of a face whose region may rest on its
-    /// declared orientation: their witnesses read the whole shell. A face
-    /// on a plane, cylinder or cone has none.
-    fn witness_shell(&self, face: &str) -> Vec<&'ir str> {
-        let Some(face) = self.owners.face(face) else {
-            return Vec::new();
-        };
+    /// A face whose region may rest on its declared orientation needs witnesses from its whole shell.
+    fn witness_shell(&self, face: &str) -> Option<&'ir cadmpeg_ir::ids::ShellId> {
+        let face = self.owners.face(face)?;
         let settled = self
             .owners
             .surface(face.surface.as_str())
@@ -910,14 +917,7 @@ impl<'ir> Measurer<'ir> {
                     )
                 )
             });
-        if settled {
-            return Vec::new();
-        }
-        self.owners
-            .stated_shell_faces(&face.shell)
-            .iter()
-            .map(|face| face.id.as_str())
-            .collect()
+        (!settled).then_some(&face.shell)
     }
 
     /// The reference point of a body's fluxes: the centre of the box of its
@@ -1312,6 +1312,38 @@ mod tests {
 
     use crate::owners::Owners;
     use crate::test_support::builders::Builder;
+
+    #[test]
+    fn selected_ruled_faces_need_their_whole_shell() {
+        use super::{MeasureInput, MeasureOptions, Measurer};
+        use crate::select::Selection;
+
+        let ir = crate::integration_tests::procedural::ruled_cube();
+        let measurer = Measurer::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let faces = &ir.geometry.faces;
+        let expected: BTreeSet<_> = faces.iter().map(|face| face.id.as_str()).collect();
+        for count in [1, 2, faces.len()] {
+            let rows = measurer
+                .resolve_rows(&Selection {
+                    faces: faces
+                        .iter()
+                        .take(count)
+                        .map(|face| face.id.clone())
+                        .collect(),
+                    ..Selection::default()
+                })
+                .unwrap();
+            assert_eq!(rows.face_rows.len(), count);
+            assert_eq!(rows.needed_faces, expected);
+        }
+    }
 
     #[test]
     fn procedural_carriers_follow_selected_rows() {
