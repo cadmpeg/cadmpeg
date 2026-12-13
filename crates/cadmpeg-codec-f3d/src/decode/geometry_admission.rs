@@ -17,18 +17,17 @@ use std::collections::HashMap;
 pub(crate) enum Note {
     /// A support side of the procedural curve `curve` keeps its native
     /// support fields without a neutral surface chart.
-    SupportChart {
-        curve: String,
-        side: usize,
-    },
+    SupportChart { curve: String, side: usize },
     /// The spring curve `curve` keeps native support pcurves whose endpoint
     /// relation is unresolved.
-    SpringPcurve {
-        curve: String,
-    },
+    SpringPcurve { curve: String },
+    /// The vertex at end `end` of the edge `edge` lies off the edge's line.
+    /// Its parameter is the vertex's projection onto the line, or the stored
+    /// parameter where the projection would leave the edge's range unordered.
     LineEndpointOffCarrier {
         edge: String,
         end: usize,
+        retained: bool,
     },
 }
 
@@ -44,7 +43,15 @@ impl Note {
     /// The loss of the note for the record whose key is `key`.
     pub(crate) fn loss(&self, key: &str) -> LossNote {
         match self {
-            Self::LineEndpointOffCarrier { end, .. } => F3dLossCode::LineEndpointOffCarrier.note(format!("Edge {key} endpoint {end} is off its line carrier; its stored parameter is retained")),
+            Self::LineEndpointOffCarrier { end, retained, .. } => {
+                let parameter = if *retained {
+                    "its stored parameter is retained, since its projection would leave the edge's range unordered"
+                } else {
+                    "its parameter is its vertex's projection onto the line"
+                };
+                F3dLossCode::LineEndpointOffCarrier
+                    .note(format!("Edge {key} endpoint {end} is off its line carrier; {parameter}"))
+            }
             Self::SupportChart { side, .. } => F3dLossCode::ProceduralSupportChartUnresolved.note(
                 format!("Curve {key} support side {side} retains its native support fields without a neutral surface chart"),
             ),
@@ -301,7 +308,11 @@ pub(crate) type End<'a> = Option<(
 
 /// Projects the endpoints of `edge` onto `line`, the line of its curve,
 /// where `ends` holds its start and end and `linear` is the linear
-/// tolerance of the model.
+/// tolerance of the model. A stored parameter whose line point misses the
+/// end's vertex beyond the tolerance in force gives way to the vertex's
+/// orthogonal projection onto the line, unless the projections would leave
+/// the range unordered or not finite; then every stored parameter is kept. Each end whose
+/// vertex lies off the line beyond that tolerance is noted.
 pub(crate) fn project_edge(
     edge: &mut cadmpeg_ir::topology::Edge,
     linear: f64,
@@ -317,7 +328,10 @@ pub(crate) fn project_edge(
     let origin = line.origin().get();
     let d = *line.direction().as_raw();
     let at = |t: f64| Point3::new(origin.x + t * d.x, origin.y + t * d.y, origin.z + t * d.z);
-    let mut parameters = range.get();
+    let stored = range.get();
+    let mut parameters = stored;
+    let mut projected = 0;
+    let mut off = Vec::new();
     for (end, found) in ends.into_iter().enumerate() {
         let Some((vertex, point)) = found else {
             continue;
@@ -334,16 +348,25 @@ pub(crate) fn project_edge(
         }
         let t =
             (point.x - origin.x) * d.x + (point.y - origin.y) * d.y + (point.z - origin.z) * d.z;
-        if !t.is_finite() || point.distance(at(t)) > tolerance {
-            out.notes.push(Note::LineEndpointOffCarrier {
-                edge: edge.id.as_str().to_owned(),
-                end,
-            });
-            continue;
+        if point.distance(at(t)) > tolerance {
+            off.push(end);
         }
         parameters[end] = t;
-        out.projected += 1;
+        projected += 1;
     }
+    let ordered = parameters.iter().all(|t| t.is_finite()) && parameters[0] <= parameters[1];
+    let retained = !ordered;
+    if retained {
+        parameters = stored;
+    } else {
+        out.projected = projected;
+    }
+    out.notes
+        .extend(off.into_iter().map(|end| Note::LineEndpointOffCarrier {
+            edge: edge.id.as_str().to_owned(),
+            end,
+            retained,
+        }));
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
         .map_err(CodecError::malformed)?;
     Ok(out)
