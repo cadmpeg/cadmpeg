@@ -13,9 +13,9 @@ use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;
 use crate::carchive::rules::favhandle::favhandle;
 use crate::test_support::carchive::{
-    axis_tail, chooser_with_unheld_reference, counted_profile_chains, inline_declaration,
-    name_body, named_feature_object, put_empty_cstring, put_f64s, put_u32, reader_over,
-    revolve_mark, AFTER_NAMED_OBJECT, NODE_NAME,
+    chooser_with_unheld_reference, counted_profile_chains, inline_declaration, name_body,
+    named_feature_object, put_empty_cstring, put_f64s, put_u32, reader_over, revolve_mark,
+    AFTER_NAMED_OBJECT, NODE_NAME,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -97,68 +97,6 @@ fn zero_bytes_in_place_of_the_mark_record_end_at_the_turn_block() {
         with_reader(&short, |r| turn_block_after_zeros(r, 0)),
         Ok(None)
     );
-}
-
-#[test]
-fn a_version_15000_axis_tail_holds_seven_f64_after_twenty_zero_bytes() {
-    let (bytes, start) = axis_tail(15000);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
-    let V::List(values) = axistail(&mut reader).expect("the tail reads") else {
-        panic!("seven f64");
-    };
-    assert_eq!(
-        values,
-        [0.005, 0.0375, 0.0025, 0.0, 0.0, -1.0, 0.0].map(V::from)
-    );
-    assert_eq!(reader.p, start + 57);
-    let (other, start) = axis_tail(16000);
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&other, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &other, start, HashMap::new(), 0, None);
-    assert!(axistail(&mut reader).is_err());
-}
-
-#[test]
-fn an_axis_tail_ends_at_the_next_object_after_its_handle_block() {
-    let values = [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-    let mut bytes = vec![0; 20];
-    let start = bytes.len();
-    for value in values {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.push(0);
-    let end = bytes.len();
-    bytes.extend(LIST);
-    bytes.extend([0; 2]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
-    assert_eq!(
-        axistail(&mut reader).unwrap(),
-        V::List(values.map(V::from).to_vec())
-    );
-    assert_eq!(reader.p, end);
-}
-
-#[test]
-fn an_object_after_an_axis_tail_does_not_validate_an_invalid_direction() {
-    let mut bytes = vec![0; 20];
-    let start = bytes.len();
-    for value in [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.extend(LIST);
-    bytes.extend([0; 2]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
-    assert!(!super::axis::framed_axis_tail(&reader));
 }
 
 #[test]
@@ -1902,6 +1840,7 @@ fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40
     assert_eq!(reader.p, 4);
 }
 
+mod axis_tail;
 mod bend;
 mod bend_table;
 mod block_ends;
