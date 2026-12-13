@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent lineage selectors for compact edge-treatment scopes.
+use super::binding::FastMap;
 use super::face_resolution::{entity_in_brep_source, historical_brep_source};
 use super::history_states::history_state_pair;
 use crate::history_records::AsmHistory;
-use crate::ids::{member_key, same_native_occurrence};
+use crate::ids::member_key;
 use crate::records::{
     feature::scope::DesignParameterScope,
     topology::{
@@ -55,26 +56,50 @@ fn consensus<'a>(selectors: impl IntoIterator<Item = HashSet<&'a str>>) -> Optio
     agreed
 }
 
+fn index<'a, T, K: std::hash::Hash + Eq>(
+    items: impl IntoIterator<Item = &'a T>,
+    key: impl Fn(&'a T) -> Option<K>,
+) -> FastMap<K, Vec<&'a T>> {
+    let mut index = FastMap::<_, Vec<_>>::default();
+    for item in items {
+        if let Some(key) = key(item) {
+            index.entry(key).or_default().push(item);
+        }
+    }
+    index
+}
+
 pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -> HashSet<String> {
     let mut lineage_scopes = HashSet::new();
-    let mut scope_groups = super::binding::FastMap::<_, Vec<_>>::default();
-    for group in inputs.groups {
-        scope_groups
-            .entry((member_key(&group.id), group.scope_record_index))
-            .or_default()
-            .push(group);
-    }
-    let mut group_operands = super::binding::FastMap::<_, Vec<_>>::default();
-    for operand in inputs.operands {
-        group_operands
-            .entry((
-                member_key(&operand.id),
-                operand.scope_record_index,
-                operand.group_record_index,
-            ))
-            .or_default()
-            .push(operand);
-    }
+    let scopes = index(inputs.scopes, |scope| {
+        Some((member_key(&scope.id), scope.record_index))
+    });
+    let scope_groups = index(inputs.groups, |group| {
+        Some((member_key(&group.id), group.scope_record_index))
+    });
+    let groups = index(inputs.groups, |group| {
+        Some((member_key(&group.id), group.record_index))
+    });
+    let group_operands = index(inputs.operands, |operand| {
+        Some((
+            member_key(&operand.id),
+            operand.scope_record_index,
+            operand.group_record_index,
+        ))
+    });
+    let recipes = index(inputs.recipes, |recipe| {
+        Some((
+            member_key(&recipe.id),
+            (recipe.asset_id.as_str(), recipe.context_id.as_str()),
+        ))
+    });
+    let identities = index(inputs.identities, |identity| {
+        let persistent = identity.persistent_identity()?;
+        Some((
+            member_key(&identity.id),
+            (persistent.asset_id.as_str(), persistent.context_id.as_str()),
+        ))
+    });
     for scope in inputs.scopes.iter().filter(|scope| {
         matches!(
             crate::design::design_feature_family(&scope.kind()),
@@ -112,15 +137,11 @@ pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -
             .iter()
             .filter(|history| {
                 historical_brep_source(&history.id).is_some_and(|source| {
-                    inputs
-                        .recipes
-                        .iter()
-                        .filter(|recipe| {
-                            same_native_occurrence(&recipe.id, &operand.id)
-                                && (recipe.asset_id.as_str(), recipe.context_id.as_str())
-                                    == operand.lineage_key()
-                        })
-                        .flat_map(DesignBodyRecipeOperand::references)
+                    recipes
+                        .get(&(occurrence, operand.lineage_key()))
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|recipe| recipe.references())
                         .flat_map(|reference| &reference.candidate_faces)
                         .any(|face| entity_in_brep_source(face.as_str(), source))
                 })
@@ -140,34 +161,25 @@ pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -
             .map(|history| history.id.as_str())
             .collect();
         let mut prior = HashSet::new();
-        for identity in inputs.identities.iter().filter(|identity| {
-            same_native_occurrence(&identity.id, &operand.id)
-                && identity.persistent_identity().is_some_and(|persistent| {
-                    (persistent.asset_id.as_str(), persistent.context_id.as_str())
-                        == operand.lineage_key()
-                })
-        }) {
-            for linked_group in inputs.groups.iter().filter(|linked| {
-                same_native_occurrence(&linked.id, &identity.id)
-                    && linked.record_index == identity.group_record_index
-            }) {
-                let mut linked_scopes = inputs.scopes.iter().filter(|linked| {
-                    same_native_occurrence(&linked.id, &linked_group.id)
-                        && linked.record_index == linked_group.scope_record_index
-                });
-                let Some(linked_scope) = linked_scopes
-                    .next()
-                    .filter(|_| linked_scopes.next().is_none())
-                else {
-                    continue;
-                };
-                if let [history] = exact_candidates(linked_scope, inputs.histories).as_slice() {
-                    if candidates
-                        .iter()
-                        .any(|candidate| candidate.id == history.id)
-                    {
-                        prior.insert(history.id.as_str());
-                    }
+        let linked_groups = identities
+            .get(&(occurrence, operand.lineage_key()))
+            .into_iter()
+            .flatten()
+            .filter_map(|identity| groups.get(&(occurrence, identity.group_record_index)))
+            .flatten();
+        for linked_group in linked_groups {
+            let Some(&[linked_scope]) = scopes
+                .get(&(occurrence, linked_group.scope_record_index))
+                .map(Vec::as_slice)
+            else {
+                continue;
+            };
+            if let [history] = exact_candidates(linked_scope, inputs.histories).as_slice() {
+                if candidates
+                    .iter()
+                    .any(|candidate| candidate.id == history.id)
+                {
+                    prior.insert(history.id.as_str());
                 }
             }
         }
