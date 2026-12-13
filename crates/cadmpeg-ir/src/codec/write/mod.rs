@@ -20,8 +20,8 @@ use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
-        CensusBasis, EntityCensus, ExportReport, FidelityResolution, ReplayFidelity,
-        SynthesisCause, SynthesisFidelity, WritePath as ReportWritePath,
+        CensusBasis, EntityCensus, ExportReport, FidelityResolution, LoweringReport,
+        ReplayFidelity, SynthesisCause, SynthesisFidelity, WritePath as ReportWritePath,
     },
     loss::{LossNamespace, LossNote},
     strictness::Strictness,
@@ -289,6 +289,7 @@ fn plan_output<E: EncoderBackend>(
         native,
         losses: body_losses,
         mut notes,
+        lowering,
         synthesis_cause,
         written_row,
         annotations,
@@ -524,6 +525,7 @@ fn plan_output<E: EncoderBackend>(
         Some(target) => ExportReport::native(target, census, write_path, losses, notes),
     };
     report.synthesis_cause = synthesis_cause;
+    report.lowering = lowering;
     Ok((report, coverage, payload, annotations))
 }
 
@@ -660,7 +662,9 @@ type PlannedOutputBody = (
 /// written. The report charges `export:record.unheld` for each other record
 /// that no written output holds, or that a written output holds without a
 /// record of another output it names ([`encode_set::Holdings`]), and each
-/// `target.*` loss names the output it charges. The encode refuses where no
+/// `target.*` loss names the output it charges. Where one written output
+/// reports a lowering and another reports none, the report keeps the reported
+/// rows and notes each output that reports none. The encode refuses where no
 /// output can be written, with the first output's refusal, and where the
 /// session runs out (§3.4, Refusals).
 /// Returns the outputs written with the payload and census of each, and the
@@ -690,6 +694,7 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
     let mut root_annotations = None;
+    let mut unreported_lowering = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
         let planned_output =
@@ -728,6 +733,7 @@ fn plan_encode_set<E: EncoderBackend>(
         };
         name_target_losses::<E>(&mut report, &output_names[position]);
         let census = report.census.clone();
+        let reports_no_lowering = report.lowering.is_none();
         match &mut planned {
             None => {
                 let mut report = report;
@@ -735,6 +741,15 @@ fn plan_encode_set<E: EncoderBackend>(
                 planned = Some((report, coverage));
             }
             Some((merged, _)) => merge_output(merged, &output, report)?,
+        }
+        if reports_no_lowering {
+            unreported_lowering.push(
+                output
+                    .name
+                    .as_ref()
+                    .map_or("", NonBlankString::as_str)
+                    .to_owned(),
+            );
         }
         if output.definition == root {
             root_annotations = annotations;
@@ -748,6 +763,14 @@ fn plan_encode_set<E: EncoderBackend>(
             |(_, error)| error,
         ));
     };
+    if report.lowering.is_some() {
+        for name in unreported_lowering {
+            report.notes.push(format!(
+                "the output {name:?} reports no lowering, and the lowering states the rows of \
+                 the outputs that report one"
+            ));
+        }
+    }
     report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
@@ -811,7 +834,7 @@ fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
 
 /// Adds the report of `output`, an output other than the root's, to
 /// `merged`: its losses and notes, its census where both count on one basis,
-/// and a note naming the output and its write path.
+/// its lowering rows, and a note naming the output and its write path.
 fn merge_output(
     merged: &mut ExportReport,
     output: &PlannedOutput,
@@ -824,6 +847,7 @@ fn merge_output(
             .notes
             .push(format!("the output {name:?} was synthesized: {cause}"));
     }
+    let lowering = report.lowering;
     if merged.census.basis == report.census.basis {
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
@@ -841,6 +865,14 @@ fn merge_output(
     }
     merged.losses.extend(report.losses);
     merged.notes.extend(report.notes);
+    if let Some(lowering) = lowering {
+        if let Some(kept) = &mut merged.lowering {
+            kept.features.extend(lowering.features);
+            kept.freeze_boundaries.extend(lowering.freeze_boundaries);
+        } else {
+            merged.lowering = Some(lowering);
+        }
+    }
     Ok(())
 }
 
@@ -1407,6 +1439,8 @@ pub struct ExportBody {
     pub losses: Vec<LossNote>,
     /// Free-form notes.
     pub notes: Vec<String>,
+    /// Per-feature lowering outcomes. The wrapper copies this onto the report.
+    pub lowering: Option<LoweringReport>,
     /// Why a writer with a patch or replay path synthesized a file of a
     /// same-format source. The wrapper reports it only for such a writer and
     /// such a file. Where this is `None`, it states the source-dialect
@@ -1443,6 +1477,7 @@ impl ExportBody {
             native,
             losses: Vec::new(),
             notes: Vec::new(),
+            lowering: None,
             synthesis_cause: None,
             written_row: None,
             annotations: None,
@@ -1470,6 +1505,13 @@ impl ExportBody {
             coverage,
             native,
         )
+    }
+
+    /// Reports `lowering` on the export.
+    #[must_use]
+    pub fn with_lowering(mut self, lowering: LoweringReport) -> Self {
+        self.lowering = Some(lowering);
+        self
     }
 }
 
