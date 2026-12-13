@@ -850,12 +850,14 @@ impl CodecBackend for FcstdCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let scan = container::scan(ctx, root)?;
+        let side = cadmpeg_core::decode::DecodeArena::new();
+        let scan = container::scan(ctx, root, &side)?;
         container::summarize(ctx, scan)
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        let mut scan = container::scan(ctx, root)?;
+        let side = cadmpeg_core::decode::DecodeArena::new();
+        let mut scan = container::scan(ctx, root, &side)?;
         let mut admitted_entities = 0_u64;
         // The thumbnail is a product reference of the persistence document.
         let thumbnail = scan.persistence.as_ref().and_then(|_| {
@@ -944,11 +946,43 @@ impl CodecBackend for FcstdCodec {
             persistence::resolve_side_entries(
                 ctx,
                 &mut graph.properties,
-                &|name| scan.data.contains_key(name),
+                &|name| scan.data.contains_key(name) || scan.shapes.contains_key(name),
                 &scan.unreadable_names,
                 &mut scan.losses,
             )?;
-            let mut entry_records = container::entry_records(ctx, &scan, &graph.properties)?;
+            // Side entries shared with another property keep their data.
+            // The GUI can also refer to an entry outside Document.xml.
+            let gui = scan.data.get("GuiDocument.xml").map(|view| view.window());
+            // An XML character reference can spell any part of a member
+            // name. Keep the bytes when a literal search cannot rule it out.
+            let escaped = gui.is_some_and(|xml| cadmpeg_core::bytes::contains(xml, b"&#"));
+            let mut shapes = std::mem::take(&mut scan.shapes);
+            let mut dedicated = HashSet::new();
+            let mut shared = HashSet::new();
+            for property in &graph.properties {
+                let names = if property.type_name == "Part::PropertyPartShape" {
+                    &mut dedicated
+                } else {
+                    &mut shared
+                };
+                names.extend(property.side_entries().iter().map(String::as_str));
+            }
+            shapes.retain(|name, bytes| {
+                if dedicated.contains(name.as_str())
+                    && !shared.contains(name.as_str())
+                    && !escaped
+                    && !gui.is_some_and(|xml| {
+                        name.contains(['&', '<', '>', '"', '\''])
+                            || cadmpeg_core::bytes::contains(xml, name.as_bytes())
+                    })
+                {
+                    return true;
+                }
+                let bytes = side.alloc(std::mem::take(bytes).into_boxed_slice());
+                scan.data.insert(name.clone(), View::over_retained(bytes));
+                false
+            });
+            let entry_records = container::entry_records(ctx, &scan, &shapes, &graph.properties)?;
             let mut product_layer = product::transfer(
                 ctx,
                 &graph.objects,
@@ -959,11 +993,8 @@ impl CodecBackend for FcstdCodec {
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
                 joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
-            let (shape_payloads, discarded_shapes) = if ctx.wants(Product::StoredStates) {
-                (
-                    brep::parse_payloads(ctx, &graph.properties, &entry_records)?,
-                    Vec::new(),
-                )
+            let (mut shapes_read, discarded_shapes) = if ctx.wants(Product::StoredStates) {
+                brep::pipeline::read(ctx, &graph.properties, &entry_records, |_| true)?
             } else {
                 parse_listed_payloads(
                     ctx,
@@ -1044,24 +1075,9 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
-            let mut curve_transfer =
-                brep::transfer_text_curves(ctx, &shape_payloads, &graph.properties)?;
-            let surface_transfer = brep::transfer_text_surfaces(
-                ctx,
-                &shape_payloads,
-                &graph.properties,
-                &mut curve_transfer,
-            )?;
+            shapes_read.install_tables(&mut ir)?;
             geometry_transferred =
-                !curve_transfer.curves.is_empty() || !surface_transfer.surfaces.is_empty();
-            ir.geometry.curves = curve_transfer.curves;
-            ir.geometry
-                .add_procedural_curves(curve_transfer.procedural)?
-                .map_err(CodecError::malformed)?;
-            ir.geometry.surfaces = surface_transfer.surfaces;
-            ir.geometry
-                .add_procedural_surfaces(surface_transfer.procedural)?
-                .map_err(CodecError::malformed)?;
+                !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
             geometry_transferred |= application_geometry::transfer(
                 ctx,
                 &mut ir,
@@ -1069,13 +1085,11 @@ impl CodecBackend for FcstdCodec {
                 &entry_records,
                 &mut admitted_entities,
             )?;
-            let topology_occurrences = topology_transfer::transfer(
-                ctx,
-                &mut ir,
-                &shape_payloads,
-                &graph.properties,
-                &mut transfer_losses,
-            )?;
+            let (shape_payloads, topology_occurrences) =
+                shapes_read.install_topology(&mut ir, &mut transfer_losses);
+            let (mut entry_records, mut archived) =
+                native::entry_read::Archived::split(entry_records, &scan, keeps_native);
+            drop(shapes);
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
             let mut stored_sketches = design::v11::sketches::StoredSketches::default();
@@ -1386,19 +1400,18 @@ impl CodecBackend for FcstdCodec {
                         })
                     }))
                 {
-                    if let Some(entry) = entry_records
-                        .iter_mut()
-                        .find(|entry| entry.name() == entry_name)
+                    if let Some(entry) =
+                        archived.iter_mut().find(|entry| entry.name() == entry_name)
                     {
                         entry.add_reference(owner)?;
                     }
                 }
-                native::set_arena_forked(&mut native, ctx, "entries", &entry_records, 1)?;
+                native::set_arena_forked(&mut native, ctx, "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;
                 let logical_ledger = container::logical_ledger(
-                    &entry_records,
+                    &archived,
                     &graph.properties,
                     &gui_graph,
                     &shape_entries,
@@ -1409,7 +1422,7 @@ impl CodecBackend for FcstdCodec {
                 let physical_byte_len = scan.ledger.last().map_or(0, |span| span.span.end());
                 let coverage = container::byte_coverage(
                     &scan.ledger,
-                    &entry_records,
+                    &archived,
                     &logical_ledger,
                     physical_byte_len,
                 );
@@ -1476,7 +1489,7 @@ impl CodecBackend for FcstdCodec {
                 }
             }
         } else if decode_document && keeps_native {
-            let entry_records = container::entry_records(ctx, &scan, &[])?;
+            let entry_records = container::entry_records(ctx, &scan, &scan.shapes, &[])?;
             let logical_ledger = container::opaque_ledger(&entry_records)?;
             let physical_byte_len = scan.ledger.last().map_or(0, |span| span.span.end());
             let coverage = container::byte_coverage(
@@ -1626,17 +1639,11 @@ fn parse_listed_payloads<'g>(
     entries: &[native::EntryRecord],
     records: &[native::ProductNodeRecord],
     joints: &[native::joint::JointRecord],
-) -> Result<
-    (
-        Vec<brep::ShapePayloadRecord>,
-        Vec<&'g native::PropertyRecord>,
-    ),
-    CodecError,
-> {
+) -> Result<(brep::pipeline::Read, Vec<&'g native::PropertyRecord>), CodecError> {
     let listed =
         product::definition_shape_owners(records, joints, &graph.objects, &graph.properties)?;
     let intermediate = design::intermediate_shape_owners(&graph.objects, &graph.properties);
-    brep::parse_payloads_where(ctx, &graph.properties, entries, |property| {
+    brep::pipeline::read(ctx, &graph.properties, entries, |property| {
         !design::holds_intermediate(property, &intermediate)
             || (property.name == "Shape" && listed.contains(property.owner.as_str()))
     })
