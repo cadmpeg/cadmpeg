@@ -393,9 +393,21 @@ pub(crate) fn project_with_states(
         &records.design_body_bindings,
         &ir.model.product_definitions,
     );
-    let spanned = settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
+    // Joint projection needs the component assignments before parameter
+    // selection. Report placement losses after parameters and configuration
+    // cells, in the document's original diagnostic order.
+    let mut placement_losses = Vec::new();
+    let spanned =
+        settle_projected_components(ir, &mut scopes, &owners, &unstated, &mut placement_losses);
     let mut spans = span(&ir.model.product_definitions, &spanned, &scopes);
-    restrict_group_spans(ir, &placers, &owners, &scopes, &mut spans, losses);
+    restrict_group_spans(
+        ir,
+        &placers,
+        &owners,
+        &scopes,
+        &mut spans,
+        &mut placement_losses,
+    );
     let joints = joint_inputs(records, &ir.model, scope_joints);
     if !history {
         for (definition, projected) in scopes.values_mut() {
@@ -449,6 +461,7 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    losses.append(&mut placement_losses);
     if !history {
         let named = scoped_parameters
             .iter()

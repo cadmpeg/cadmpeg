@@ -2707,7 +2707,13 @@ impl<'a> F3dDecodeSession<'a> {
             if geometry.is_none() {
                 self.unknowns.clear();
             }
-            appearance_annotations(&self.ir, scan, AnnotationBuilder::new())?.build()
+            let mut annotations = AnnotationBuilder::new();
+            for record in records.unwrap_or_default() {
+                for field in &record.derived_fields {
+                    annotations.derived(&record.id, field)?;
+                }
+            }
+            appearance_annotations(&self.ir, scan, annotations)?.build()
         };
         let mut admitted_entities = self.admitted_entities;
         decode_result(

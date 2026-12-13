@@ -868,7 +868,7 @@ fn decode_graph(
         if keep {
             count_other_records(&mut out, records, &reach, &emitted_attributes)?;
         }
-        if source_bytes.is_some() && !matches!(purpose, Purpose::Neutral(_)) {
+        if source_bytes.is_some() {
             if matches!(purpose, Purpose::Inspect(_)) {
                 emit_unknown_annotation_records(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
@@ -892,6 +892,12 @@ fn decode_graph(
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
     if matches!(purpose, Purpose::Neutral(_)) {
+        // The neutral tolerance pass excludes comparisons against derived
+        // carrier fields. Keep those markers through body selection and
+        // stream qualification, which rewrite their entity ids.
+        out.annotation_records
+            .retain(|record| !record.derived_fields.is_empty());
+        out.annotation_records.shrink_to_fit();
         out.edge_continuities = Vec::new();
         out.edge_ownerships = Vec::new();
         out.vertex_ownerships = Vec::new();

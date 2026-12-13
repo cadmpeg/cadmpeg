@@ -171,6 +171,12 @@ fn compressed_geometry_needs_no_history_partition() {
         );
         assert_eq!(geometry.ir().geometry, full.ir().geometry);
         assert_eq!(geometry.ir().model, full.ir().model);
+        let exactness = full.source_fidelity().annotations.exactness();
+        assert!(!exactness.is_empty());
+        assert_eq!(
+            geometry.source_fidelity().annotations.exactness(),
+            exactness
+        );
     }
 }
 
