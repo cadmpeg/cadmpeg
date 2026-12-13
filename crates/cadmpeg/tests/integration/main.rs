@@ -21,6 +21,7 @@ mod query;
 mod query_fidelity;
 mod query_graph;
 mod query_join;
+mod query_native;
 mod query_schema_relations;
 mod query_support;
 mod refusals;

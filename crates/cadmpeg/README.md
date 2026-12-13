@@ -238,6 +238,13 @@ Report guarantees:
 
 `query` projects views from command reports, CADIR documents, or `<stem>.fidelity.json` sidecars without `jq`. Aggregate views output TSV with headers; `item`, `graph`, and `join` output JSON. Pass `-` to read stdin, or `--json` for the versioned JSON envelope.
 
+`summary`, `counts`, `item`, `graph`, `join`, and `schema file` also accept a native CAD file and decode it at design depth. `--input-format` (`--from`) forces the format. `--limits` selects `desktop` or `service`. `--max-input-bytes` overrides that profile's input cap for a native decode. Native format detection runs first. An unrecognized JSON object is read as a CADIR document, a command report, or a decode sidecar, and a leading UTF-8 BOM on that object is ignored. `coverage`, `findings`, `losses`, and `fidelity` read a command report or a decode sidecar. `join --right-file` accepts a second document; `--input-format-right` (`--from-right`) forces that file's format.
+
+```sh
+cadmpeg query counts corpus/alibre/box.stp
+cadmpeg query summary corpus/alibre/box.stp --from step
+```
+
 ```sh
 cadmpeg check bracket.f3d -o report.json
 cadmpeg query findings report.json
