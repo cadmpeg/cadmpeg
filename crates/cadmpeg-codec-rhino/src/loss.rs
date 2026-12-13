@@ -219,6 +219,8 @@ pub(crate) enum RhinoLossCode {
     WriterSupportGeometryWithheld,
     /// A mesh that displays a body the archive holds as a Brep is not written.
     WriterBodyMeshWithheld,
+    /// A PMI mesh is not written.
+    WriterPmiMeshWithheld,
     /// A written record's source-object association is not written.
     WriterSourceAssociationOmitted,
     /// A record the writer has no 3DM form for is not written, with the
@@ -346,6 +348,7 @@ impl RhinoLossCode {
             Self::MeshVertexPrecisionReduced => "mesh.vertex-precision-reduced",
             Self::WriterSupportGeometryWithheld => "writer.support-geometry-withheld",
             Self::WriterBodyMeshWithheld => "writer.body-mesh-withheld",
+            Self::WriterPmiMeshWithheld => "writer.pmi-mesh-withheld",
             Self::WriterSourceAssociationOmitted => "writer.source-association-omitted",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterMeshDataOmitted => "writer.mesh-data-omitted",
@@ -431,7 +434,9 @@ impl RhinoLossCode {
                 LossTaxonomy::SourceDialectUnverified
             }
             Self::WriterSupportGeometryWithheld => LossTaxonomy::GeometryNotTransferred,
-            Self::WriterBodyMeshWithheld => LossTaxonomy::TessellationOmitted,
+            Self::WriterBodyMeshWithheld | Self::WriterPmiMeshWithheld => {
+                LossTaxonomy::TessellationOmitted
+            }
             Self::WriterSourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
             Self::WriterRecordOmitted | Self::WriterEdgeGapJoined => {
                 LossTaxonomy::GeometryNotTransferred
@@ -565,6 +570,7 @@ mod tests {
                 "mesh.normal-precision-reduced",
                 "writer.support-geometry-withheld",
                 "writer.body-mesh-withheld",
+                "writer.pmi-mesh-withheld",
                 "writer.source-association-omitted",
                 "writer.record-omitted",
                 "writer.mesh-data-omitted",

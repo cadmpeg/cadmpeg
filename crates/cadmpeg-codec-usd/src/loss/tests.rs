@@ -55,6 +55,8 @@ fn code_strings_are_pinned() {
             "export.face-not-written",
             "export.curve-not-written",
             "export.channel-not-written",
+            "export.display-mesh-not-written",
+            "export.mesh-role-unresolved",
             "export.appearance-reduced",
             "export.texture-external",
             "export.topology-tessellated",
