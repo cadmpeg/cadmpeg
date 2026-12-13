@@ -699,6 +699,7 @@ impl Mesh {
             }
         };
         let mut bending = [0.0_f64; 2];
+        let mut needed = [0.0_f64; 2];
         let mut extent = [0.0_f64; 2];
         let mut speed = [[f64::INFINITY, 0.0_f64]; 2];
         let samples_u = if carrier.axially_symmetric() {
@@ -716,9 +717,11 @@ impl Mesh {
                 let scale = carrier.partials(uv)?.map_or([1.0, 1.0], scales);
                 for axis in 0..2 {
                     let span = high[axis] - low[axis];
-                    bending[axis] =
-                        bending[axis].max(carrier.curvature(uv, axis, span, scale[axis])?.abs());
-                    extent[axis] = extent[axis].max(span * scale[axis]);
+                    let curvature = carrier.curvature(uv, axis, span, scale[axis])?.abs();
+                    let length = span * scale[axis];
+                    bending[axis] = bending[axis].max(curvature);
+                    extent[axis] = extent[axis].max(length);
+                    needed[axis] = needed[axis].max(length / span_within(curvature, length));
                     speed[axis] = [
                         speed[axis][0].min(scale[axis]),
                         speed[axis][1].max(scale[axis]),
@@ -740,17 +743,17 @@ impl Mesh {
         {
             self.anisotropy = allowed.map(|span| (shorter / span).max(1e-4));
         }
+        // Each sample needs the lines that its own speed and curvature ask
+        // for, and the grid takes the most that any sample needs. The fastest
+        // speed and the highest curvature of different samples together
+        // would seed an unevenly parameterized face far past its limits.
         // A diagonal consumes both directions' error budgets.
-        let diagonal = if self.stretched() && (0..2).all(|i| allowed[i] < extent[i]) {
+        let diagonal = if self.stretched() && needed.iter().all(|&count| count > 1.0) {
             std::f64::consts::SQRT_2
         } else {
             1.0
         };
-        let spans = [0, 1].map(|i| {
-            ceil_count(diagonal * extent[i] / allowed[i])
-                .unwrap_or(1)
-                .max(1)
-        });
+        let spans = [0, 1].map(|i| ceil_count(diagonal * needed[i]).unwrap_or(1).max(1));
         let lines = spans.map(|count| count - 1);
         if lines.contains(&0)
             || lines[0]
