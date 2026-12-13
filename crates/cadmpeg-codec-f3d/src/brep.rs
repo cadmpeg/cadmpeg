@@ -107,13 +107,15 @@ impl Brep {
         &self,
         selectors: &HashSet<u64>,
     ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
+        let mut ordered: Vec<u64> = selectors.iter().copied().collect();
+        ordered.sort_unstable();
         let mut resolved = HashMap::new();
-        for selector in selectors {
-            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), *selector)?
+        for selector in ordered {
+            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), selector)?
             else {
                 continue;
             };
-            if let Some(previous) = resolved.insert(body.clone(), *selector) {
+            if let Some(previous) = resolved.insert(body.clone(), selector) {
                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "F3D body {} is selected by both {previous} and {selector}",
                     body.as_str()
