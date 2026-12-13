@@ -131,6 +131,31 @@ pub(crate) fn classify(name: &str) -> ContainerRole {
     }
 }
 
+/// Payloads with no reader after the directory scan. A display scene and
+/// its cached triangle buffers share the OGS folder.
+fn scan_only(role: ContainerRole, name: &str) -> bool {
+    if !matches!(
+        role,
+        ContainerRole::Preview | ContainerRole::OgsCache | ContainerRole::Other
+    ) {
+        return false;
+    }
+    !matches!(
+        name,
+        "Manifest.json"
+            | "DesignDescription.json"
+            | "ComponentReferenceData.json"
+            | crate::xref::REDIRECTIONS_ENTRY
+    ) && !name.ends_with("/OGS.BlobFolder/OGS/DefaultScene/world")
+        && !name.ends_with(".irondoc")
+        && !name.ends_with("MetaStream.dat")
+        && !name.ends_with("BulkStream.dat")
+        && !is_f3d_name(name)
+        && !std::path::Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tsm") || ext.eq_ignore_ascii_case("f2d"))
+}
+
 /// The content classes an entry of `role` can hold.
 fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     match role {
@@ -257,9 +282,8 @@ impl F3dContainerKind {
 /// The full result of reading a Fusion ZIP: the entry list plus decoded BREP
 /// facts. Shared by `inspect` and `decode`.
 ///
-/// The `'a` lifetime is the session's root address space: stored entries are
-/// views borrowing the root without copying, and compressed entries are arena-backed views the
-/// platform expander produced, so both live for the decode's duration.
+/// Stored entries borrow the root. A scan can only live as long as the
+/// shortest-lived arena holding its decompressed entries.
 pub(crate) struct ContainerScan<'a> {
     /// Complete source archive retained for byte-exact native replay.
     pub(crate) source_image: &'a [u8],
@@ -791,7 +815,7 @@ pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Full)
+    scan_in(ctx, root, None, ScanScope::Full, None)
 }
 
 /// [`scan`] of the F3Z member stored at `path`, whose given-up parts are
@@ -803,7 +827,7 @@ pub(crate) fn scan_member<'a>(
 ) -> Result<ContainerScan<'a>, CodecError> {
     let stream = StreamName::try_from(path.to_owned())
         .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
-    scan_in(ctx, root, Some(&stream), ScanScope::Full)
+    scan_in(ctx, root, Some(&stream), ScanScope::Full, None)
 }
 
 /// Read only the container members needed by the configuration decoder.
@@ -811,7 +835,7 @@ pub(crate) fn scan_configurations<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Configurations)
+    scan_in(ctx, root, None, ScanScope::Configurations, None)
 }
 
 fn is_design_segment(segment: &str) -> bool {
@@ -829,14 +853,30 @@ pub(crate) fn scan_for_write<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Write)
+    scan_in(ctx, root, None, ScanScope::Write, None)
 }
 
-fn scan_in<'a>(
-    ctx: &DecodeContext<'a>,
-    root: View<'a>,
+/// During standalone decode the context owns the binary BREP views.
+/// The shorter design arena owns all other retained entry buffers.
+pub(crate) struct ProjectionBuffers<'design, 'history> {
+    pub(crate) design: &'design DecodeArena,
+    pub(crate) breps: BTreeMap<String, &'history [u8]>,
+}
+
+pub(crate) fn scan_for_projection<'a, 'h: 'a>(
+    ctx: &DecodeContext<'h>,
+    root: View<'h>,
+    buffers: &mut ProjectionBuffers<'a, 'h>,
+) -> Result<ContainerScan<'a>, CodecError> {
+    scan_in(ctx, root, None, ScanScope::Full, Some(buffers))
+}
+
+fn scan_in<'a, 'h: 'a>(
+    ctx: &DecodeContext<'h>,
+    root: View<'h>,
     stream: Option<&StreamName>,
     scope: ScanScope,
+    mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
 ) -> Result<ContainerScan<'a>, CodecError> {
     #[cfg(test)]
     crate::test_support::scan_counts::record(root);
@@ -851,6 +891,7 @@ fn scan_in<'a>(
     let mut entries = Vec::new();
     let mut breps = Vec::new();
     let mut inflated_entries = BTreeMap::new();
+    let mut scanned_names = Vec::new();
     let mut given_up = Vec::new();
     let mut stored_ranges = BTreeMap::new();
 
@@ -884,13 +925,24 @@ fn scan_in<'a>(
                 || std::path::Path::new(&name)
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("f2d")));
+        let discard = scope == ScanScope::Full && !defer_members && scan_only(role, &name);
         let checkpoint = ctx.checkpoint();
         let temporary = DecodeArena::new();
         let opened = ctx.run_part(|| {
-            if deferred {
+            if deferred || discard {
                 ctx.with_arena(&temporary, |local| {
                     archive.open(local, &file.name).map(|_| None)
                 })
+            } else if let Some(buffers) = buffers.as_deref_mut() {
+                if is_brep {
+                    let view = archive.open(ctx, &file.name)?;
+                    buffers.breps.insert(name.clone(), view.window());
+                    Ok(Some(view))
+                } else {
+                    ctx.with_arena(buffers.design, |local| {
+                        archive.open(local, &file.name).map(Some)
+                    })
+                }
             } else {
                 archive.open(ctx, &file.name).map(Some)
             }
@@ -899,6 +951,8 @@ fn scan_in<'a>(
             Ok(view) => {
                 if deferred {
                     deferred_members.insert(name.clone(), checkpoint);
+                } else if discard {
+                    scanned_names.push(name.clone());
                 }
                 view
             }
@@ -1074,7 +1128,10 @@ fn scan_in<'a>(
         let matched = F3dDialect::classify_document(top_level_manifest.declared_version());
         let design_asset = manifest::resolve_design_folder(
             &top_level_manifest,
-            inflated_entries.keys().map(String::as_str),
+            inflated_entries
+                .keys()
+                .chain(&scanned_names)
+                .map(String::as_str),
             |name| inflated_entries.get(name).map(|view| view.window()),
         )?;
         manifest_lineage_urn = top_level_manifest.lineage_urn;
@@ -1394,6 +1451,21 @@ fn asm_magic_label(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::is_f3d_name;
+
+    #[test]
+    fn scan_discards_preview_bytes_only_for_readers() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let bytes = crate::test_support::zip_fixture::synthetic_f3d(true);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let preview = "FusionAssetName[Active]/Previews/thumbnail.png";
+        let scan = super::scan(&ctx, root).unwrap();
+        assert!(scan.lists_entry(preview));
+        assert!(!scan.retains_entry_payload(preview));
+        let write = super::scan_for_write(&ctx, root).unwrap();
+        assert_eq!(write.entry_bytes(preview).unwrap(), b"\x89PNG");
+    }
 
     #[test]
     fn f3d_name_requires_a_nonempty_stem_and_case_insensitive_extension() {

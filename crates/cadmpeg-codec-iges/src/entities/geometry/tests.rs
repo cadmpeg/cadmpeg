@@ -747,15 +747,16 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
     assert_eq!(nurbs.degree(), 2);
     assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     assert_eq!(nurbs.pole_rows().weights(), Some(vec![1.0, 0.5, 1.0]));
-    assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            0.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0))
+    let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        nurbs,
+        0.5,
+    )
+    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .expect("evaluate the rational midpoint");
+    assert!(
+        point.distance(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0)) < 1.0e-12,
+        "{point:?}"
     );
     assert!(result.report().losses.is_empty());
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");

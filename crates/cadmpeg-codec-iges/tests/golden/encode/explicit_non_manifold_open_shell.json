@@ -41,7 +41,8 @@
             "namespace": "export"
           }
         },
-        "message": "the iges write does not represent model arena `attributes`: 8 record(s) omitted: iges:model:attribute#curve.D11, iges:model:attribute#curve.D13, iges:model:attribute#curve.D15, iges:model:attribute#curve.D17, iges:model:attribute#curve.D19, iges:model:attribute#curve.D7, iges:model:attribute#curve.D9, iges:model:attribute#surface.D5",
+        "count": 8,
+        "message": "the iges write does not represent model arena `attributes`: 8 record(s) omitted",
         "severity": "warning"
       },
       {
@@ -53,7 +54,8 @@
             "namespace": "export"
           }
         },
-        "message": "the iges write does not represent model arena `presentation_layers`: 1 record(s) omitted: iges:model:layer#0",
+        "count": 1,
+        "message": "the iges write does not represent model arena `presentation_layers`: 1 record(s) omitted",
         "severity": "warning"
       },
       {
@@ -65,6 +67,7 @@
             "namespace": "export"
           }
         },
+        "count": 1,
         "message": "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1",
         "severity": "warning"
       },
@@ -77,7 +80,8 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 1 native record(s) of `iges` arena `product_occurrence_expansion` which the bounded semantic writer does not regenerate: iges:product:occurrence-expansion#state",
+        "count": 1,
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `product_occurrence_expansion` which the bounded semantic writer does not regenerate",
         "severity": "warning"
       }
     ],

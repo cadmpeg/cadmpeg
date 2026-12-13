@@ -280,7 +280,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let scope_histories = std::collections::HashMap::new();
     let history_owners = std::collections::HashMap::new();
     let walk = super::super::Walk {
-        scan: &scan,
+        histories: crate::design_v11::states::HistorySource::Member(&scan),
         scope_histories: &scope_histories,
         history_owners: &history_owners,
         fidelity: &fidelity,

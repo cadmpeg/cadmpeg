@@ -365,8 +365,8 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         .assert()
         .success()
         .stdout(
-            "severity\tcode\tmessage\n\
-             warning\trhino/source.dialect-unverified\tarchive word is residual\n",
+            "severity\tcode\tcount\tmessage\n\
+             warning\trhino/source.dialect-unverified\t\tarchive word is residual\n",
         );
 }
 
@@ -467,9 +467,44 @@ fn findings_and_losses_project_tsv_with_a_header() {
         .assert()
         .success()
         .stdout(
-            "severity\tcode\tmessage\n\
-             warning\tshared/topology_not_transferred\twire dropped\n",
+            "severity\tcode\tcount\tmessage\n\
+             warning\tshared/topology_not_transferred\t\twire dropped\n",
         );
+}
+
+#[test]
+fn losses_project_the_count_of_a_note_that_states_one() {
+    let dir = tempdir().unwrap();
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    let mut decode = loss_decode_report();
+    let mut counted = decode["losses"][0].clone();
+    counted["message"] = "arena dropped".into();
+    counted["count"] = 42.into();
+    decode["losses"].as_array_mut().unwrap().push(counted);
+    wire["decode_report"] = decode;
+    let report = write(dir.path(), "report.json", &wire.to_string());
+
+    cadmpeg()
+        .args(["query", "losses", report.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(
+            "severity\tcode\tcount\tmessage\n\
+             warning\tshared/topology_not_transferred\t\twire dropped\n\
+             warning\tshared/topology_not_transferred\t42\tarena dropped\n",
+        );
+
+    let output = cadmpeg()
+        .args(["query", "losses", "--json", report.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let rows = value["payload"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].get("count").is_none(), "{}", rows[0]);
+    assert_eq!(rows[1]["count"], 42);
+    assert_eq!(rows[1]["message"], "arena dropped");
 }
 
 #[test]
@@ -649,6 +684,53 @@ fn a_non_json_file_is_an_operational_error() {
 }
 
 #[test]
+fn check_and_summary_report_the_limits_of_a_partial_document() {
+    use cadmpeg_core::decode::{ContentScope, Product};
+    let dir = tempdir().unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.set_scope(ContentScope::design());
+    let complete = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    assert!(json::to_value(&complete).unwrap().get("coverage").is_none());
+    ir.omitted_mut().insert(Product::ModelingHistory);
+    let model = crate::support::fixture(dir.path(), "partial.json", &ir);
+    let report = dir.path().join("report.json");
+    cadmpeg()
+        .arg("check")
+        .arg(&model)
+        .arg("-o")
+        .arg(&report)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "check: OK (partial — not checked: modeling_history)",
+        ));
+    let output = cadmpeg()
+        .args(["query", "summary", "--json"])
+        .arg(&report)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let summary: serde_json::Value = json::from_slice(&output).unwrap();
+    assert_eq!(summary["payload"]["check_coverage"], "partial");
+    assert_eq!(
+        summary["payload"]["check_omitted"],
+        cadmpeg_core::json!(["modeling_history"])
+    );
+
+    let mut shallow = cadmpeg_ir::CadIr::empty();
+    shallow.set_scope(ContentScope::geometry());
+    let coverage = cadmpeg_ir::validate::validate_neutral(&shallow)
+        .unwrap()
+        .coverage;
+    assert_eq!(
+        json::to_value(&coverage).unwrap(),
+        cadmpeg_core::json!({"excluded_classes": ["design", "process"]})
+    );
+}
+
+#[test]
 fn query_projects_a_real_check_report_end_to_end() {
     let dir = tempdir().unwrap();
     let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
@@ -793,7 +875,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         .arg(&report)
         .assert()
         .success()
-        .stdout("severity\tcode\tmessage\n")
+        .stdout("severity\tcode\tcount\tmessage\n")
         .stderr(predicate::str::contains(
             "measure report has no decode stage",
         ));
@@ -1863,6 +1945,6 @@ fn summary_projects_cadir_export_without_a_native_target() {
         .args(["query", "losses", report.to_str().unwrap()])
         .assert()
         .success()
-        .stdout("severity\tcode\tmessage\n")
+        .stdout("severity\tcode\tcount\tmessage\n")
         .stderr("");
 }

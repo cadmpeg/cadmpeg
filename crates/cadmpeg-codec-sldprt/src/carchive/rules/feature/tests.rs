@@ -204,10 +204,28 @@ fn a_scale_with_part_of_its_closing_bytes_at_the_stream_end_is_refused() {
 }
 
 #[test]
-fn a_scale_with_two_bodies_is_refused() {
+fn a_scale_with_two_bodies_and_no_closing_bytes_is_refused() {
     let mut bytes = 2u16.to_le_bytes().to_vec();
     bytes.extend([0; 16]);
     assert!(read_scale_tail(&bytes).0.is_err());
+}
+
+#[test]
+fn a_scale_with_two_bodies_reads_each_body_and_the_gap_between_them() {
+    let mut bytes = 2u16.to_le_bytes().to_vec();
+    for body in 0..2 {
+        bytes.extend([0, 0]);
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend((100_001u32 + body).to_le_bytes());
+        bytes.extend([0xff; 4]);
+        if body == 0 {
+            bytes.extend([0; 8]);
+        }
+    }
+    bytes.extend([0; 12]);
+    let end = bytes.len();
+    bytes.extend([0xaa; 2]);
+    assert_eq!(read_scale_tail(&bytes), (Ok(()), end));
 }
 
 /// The bytes of a scale after its mark record, with the factors `factors`.
@@ -239,6 +257,33 @@ fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
             factors: [2.0, 0.5, 25.4],
         }]
     );
+}
+
+#[test]
+fn a_scale_tail_of_two_bodies_reads_flag_word_one() {
+    let mut bytes = 1u32.to_le_bytes().to_vec();
+    for factor in [2.5_f64; 3] {
+        bytes.extend(factor.to_le_bytes());
+    }
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(0u16.to_le_bytes());
+    bytes.extend(2u16.to_le_bytes());
+    for body in 0..2 {
+        bytes.extend([0, 0]);
+        bytes.extend(0u32.to_le_bytes());
+        bytes.extend([0xff; 4]);
+        if body == 0 {
+            bytes.extend([0; 8]);
+        }
+    }
+    bytes.extend([0; 12]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
+    assert_eq!(read, vec![V::from(2.5); 3]);
+    assert_eq!(reader.p, bytes.len());
 }
 
 #[test]
