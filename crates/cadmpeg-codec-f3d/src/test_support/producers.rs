@@ -123,6 +123,7 @@ pub(crate) fn bind_feature_outputs(
         active_bodies,
         scope_histories,
         primary_brep,
+        &[],
     )?;
     for feature in features.iter_mut() {
         let Some(producer) = producers.iter().find(|producer| producer.id == feature.id) else {

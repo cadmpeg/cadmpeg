@@ -78,6 +78,7 @@ pub(super) struct DesignProducts<'a> {
 
 /// Decoded geometry that Design features bind to.
 pub(super) struct DesignGeometry<'a> {
+    pub(super) body_keys: &'a [cadmpeg_asm::brep::records::BodyNativeKey],
     pub(super) primary_brep: Option<&'a str>,
     pub(super) bodies: &'a [Body],
     pub(super) faces: &'a [Face],
@@ -1000,6 +1001,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.bodies,
         &scope_histories,
         geometry.primary_brep,
+        geometry.body_keys,
     )?;
     losses.extend(bound_outputs.losses);
     let changes = producers

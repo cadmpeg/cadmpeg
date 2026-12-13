@@ -63,6 +63,7 @@ pub(crate) fn bind_source_outputs(
     active_bodies: &[cadmpeg_ir::topology::Body],
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
+    body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let placements = feature_placements(producers, histories, scope_histories);
     let feature_sources = producers
@@ -252,10 +253,24 @@ pub(crate) fn bind_source_outputs(
                     if !binding.history_only {
                         return None;
                     }
-                    let slot = i64::try_from(binding.asm_body_key).ok()?;
+                    let selected = crate::brep::resolve_body_selector(
+                        body_keys.iter().filter(|key| {
+                            crate::ids::same_native_occurrence(
+                                key.source_namespace.as_str(),
+                                binding.id(),
+                            ) && key.source_brep.as_deref() == Some(binding.blob_name())
+                        }),
+                        binding.asm_body_key,
+                    )
+                    .ok()??;
+                    let slot = super::body_closures::stable_ref(selected.as_str())?;
                     let source = binding.blob_name().strip_prefix("BREP.")?;
                     let bodies = stored_active.resolve(&[slot], Some(source))?;
-                    bodies.as_slice().first().cloned()
+                    bodies
+                        .as_slice()
+                        .first()
+                        .filter(|body| *body == selected)
+                        .cloned()
                 })
                 .collect::<Option<Vec<_>>>()
                 .and_then(|bodies| cadmpeg_ir::members::DistinctMembers::try_from(bodies).ok());

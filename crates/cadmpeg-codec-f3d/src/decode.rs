@@ -2138,6 +2138,7 @@ impl<'a> F3dDecodeSession<'a> {
                 definitions: &model.product_definitions,
             },
             geometry: design_intent::DesignGeometry {
+                body_keys: &self.native.body_native_keys,
                 primary_brep: match path {
                     FinalizePath::Geometry(index) => Some(&index.primary_model_brep_name),
                     FinalizePath::Bodyless(_) => None,
