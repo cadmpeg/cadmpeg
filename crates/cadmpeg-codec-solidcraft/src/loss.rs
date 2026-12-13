@@ -94,6 +94,10 @@ pub(crate) enum SolidcraftLossCode {
     WriterTextParameterOmitted,
     /// A presentation feature has no geometric effect, so the writer omits it.
     WriterPresentationFeatureOmitted,
+    /// Component and occurrence records replace an assembly timeline marker.
+    WriterAssemblyMarkerOmitted,
+    /// Occurrence transforms retain only the final captured position.
+    WriterPositionHistoryBaked,
 }
 
 impl SolidcraftLossCode {
@@ -135,6 +139,8 @@ impl SolidcraftLossCode {
         Self::WriterHistoryStepFallback,
         Self::WriterTextParameterOmitted,
         Self::WriterPresentationFeatureOmitted,
+        Self::WriterAssemblyMarkerOmitted,
+        Self::WriterPositionHistoryBaked,
     ];
 
     #[must_use]
@@ -176,6 +182,8 @@ impl SolidcraftLossCode {
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
+            Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
+            Self::WriterPositionHistoryBaked => "writer.position-history-baked",
         }
     }
 
@@ -189,7 +197,8 @@ impl SolidcraftLossCode {
             | Self::BlendReduced
             | Self::SweepReduced
             | Self::SplitSideInferred
-            | Self::WriterPresentationFeatureOmitted => Severity::Info,
+            | Self::WriterPresentationFeatureOmitted
+            | Self::WriterAssemblyMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -216,6 +225,7 @@ impl SolidcraftLossCode {
             | Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
             | Self::WriterHistoryStepFallback
+            | Self::WriterPositionHistoryBaked
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -238,7 +248,9 @@ impl SolidcraftLossCode {
             | Self::SketchConstraintNative
             | Self::SplitSideInferred
             | Self::WriterHistoryStepFallback
-            | Self::WriterPresentationFeatureOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::WriterPresentationFeatureOmitted
+            | Self::WriterAssemblyMarkerOmitted
+            | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -348,6 +360,8 @@ mod tests {
                 "writer.history-step-fallback",
                 "writer.text-parameter-omitted",
                 "writer.presentation-feature-omitted",
+                "writer.assembly-marker-omitted",
+                "writer.position-history-baked",
             ]
         );
     }
