@@ -1739,7 +1739,7 @@ the operation's output bodies.
 
 An `EXTRACT_STRING` operation with four null operation-label object-index fields, no body output, no body-reference field, no body operand, no payload-string frame, one operation record, one terminal frame, and no common frame is a non-modeling history node. Its operation label, operation record, terminal frame, and bounded bytes remain retained. It assigns no string value, body relation, or feature output. A record that does not satisfy every condition remains a native operation.
 
-The `SKIN` and `THRU_CURVE` operation labels identify loft-family constructions.
+The `THRU_CURVE` operation label identifies a loft-family construction. The `SKIN` operation label is shared by swept (`UGS::FF_SWEPT_PARMS`), ruled-surface (`UGS::FF_RULED_PARMS`), and bounded-plane (`UGS::FF_BOUNDED_PLANE_PARMS`) constructions. The payload's leading one-based parameter-class selector before `00 00 01 00` identifies the class in the owning OM section when that class name is declared once in that section; an unresolved or unknown class keeps the operation native.
 
 The `SWP104` operation label is shared by revolved, swept, and cable constructions. The owning parameter-class declaration distinguishes these families. Its profile, path, result mode, orientation, transition, transformation, tangent propagation, simplification, twist, and scale remain unresolved until their serialized construction fields are assigned.
 
