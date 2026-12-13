@@ -189,8 +189,11 @@ pub(crate) fn bind_extrude_profile_selections(
             } = resolution;
             let mut done = 0;
             // A round ends at the first fork that the serial order does not admit.
-            // That extrusion binds serially, and the rest fork again.
+            // That extrusion binds serially, and the rest fork again. After a
+            // round that admits no fork, twice as many extrusions bind serially.
+            let mut serial = 1;
             while done < extrusions.len() {
+                let start = done;
                 let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
                 let Some(forks) = (workers > 1).then(|| profile_work.forks(workers)).flatten()
                 else {
@@ -230,11 +233,16 @@ pub(crate) fn bind_extrude_profile_selections(
                     done += 1;
                     losses.extend(notes);
                 }
-                let Some(extrusion) = extrusions.get_mut(done) else {
-                    break;
+                serial = if done == start {
+                    (serial * 2).min(extrusions.len())
+                } else {
+                    1
                 };
-                bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
-                done += 1;
+                let end = extrusions.len().min(done + serial);
+                for extrusion in &mut extrusions[done..end] {
+                    bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
+                }
+                done = end;
             }
             for extrusion in &mut extrusions[done..] {
                 bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
