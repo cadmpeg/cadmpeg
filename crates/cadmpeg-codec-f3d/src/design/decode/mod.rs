@@ -33,5 +33,6 @@ pub(crate) mod sketch;
 pub(crate) mod sketch_owners;
 pub(crate) mod surface_trim;
 pub(crate) mod text;
+pub(crate) mod timeline_group;
 pub(crate) mod units;
 pub(crate) mod up_axis;

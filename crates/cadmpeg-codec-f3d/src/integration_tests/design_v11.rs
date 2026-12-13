@@ -19,6 +19,19 @@ fn position_design() -> Vec<u8> {
 
 /// The `position_design` streams added to the archive `base`.
 fn position_design_on(base: Vec<u8>) -> Vec<u8> {
+    timeline_design_on(base, &[500], &[], &[])
+}
+
+/// The `position_design` streams added to the archive `base`, with a
+/// timeline whose items are `items`, the further type rows `extra_types`
+/// (class tags from `264`), and the records `records` after the timeline
+/// record.
+fn timeline_design_on(
+    base: Vec<u8>,
+    items: &[u64],
+    extra_types: &[(&str, &str, u32, &str, &[u64])],
+    records: &[(u64, Vec<u8>)],
+) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -53,26 +66,32 @@ fn position_design_on(base: Vec<u8>) -> Vec<u8> {
     lp_ascii(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, 500);
-    bulk.extend_from_slice(&1_u32.to_le_bytes());
-    push_reference_u64(&mut bulk, 500);
-    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[
-            (PLACEMENT, "", 2, "Component", &[10]),
-            (POSITION, "", 6, "Fusion", &[500]),
-            (OTHER, "", 0, "Fusion", &[]),
-            (LOCATOR, "", 5, "Fusion", &[700]),
-            (PATH, "", 1, "Fusion", &[701]),
-            (OTHER, "", 0, "Fusion", &[702]),
-            (OTHER, "", 0, "Fusion", &[703]),
-            (TIMELINE, TIMELINE_BASE, 2, "Fusion", &[35]),
-        ],
-        &[
-            (500, 0),
-            (700, u64::try_from(locator_at).unwrap()),
-            (10, u64::try_from(placement_at).unwrap()),
-            (35, u64::try_from(timeline_at).unwrap()),
-        ],
-    );
+    bulk.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
+    for item in items {
+        push_reference_u64(&mut bulk, *item);
+    }
+    let mut index = vec![
+        (500, 0),
+        (700, u64::try_from(locator_at).unwrap()),
+        (10, u64::try_from(placement_at).unwrap()),
+        (35, u64::try_from(timeline_at).unwrap()),
+    ];
+    for (record, bytes) in records {
+        index.push((*record, u64::try_from(bulk.len()).unwrap()));
+        bulk.extend_from_slice(bytes);
+    }
+    let mut rows: Vec<(&str, &str, u32, &str, &[u64])> = vec![
+        (PLACEMENT, "", 2, "Component", &[10]),
+        (POSITION, "", 6, "Fusion", &[500]),
+        (OTHER, "", 0, "Fusion", &[]),
+        (LOCATOR, "", 5, "Fusion", &[700]),
+        (PATH, "", 1, "Fusion", &[701]),
+        (OTHER, "", 0, "Fusion", &[702]),
+        (OTHER, "", 0, "Fusion", &[703]),
+        (TIMELINE, TIMELINE_BASE, 2, "Fusion", &[35]),
+    ];
+    rows.extend_from_slice(extra_types);
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(&rows, &index);
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
@@ -183,6 +202,123 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
         FeatureOperation::Native { kind, .. }
             if kind.as_str() == "f3d:Position"
     ));
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let design = report
+        .findings
+        .iter()
+        .filter(|finding| finding.check == Check::Design)
+        .collect::<Vec<_>>();
+    assert!(design.is_empty(), "{design:#?}");
+}
+
+/// A version-2 timeline group record of class tag `264`: plain prefix,
+/// ordinal, flag, members, two flag bytes, and label.
+fn timeline_group(record: u32, ordinal: u32, members: &[u32], label: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    crate::test_support::indexed_header(&mut bytes, *b"264", record);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
+    for member in members {
+        crate::test_support::push_marked_reference(&mut bytes, *member);
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    crate::test_support::lp_utf16(&mut bytes, label);
+    bytes
+}
+
+/// Two timeline group items and a group that no item names share one
+/// timeline record (f3d.md §3.1 "A timeline group has type GUID"). The
+/// groups are folders over the runs of their members, and no group is a
+/// feature.
+#[test]
+fn timeline_groups_are_folders_and_no_features() {
+    const GROUP: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
+    const GROUP_BASE: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
+    const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
+    let bytes = timeline_design_on(
+        crate::test_support::assembly_fixture::f3d_without_brep(
+            "assembly-design",
+            "root.f3d",
+            &[("part.f3d", crate::test_support::assembly_fixture::XREF_ROLE)],
+        ),
+        &[800, 500, 801, 900],
+        &[
+            (GROUP, GROUP_BASE, 2, "Fusion", &[800, 801, 802]),
+            (GROUND, "", 0, "Fusion", &[900]),
+        ],
+        &[
+            (800, timeline_group(800, 1, &[500], "Moves")),
+            (801, timeline_group(801, 2, &[900], "")),
+            (802, timeline_group(802, 1, &[500], "Inner")),
+        ],
+    );
+    let decoded = super::decode(bytes);
+    let ir = decoded.ir();
+    let [Container::Ordered {
+        members, folders, ..
+    }] = ir.design.containers.as_slice()
+    else {
+        panic!("one ordered timeline: {:#?}", ir.design.containers)
+    };
+    let kinds = members
+        .iter()
+        .map(|member| {
+            let feature = ir
+                .design
+                .features
+                .iter()
+                .find(|feature| matches!(member, Member::Feature(id) if *id == feature.id))
+                .expect("member feature");
+            match &feature.definition.operation {
+                FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
+                other => format!("{other:?}"),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, ["f3d:Position", "f3d:Ground"]);
+    assert_eq!(members.len(), ir.design.features.len());
+    let refs = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| feature.native_ref.as_ref())
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(refs.len(), ir.design.features.len());
+    let folder = |name: Option<&str>, first, last| cadmpeg_ir::design::container::Folder {
+        name: name.map(str::to_owned),
+        first,
+        last,
+    };
+    assert_eq!(
+        folders,
+        &[
+            folder(Some("Moves"), 0, 0),
+            folder(Some("Inner"), 0, 0),
+            folder(None, 1, 1)
+        ]
+    );
+    let codes = decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| **code == "history.timeline-group-nesting-assumed")
+            .count(),
+        1,
+        "{codes:?}"
+    );
+    assert!(
+        !codes.contains(&"history.timeline-group-unread"),
+        "{codes:?}"
+    );
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    assert_eq!(native.design_timeline_groups.len(), 3);
     let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     let design = report
         .findings
