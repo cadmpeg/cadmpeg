@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Format-agnostic byte tools under `cadmpeg inspect`.
+//! `cadmpeg inspect` subcommands.
 //!
-//! These subcommands read a file as bytes. They know nothing about CAD formats,
+//! `features` lists native features under the scan budget. The other
+//! subcommands read a file as bytes. They know nothing about CAD formats,
 //! so they work on a container, on an entry extracted from one, and on a probe
 //! variant that no codec accepts yet. `cadmpeg inspect FILE` without a
 //! subcommand still runs the codec-aware container summary.
@@ -11,6 +12,7 @@
 
 mod container;
 mod diff;
+mod features;
 mod hexdump;
 mod layout;
 mod numeric;
@@ -95,6 +97,20 @@ impl clap::FromArgMatches for InspectArgs {
 /// a subcommand-conflict error.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteCommand {
+    /// List native features under the scan budget.
+    ///
+    /// Writes the detected format, the scanned count, and one row per admitted
+    /// feature: ordinal, kind, suppression, and operand state. A scan that
+    /// stops on a ceiling or a partial record keeps the admitted rows and
+    /// states the stop reason.
+    ///
+    /// `query features` reads the decoded design: timeline order, configuration
+    /// state, and dependencies.
+    #[command(after_help = "Examples:\n  \
+        cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+        cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
+        cadmpeg query features corpus/alibre/box.stp")]
+    Features(features::FeaturesArgs),
     /// One byte tool named directly under `inspect`.
     #[command(flatten)]
     Tool(ByteTool),
@@ -497,23 +513,29 @@ pub(crate) struct CmpArgs {
 /// Returns an operational error when a file cannot be read, an argument does
 /// not parse, or a requested offset lies past end of file.
 pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
-    let tool = match command {
-        ByteCommand::Tool(tool) | ByteCommand::Bytes { tool } => tool,
-    };
-    let json_subcommand = match &tool {
-        ByteTool::Find(args) if args.json => Some("find"),
-        ByteTool::Container(args) if args.json => Some("container"),
-        _ => None,
-    };
-    let result = match &tool {
-        ByteTool::Hex(args) => hex(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Read(args) => read(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Find(args) => find(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Strings(args) => strings(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Struct(args) => structure(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Container(args) => container_list(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Extract(args) => extract_entry(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Cmp(args) => cmp_files(args),
+    let (json_subcommand, result) = match command {
+        ByteCommand::Features(args) => (
+            args.json.then_some("features"),
+            features::run(&args).map(|()| ExitCode::SUCCESS),
+        ),
+        ByteCommand::Tool(tool) | ByteCommand::Bytes { tool } => {
+            let subcommand = match &tool {
+                ByteTool::Find(args) if args.json => Some("find"),
+                ByteTool::Container(args) if args.json => Some("container"),
+                _ => None,
+            };
+            let result = match &tool {
+                ByteTool::Hex(args) => hex(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Read(args) => read(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Find(args) => find(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Strings(args) => strings(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Struct(args) => structure(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Container(args) => container_list(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Extract(args) => extract_entry(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Cmp(args) => cmp_files(args),
+            };
+            (subcommand, result)
+        }
     };
     result.inspect_err(|error| {
         let Some(subcommand) = json_subcommand else {
