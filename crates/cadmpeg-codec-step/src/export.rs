@@ -30,6 +30,7 @@ use cadmpeg_ir::products::Storage;
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{
     Body, BodyKind, ChildLists, Coedge, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Point,
     Sense, Shell, Vertex,
@@ -862,6 +863,7 @@ impl<'a> Builder<'a> {
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
         self.model_items.clone_from(&emitted_items);
+        self.emit_tessellations();
         self.states_structure =
             cadmpeg_ir::products::stated_definitions(&self.ir.model.product_definitions)
                 .next()
@@ -893,6 +895,15 @@ impl<'a> Builder<'a> {
             );
             self.shape_representations
                 .insert(product_def_shape, representation);
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter(|mesh| !self.drawn.meshes.contains(mesh.id.as_str()))
+                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+                .collect::<Vec<_>>();
+            self.attach_tessellations(representation, &meshes, context);
         }
 
         // Every instance emitted from here on writes a record of the
@@ -901,7 +912,6 @@ impl<'a> Builder<'a> {
         self.scaffolding = self.emitter.instance_count();
 
         self.emit_visibility(context);
-        self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
         let drawings = drawing::Plan::of(self.ir, self.schema);
@@ -1104,11 +1114,28 @@ impl<'a> Builder<'a> {
             }
         }
 
-        // Face-level STYLED_ITEM only: OCCT/VTK viewers read colors from
-        // ADVANCED_FACE and ignore MANIFOLD_SOLID_BREP. Bodies with no face use
-        // the shape carrier for whole-body color.
+        // OCCT/VTK viewers read body colors from ADVANCED_FACE and ignore
+        // MANIFOLD_SOLID_BREP. Bodies with no face use the shape carrier.
         let mut style_refs: HashMap<String, Ref> = HashMap::new();
         let mut styled = Vec::new();
+        for mesh in &ir.model.tessellations {
+            let Meshed::Definition {
+                color: Some(color), ..
+            } = &mesh.of
+            else {
+                continue;
+            };
+            if ir.model.appearance_bindings.iter().any(|binding| {
+                matches!(&binding.target.entity, AppearanceTarget::Tessellation(id) if id == &mesh.id)
+                    && appearances.get(binding.appearance.as_str()).is_some_and(|appearance| appearance.base_color.is_some())
+            }) {
+                continue;
+            }
+            if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
+                let style = self.surface_style(*color, "", &mut style_refs);
+                styled.push(self.emit_styled_item(style, item, false));
+            }
+        }
         let mut faces: Vec<(String, Ref)> = self
             .face_step_refs
             .iter()
@@ -1934,6 +1961,32 @@ impl<'a> Builder<'a> {
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{shape},{representation}"),
             );
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter(|mesh| match &mesh.of {
+                    Meshed::Definition { definition, .. } => {
+                        definition == &product.id
+                            || graph.shared_products.get(&product.id) == Some(definition)
+                    }
+                    Meshed::Body { body, .. } => product.bodies.contains(body),
+                    Meshed::Unresolved => root_product == Some(&product.id),
+                    Meshed::Display { definition } => {
+                        (definition == &product.id
+                            || graph.shared_products.get(&product.id) == Some(definition))
+                            && product.bodies.iter().any(|body| {
+                                self.body_item_refs
+                                    .get(body.as_str())
+                                    .is_some_and(|items| !items.is_empty())
+                            })
+                    }
+                    Meshed::Presentation { .. } => false,
+                })
+                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+                .collect::<Vec<_>>();
+            self.attach_tessellations(representation, &meshes, context);
             definitions.insert(product.id.clone(), definition);
             representations.insert(product.id.clone(), representation);
             self.shape_representations.insert(shape, representation);
@@ -1943,6 +1996,36 @@ impl<'a> Builder<'a> {
             .or_else(|| (occurrences.is_empty() && products.len() == 1).then(|| &products[0].id))
             .and_then(|product| representations.get(product))
             .copied();
+        if root_product.is_none() {
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter(|mesh| matches!(mesh.of, Meshed::Unresolved))
+                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+                .collect::<Vec<_>>();
+            if !meshes.is_empty() {
+                let shape = self.emit_product_structure();
+                let origin = geometry::placement(
+                    &mut self.emitter,
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::units::UnitVector3::Z_AXIS,
+                    cadmpeg_ir::units::UnitVector3::X_AXIS,
+                );
+                let representation = self.emit_shape_representation(
+                    "unresolved meshes",
+                    Vec::new(),
+                    vec![origin],
+                    context,
+                );
+                self.emitter.emit(
+                    "SHAPE_DEFINITION_REPRESENTATION",
+                    &format!("{shape},{representation}"),
+                );
+                self.attach_tessellations(representation, &meshes, context);
+            }
+        }
         // An omitted prototype's bodies are charged below, not written at
         // the root.
         let owned = graph
@@ -2096,6 +2179,19 @@ impl<'a> Builder<'a> {
             cadmpeg_ir::units::UnitVector3::X_AXIS,
         );
         let representation = self.emit_shape_representation("", items, vec![origin], context);
+        let meshes = self
+            .ir
+            .model
+            .tessellations
+            .iter()
+            .filter(|mesh| {
+                mesh.of
+                    .body()
+                    .is_some_and(|id| bodies.iter().any(|body| &body.id == id))
+            })
+            .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+            .collect::<Vec<_>>();
+        self.attach_tessellations(representation, &meshes, context);
         if let Some(root) = root {
             self.emitter.emit(
                 "SHAPE_REPRESENTATION_RELATIONSHIP",
@@ -3009,6 +3105,19 @@ impl<'a> Builder<'a> {
                 hidden_without_items.push(body.id.as_str().to_owned());
             }
         }
+        for mesh in &self.ir.model.tessellations {
+            if matches!(
+                mesh.of,
+                Meshed::Definition {
+                    visible: Some(false),
+                    ..
+                }
+            ) {
+                if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
+                    hidden.push(item);
+                }
+            }
+        }
         self.hidden_bodies_without_items
             .extend(hidden_without_items);
         let mut null_style = None;
@@ -3358,26 +3467,50 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_tessellations(&mut self, context: Ref) {
+    fn emit_tessellations(&mut self) {
         if self.ir.model.tessellations.is_empty() {
             return;
         }
         if !self.schema.supports_tessellation() {
-            self.loss(
-                StepLossCode::TessellationRequiresAp242,
-                format!(
-                    "{} tessellation(s) require an AP242 target; {} does not carry \
-                     tessellated geometry",
-                    self.ir.model.tessellations.len(),
-                    self.schema.file_schema()
-                ),
-            );
+            for mesh in &self.ir.model.tessellations {
+                self.loss(StepLossCode::TessellationRequiresAp242, format!(
+                    "tessellation '{}' requires an AP242 target; {} does not carry tessellated geometry",
+                    mesh.id, self.schema.file_schema()
+                ));
+            }
             return;
         }
 
         let ir = self.ir;
-        let mut representation_items = Vec::new();
+        let graph = instances::lower(ir);
+        let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
+            .next()
+            .is_some();
         for mesh in &ir.model.tessellations {
+            let omit_display = match &mesh.of {
+                Meshed::Display { definition } => {
+                    !has_structure
+                        || !graph.definitions.iter().any(|product| {
+                            !matches!(product.storage, Storage::External(_))
+                                && (&product.id == definition
+                                    || graph.shared_products.get(&product.id) == Some(definition))
+                                && product.bodies.iter().any(|body| {
+                                    self.body_item_refs
+                                        .get(body.as_str())
+                                        .is_some_and(|items| !items.is_empty())
+                                })
+                        })
+                }
+                Meshed::Presentation { .. } => !self.drawn.meshes.contains(mesh.id.as_str()),
+                _ => false,
+            };
+            if omit_display {
+                self.loss(
+                    StepLossCode::TessellationDisplayOmitted,
+                    format!("display mesh '{}' was not written", mesh.id),
+                );
+                continue;
+            }
             self.emitter.write_for(Some(mesh.id.as_str()));
             if !mesh.feature_edges().is_empty() {
                 self.loss(
@@ -3492,6 +3625,7 @@ impl<'a> Builder<'a> {
                             mesh.id, body
                         ),
                     );
+                    continue;
                 }
             }
             let mut reduced_fields = Vec::new();
@@ -3514,6 +3648,12 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
+            let mesh_name = match &mesh.of {
+                Meshed::Definition {
+                    name: Some(name), ..
+                } => name.as_str(),
+                _ => mesh.id.as_str(),
+            };
             let item = if let Some((kind, link)) = linked_body {
                 let triangles = mesh_triangles
                     .iter()
@@ -3531,7 +3671,7 @@ impl<'a> Builder<'a> {
                     "TRIANGULATED_FACE",
                     &format!(
                         "{},{coordinates},{},{normals},$,({point_indices}),({triangles})",
-                        string(mesh.id.as_str()),
+                        string(mesh_name),
                         mesh_vertices.len()
                     ),
                 );
@@ -3542,7 +3682,7 @@ impl<'a> Builder<'a> {
                     } else {
                         "TESSELLATED_SHELL"
                     },
-                    &format!("{},({face}),{link}", string(mesh.id.as_str())),
+                    &format!("{},({face}),{link}", string(mesh_name)),
                 )
             } else {
                 let triangles = mesh_triangles
@@ -3561,25 +3701,35 @@ impl<'a> Builder<'a> {
                     "TRIANGULATED_SURFACE_SET",
                     &format!(
                         "{},{coordinates},{},{normals},({point_indices}),({triangles})",
-                        string(mesh.id.as_str()),
+                        string(mesh_name),
                         mesh_vertices.len()
                     ),
                 )
             };
+            if matches!(mesh.of, Meshed::Unresolved) {
+                self.loss(
+                    StepLossCode::TessellationRoleUnresolved,
+                    format!("mesh '{}' was written with an unresolved role", mesh.id),
+                );
+            }
             self.tessellation_step_refs
                 .insert(mesh.id.to_string(), item);
             self.mesh_step_refs
                 .entry(mesh.id.to_string())
                 .or_insert(item);
-            if !self.drawn.meshes.contains(mesh.id.as_str()) {
-                representation_items.push(item);
-            }
         }
         self.emitter.write_for(None);
-        if !representation_items.is_empty() {
-            self.emitter.emit(
+    }
+
+    fn attach_tessellations(&mut self, representation: Ref, items: &[Ref], context: Ref) {
+        if !items.is_empty() {
+            let tessellated = self.emitter.emit(
                 "TESSELLATED_SHAPE_REPRESENTATION",
-                &format!("'',{},{context}", refs(&representation_items)),
+                &format!("'',{},{context}", refs(items)),
+            );
+            self.emitter.emit(
+                "SHAPE_REPRESENTATION_RELATIONSHIP",
+                &format!("'','',{representation},{tessellated}"),
             );
         }
     }
