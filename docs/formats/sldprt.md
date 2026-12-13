@@ -1432,7 +1432,7 @@ An `moMoveFace_c` feature with exactly one `moDirectionSpec_c` declaration and e
 
 An `moMoveCopyBody_c` non-copy translation owns one `moMoveCopyBodyData_c` child. The child's transform block ends at a `moMatrixIndexHelper_c`, or at the feature's display objects when it writes none. After each body's identifiers and i32 `-1`, two little-endian u32 stand. The child stores a positive u32 body count followed by that many nonzero u32 feature-local body identities, `ff ff ff ff`, and eight zero bytes. Nine little-endian f64 values form an identity 3 by 3 matrix. Little-endian u64 `1`, three finite origin coordinates, f64 `1.0`, and three finite translation coordinates follow. Coordinates use metres. The non-copy trailer at matrix offset +200 is `01 00 00 00 00 00 01 00`.
 
-An `moMirrorPattern_c` or `moMirrorSolid_c` component vector uses the duplicated 16-byte marker and complete component-path framing. Such a path carries component provenance. The seed selection is in §2.3. A generated cosmetic-thread child belongs to the pattern output. The mirror plane is an independent operand. A unique compact plane source within the mirror object names its reference-plane feature. The CADIR mirror plane uses a coincident input to that feature when it precedes the mirror, and retains the resolved plane frame. The mirror layout supplies one reflected copy. Its implicit instance list holds overrides; an empty list applies no overrides.
+An `moMirrorPattern_c` or `moMirrorSolid_c` component vector uses the duplicated 16-byte marker and complete component-path framing. Such a path carries component provenance. The seed selection is in §2.3. A generated cosmetic-thread child belongs to the pattern output. The mirror plane is an independent operand. A unique compact plane source, a unique embedded mirror-plane `moCompRefPlane_c` record (preceded by an `moUnitComponent_c` zero or `0xff` block and ending at two or three `c7 cf ff ff` words, with its feature identifier 38 bytes before that sentinel, a unit normal, scale `1.0`, and 21 closing zero bytes), or the resolved `moCompRefPlane_c` plane pointer walked on `moMirrorPattern_c` (§2.3) names the reference-plane feature (matched as a reference-plane feature by class or `Plane` type token). When the compact form and embedded form both appear, they must agree on the source identifier. The CADIR mirror plane uses a coincident input to that preceding reference-plane feature (or to a resolved single planar face when no preceding datum and resolved frame together take precedence) and retains the resolved plane frame. The mirror layout supplies one reflected copy. Its implicit instance list holds overrides; an empty list applies no overrides.
 
 The mirror-plane surface vector uses the same duplicated marker with a component-vector selector whose byte 1 is `02`, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero at marker −8. Its little-endian u32 count at marker −12 either equals the mixed component count or includes one root slot that has no component. The terminal component's feature source identifier and feature-local identity select the surviving face through `FACE_ID_2001`. Exactly one planar face supplies the mirror-plane origin and normal. A proper-rigid transformed plane supplies its transformed origin and normal.
 
@@ -3236,18 +3236,25 @@ on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
 A side-face name carries its sketch-entity generator when the profile join
 resolves it. Otherwise its index carries the local side-face identifier.
-An unresolved blend generator loss names the selection and the zero-based
-component position. It identifies a side face without a unique sketch
-generator, an unresolved face class or local identifier, or an incomplete
-four-face path. An unresolved surface-class table or terminal producer
-source is reported at selection scope.
+The entries of one path can name faces of different producers: an edge
+between two side faces of a cut that ends on a side face of the extrusion
+before it lists the cut's two faces, then that side face. Each hop of the
+selection's vector states its own producer, so a face takes the generator
+of its own producer's join.
+The blend generator loss (`feature.blend-edge-generator-unstated`) states
+what the blend's edge picks leave unnamed: a pick that keeps its native
+component path, a face beside or at an end of a picked edge that is a side
+face without a unique sketch generator, with its local identifier, and a
+face whose class has no established role.
 
 An ordered list of singleton face references equal to the four component-path
 entries carries the same face path and the same sketch generators.
 
 An entry's instance cell is the tag of its class in the feature-input stream.
-Only inline class declarations before the last first use of a repeated
-instance cell participate in the inline class-to-cell pairing. Later cached
+Only class declarations before the last first use of a repeated instance cell
+participate in the class-to-cell pairing: a cell is first used after its
+class is declared, so a class declared after the first use of every cell,
+such as the surface class of a later blend, takes no cell. Later cached
 result classes without repeated cells do not take a cell in that pairing.
 The classes of this family that the stream declares take, in stream order, the
 cells that its identities carry, in ascending order. A class takes its cell in
@@ -3255,6 +3262,13 @@ its turn also where the stream holds no first identity of the class inline
 after the declaration: a part whose end-face class is declared before its
 side-face class and holds no inline end-face identity pairs the lower cell with
 the end faces.
+Where the declarations and the cells do not pair, as in a lane whose cells
+include classes that `Config-N` declares or both the one-integer and the
+three-integer side-face classes, a cell takes the class that the hop join
+(§2.3) gives the tag `0x8000 | index` it carries. A cell whose tag no hop
+names stays without a class, and the side identifiers of a producer are read
+only where every cell of its generated-surface identities has a class, so the
+first-record rule above never settles on a list that lacks a side face.
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:
 instance, 0), `moMirPatternSurfIdRep_c` (59: none), `moMirPatternSurfIdRep2_c`

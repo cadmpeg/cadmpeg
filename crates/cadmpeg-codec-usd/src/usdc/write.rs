@@ -10,7 +10,7 @@
 mod encode;
 mod values;
 
-use std::collections::BTreeMap;
+type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_core::CodecError;
 
@@ -58,16 +58,16 @@ struct PathNode {
 pub(super) struct Crate {
     out: Vec<u8>,
     tokens: Vec<String>,
-    token_index: BTreeMap<String, u32>,
+    token_index: FastMap<String, u32>,
     /// The token index of each string.
     strings: Vec<u32>,
-    string_index: BTreeMap<String, u32>,
+    string_index: FastMap<String, u32>,
     paths: Vec<PathNode>,
-    path_index: BTreeMap<String, u32>,
+    path_index: FastMap<String, u32>,
     fields: Vec<(u32, u64)>,
-    field_index: BTreeMap<(u32, u64), u32>,
+    field_index: FastMap<(u32, u64), u32>,
     field_sets: Vec<u32>,
-    field_set_index: BTreeMap<Vec<u32>, u32>,
+    field_set_index: FastMap<Vec<u32>, u32>,
     specs: Vec<(u32, u32, u32)>,
     /// A token or string table outgrew 32-bit indices.
     overflowed: bool,
@@ -162,15 +162,15 @@ impl Crate {
         let mut out = Self {
             out: [0_u8; HEADER_LEN].to_vec(),
             tokens: Vec::new(),
-            token_index: BTreeMap::new(),
+            token_index: FastMap::default(),
             strings: Vec::new(),
-            string_index: BTreeMap::new(),
+            string_index: FastMap::default(),
             paths: Vec::new(),
-            path_index: BTreeMap::new(),
+            path_index: FastMap::default(),
             fields: Vec::new(),
-            field_index: BTreeMap::new(),
+            field_index: FastMap::default(),
             field_sets: Vec::new(),
-            field_set_index: BTreeMap::new(),
+            field_set_index: FastMap::default(),
             specs: Vec::new(),
             overflowed: false,
             left_out: Vec::new(),
@@ -940,6 +940,31 @@ pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError>
     out.layer(layer)?;
     let left_out = std::mem::take(&mut out.left_out);
     Ok((out.finish()?, left_out))
+}
+
+/// Compress scalar index lanes before the property walk assigns offsets.
+pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
+    use crate::text::syntax::{Numbers, Packed, Value};
+    for value in stored {
+        let Value::Packed(Packed { width: 1, numbers }) = value else {
+            continue;
+        };
+        let Numbers::DirectU32(values) = numbers else {
+            continue;
+        };
+        if values.len() < super::value::MIN_COMPRESSED_ARRAY
+            || values.iter().any(|n| n.cast_signed() < 0)
+        {
+            continue;
+        }
+        let mut body = Vec::new();
+        if encode::indices(values, &mut body).is_ok() {
+            *numbers = Numbers::DirectCompressedI32 {
+                len: values.len(),
+                body,
+            };
+        }
+    }
 }
 
 #[cfg(test)]

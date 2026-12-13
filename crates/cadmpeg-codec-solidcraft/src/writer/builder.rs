@@ -16,8 +16,9 @@ use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
-    EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
+    evaluation_stale, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
+    DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
+    WritePath,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode};
@@ -980,6 +981,28 @@ fn check_marker_picks(
     Ok(())
 }
 
+fn imported_stale_geometry(ir: &CadIr) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let states = ir.design.scopes.iter().flat_map(|scope| {
+        scope.current.iter().filter_map(|state| {
+            if state.status == EvaluationStatus::Current
+                || (state.bodies.is_empty() && state.poses.is_empty())
+            {
+                return None;
+            }
+            let id = match &state.at {
+                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                Position::After(Member::Feature(id)) => id.as_str(),
+            };
+            Some(id.to_owned())
+        })
+    });
+    evaluation_stale(
+        <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
+        "writes the current geometry of these stale or failed states without a stale mark",
+        states,
+    )
+}
+
 fn final_current(ir: &CadIr, lowered: &LoweredDesign, position: &Position) -> bool {
     let Some(scope) = ir.design.scopes.iter().find(|scope| {
         Some(&scope.definition) == lowered.scope.as_ref()
@@ -1204,7 +1227,8 @@ fn build_document(
             .as_ref()
             .and_then(|source| source.attributes.get("document_name"))
             .map_or(DEFAULT_NAME, String::as_str);
-        let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+        let mut losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+        losses.extend(imported_stale_geometry(ir));
         let lowering = lowering_report(
             ir,
             &lowered,
@@ -3508,5 +3532,6 @@ mod tests {
     mod native_unlock;
     mod profile_correctness;
     mod split_face_pattern;
+    mod stale_import;
     mod stored_base;
 }

@@ -138,6 +138,26 @@ Stored geometric validation properties (imported from STEP and preserved in CADI
 
 `--container-only` stops native decoding before geometry and records a `scope` with `model`, `design`, and `process` set to `false`. `convert` still runs on such documents and charges an empty-output loss if the writer has nothing to emit.
 
+## Reproduce a finding
+
+`check --report` records `input_path`. `repro` reads one finding from that report and writes a fragment bundle to a new file:
+
+```sh
+cadmpeg check model.cadir.json --report report.json
+cadmpeg repro --from report.json --finding 0 -o bundle.json
+cadmpeg check --fragment bundle.json
+```
+
+`--shrink` reduces that fragment while its check still reproduces the finding signature. It stops when the time budget ends. The default budget is 10 seconds. `--shrink-budget SECS` sets the budget. The value is a finite number of seconds greater than 0, and the flag requires `--shrink`. The result is not guaranteed to be minimal. Shrinking does not make the fragment anonymous.
+
+```sh
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
+cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --json
+```
+
+Standard output then reports the original and shrunk byte and record sizes, the reduction, whether the finding signature reproduced, and the budget. `--json` writes that summary as JSON. The fragment is still written to `-o`. An existing output file is left in place.
+
 ## Raw byte tools
 
 `cadmpeg inspect` includes byte inspection subcommands that work on any file. Offsets and lengths accept decimal or `0x` hex with optional `_` separators.
@@ -195,7 +215,7 @@ cadmpeg diff part.step part_rt.step --geometry
 cadmpeg diff part.step part_rt.step --geometry --tsv
 ```
 
-Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
+Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. A paired body whose face the tessellator refuses or whose refinement stops early is named in the text and in `geometry.surface_diagnostics`, with the face ID and the reason. The cause remains `compare.surface-unverified`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
 
 ## Measure models
 
@@ -205,6 +225,7 @@ Area, volume, centroid, bounding box, shell closure, and orientation compare wit
 cadmpeg measure part.step
 cadmpeg measure part.step --faces --kind cylinder --tsv
 cadmpeg measure part.step --face face#46 --json
+cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25
 ```
 
 Selection and filtering:
@@ -214,10 +235,15 @@ Selection and filtering:
 - `--body ID` narrows the scope; `--kind KIND[,KIND...]` and `--radius RANGE` (`MIN..MAX`, `MIN..`, `..MAX`, or `R`) filter face rows. IDs accept exact strings or unique suffixes.
 - `--occurrence ID` measures a prototype subtree in assembly occurrence space. Repeat `--occurrence` outermost-first when a subassembly appears multiple times (`--occurrence SUB --occurrence PART`). Unplaceable spaces omit rows and report unavailable totals with a reason.
 - `--instances` enumerates every active, non-suppressed instance from the root definitions (plus root-owned and unlisted bodies), places each body by its occurrence chain and own transform, emits one row per placed instance, and totals area, closed volume, and bounding box across all instances. Mutually exclusive with `--occurrence`.
+- `--evaluation ID` measures a stored evaluation (exact id or unique id suffix). `--config CONFIG` measures that configuration (exact id, unique name, or unique id suffix). `--scope SCOPE` selects the product definition when more than one scope matches `CONFIG`. `--evaluation` and `--config` conflict. These options, and `--reject-stale`, load at design depth. The default measure loads at geometry depth.
 
 Face rows report carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation. Body rows report area, closed volume, centroid, second moments of volume about the centroid (mm^5) with principal moments and axes, and with `--density VALUE` (kg/m^3), mass (kg) and inertia tensor about the centroid (kg*mm^2). Every value includes unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
 
 `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one of `--faces`, `--edges`, or `--surfaces`. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
+
+With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `status`). TSV keeps its columns. `status` is `current`, `stale`, `failed`, or `none`. A status other than `current` writes a warning to standard error and exits 0. `--reject-stale` exits 1 with `stale_state_rejected`. Passed alone, `--reject-stale` exits 1 when any current state is not `current`.
+
+`--mesh` tessellates every body in scope and writes `measure.mesh`. `--chord FLOAT` is the chord deviation in model length units (default `0.01`). `--angle FLOAT` is the angular tolerance in radians (default `0.25`). Both require `--mesh`. Each value is finite and greater than 0; any other value exits `2`. Each face row has `body`, `face`, `status` (`meshed`, `exhausted`, or `refused`), `triangles`, `vertices`, `max_boundary_deviation` when the face has a mesh, and `reason` when the tessellator refuses the face or stops refinement early. `mesh.summary` counts faces, the three statuses, triangles, and vertices. `mesh.chord` and `mesh.angle` record the tolerances; `angle` is in radians. `--body`, `--occurrence`, and `--instances` limit the bodies. A face, edge, or surface selector leaves those bodies in the mesh. The command exits `0` when a face is refused. `--tsv` prints the measure table. The mesh section is in the text output and in the JSON report.
 
 ## Inputs and outputs
 
@@ -317,7 +343,7 @@ Empty or unreached sections print the header, log a note to stderr, and exit `0`
 ## Exit status
 
 - `0`: operation completed (positive verdict on verdict commands).
-- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`).
+- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`) or `stale_state_rejected` (`--reject-stale`).
 - `2`: operational error (bad arguments, unrecognized input, decode/encode failure, I/O error).
 
 `dump`, `query`, `measure`, and `inspect` (except `inspect cmp`) are non-verdict commands. In `measure`, an unavailable quantity is data and leaves the exit status `0`.

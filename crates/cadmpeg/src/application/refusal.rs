@@ -242,6 +242,8 @@ pub(crate) enum RefusalCode {
     StrictExportRejected,
     /// The measurement's strictness refused a loss of its report.
     StrictMeasureRejected,
+    /// The measured state is not current.
+    StaleStateRejected,
     /// The encoder cannot write the dialect `--to` named.
     UnsupportedTarget,
     /// The document records less of its source than measurement needs.
@@ -268,7 +270,7 @@ impl RefusalCode {
             Self::UnsupportedDialect | Self::StrictDecodeRejected => (RefusalStage::Decode, 1),
             Self::CheckFailed => (RefusalStage::Check, 1),
             Self::StrictExportRejected => (RefusalStage::Export, 1),
-            Self::StrictMeasureRejected => (RefusalStage::Measure, 1),
+            Self::StrictMeasureRejected | Self::StaleStateRejected => (RefusalStage::Measure, 1),
             Self::UnsupportedTarget | Self::InsufficientDepth | Self::UnsupportedOutputFormat => {
                 (RefusalStage::Plan, 1)
             }
@@ -291,6 +293,7 @@ impl fmt::Display for RefusalCode {
             Self::CheckFailed => "check_failed",
             Self::StrictExportRejected => "strict_export_rejected",
             Self::StrictMeasureRejected => "strict_measure_rejected",
+            Self::StaleStateRejected => "stale_state_rejected",
             Self::UnsupportedTarget => "unsupported_target",
             Self::InsufficientDepth => "insufficient_depth",
             Self::UnsupportedOutputFormat => "unsupported_output_format",
@@ -408,6 +411,14 @@ pub(crate) enum ConversionRefusal {
         decode_report: Option<DecodeReport>,
         /// The loss that caused refusal.
         loss: Box<LossNote>,
+    },
+    /// The selected state, or a current state under `--reject-stale`, is not
+    /// current.
+    StaleStateRejected {
+        /// Human-readable message.
+        message: String,
+        /// Decode report available for an optional `--report`.
+        decode_report: Option<DecodeReport>,
     },
     /// The command-line target cannot select a writable output format.
     UnsupportedOutputFormat {
@@ -673,6 +684,19 @@ impl ConversionRefusal {
                     code_name(&loss.code),
                     loss.message
                 )),
+                detail: None,
+                reports: RefusalReports {
+                    decode: decode_report.as_ref(),
+                    check: None,
+                    export: None,
+                },
+            },
+            Self::StaleStateRejected {
+                message,
+                decode_report,
+            } => RefusalEvidence {
+                code: RefusalCode::StaleStateRejected,
+                message: Cow::Borrowed(message),
                 detail: None,
                 reports: RefusalReports {
                     decode: decode_report.as_ref(),
@@ -1039,6 +1063,23 @@ mod tests {
         assert_eq!(refusal.exit_code(), 1);
         let report = report_value(&refusal);
         assert_eq!(report["code"], "strict_measure_rejected");
+        assert_eq!(report["stage"], "measure");
+    }
+
+    #[test]
+    fn a_stale_state_refusal_maps_to_measure_stage() {
+        let refusal = ConversionRefusal::StaleStateRejected {
+            message: "the measured state cfg has status stale".to_owned(),
+            decode_report: None,
+        };
+        assert_eq!(refusal.code(), RefusalCode::StaleStateRejected);
+        assert_eq!(refusal.exit_code(), 1);
+        assert_eq!(
+            refusal.to_string(),
+            "the measured state cfg has status stale"
+        );
+        let report = report_value(&refusal);
+        assert_eq!(report["code"], "stale_state_rejected");
         assert_eq!(report["stage"], "measure");
     }
 

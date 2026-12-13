@@ -79,16 +79,28 @@ pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
 
 /// How a target encoder handles parametric edits.
+///
+/// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+/// `export:evaluation.stale` for each current state whose status is `Stale`
+/// or `Failed` and whose bodies or poses are not empty. The target writes
+/// that geometry and stores no stale mark. [`EditSupport::UnverifiedHistory`]
+/// and [`EditSupport::VerifiedHistory`] report that loss from `plan_resolved`
+/// when the encoder writes such a state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditSupport {
-    /// Writes evaluated geometry/scene only (`step`, `iges`, `rhino`, `xt`, `usd`).
-    /// Refuses `--set`; admits `--config` when no exported state is stale.
+    /// Writes evaluated geometry or a scene (`step`, `iges`, `rhino`, `xt`, `usd`).
+    /// Refuses `--set`. Admits `--config` when every exported state is current.
+    /// [`Encoder::plan`] charges `export:evaluation.stale` for a `Stale` or
+    /// `Failed` current state that holds bodies or poses.
     EvaluatedOnly,
-    /// Writes construction history, but cache-free edit reopen is not yet oracle-verified.
-    /// Refused by `edit` until verified.
+    /// Writes construction history. Cache-free edit reopen is unverified, so
+    /// `edit` refuses the target. A current-state `export:evaluation.stale`
+    /// loss is one [`EncoderBackend::plan_resolved`] records.
     UnverifiedHistory,
-    /// Writes construction history with verified cache-free edit reopen (or neutral CADIR).
-    /// Admits both `--set` and `--config`.
+    /// Writes construction history with verified cache-free edit reopen, or
+    /// writes neutral CADIR. Admits `--set` and `--config`. A current-state
+    /// `export:evaluation.stale` loss is one [`EncoderBackend::plan_resolved`]
+    /// records.
     VerifiedHistory,
 }
 
@@ -115,10 +127,14 @@ pub trait EncoderBackend {
     const REUSES_SOURCE: bool;
 
     /// How this encoder handles parametric edits.
+    ///
+    /// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+    /// `export:evaluation.stale` for each current state whose status is
+    /// `Stale` or `Failed` and whose bodies or poses are not empty.
+    /// [`EditSupport::UnverifiedHistory`] and [`EditSupport::VerifiedHistory`]
+    /// report that loss from [`EncoderBackend::plan_resolved`] when the
+    /// encoder writes such a state.
     const EDIT_SUPPORT: EditSupport;
-
-    /// Whether the wrapper reports stale current states for this target.
-    const REPORT_STALE_CURRENT: bool = true;
 
     /// Whether the writer compares a document that its caller states
     /// unedited ([`EncodeInput::unedited`]) with the digests its decode
@@ -446,7 +462,7 @@ fn plan_output<E: EncoderBackend>(
     if E::NAME != CadirEncoder::NAME {
         losses.extend(unhomed_members::<E>(input.ir));
     }
-    if E::REPORT_STALE_CURRENT {
+    if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
         let states = input.ir.design.scopes.iter().flat_map(|scope| {
@@ -1791,7 +1807,6 @@ impl EncoderBackend for CadirEncoder {
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
-    const REPORT_STALE_CURRENT: bool = false;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR
     /// schema. The serialized export report uses the `cadir` identity variant,

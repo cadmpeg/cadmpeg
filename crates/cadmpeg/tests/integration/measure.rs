@@ -184,9 +184,11 @@ fn dump(input: &Path, output: &Path, extra: &[&str]) {
 mod check;
 #[cfg(feature = "fcstd")]
 mod freecad;
+mod history;
 #[cfg(feature = "iges")]
 mod iges;
 mod instances;
+mod mesh;
 #[cfg(feature = "step")]
 mod occurrence;
 

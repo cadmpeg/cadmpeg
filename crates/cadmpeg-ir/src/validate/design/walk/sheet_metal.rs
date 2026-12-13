@@ -5,10 +5,10 @@ use cadmpeg_core::CodecError;
 
 use crate::design::ops::sheet_metal::{
     AngleRange, BendAllowance, BendEquations, BendQuantity, BendSet, BendSpec, BendTable,
-    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, Flange,
-    FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow, KFactorTable, OutsideGrid, Relief, Rip,
-    RipPath, RipWidth, SheetMetal, SheetMetalKind, SheetMetalRule, StampForm, StampOutline,
-    VertexBend,
+    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, CornerRelief,
+    CornerSeamForm, Flange, FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow, KFactorTable,
+    OutsideGrid, Relief, Rip, RipPath, RipWidth, SheetMetal, SheetMetalKind, SheetMetalRule,
+    StampForm, StampOutline, VertexBend,
 };
 
 use super::{Collect, Walk};
@@ -161,6 +161,30 @@ impl Walk for ConvertRip {
         into.operand(gap.as_ref(), "ConvertRip.gap")?;
         path.walk(into)?;
         Ok(())
+    }
+}
+
+impl Walk for CornerRelief {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        match self {
+            Self::Round { diameter } => {
+                into.operand(diameter.as_ref(), "CornerRelief::Round.diameter")
+            }
+            Self::Square { width } => into.operand(width.as_ref(), "CornerRelief::Square.width"),
+            Self::Absent | Self::Tear | Self::TrimToBend | Self::Native(_) => Ok(()),
+        }
+    }
+}
+
+impl Walk for CornerSeamForm {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        match self {
+            Self::Butt { gap } => into.operand(gap.as_ref(), "CornerSeamForm::Butt.gap"),
+            Self::Overlap { gap, over: _ } => {
+                into.operand(gap.as_ref(), "CornerSeamForm::Overlap.gap")
+            }
+            Self::Native(_) => Ok(()),
+        }
     }
 }
 
@@ -484,6 +508,17 @@ impl Walk for SheetMetalKind {
                 shape: _,
             } => {
                 into.operand(size.as_ref(), "SheetMetalKind::BreakCorner.size")?;
+                corners.walk(into)
+            }
+            Self::CornerSeam {
+                corners,
+                seam,
+                relief,
+                rule,
+            } => {
+                rule.walk(into)?;
+                seam.walk(into)?;
+                relief.walk(into)?;
                 corners.walk(into)
             }
             Self::ExtendWall { edge, to } => {
