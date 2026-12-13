@@ -106,13 +106,9 @@ pub(super) fn validate_face_operands<'a>(
             .filter(|value| *value >= 0)
             .into_iter()
             .flat_map(|design_reference| {
-                native
-                    .persistent_subentity_tags
-                    .iter()
-                    .filter(move |tag| {
-                        crate::ids::same_native_occurrence(&tag.id, &operand.id)
-                            && tag.design_references.contains(&design_reference)
-                    })
+                ctx.recipe_tags
+                    .matching(design_reference)
+                    .filter(move |tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
                     .filter_map(|tag| match &tag.target {
                         cadmpeg_ir::attributes::AttributeTarget::Face(id) => Some(id),
                         _ => None,
@@ -127,11 +123,7 @@ pub(super) fn validate_face_operands<'a>(
         );
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                design::decode::dimension_frames::bind_recipe_reference_candidates(
-                    reference,
-                    &native.persistent_subentity_tags,
-                    Some(&operand.id),
-                );
+                ctx.recipe_tags.bind(reference, &operand.id);
             }
         }
         let recipe_design_reference = recipe

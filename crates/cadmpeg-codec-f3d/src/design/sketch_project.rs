@@ -584,8 +584,20 @@ pub(crate) fn close_profiles(
     cadmpeg_core::CodecError,
 > {
     let mut unprofiled = Vec::new();
-    for sketch in sketches {
-        let closed = closed_sketch_profiles(ctx, &sketch.id, entities, linear_tolerance)?;
+    let mut members = crate::history::binding::FastMap::<_, Vec<_>>::default();
+    for entity in entities {
+        members.entry(&entity.sketch).or_default().push(entity);
+    }
+    let results = ctx.map_ordered(sketches, |ctx, sketch| {
+        closed_sketch_profiles(
+            ctx,
+            &sketch.id,
+            members.get(&sketch.id).into_iter().flatten().copied(),
+            linear_tolerance,
+        )
+    });
+    for (sketch, result) in sketches.iter_mut().zip(results) {
+        let closed = result?;
         unprofiled.extend(closed.unprofiled);
         sketch.profiles = closed.profiles;
     }
