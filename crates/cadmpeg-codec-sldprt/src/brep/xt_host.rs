@@ -899,6 +899,54 @@ fn derive_boundaries(
         .iter()
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
+    for curve in &model.curves {
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        let CurveGeometry::Procedural {
+            construction,
+            cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+        } = &curve.geometry
+        else {
+            continue;
+        };
+        let Some(procedural) = model
+            .procedural_curves
+            .iter()
+            .find(|p| &p.id == construction)
+        else {
+            continue;
+        };
+        let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+        else {
+            continue;
+        };
+        let surfaces = context.sides().each_ref().map(|side| {
+            let id = side.surface.as_ref()?;
+            model
+                .surfaces
+                .iter()
+                .find(|surface| &surface.id == id)
+                .map(|surface| &surface.geometry)
+        });
+        let [Some(first), Some(second)] = surfaces else {
+            continue;
+        };
+        let departure =
+            cadmpeg_parasolid::xt::emitted::project::site::intersection_chart_departure(
+                ctx,
+                cache,
+                [first, second],
+            )?;
+        if departure.is_none_or(|distance| distance > 1.0e-5) {
+            let measured = departure.map_or_else(
+                || "unresolved".to_owned(),
+                |distance| format!("{distance:.9} mm"),
+            );
+            extras.losses.push(crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
+                "Intersection chart {} retains sampled support deviation {measured}; required tolerance 0.000010 mm; refinement caps: 32 Newton steps, 10 split levels, 1024 pieces.", curve.id.as_str()
+            )));
+        }
+    }
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);
     }

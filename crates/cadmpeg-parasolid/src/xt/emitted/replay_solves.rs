@@ -1001,6 +1001,10 @@ impl InputKey {
                     self.add([0].into_iter())?;
                     self.surface_geometry(surface)?;
                 }
+                Support::Nurbs(_, surface) => {
+                    self.add([3].into_iter())?;
+                    self.nurbs_surface(surface)?;
+                }
                 Support::Pipe(blend) => {
                     self.add([1].into_iter())?;
                     blend.write_key(self, &mut aliases)?;

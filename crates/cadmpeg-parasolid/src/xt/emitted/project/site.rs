@@ -212,9 +212,12 @@ pub fn refine_intersection_charts(
         else {
             continue;
         };
-        let Some(tolerance) = procedural.cache_fit_tolerance() else {
+        let Some(tolerance) = procedural.definition().stated_cache_fit_tolerance() else {
             continue;
         };
+        if tolerance.get() <= REFINED_CHORD_TOLERANCE_MM {
+            continue;
+        }
         let [Some(first), Some(second)] =
             context.sides().each_ref().map(|side| side.surface.as_ref())
         else {
@@ -281,6 +284,9 @@ pub fn refine_intersection_charts(
             // supports is that support's contact track.
             let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
                 Some(match sides[slot] {
+                    Side::Surface(SurfaceGeometry::Solved(
+                        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface),
+                    )) => Support::Nurbs(ctx, surface),
                     Side::Surface(surface) => Support::Analytic(surface),
                     Side::Ball(construction) => {
                         let ball = balls[slot].as_deref()?;
@@ -3231,4 +3237,17 @@ fn synthesize_seams(
         spheres,
     )?;
     apply_seam_rewrites(brep, rewrites)
+}
+
+/// The maximum sampled distance of a chart from its two exact supports.
+///
+/// # Errors
+///
+/// Propagates evaluator resource refusals.
+pub fn intersection_chart_departure(
+    ctx: &DecodeContext<'_>,
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    surfaces: [&cadmpeg_ir::geometry::SurfaceGeometry; 2],
+) -> Result<Option<f64>, CodecError> {
+    super::super::chart_refine::support_departure(ctx, curve, surfaces)
 }

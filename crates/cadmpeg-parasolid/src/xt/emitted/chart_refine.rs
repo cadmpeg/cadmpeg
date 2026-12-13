@@ -124,6 +124,11 @@ struct Refiner<'a, 'ctx> {
 pub(crate) enum Support<'a, 'g, 'ctx> {
     /// An analytic surface.
     Analytic(&'a SurfaceGeometry),
+    /// An exact NURBS support evaluated with the decode budget.
+    Nurbs(
+        &'a cadmpeg_core::decode::DecodeContext<'ctx>,
+        &'a cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    ),
     /// The pipe surface of a rolling ball.
     Pipe(&'a BlendGeometry<'g, 'ctx>),
     /// The contact track of a rolling ball on its support of this index.
@@ -318,8 +323,8 @@ fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     let mut distance: f64 = 0.0;
     for support in refiner.supports {
         let (foot, _) = match support {
-            Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point)?,
-            Support::Pipe(blend) | Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Track(blend, _) => blend.pipe_foot(point)?,
+            _ => support_foot(refiner, support, point)?,
         };
         distance = distance.max(foot.distance(point));
     }
@@ -454,8 +459,8 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
     }
     let mut current = point;
     for _ in 0..MAX_NEWTON_STEPS {
-        let (a, na) = support_foot(refiner.supports[0], current)?;
-        let (b, nb) = support_foot(refiner.supports[1], current)?;
+        let (a, na) = support_foot(refiner, refiner.supports[0], current)?;
+        let (b, nb) = support_foot(refiner, refiner.supports[1], current)?;
         let cross = na.cross(nb);
         if cross.dot(cross) < MIN_TRANSVERSALITY {
             return None;
@@ -490,9 +495,45 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
 }
 
 /// The point of `support` at or nearest `point` and its unit normal there.
-fn support_foot(support: Support<'_, '_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn support_foot(
+    refiner: &Refiner<'_, '_>,
+    support: Support<'_, '_, '_>,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
     match support {
         Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point),
+        Support::Nurbs(ctx, surface) => {
+            let result = (|| -> Result<_, CodecError> {
+                let Some((uv, _)) = evaluate::nurbs_surface_parameter_and_point_near_point(
+                    ctx, surface, point, None,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let uv = uv.get();
+                let partials = cadmpeg_ir::eval::finite_or_refusal(
+                    cadmpeg_ir::eval::nurbs_surface_partials(ctx, surface, uv.u, uv.v),
+                )?;
+                Ok(partials.and_then(|partials| {
+                    let partials = partials.into_raw();
+                    let normal = partials.du.cross(partials.dv);
+                    let length = normal.norm();
+                    (length > 0.0 && length.is_finite()).then(|| {
+                        (
+                            partials.point,
+                            Vector3::new(normal.x / length, normal.y / length, normal.z / length),
+                        )
+                    })
+                }))
+            })();
+            match result {
+                Ok(value) => value,
+                Err(error) => {
+                    refiner.refusal.borrow_mut().get_or_insert(error);
+                    None
+                }
+            }
+        }
         Support::Pipe(blend) => blend.pipe_foot(point),
         Support::Track(..) => None,
     }
@@ -500,3 +541,43 @@ fn support_foot(support: Support<'_, '_, '_>, point: Point3) -> Option<(Point3, 
 
 #[cfg(test)]
 mod tests;
+
+/// Sample each nonempty knot span against both exact supports.
+pub(crate) fn support_departure(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    curve: &NurbsCurve,
+    surfaces: [&SurfaceGeometry; 2],
+) -> Result<Option<f64>, CodecError> {
+    let supports = surfaces.map(|surface| match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => Support::Nurbs(ctx, nurbs),
+        _ => Support::Analytic(surface),
+    });
+    let refiner = Refiner {
+        supports,
+        refusal: RefCell::new(None),
+    };
+    let mut maximum: f64 = 0.0;
+    let mut resolved = true;
+    for span in curve
+        .knots()
+        .as_slice()
+        .windows(2)
+        .filter(|span| span[1] > span[0])
+    {
+        for index in 0..=8 {
+            let parameter = span[0] + (span[1] - span[0]) * f64::from(index) / 8.0;
+            let Some(point) = evaluate::nurbs_curve_point(ctx, curve, parameter)? else {
+                resolved = false;
+                continue;
+            };
+            match on_supports(&refiner, point.get()) {
+                Some(distance) => maximum = maximum.max(distance),
+                None => resolved = false,
+            }
+        }
+    }
+    if let Some(error) = refiner.refusal.into_inner() {
+        return Err(error);
+    }
+    Ok(resolved.then_some(maximum))
+}

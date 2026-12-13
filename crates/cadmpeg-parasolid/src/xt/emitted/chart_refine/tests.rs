@@ -205,3 +205,66 @@ fn a_chart_on_a_plane_and_a_cylinder_refines_onto_their_circle() {
     assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-9);
     assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
 }
+
+#[test]
+fn a_chart_refines_onto_two_exact_nurbs_supports() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = |vertical: bool| {
+        let points = [-2.0, 2.0]
+            .into_iter()
+            .map(|x| {
+                [-2.0, 2.0]
+                    .into_iter()
+                    .map(|y| {
+                        if vertical {
+                            Point3::new(x, 0.0, y)
+                        } else {
+                            Point3::new(x, y, 0.0)
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        NurbsSurface::new(
+            axis(),
+            axis(),
+            NurbsPoleGrid::Polynomial { rows: points },
+            false,
+        )
+        .unwrap()
+    };
+    let (first, second) = (surface(false), surface(true));
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![
+                    Point3::new(-1.0, 0.02, 0.03),
+                    Point3::new(1.0, -0.01, -0.02),
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &chart,
+        [Support::Nurbs(&ctx, &first), Support::Nurbs(&ctx, &second)],
+    )
+    .unwrap()
+    .unwrap();
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for index in 0..=100 {
+        let point = evaluate::curve_point(&ctx, &curve, f64::from(index) / 100.0)
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(point.y.abs() <= 1.0e-5);
+        assert!(point.z.abs() <= 1.0e-5);
+    }
+}
