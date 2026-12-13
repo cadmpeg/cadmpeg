@@ -23,6 +23,7 @@ mod query_graph;
 mod query_join;
 mod query_native;
 mod query_schema_relations;
+mod query_semantic;
 mod query_support;
 mod refusals;
 #[cfg(feature = "rhino")]

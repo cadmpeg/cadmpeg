@@ -328,9 +328,10 @@ enum Command {
     },
     /// Print a table from a report, CADIR JSON, or a native CAD file.
     ///
-    /// `summary`, `counts`, `item`, `graph`, `join`, and `schema file` decode
-    /// a native CAD file at design depth. `coverage`, `findings`, `losses`,
-    /// and `fidelity` read a command report or a decode sidecar.
+    /// `summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`,
+    /// `features`, `history`, `assembly`, and `dependents` decode a native
+    /// CAD file at design depth. `coverage`, `findings`, `losses`, and
+    /// `fidelity` read a command report or a decode sidecar.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",
