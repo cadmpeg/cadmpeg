@@ -496,7 +496,7 @@ pub fn nurbs_surface_point<'ctx, 'arena: 'ctx>(
     let result = scratch
         .admission
         .independent_cost(super::nurbs_surface_evaluation_cost(surface))
-        .and_then(|()| super::nurbs_surface_local(&scratch, surface, u, v))
+        .and_then(|()| super::surface_local::nurbs_surface_local(&scratch, surface, u, v))
         .map(|local| {
             let [point_x, point_y, point_z] = local.point;
             FinitePoint3::from_coordinates(point_x, point_y, point_z)

@@ -5,8 +5,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
 use super::{
-    boundary_use_samples, clearance, point_in_polygon, ring_bounds, Aabb2, CURVE_SAMPLES,
-    MAX_SCANLINES,
+    boundary_use_samples, clearance, point_in_polygon, ScanRing, CURVE_SAMPLES, MAX_SCANLINES,
 };
 use crate::design::geometry::sketch_geometry_point;
 use crate::design::profiles::SketchProfileRegion;
@@ -134,77 +133,73 @@ pub(super) fn interiors_are_disjoint(
     {
         return false;
     }
-    let bounds: Vec<Vec<Aabb2>> = regions
+    if regions.len() < 2 {
+        return true;
+    }
+    let regions: Vec<Vec<ScanRing<'_>>> = regions
         .iter()
-        .map(|rings| {
-            rings
-                .iter()
-                .map(|ring| ring_bounds(ring).unwrap_or(Aabb2::EMPTY))
-                .collect()
-        })
+        .map(|rings| rings.iter().map(|ring| ScanRing::new(ring)).collect())
         .collect();
-    let contains = |region_index: usize, point: Point2| {
-        let rings = &regions[region_index];
-        let boxes = &bounds[region_index];
-        if !boxes[0].contains(point) {
+    let contains = |rings: &[ScanRing<'_>], point: Point2| {
+        rings[0].bounds.contains(point)
+            && rings[0].contains(point)
+            && rings[1..].iter().all(|hole| {
+                !hole.bounds.expanded(tolerance).contains(point) || !hole.contains(point)
+            })
+    };
+    let clear = |rings: &[ScanRing<'_>], point: Point2| {
+        if clearance(point, rings[0].vertices) <= tolerance {
             return false;
         }
-        if !point_in_polygon(point, rings[0]) || clearance(point, rings[0]) <= tolerance {
-            return false;
-        }
-        rings[1..].iter().zip(&boxes[1..]).all(|(hole, hole_box)| {
-            !hole_box.expanded(tolerance).contains(point)
-                || (!point_in_polygon(point, hole) && clearance(point, hole) > tolerance)
+        rings[1..].iter().all(|hole| {
+            !hole.bounds.expanded(tolerance).contains(point)
+                || clearance(point, hole.vertices) > tolerance
         })
     };
     let mut heights = Vec::new();
-    let mut rows = Vec::new();
     let mut crossings = Vec::new();
     for (first_index, first) in regions.iter().enumerate() {
-        let first_outer = bounds[first_index][0];
-        for (offset, second) in regions[first_index + 1..].iter().enumerate() {
-            let second_index = first_index + 1 + offset;
-            let Some(overlap) = first_outer.interior_overlap(bounds[second_index][0]) else {
+        for second in &regions[first_index + 1..] {
+            let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
                 continue;
             };
-            if points.iter().copied().any(|point| {
-                overlap.contains(point)
-                    && contains(first_index, point)
-                    && contains(second_index, point)
-            }) {
+            let shared_interior = |point| {
+                contains(first, point)
+                    && contains(second, point)
+                    && clear(first, point)
+                    && clear(second, point)
+            };
+            if points
+                .iter()
+                .copied()
+                .any(|point| overlap.contains(point) && shared_interior(point))
+            {
                 return false;
             }
             heights.clear();
             for ring in first.iter().chain(second) {
-                heights.extend(ring.iter().map(|point| point.v));
+                heights.extend(ring.vertices.iter().map(|point| point.v));
             }
             heights.sort_by(f64::total_cmp);
             heights.dedup();
-            rows.clear();
-            rows.extend(heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1])));
+            let rows = heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1]));
             let step = rows.len().div_ceil(MAX_SCANLINES).max(1);
-            for &row in rows.iter().step_by(step) {
+            for row in rows.step_by(step) {
                 if row < overlap.min_v || row > overlap.max_v {
                     continue;
                 }
                 crossings.clear();
-                for (ring, ring_box) in first
-                    .iter()
-                    .zip(&bounds[first_index])
-                    .chain(second.iter().zip(&bounds[second_index]))
-                {
-                    if row < ring_box.min_v || row > ring_box.max_v {
+                for ring in first.iter().chain(second) {
+                    if row < ring.bounds.min_v || row > ring.bounds.max_v {
                         continue;
                     }
-                    for index in 0..ring.len() {
-                        let start = ring[index];
-                        let end = ring[(index + 1) % ring.len()];
+                    ring.visit_row(row, |start, end| {
                         if (start.v - row) * (end.v - row) < 0.0 {
                             crossings.push(
                                 start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v),
                             );
                         }
-                    }
+                    });
                 }
                 crossings.sort_by(f64::total_cmp);
                 for pair in crossings.windows(2) {
@@ -213,7 +208,7 @@ pub(super) fn interiors_are_disjoint(
                         continue;
                     }
                     let point = Point2::new(mid_u, row);
-                    if contains(first_index, point) && contains(second_index, point) {
+                    if shared_interior(point) {
                         return false;
                     }
                 }

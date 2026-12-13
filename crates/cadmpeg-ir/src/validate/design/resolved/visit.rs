@@ -42,6 +42,14 @@ impl<'a> StateView<'_, 'a> {
             .copied()
     }
 
+    /// The pending ancestors whose widenings can reach a vertex before
+    /// its source replaces it. The walk visits a base before its children.
+    pub(crate) fn pending_bases(&self, pending: &[String]) -> Vec<usize> {
+        self.bases()
+            .map_while(|base| pending.iter().position(|holder| holder == base))
+            .collect()
+    }
+
     /// Every record of the state, as a `Topology` of its own.
     pub(crate) fn whole(&self) -> Topology {
         self.state.topology()

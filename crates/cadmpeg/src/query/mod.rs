@@ -377,10 +377,28 @@ struct DecodeTransferProbe {
 
 #[derive(Deserialize)]
 struct CheckReportProbe {
+    #[serde(default, deserialize_with = "deserialize_check_coverage")]
+    coverage: Option<ValidationCoverageProbe>,
     #[serde(default)]
     entity_counts: BTreeMap<String, u64>,
     #[serde(default)]
     findings: Vec<FindingProbe>,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_check_coverage,
+    ValidationCoverageProbe,
+    "coverage"
+);
+
+#[derive(Deserialize)]
+struct ValidationCoverageProbe {
+    #[serde(default)]
+    excluded_classes: Vec<String>,
+    #[serde(default)]
+    omitted: Vec<String>,
+    #[serde(default)]
+    skipped_native: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -405,6 +423,8 @@ struct LossProbe {
     severity: Option<String>,
     #[serde(default)]
     message: Option<String>,
+    #[serde(default)]
+    count: Option<u64>,
 }
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
@@ -902,6 +922,21 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         )
                         .into(),
                     ));
+                    if let Some(coverage) = &validation.coverage {
+                        rows.push(("check_coverage".to_owned(), "partial".to_owned().into()));
+                        for (key, values) in [
+                            ("check_excluded_classes", &coverage.excluded_classes),
+                            ("check_omitted", &coverage.omitted),
+                            ("check_skipped_native", &coverage.skipped_native),
+                        ] {
+                            if !values.is_empty() {
+                                rows.push((
+                                    key.to_owned(),
+                                    serde_json::value::to_raw_value(values)?.into(),
+                                ));
+                            }
+                        }
+                    }
                     rows.push((
                         "entity_count_rows".to_owned(),
                         validation.entity_counts.len().to_string().into(),
@@ -1346,24 +1381,30 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         let payload = rows
             .iter()
             .map(|loss| {
-                cadmpeg_core::json!({
+                let mut row = cadmpeg_core::json!({
                     "code": loss.code.as_ref().map(LossCodeProbe::display),
                     "severity": loss.severity,
                     "message": loss.message,
-                })
+                });
+                if let Some(count) = loss.count {
+                    row["count"] = count.into();
+                }
+                row
             })
             .collect();
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
-        println!("severity\tcode\tmessage");
+        println!("severity\tcode\tcount\tmessage");
         for loss in rows {
             println!(
-                "{}\t{}\t{}",
+                "{}\t{}\t{}\t{}",
                 opt(loss.severity.as_ref()),
                 loss.code
                     .as_ref()
                     .map(|code| cell(&code.display()))
                     .unwrap_or_default(),
+                loss.count
+                    .map_or_else(String::new, |count| count.to_string()),
                 opt(loss.message.as_ref()),
             );
         }

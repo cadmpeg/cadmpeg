@@ -10,9 +10,10 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, Face, FaceLoops, LoopBoundary, Sense};
 
-use crate::boundary::{trace, EdgeCache, Sampler, Traced, TracedLoop};
+use crate::boundary::{trace, EdgeCache, Sampler, TracedLoop};
 use crate::domain::{clockwise_on_open_carrier, regions, reversed, Frame, Node, Region, Ring};
-use crate::plane::{cross, distance, dot, length, midpoint, scaled, sub, unit, Uv};
+use crate::pcurve::DerivedPcurve;
+use crate::plane::{cross, dot, length, scaled, sub, unit, Uv};
 use crate::refine::{Limits, Mesh};
 use crate::surface::Carrier;
 use crate::triangulate::{triangulate, Rings};
@@ -27,11 +28,6 @@ const FACE_WORK: usize = 1 << 28;
 /// Share of a mesh's area in triangles that face away from the surface
 /// above which a face whose evaluation work ran out is refused.
 const FOLDED_SHARE: f64 = 1e-3;
-/// Deepest bisection of one derived pcurve segment.
-const PCURVE_DEPTH: u32 = 24;
-/// Largest sample count of one derived pcurve.
-// resource-cap: MAX_PCURVE_SAMPLES = N
-const MAX_PCURVE_SAMPLES: usize = 1 << 16;
 /// Ratio of a triangle's model area to the squared surface size below which
 /// it is dropped as degenerate.
 const DEGENERATE_AREA_RATIO: f64 = 1e-20;
@@ -92,6 +88,10 @@ pub struct CoedgeTrace {
     pub points: Vec<Point3>,
     /// The parameters come from the coedge's own pcurve.
     pub from_pcurve: bool,
+    /// The pcurve derived to [`crate::Options::pcurve_tolerance`], where the
+    /// options state one, the coedge has an edge curve and no pcurve of its
+    /// own, and the chords of [`Self::uv`] miss that tolerance.
+    pub derived: Option<DerivedPcurve>,
 }
 
 /// The triangles of one face.
@@ -272,22 +272,15 @@ pub(crate) fn tessellate_within(
         angle: options.angle,
         max_vertices: options.max_vertices,
     };
-    let unrefined = mesh.clone();
-    if !carrier.planar() {
-        mesh.seed(&carrier, &limits, true)?;
-    }
-    let mut refinement_exhausted = mesh.refine(&carrier, &limits)?;
-    mesh.flip();
+    // A plane seeds no stretched triangles, so its mesh never refines again.
+    let unrefined = (!carrier.planar()).then(|| mesh.clone());
+    let mut refinement_exhausted = mesh.refine(&carrier, &limits, true)?;
     // Triangles stretched along a direction the surface turns out to bend
     // in can fold the mesh over; the face then refines in the surface
     // metric.
-    if mesh.stretched() && mesh.folded() {
+    if let Some(unrefined) = unrefined.filter(|_| mesh.stretched() && mesh.folded()) {
         mesh = unrefined;
-        if !carrier.planar() {
-            mesh.seed(&carrier, &limits, false)?;
-        }
-        refinement_exhausted = mesh.refine(&carrier, &limits)?;
-        mesh.flip();
+        refinement_exhausted = mesh.refine(&carrier, &limits, false)?;
     }
     // Refinement reads a surface point that the spent budget withholds as
     // one with no error; a mesh it left folded misses its surface.
@@ -298,28 +291,32 @@ pub(crate) fn tessellate_within(
     }
     let mut coedges = Vec::new();
     let mut deviation = 0.0_f64;
-    for traced in &traced_loops {
-        for coedge in &traced.coedges {
+    for traced in traced_loops {
+        for coedge in traced.coedges {
             refinement_exhausted |= coedge.refinement_exhausted;
             let derived = match options.pcurve_tolerance {
                 Some(tolerance) if !coedge.from_pcurve && !coedge.degenerate => {
-                    derive(&sampler, &carrier, coedge, tolerance)?
+                    crate::pcurve::derive(&sampler, &carrier, &coedge, tolerance)?
                 }
-                _ => (coedge.uv.clone(), coedge.points.clone()),
+                _ => None,
             };
-            for (uv, point) in derived.0.iter().zip(&derived.1) {
-                if coedge.degenerate {
-                    continue;
-                }
-                if let Some((gap, _)) = carrier.deviation(*point, *uv)? {
-                    deviation = deviation.max(gap);
+            if !coedge.degenerate {
+                for (uv, point) in coedge.uv.iter().zip(&coedge.points) {
+                    if let Some((gap, _)) = carrier.deviation(*point, *uv)? {
+                        deviation = deviation.max(gap);
+                    }
                 }
             }
+            let derived = derived.map(|(derived, off)| {
+                deviation = deviation.max(off);
+                derived
+            });
             coedges.push(CoedgeTrace {
                 coedge: coedge.coedge.id.clone(),
-                uv: derived.0,
-                points: derived.1,
+                uv: coedge.uv,
+                points: coedge.points,
                 from_pcurve: coedge.from_pcurve,
+                derived,
             });
         }
     }
@@ -412,102 +409,6 @@ fn layout<'ir>(
         }
     }
     Ok((traced_loops, regions(rings, &frame)?))
-}
-
-/// The derived pcurve of a coedge: its trace bisected until each segment
-/// mapped onto the surface lies within `tolerance` of the edge curve.
-fn derive(
-    sampler: &Sampler<'_, '_>,
-    carrier: &Carrier<'_, '_>,
-    traced: &Traced<'_>,
-    tolerance: f64,
-) -> Result<(Vec<Uv>, Vec<Point3>), Refusal> {
-    let Some(edge) = sampler
-        .index
-        .edges(traced.coedge.edge.as_str(), StandardIndex)
-    else {
-        return Ok((traced.uv.clone(), traced.points.clone()));
-    };
-    let Some(curve) = edge.curve() else {
-        return Ok((traced.uv.clone(), traced.points.clone()));
-    };
-    let derivation = Derivation {
-        sampler,
-        carrier,
-        curve,
-        tolerance,
-    };
-    let mut out = (vec![traced.uv[0]], vec![traced.points[0]]);
-    for at in 1..traced.uv.len() {
-        let a = (
-            traced.params[at - 1],
-            traced.uv[at - 1],
-            traced.points[at - 1],
-        );
-        let b = (traced.params[at], traced.uv[at], traced.points[at]);
-        derivation.bisect(a, b, 0, &mut out)?;
-        if out.0.len() > MAX_PCURVE_SAMPLES {
-            return Ok((traced.uv.clone(), traced.points.clone()));
-        }
-    }
-    Ok(out)
-}
-
-/// The fixed inputs of one derived pcurve.
-struct Derivation<'s, 'a, 'b, 'c, 'd> {
-    sampler: &'s Sampler<'a, 'b>,
-    carrier: &'s Carrier<'c, 'd>,
-    curve: &'s cadmpeg_ir::ids::CurveId,
-    tolerance: f64,
-}
-
-impl Derivation<'_, '_, '_, '_, '_> {
-    fn bisect(
-        &self,
-        a: (f64, Uv, Point3),
-        b: (f64, Uv, Point3),
-        depth: u32,
-        out: &mut (Vec<Uv>, Vec<Point3>),
-    ) -> Result<(), Refusal> {
-        let middle = f64::midpoint(a.0, b.0);
-        let seed = midpoint(a.1, b.1);
-        let Some(on_curve) = self.sampler.curve_point(self.curve, middle)? else {
-            keep(b, out);
-            return Ok(());
-        };
-        let Some(on_chord) = self.carrier.point(seed)? else {
-            keep(b, out);
-            return Ok(());
-        };
-        let gap = distance(on_curve, on_chord);
-        if gap <= self.tolerance || depth >= PCURVE_DEPTH {
-            keep(b, out);
-            return Ok(());
-        }
-        let projected = self.carrier.project(on_curve, seed)?.unwrap_or(seed);
-        let projected = [
-            self.carrier.nearest_branch(0, projected[0], seed[0]),
-            self.carrier.nearest_branch(1, projected[1], seed[1]),
-        ];
-        // A curve that lies off the surface by itself cannot be followed more
-        // closely than that distance.
-        let off = self
-            .carrier
-            .point(projected)?
-            .map_or(0.0, |on_surface| distance(on_curve, on_surface));
-        if gap <= self.tolerance + off {
-            keep(b, out);
-            return Ok(());
-        }
-        let mid = (middle, projected, on_curve);
-        self.bisect(a, mid, depth + 1, out)?;
-        self.bisect(mid, b, depth + 1, out)
-    }
-}
-
-fn keep(b: (f64, Uv, Point3), out: &mut (Vec<Uv>, Vec<Point3>)) {
-    out.0.push(b.1);
-    out.1.push(b.2);
 }
 
 /// Whether the corners of triangle `corners` lie on one line of constant

@@ -320,16 +320,7 @@
         "act_guids": [],
         "act_registry_channels": [],
         "act_table_references": [],
-        "asm_bulletin_boards": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-bulletin-board#0000001716:000000",
-            "byte_offset": 1803,
-            "changes": [],
-            "number": 2,
-            "owner_ref": 0,
-            "parent": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001716"
-          }
-        ],
+        "asm_bulletin_boards": [],
         "asm_delta_states": [
           {
             "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001716",
@@ -358,23 +349,7 @@
             "version_flag": 1
           }
         ],
-        "asm_entity_changes": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000000",
-            "byte_offset": 1830,
-            "kind": "update",
-            "new_ref": 1,
-            "old_ref": 1830,
-            "parent": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-bulletin-board#0000001716:000000"
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000001",
-            "byte_offset": 1857,
-            "kind": "insert",
-            "new_ref": 8,
-            "parent": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-bulletin-board#0000001716:000000"
-          }
-        ],
+        "asm_entity_changes": [],
         "asm_face_boundaries": [],
         "asm_histories": [
           {
@@ -386,21 +361,7 @@
             "topology_scope": "retained"
           }
         ],
-        "asm_history_records": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-history-record#0000001903",
-            "byte_offset": 1903,
-            "entity_references": [
-              1830,
-              -1
-            ],
-            "index": 0,
-            "name": "history_payload",
-            "parent": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001716",
-            "raw_bytes": "0d0f686973746f72795f7061796c6f61640425000000000000000c26070000000000000cffffffffffffffff11",
-            "revision_id": 1830
-          }
-        ],
+        "asm_history_records": [],
         "body_native_keys": [
           {
             "id": "f3d:asm:body-native-key#1",
@@ -634,10 +595,6 @@
         }
       },
       "provenance": {
-        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-bulletin-board#0000001716:000000": {
-          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-          "tag": "BulletinBoard"
-        },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001716": {
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "delta_state"
@@ -646,21 +603,9 @@
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "delta_state"
         },
-        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000000": {
-          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-          "tag": "entity_change"
-        },
-        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000001": {
-          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-          "tag": "entity_change"
-        },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-history#0000001628": {
           "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "history_stream"
-        },
-        "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-history-record#0000001903": {
-          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-          "tag": "history_payload"
         },
         "f3d:brep:entity#1": {
           "offset": 168,

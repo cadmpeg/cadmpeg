@@ -40,7 +40,7 @@ pub(super) fn translate(
             dialect: ExpressionDialect::Fusion,
             tokens,
             unplaced,
-        } if unplaced.is_empty() => fusion(tokens, names),
+        } if unplaced.is_empty() => fusion(tokens, names, original_names),
         Expression::Source {
             dialect: ExpressionDialect::Native(dialect),
             tokens,
@@ -106,71 +106,60 @@ impl FusionExpr {
     }
 }
 
-fn fusion(tokens: &[ExpressionToken<ParameterRef>], names: &Names) -> Result<String, CodecError> {
+fn is_function(word: &str) -> bool {
+    matches!(
+        word,
+        "abs"
+            | "sqrt"
+            | "sin"
+            | "cos"
+            | "tan"
+            | "asin"
+            | "acos"
+            | "atan"
+            | "min"
+            | "max"
+            | "floor"
+            | "ceil"
+            | "round"
+    )
+}
+
+fn is_unit(word: &str) -> bool {
+    matches!(word, "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad")
+}
+
+/// `true` while the open parenthesis is a function-call argument list.
+#[derive(Clone, Copy)]
+enum Paren {
+    Call,
+    Group,
+}
+
+fn fusion(
+    tokens: &[ExpressionToken<ParameterRef>],
+    names: &Names,
+    original_names: &Names,
+) -> Result<String, CodecError> {
     let mut lexed = Vec::new();
+    let mut depth = Vec::new();
+    let mut pending_call = false;
     for token in tokens {
         match token {
             ExpressionToken::Reference(value) => {
+                pending_call = false;
                 lexed.push(FusionToken::Reference(reference(value, names)?));
             }
             ExpressionToken::Text(text) => {
-                let bytes = text.as_bytes();
-                let mut i = 0;
-                while i < bytes.len() {
-                    let start = i;
-                    match bytes[i] {
-                        b' ' | b'\t' | b'\r' | b'\n' => i += 1,
-                        b'0'..=b'9' | b'.' => {
-                            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                                i += 1;
-                            }
-                            if i < bytes.len() && bytes[i] == b'.' {
-                                i += 1;
-                                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                                    i += 1;
-                                }
-                            }
-                            if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-                                i += 1;
-                                if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
-                                    i += 1;
-                                }
-                                let exponent = i;
-                                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                                    i += 1;
-                                }
-                                if i == exponent {
-                                    return Err(refuse("has an invalid number"));
-                                }
-                            }
-                            let number = &text[start..i];
-                            if !number.parse::<f64>().is_ok_and(f64::is_finite) {
-                                return Err(refuse("has an invalid number"));
-                            }
-                            lexed.push(FusionToken::Number(number.into()));
-                        }
-                        b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
-                            i += 1;
-                            while i < bytes.len()
-                                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
-                            {
-                                i += 1;
-                            }
-                            lexed.push(FusionToken::Word(text[start..i].into()));
-                        }
-                        b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',' => {
-                            lexed.push(FusionToken::Symbol(char::from(bytes[i])));
-                            i += 1;
-                        }
-                        _ => return Err(refuse("has an invalid token")),
-                    }
-                }
+                lex_fusion_text(text, &mut lexed, &mut depth, &mut pending_call)?;
             }
         }
     }
     let mut parser = FusionParser {
         tokens: &lexed,
         pos: 0,
+        names,
+        original_names,
     };
     let result = parser.sum()?;
     if parser.pos != lexed.len() {
@@ -179,9 +168,108 @@ fn fusion(tokens: &[ExpressionToken<ParameterRef>], names: &Names) -> Result<Str
     Ok(result.render())
 }
 
+fn lex_fusion_text(
+    text: &str,
+    lexed: &mut Vec<FusionToken>,
+    depth: &mut Vec<Paren>,
+    pending_call: &mut bool,
+) -> Result<(), CodecError> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b' ' | b'\t' | b'\r' | b'\n' => i += 1,
+            b'0'..=b'9' | b'.' => {
+                let mut number = String::new();
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    number.push(char::from(bytes[i]));
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b'.' {
+                    number.push('.');
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        number.push(char::from(bytes[i]));
+                        i += 1;
+                    }
+                } else if !number.is_empty()
+                    && i + 1 < bytes.len()
+                    && bytes[i] == b','
+                    && bytes[i + 1].is_ascii_digit()
+                {
+                    if matches!(depth.last(), Some(Paren::Call)) {
+                        return Err(refuse("has an ambiguous decimal comma"));
+                    }
+                    number.push('.');
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        number.push(char::from(bytes[i]));
+                        i += 1;
+                    }
+                }
+                if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
+                    number.push(char::from(bytes[i]));
+                    i += 1;
+                    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
+                        number.push(char::from(bytes[i]));
+                        i += 1;
+                    }
+                    let exponent = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        number.push(char::from(bytes[i]));
+                        i += 1;
+                    }
+                    if i == exponent {
+                        return Err(refuse("has an invalid number"));
+                    }
+                }
+                if !number.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err(refuse("has an invalid number"));
+                }
+                *pending_call = false;
+                lexed.push(FusionToken::Number(number));
+            }
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                i += 1;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = text[start..i].to_owned();
+                *pending_call = is_function(&word);
+                lexed.push(FusionToken::Word(word));
+            }
+            b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',' => {
+                let symbol = char::from(bytes[i]);
+                match symbol {
+                    '(' => {
+                        depth.push(if *pending_call {
+                            Paren::Call
+                        } else {
+                            Paren::Group
+                        });
+                        *pending_call = false;
+                    }
+                    ')' => {
+                        depth.pop();
+                        *pending_call = false;
+                    }
+                    _ => *pending_call = false,
+                }
+                lexed.push(FusionToken::Symbol(symbol));
+                i += 1;
+            }
+            _ => return Err(refuse("has an invalid token")),
+        }
+    }
+    Ok(())
+}
+
 struct FusionParser<'a> {
     tokens: &'a [FusionToken],
     pos: usize,
+    names: &'a Names,
+    original_names: &'a Names,
 }
 
 impl FusionParser<'_> {
@@ -267,10 +355,7 @@ impl FusionParser<'_> {
             FusionToken::Number(number) => {
                 let mut result = number.clone();
                 if let Some(FusionToken::Word(unit)) = self.tokens.get(self.pos) {
-                    if matches!(
-                        unit.as_str(),
-                        "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad"
-                    ) {
+                    if is_unit(unit) {
                         result.push(' ');
                         result.push_str(unit);
                         self.pos += 1;
@@ -282,24 +367,7 @@ impl FusionParser<'_> {
             FusionToken::Word(word) if word == "PI" || word == "pi" => {
                 Ok(FusionExpr::Atom("pi".into()))
             }
-            FusionToken::Word(word)
-                if matches!(
-                    word.as_str(),
-                    "abs"
-                        | "sqrt"
-                        | "sin"
-                        | "cos"
-                        | "tan"
-                        | "asin"
-                        | "acos"
-                        | "atan"
-                        | "min"
-                        | "max"
-                        | "floor"
-                        | "ceil"
-                        | "round"
-                ) =>
-            {
+            FusionToken::Word(word) if is_function(word) => {
                 if !self.symbol('(') {
                     return Err(refuse("has an invalid function call"));
                 }
@@ -327,8 +395,24 @@ impl FusionParser<'_> {
                 }
                 Ok(FusionExpr::Group(Box::new(value)))
             }
-            _ => Err(refuse("has an unknown operand")),
+            FusionToken::Word(word) if is_unit(word) => Err(refuse("has an unknown operand")),
+            FusionToken::Word(word) => Ok(FusionExpr::Atom(self.parameter_name(word)?)),
+            FusionToken::Symbol(_) => Err(refuse("has an unknown operand")),
         }
+    }
+
+    fn parameter_name(&self, word: &str) -> Result<String, CodecError> {
+        let mut found = self
+            .original_names
+            .iter()
+            .filter(|(id, name)| *name == word && self.names.contains_key(*id));
+        let Some((id, _)) = found.next() else {
+            return Err(refuse("has an unknown operand"));
+        };
+        if found.next().is_some() {
+            return Err(refuse("has an ambiguous parameter name"));
+        }
+        Ok(self.names[id].clone())
     }
 }
 
@@ -511,6 +595,84 @@ mod tests {
                 &names,
                 &Names::new()
             ),
+            Err(CodecError::NotImplemented(_))
+        ));
+    }
+
+    fn fusion_source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
+        Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens,
+            unplaced: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn fusion_decimal_commas_stay_outside_function_calls() {
+        let text = |value: &str| fusion_source(vec![ExpressionToken::Text(value.into())]);
+        let render = |value: &str| translate(&text(value), &Names::new(), &Names::new()).unwrap();
+        assert_eq!(render("0,50 mm"), "0.50 mm");
+        assert_eq!(render("6,2 mm"), "6.2 mm");
+        assert_eq!(render("(0,5 + 1,25) * 2 mm"), "(((0.5) + (1.25))) * (2 mm)");
+        assert_eq!(render("min(1, 2)"), "min(1, 2)");
+        assert_eq!(render("min((0,5), 2)"), "min((0.5), 2)");
+        assert_eq!(render("min(1, 2) + 0,5"), "(min(1, 2)) + (0.5)");
+        assert_eq!(render("1,5e-2 mm"), "1.5e-2 mm");
+        assert_eq!(
+            translate(
+                &fusion_source(vec![
+                    ExpressionToken::Text("min(".into()),
+                    ExpressionToken::Text("1, 2)".into()),
+                ]),
+                &Names::new(),
+                &Names::new(),
+            )
+            .unwrap(),
+            "min(1, 2)"
+        );
+        for input in ["min(1,2)", "max(0,50 mm, 1,00 mm)", "sqrt(0,5)"] {
+            let Err(CodecError::NotImplemented(message)) =
+                translate(&text(input), &Names::new(), &Names::new())
+            else {
+                panic!("{input} was accepted");
+            };
+            assert!(
+                message.contains("ambiguous decimal comma"),
+                "{input}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fusion_word_uses_one_parameter_original_name() {
+        let module_id: ParameterId = "test:expr:parameter#1".try_into().unwrap();
+        let teeth_id: ParameterId = "test:expr:parameter#2".try_into().unwrap();
+        let names = Names::from([
+            (module_id.clone(), "mod_1".into()),
+            (teeth_id.clone(), "teeth_1".into()),
+        ]);
+        let original = Names::from([
+            (module_id.clone(), "Module".into()),
+            (teeth_id.clone(), "Teeth".into()),
+        ]);
+        let text = fusion_source(vec![ExpressionToken::Text(
+            "( Module * Teeth ) * 1 mm".into(),
+        )]);
+        assert_eq!(
+            translate(&text, &names, &original).unwrap(),
+            "(((mod_1) * (teeth_1))) * (1 mm)"
+        );
+        let ambiguous = Names::from([
+            (module_id.clone(), "Module".into()),
+            (teeth_id, "Module".into()),
+        ]);
+        let word = fusion_source(vec![ExpressionToken::Text("Module".into())]);
+        assert!(matches!(
+            translate(&word, &names, &ambiguous),
+            Err(CodecError::NotImplemented(_))
+        ));
+        assert!(matches!(
+            translate(&word, &Names::new(), &original),
             Err(CodecError::NotImplemented(_))
         ));
     }

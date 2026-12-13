@@ -45,8 +45,18 @@ impl FileDestination {
 
     /// Writes checked output bytes atomically.
     pub(crate) fn write(&self, input: &Path, bytes: &[u8]) -> Result<()> {
+        self.write_with(input, |writer| Ok(writer.write_all(bytes)?))
+    }
+
+    /// Writes checked output atomically: `write` renders it into a buffered
+    /// temporary file that replaces the output once `write` succeeds.
+    pub(crate) fn write_with(
+        &self,
+        input: &Path,
+        write: impl FnOnce(&mut dyn Write) -> Result<()>,
+    ) -> Result<()> {
         self.check(input)?;
-        write_bytes_atomic(&self.path, bytes)
+        write_atomic(&self.path, write)
     }
 }
 
@@ -304,13 +314,20 @@ pub(crate) fn check_plan_outputs(
 
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
+}
+
+fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
     let parent = parent_dir(output);
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+    let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    temporary
-        .write_all(bytes)
+    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
+    write(&mut buffered)
         .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    temporary
+    buffered
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
@@ -681,6 +698,31 @@ mod tests {
             path: dir.join("assembly.sldprt"),
             overwrite,
         }
+    }
+
+    #[test]
+    fn a_failed_streamed_write_keeps_the_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, _) = plan_paths(dir.path(), &[]);
+        let output = destination(dir.path(), true);
+        std::fs::write(&output.path, b"kept").unwrap();
+        let error = output
+            .write_with(&input, |writer| {
+                writer.write_all(b"partial")?;
+                Err(anyhow::anyhow!("renderer failed"))
+            })
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("renderer failed"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"kept");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+        output
+            .write_with(&input, |writer| Ok(writer.write_all(b"written")?))
+            .unwrap();
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"written");
     }
 
     #[test]
