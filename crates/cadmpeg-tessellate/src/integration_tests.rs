@@ -463,6 +463,10 @@ fn a_long_cylinder_keeps_its_triangles_long_along_the_rulings() {
     let options = Options::default();
     let mut tessellator = Tessellator::new(&ir, options);
     let mesh = tessellator.face(&face).unwrap();
+    assert!(mesh
+        .positions
+        .iter()
+        .all(|p| p.z == 0.0 || p.z == CYLINDER_LENGTH));
     let steps =
         std::f64::consts::FRAC_PI_2 / (2.0 * (1.0 - options.chord / CYLINDER_RADIUS).acos());
     assert!(
@@ -635,11 +639,8 @@ const TUBE_MAJOR: f64 = 40.0;
 const TUBE_MINOR: f64 = 6.0;
 const TUBE_SWEEP: [f64; 2] = [std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
 
-/// The upper half of the tube of the torus of radii `TUBE_MAJOR` and
-/// `TUBE_MINOR` about `z`, `0 <= v <= π`, over the longitudes `TUBE_SWEEP`:
-/// along the outer equator, up a meridian, back along the inner equator,
-/// and down the other meridian.
-fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
+/// A rectangular torus patch between two meridians.
+fn tube_patch(big: f64, small: f64, latitude: f64) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -651,15 +652,17 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
         Vertex,
     };
-    use std::f64::consts::PI;
-
-    let (big, small) = (TUBE_MAJOR, TUBE_MINOR);
     let [first, last] = TUBE_SWEEP;
     let on = |u: f64, v: f64| {
         let ring = big + small * v.cos();
         Point3::new(ring * u.cos(), ring * u.sin(), small * v.sin())
     };
-    let corners = [on(first, 0.0), on(last, 0.0), on(last, PI), on(first, PI)];
+    let corners = [
+        on(first, 0.0),
+        on(last, 0.0),
+        on(last, latitude),
+        on(first, latitude),
+    ];
     let mut ir = cadmpeg_ir::CadIr::empty();
     let surface = SurfaceId::mint("test:model:surface#torus").unwrap();
     let face = FaceId::mint("test:model:face#half-tube").unwrap();
@@ -692,10 +695,10 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             tolerance: None,
         });
     }
-    let equator = |radius: f64| {
+    let parallel = |radius: f64, z: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.0, 0.0, z),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 radius,
@@ -716,10 +719,22 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         )
     };
     let sides = [
-        (equator(big + small), [first, last], 0, 1, Sense::Forward),
-        (meridian(last), [0.0, PI], 1, 2, Sense::Forward),
-        (equator(big - small), [first, last], 3, 2, Sense::Reversed),
-        (meridian(first), [0.0, PI], 0, 3, Sense::Reversed),
+        (
+            parallel(big + small, 0.0),
+            [first, last],
+            0,
+            1,
+            Sense::Forward,
+        ),
+        (meridian(last), [0.0, latitude], 1, 2, Sense::Forward),
+        (
+            parallel(big + small * latitude.cos(), small * latitude.sin()),
+            [first, last],
+            3,
+            2,
+            Sense::Reversed,
+        ),
+        (meridian(first), [0.0, latitude], 0, 3, Sense::Reversed),
     ];
     let mut ring = Vec::new();
     for (index, (geometry, range, start, end, sense)) in sides.into_iter().enumerate() {
@@ -775,7 +790,7 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
 /// `(u1 - u0) r R π`.
 #[test]
 fn a_patch_whose_bending_varies_meshes_its_area() {
-    let (ir, face) = half_tube();
+    let (ir, face) = tube_patch(TUBE_MAJOR, TUBE_MINOR, std::f64::consts::PI);
     let mut tessellator = Tessellator::new(&ir, Options::default());
     let mesh = tessellator.face(&face).unwrap();
     let expected = (TUBE_SWEEP[1] - TUBE_SWEEP[0]) * TUBE_MINOR * TUBE_MAJOR * std::f64::consts::PI;
@@ -1911,4 +1926,32 @@ fn refinement_exhaustion_reports_budget_limits() {
     };
     let limited = Tessellator::new(&ir, capped).face(&face).unwrap();
     assert!(limited.refinement_exhausted);
+}
+
+#[test]
+fn a_quarter_round_fillet_meets_both_limits_without_isotropic_subdivision() {
+    let (ir, face) = tube_patch(50.0, 1.0, std::f64::consts::FRAC_PI_2);
+    let options = Options {
+        chord: 0.2,
+        angle: 0.3,
+        max_vertices: 4096,
+        pcurve_tolerance: None,
+    };
+    let mesh = Tessellator::new(&ir, options).face(&face).unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(
+        mesh.triangles.len() < 400,
+        "{} triangles",
+        mesh.triangles.len()
+    );
+    for &tri in &mesh.triangles {
+        for i in 0..3 {
+            let (a, b) = (tri[i], tri[(i + 1) % 3]);
+            assert!(dot(facing(&mesh, tri), mesh.normals[a]) > 0.0);
+            assert!(crate::plane::angle(mesh.normals[a], mesh.normals[b]) <= options.angle);
+            let p = crate::plane::mid3(mesh.positions[a], mesh.positions[b]);
+            let gap = ((p.x.hypot(p.y) - 50.0).hypot(p.z) - 1.0).abs();
+            assert!(gap <= options.chord);
+        }
+    }
 }

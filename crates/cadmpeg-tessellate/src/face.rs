@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tessellation of one face.
 
-use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -229,33 +228,33 @@ pub(crate) fn tessellate_within(
         normals: Vec::new(),
         scales: Vec::new(),
         triangles: Vec::new(),
-        fixed: BTreeSet::new(),
         anisotropy: [1.0, 1.0],
     };
+    let mut planar = carrier.planar();
+    let mut fixed = Vec::new();
+    let mut facets = Vec::new();
     for region in regions {
         let mut rings_by_index = Vec::new();
         for nodes in std::iter::once(&region.outer).chain(&region.holes) {
             let start = mesh.uv.len();
-            for node in nodes {
-                let point = match node.point {
-                    Some(point) => point,
-                    None => carrier
-                        .point(node.uv)?
-                        .ok_or_else(|| Refusal::new("a domain corner has no surface point"))?,
-                };
-                mesh.uv.push(node.uv);
-                mesh.points.push(point);
-                mesh.normals.push(carrier.normal(node.uv)?);
-                mesh.scales.push(crate::refine::scales(&carrier, node.uv)?);
-            }
-            let ring: Vec<usize> = (start..mesh.uv.len()).collect();
             for (at, node) in nodes.iter().enumerate() {
-                if !node.open {
-                    let from = ring[at];
-                    let to = ring[(at + 1) % ring.len()];
-                    mesh.fixed.insert((from.min(to), from.max(to)));
+                let sample = carrier
+                    .vertex_sample(node.uv, node.point)?
+                    .ok_or_else(|| Refusal::new("a domain corner has no surface point"))?;
+                if planar
+                    && carrier
+                        .point(node.uv)?
+                        .is_none_or(|on| crate::plane::distance(on, sample.point) > options.chord)
+                {
+                    planar = false;
                 }
+                mesh.uv.push(node.uv);
+                mesh.points.push(sample.point);
+                mesh.normals.push(sample.normal);
+                mesh.scales.push(sample.scales);
+                fixed.push((!node.open).then_some(start + (at + 1) % nodes.len()));
             }
+            let ring: Vec<_> = (start..mesh.uv.len()).collect();
             rings_by_index.push(ring);
         }
         let outer = rings_by_index.remove(0);
@@ -264,23 +263,23 @@ pub(crate) fn tessellate_within(
             outer,
             holes: rings_by_index,
         })?;
-        mesh.triangles.extend(triangles.into_iter().map(Some));
+        facets.extend(triangles);
     }
-    mesh.flip();
+    mesh.triangles = crate::refine::adjacency(facets, &fixed)?;
     let limits = Limits {
         chord: options.chord,
         angle: options.angle,
         max_vertices: options.max_vertices,
     };
-    // A plane seeds no stretched triangles, so its mesh never refines again.
-    let unrefined = (!carrier.planar()).then(|| mesh.clone());
-    let mut refinement_exhausted = mesh.refine(&carrier, &limits, true)?;
-    // Triangles stretched along a direction the surface turns out to bend
-    // in can fold the mesh over; the face then refines in the surface
-    // metric.
-    if let Some(unrefined) = unrefined.filter(|_| mesh.stretched() && mesh.folded()) {
-        mesh = unrefined;
-        refinement_exhausted = mesh.refine(&carrier, &limits, false)?;
+    let grid = mesh.grid(&carrier, &limits)?;
+    let unrefined = mesh.stretched().then(|| mesh.clone());
+    mesh.flip()?;
+    let mut refinement_exhausted = !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
+    if let Some(original) = unrefined.filter(|_| mesh.folded()) {
+        mesh = original;
+        mesh.anisotropy = [1.0, 1.0];
+        mesh.flip()?;
+        refinement_exhausted = mesh.refine(&carrier, &limits, grid.as_ref())?;
     }
     // Refinement reads a surface point that the spent budget withholds as
     // one with no error; a mesh it left folded misses its surface.
@@ -302,6 +301,12 @@ pub(crate) fn tessellate_within(
             };
             if !coedge.degenerate {
                 for (uv, point) in coedge.uv.iter().zip(&coedge.points) {
+                    if carrier
+                        .point(*uv)?
+                        .is_some_and(|on| crate::plane::distance(on, *point) <= deviation)
+                    {
+                        continue;
+                    }
                     if let Some((gap, _)) = carrier.deviation(*point, *uv)? {
                         deviation = deviation.max(gap);
                     }
@@ -445,7 +450,7 @@ fn finish(
     let smallest = DEGENERATE_AREA_RATIO * carrier.size * carrier.size;
     let mut triangles = Vec::new();
     let mut accumulated: Vec<Vector3> = vec![Vector3::new(0.0, 0.0, 0.0); mesh.points.len()];
-    for [a, b, c] in mesh.triangles.into_iter().flatten() {
+    for [a, b, c] in mesh.triangles.into_iter().map(crate::refine::Tri::corners) {
         let (pa, pb, pc) = (mesh.points[a], mesh.points[b], mesh.points[c]);
         let normal = cross(sub(pb, pa), sub(pc, pa));
         if length(normal) <= smallest || on_iso_line(&mesh.uv, &mesh.scales, [a, b, c]) {
@@ -470,7 +475,7 @@ fn finish(
         .zip(&accumulated)
         .map(|(surface, sum)| {
             let fallback = unit(*sum).unwrap_or(Vector3::new(0.0, 0.0, 1.0));
-            match surface.and_then(unit) {
+            match *surface {
                 Some(normal) => {
                     let oriented = scaled(normal, orientation);
                     if dot(oriented, fallback) < 0.0 && length(*sum) > 0.0 {

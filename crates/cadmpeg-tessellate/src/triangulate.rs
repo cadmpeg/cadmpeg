@@ -22,6 +22,9 @@ fn ring_area(points: &[Uv], ring: &[usize]) -> f64 {
 /// Whether the segments `a`–`b` and `c`–`d` cross at a point interior to
 /// both.
 fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
+    if (0..2).any(|i| a[i].max(b[i]) < c[i].min(d[i]) || c[i].max(d[i]) < a[i].min(b[i])) {
+        return false;
+    }
     let d1 = cross2(a, b, c);
     let d2 = cross2(a, b, d);
     let d3 = cross2(c, d, a);
@@ -139,38 +142,37 @@ fn bridge(
 
 fn inside(points: &[Uv], a: usize, b: usize, c: usize, p: usize) -> bool {
     let (pa, pb, pc, pp) = (points[a], points[b], points[c], points[p]);
-    if pp == pa || pp == pb || pp == pc {
+    if (0..2).any(|i| pp[i] < pa[i].min(pb[i]).min(pc[i]) || pp[i] > pa[i].max(pb[i]).max(pc[i]))
+        || pp == pa
+        || pp == pb
+        || pp == pc
+    {
         return false;
     }
     cross2(pa, pb, pp) >= 0.0 && cross2(pb, pc, pp) >= 0.0 && cross2(pc, pa, pp) >= 0.0
 }
 
-/// What keeps the convex corner `b` of `a`, `b`, `c` from being an ear: a
-/// ring vertex in its triangle, or a ring segment across its diagonal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Blocker {
-    Vertex(usize),
-    Segment(usize, usize),
-}
-
-/// The first [`Blocker`] of the corner `b` of `a`, `b`, `c` in `ring`.
-fn blocker(points: &[Uv], ring: &[usize], [a, b, c]: [usize; 3]) -> Option<Blocker> {
-    if let Some(p) = ring
-        .iter()
-        .find(|p| **p != a && **p != b && **p != c && inside(points, a, b, c, **p))
-    {
-        return Some(Blocker::Vertex(*p));
+/// A repeated vertex or crossing needs explicit diagonal tests. Sweep the
+/// segments by their left ends so that disjoint ranges cost no tests.
+fn simple(points: &[Uv], ring: &[usize]) -> bool {
+    let mut segments: Vec<_> = (0..ring.len())
+        .map(|i| {
+            let (a, b) = (points[ring[i]], points[ring[(i + 1) % ring.len()]]);
+            (a[0].min(b[0]), a[0].max(b[0]), a, b)
+        })
+        .collect();
+    segments.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for (i, &(_, high, a, b)) in segments.iter().enumerate() {
+        for &(low, _, c, d) in &segments[i + 1..] {
+            if low > high {
+                break;
+            }
+            if a == c || segments_cross(a, b, c, d) || on_segment(a, b, c) || on_segment(c, d, a) {
+                return false;
+            }
+        }
     }
-    // A bridged ring touches itself at its bridge ends, so an ear's
-    // diagonal must also stay clear of the rest of the ring.
-    let count = ring.len();
-    (0..count).find_map(|k| {
-        let (start, end) = (ring[k], ring[(k + 1) % count]);
-        let clear = [start, end].contains(&a)
-            || [start, end].contains(&c)
-            || !segments_cross(points[a], points[c], points[start], points[end]);
-        (!clear).then_some(Blocker::Segment(start, end))
-    })
+    true
 }
 
 /// The counterclockwise triangles of a region.
@@ -196,72 +198,101 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
     while ring.len() > 3 && points[ring[0]] == points[ring[ring.len() - 1]] {
         ring.pop();
     }
-    Ok(clip(points, ring))
+    Ok(clip(points, &ring))
 }
 
-/// The triangles of the counterclockwise `ring`, clipped one ear at a time:
-/// each time the first corner, from the start of the ring, that is an ear.
-///
-/// A corner keeps the [`Blocker`] that made it no ear until the blocker or
-/// the corner's neighbours leave the ring: until then it is still no ear.
-fn clip(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
-    let mut blockers: Vec<Option<Blocker>> = vec![None; ring.len()];
-    let mut triangles = Vec::new();
-    while ring.len() > 3 {
-        let count = ring.len();
-        let corner = |at: usize| {
-            [
-                ring[(at + count - 1) % count],
-                ring[at],
-                ring[(at + 1) % count],
-            ]
-        };
-        let mut best: Option<(usize, f64)> = None;
-        let mut clipped = None;
-        for (at, blocked) in blockers.iter_mut().enumerate() {
-            let [a, b, c] = corner(at);
-            let turn = cross2(points[a], points[b], points[c]);
-            if turn <= 0.0 {
-                continue;
-            }
-            if best.is_none_or(|(_, largest)| turn > largest) {
-                best = Some((at, turn));
-            }
-            if blocked.is_none() {
-                *blocked = blocker(points, &ring, [a, b, c]);
-            }
-            if blocked.is_none() {
-                clipped = Some(at);
-                break;
-            }
-        }
-        // A ring with no clean ear is degenerate: clip its widest convex
-        // corner, or its first corner, so that clipping ends.
-        let at = clipped.or(best.map(|(at, _)| at)).unwrap_or(0);
-        let [a, b, c] = corner(at);
-        if cross2(points[a], points[b], points[c]) > 0.0 {
-            triangles.push([a, b, c]);
-        }
-        ring.remove(at);
-        blockers.remove(at);
-        let gone = [
-            Blocker::Vertex(b),
-            Blocker::Segment(a, b),
-            Blocker::Segment(b, a),
-            Blocker::Segment(b, c),
-            Blocker::Segment(c, b),
-        ];
-        for blocker in &mut blockers {
-            if blocker.is_some_and(|blocker| gone.contains(&blocker)) {
-                *blocker = None;
-            }
-        }
-        let after = at % ring.len();
-        blockers[after] = None;
-        blockers[(after + ring.len() - 1) % ring.len()] = None;
+/// Ring positions distinguish the visits to each end of a bridge.
+fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
+    let size = ring.len();
+    if size < 3 {
+        return Vec::new();
     }
-    if ring.len() == 3 && cross2(points[ring[0]], points[ring[1]], points[ring[2]]) > 0.0 {
-        triangles.push([ring[0], ring[1], ring[2]]);
+    let simple = simple(points, ring);
+    let mut prev: Vec<_> = (0..size).map(|i| (i + size - 1) % size).collect();
+    let mut next: Vec<_> = (0..size).map(|i| (i + 1) % size).collect();
+    let mut reflex = Vec::new();
+    let mut slot = vec![None; size];
+    let turn =
+        |i: usize, j: usize, k: usize| cross2(points[ring[i]], points[ring[j]], points[ring[k]]);
+    let mut update = |i: usize, before: usize, after: usize, list: &mut Vec<usize>| {
+        let include = !simple || turn(before, i, after) <= 0.0;
+        if let Some(at) = slot[i] {
+            if !include || before == i {
+                list.swap_remove(at);
+                if at < list.len() {
+                    slot[list[at]] = Some(at);
+                }
+                slot[i] = None;
+            }
+        } else if include && before != i {
+            slot[i] = Some(list.len());
+            list.push(i);
+        }
+    };
+    for i in 0..size {
+        update(i, prev[i], next[i], &mut reflex);
+    }
+    let mut triangles = Vec::with_capacity(size - 2);
+    let mut head = 0;
+    let mut blocked = vec![None; size];
+    for count in (4..=size).rev() {
+        let mut best = (head, 0.0);
+        let mut i = head;
+        for _ in 0..count {
+            let (before, after) = (prev[i], next[i]);
+            let area = turn(before, i, after);
+            if area > 0.0 {
+                if area > best.1 {
+                    best = (i, area);
+                }
+                let [a, b, c] = [ring[before], ring[i], ring[after]];
+                if blocked[i].is_none_or(|(j, end)| next[j] != end) {
+                    blocked[i] = reflex
+                        .iter()
+                        .copied()
+                        .find(|&j| inside(points, a, b, c, ring[j]))
+                        .map(|j| (j, next[j]));
+                    if !simple && blocked[i].is_none() {
+                        blocked[i] = reflex
+                            .iter()
+                            .copied()
+                            .find(|&j| {
+                                segments_cross(
+                                    points[a],
+                                    points[c],
+                                    points[ring[j]],
+                                    points[ring[next[j]]],
+                                )
+                            })
+                            .map(|j| (j, next[j]));
+                    }
+                }
+                if blocked[i].is_none() {
+                    best = (i, area);
+                    break;
+                }
+            }
+            i = next[i];
+        }
+        let (i, area) = best;
+        let (before, after) = (prev[i], next[i]);
+        if area > 0.0 {
+            triangles.push([ring[before], ring[i], ring[after]]);
+        }
+        if i == head {
+            head = after;
+        }
+        next[before] = after;
+        prev[after] = before;
+        next[i] = i;
+        update(i, i, i, &mut reflex);
+        for j in [before, after] {
+            blocked[j] = None;
+            update(j, prev[j], next[j], &mut reflex);
+        }
+    }
+    if turn(head, next[head], prev[head]) > 0.0 {
+        triangles.push([ring[head], ring[next[head]], ring[prev[head]]]);
     }
     triangles
 }

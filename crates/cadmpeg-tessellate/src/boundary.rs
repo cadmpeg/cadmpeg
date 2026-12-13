@@ -14,12 +14,13 @@ use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_p
 use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};
 use crate::face::Refusal;
-use crate::plane::{distance, dot, length, mid3, sub, Uv};
+use crate::plane::{distance, dot, mid3, sub, Uv};
 use crate::surface::Carrier;
 
 /// Seed segments of a curve of a kind with no seeding rule.
@@ -114,6 +115,22 @@ fn resource(limit: impl std::fmt::Debug) -> Refusal {
     Refusal::new(format!(
         "an evaluation exceeded a resource limit: {limit:?}"
     ))
+}
+
+fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
+    match geometry {
+        SolvedCurveGeometry::Circle(c) => Some(c.radius().get()),
+        SolvedCurveGeometry::Transformed(p) if p.transform().is_proper_rigid() => {
+            circle_radius(p.basis())
+        }
+        _ => None,
+    }
+}
+
+fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usize> {
+    let step = 2.0 * (1.0 - chord / radius).clamp(-1.0, 1.0).portable_acos();
+    let count = ceil_count(span.abs() / step.min(angle).min(std::f64::consts::PI))?.max(2);
+    (count < MAX_EDGE_SAMPLES).then_some(count)
 }
 
 /// The solved form of a curve, looking through placements.
@@ -380,6 +397,51 @@ impl Sampler<'_, '_> {
             .index
             .curves(curve.as_str(), StandardIndex)
             .and_then(|curve| curve.geometry.solved());
+        if let Some(radius) = geometry.and_then(circle_radius) {
+            let count = circle_segments(radius, span, self.chord, self.angle).ok_or_else(|| {
+                Refusal::new(format!("the edge {} needs too many samples", edge.id))
+            })?;
+            let n =
+                f64_from_index(count).ok_or_else(|| Refusal::new("too many circle segments"))?;
+            let mut params = Vec::with_capacity(count + 1);
+            let mut points = Vec::with_capacity(count + 1);
+            params.push(low);
+            points.push(start);
+            let mut exhausted = false;
+            for k in 1..=count {
+                let to = if k == count {
+                    high
+                } else {
+                    low + span * f64_from_index(k).unwrap_or_default() / n
+                };
+                let b = if k == count { end } else { point(to)? };
+                if k == 1 || k == count {
+                    let last = params.len() - 1;
+                    self.bisect(
+                        &point,
+                        (params[last], points[last]),
+                        (to, b),
+                        0,
+                        (&mut params, &mut points, &mut exhausted),
+                    )?;
+                } else {
+                    params.push(to);
+                    points.push(b);
+                }
+            }
+            if params.len() > MAX_EDGE_SAMPLES {
+                return Err(Refusal::new(format!(
+                    "the edge {} needs too many samples",
+                    edge.id
+                )));
+            }
+            return Ok(EdgeSamples {
+                params,
+                points,
+                degenerate: false,
+                refinement_exhausted: exhausted,
+            });
+        }
         let seeds = match geometry.map(basis) {
             Some(SolvedCurveGeometry::Line(_)) => 1,
             Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
@@ -452,12 +514,20 @@ impl Sampler<'_, '_> {
         // ends.
         let (first, second) = (sub(on, a.1), sub(b.1, on));
         let floor = TURN_LENGTH_RATIO * self.chord;
-        let turn = if length(first) > floor && length(second) > floor {
-            2.0 * crate::plane::angle(first, second)
+        let (a2, b2) = (dot(first, first), dot(second, second));
+        let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
+        let turned = if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
+            let cosine = half.portable_cos();
+            let product = dot(first, second);
+            if cosine >= 0.0 {
+                product < 0.0 || product * product < cosine * cosine * a2 * b2
+            } else {
+                product < 0.0 && product * product > cosine * cosine * a2 * b2
+            }
         } else {
-            0.0
+            false
         };
-        let exceeds = exceeds_limit(sag, self.chord) || exceeds_limit(turn, self.angle);
+        let exceeds = exceeds_limit(sag, self.chord) || turned;
         if depth < MAX_DEPTH && exceeds {
             self.bisect(
                 point,
@@ -552,11 +622,13 @@ pub(crate) fn trace<'ir>(
     let end = traced.last().and_then(|last| last.uv.last()).copied();
     if let (true, Some(end), Some(first)) = (traced.len() > 1, end, traced.first()) {
         if !first.from_pcurve && !first.degenerate {
-            let again = invert_lane(carrier, &first.points, Some(end), &first.coedge.edge)?;
-            if widest_gap(carrier, &again, &first.points)?
-                < RESEED_GAIN * widest_gap(carrier, &first.uv, &first.points)?
-            {
-                traced[0].uv = again;
+            const RESEED_GAP: f64 = 1e-6;
+            let gap = widest_gap(carrier, &first.uv, &first.points)?;
+            if gap > RESEED_GAP * carrier.size.max(1.0) {
+                let again = invert_lane(carrier, &first.points, Some(end), &first.coedge.edge)?;
+                if widest_gap(carrier, &again, &first.points)? < RESEED_GAIN * gap {
+                    traced[0].uv = again;
+                }
             }
         }
     }
@@ -915,6 +987,10 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
     // Singular axes per sample.
     let mut singular: Vec<Vec<[bool; 2]>> = Vec::new();
     for coedge in traced.iter() {
+        if !carrier.has_singularities() {
+            singular.push(vec![[false; 2]; coedge.uv.len()]);
+            continue;
+        }
         let mut lane = Vec::new();
         for uv in &coedge.uv {
             lane.push([carrier.singular(*uv, 0)?, carrier.singular(*uv, 1)?]);
