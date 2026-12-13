@@ -268,7 +268,11 @@ pub(super) fn check_evaluations(
                 let active = design_scope.is_some_and(|s| {
                     s.active_configuration.as_ref().map(ConfigurationId::as_str) == configuration
                 });
-                if active && current_positions(index, scope).contains(&position) {
+                let current_alias = evaluation.content.as_ref().is_some_and(|content| {
+                    matches!(&content.base, StateBase::Current(base) if PositionKey::of(base) == position)
+                        && content.delta == crate::design::evaluation::StateDelta::default()
+                });
+                if active && current_positions(index, scope).contains(&position) && !current_alias {
                     super::error(
                         findings,
                         id,

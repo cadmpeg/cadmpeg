@@ -468,7 +468,7 @@ The sidecar's root members and its `report` follow §3.1. A release may add a me
 | D14 | active feature states vs `Feature.suppressed` | as D13 |
 | D15 | configuration copies of feature states | differences only |
 | D16 | dimensions inside configuration definition overrides | a dimension difference is a parameter override; a definition override changes only non-dimensional structure |
-| D17 | evaluated bodies per configuration | evaluations keyed by configuration (§5.4); the active configuration's current states are held in `CadIr.geometry` and the product definitions (§5.5) and have no evaluation |
+| D17 | evaluated bodies per configuration | evaluations keyed by configuration (§5.4); the active configuration's current states are held in `CadIr.geometry` and the product definitions (§5.5) and an optional evaluation aliases each current state with an empty delta (§5.4) |
 | D18 | spreadsheet cell alias copies | the cell holds `address` and `parameter`; the alias is the parameter's name |
 | D19 | colour | one source colour, one home: an Appearance and binding, or a display-colour field |
 | D20 | visibility at body, mesh body, point cloud, occurrence, binding, layer | independent; `effective_visibility` |
@@ -680,7 +680,7 @@ An evaluation is a state of a scope under one configuration: the model at a posi
   - An evaluation without content states a status only: where the source records a state it does not store as stale or failed (SolidWorks `swConfigurationNeedsUpdate` on a configuration whose partition is not stored, an NX failed update), an evaluation with no content states that status.
   - Selections into a state with no content keep their names and witnesses, and are checked where the state is stored.
 - **Status.** `Current` means the source does not flag the state. `Stale` means the source marks it out of date (FreeCAD `Touched`, SolidWorks `swConfigurationNeedsUpdate`, Creo `local_need_regen`, NX update alert). `Failed` means the source records a failed rebuild (CATIA update error, NX failed update). An evaluation with no content is `Stale` or `Failed`. A feature is stale when a state that depends on it is.
-- **Keys.** At most one evaluation per (scope, configuration, `of`). When the scope has configurations, `configuration` names one of them; it is `None` only when the scope has none. A decoder emits no evaluation for a state the current geometry holds (§5.5): in the active configuration, the state at a current state's position is that current state's extent. A configuration that is not active, the base included, has its geometry in evaluations. The state after a stored-geometry feature is an ordinary evaluation or current state, which holds the bodies the feature names (§5.10, D32).
+- **Keys.** At most one evaluation per (scope, configuration, `of`). When the scope has configurations, `configuration` names one of them; it is `None` only when the scope has none. In the active configuration, the state at a current state's position is that current state's extent (§5.5). An evaluation at that position is an explicit alias: its base is `Current(p)` at the same position `p`, and its delta is empty. A configuration that is not active, the base included, has its geometry in evaluations. The state after a stored-geometry feature is an ordinary evaluation or current state, which holds the bodies the feature names (§5.10, D32).
 - **Closure.** Each resolved state is closed: its references resolve inside it.
 
 ### 5.5 Current geometry

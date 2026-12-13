@@ -4688,7 +4688,7 @@ A record that the decoder gives up has the one loss of its give-up (CADIR §3.3)
 
 A sketch group lists as unproduced only the bodies of definitions its scope spans. Body ownership outside that span stays in the model and charges `design.scope-body-unspanned` for each definition with bodies. The group retains its sketches.
 
-A Base Feature scope binds first to the history of its body entity suffixes. Each suffix selects one body-binding row in the same native occurrence. All selected rows identify the same candidate BREP history. This binding takes precedence over a body-binding row after the scope.
+A Base Feature scope binds first to the history of its body entity suffixes. Each suffix selects one body-binding row in the same native occurrence. All selected rows identify the same candidate BREP history. This binding takes precedence over a body-binding row after the scope. The current state at a stored Base Feature is the state after that feature. Its explicit after-state evaluation uses the current state at the same position as its base and has an empty delta. This rule applies to both primary-BREP body identities and blob-qualified body identities.
 
 ### Bounded-face Extrude start prefix
 
