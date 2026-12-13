@@ -774,7 +774,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut sketch_losses,
             )?;
             crate::design::sketch_project::retain_construction(
-                &sketch_points,
                 &mut sketch_curve_identities,
                 &sketch_relations,
                 &sketch_texts,
