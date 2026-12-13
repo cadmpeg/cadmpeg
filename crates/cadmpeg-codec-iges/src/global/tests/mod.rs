@@ -97,7 +97,7 @@ fn point_file_with_field(index: usize, value: &str) -> Vec<u8> {
 
 fn strict_options(depth: cadmpeg_core::decode::DecodeDepth) -> DecodeOptions {
     let mut options = DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..DecodeOptions::default()
     };
     options.strictness.pinned = true;

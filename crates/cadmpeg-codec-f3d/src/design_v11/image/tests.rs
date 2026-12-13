@@ -184,11 +184,11 @@ fn a_decal_states_its_image_its_faces_and_its_size() {
 #[test]
 fn the_flags_and_the_normal_of_a_decal_state_its_frame_and_its_mirror() {
     for (flags, normal, x, z, mirrored) in [
-        ([1, 0, 0], 1.0, 1.0, -1.0, false),
-        ([1, 1, 0], 1.0, 1.0, -1.0, true),
-        ([1, 0, 1], 1.0, -1.0, -1.0, true),
-        ([1, 1, 1], 1.0, -1.0, -1.0, false),
-        ([1, 0, 0], -1.0, -1.0, 1.0, true),
+        ([1, 0, 0], 1.0, 1.0, 1.0, false),
+        ([1, 1, 0], 1.0, 1.0, 1.0, true),
+        ([1, 0, 1], 1.0, -1.0, 1.0, true),
+        ([1, 1, 1], 1.0, -1.0, 1.0, false),
+        ([1, 0, 0], -1.0, -1.0, -1.0, true),
     ] {
         let stated = decal(flags, normal, PNG);
         assert!(stated.complete());
@@ -198,7 +198,12 @@ fn the_flags_and_the_normal_of_a_decal_state_its_frame_and_its_mirror() {
         assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 30.0));
         assert_eq!(*frame.x_axis.as_raw(), Vector3::new(x, 0.0, 0.0));
         assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, z));
-        assert_eq!(z, -normal);
+        assert_eq!(z, normal);
+        assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, z * x, 0.0));
+        assert_eq!(
+            frame.x_axis.as_raw().cross(*frame.y_axis.as_raw()),
+            *frame.z_axis.as_raw()
+        );
         let set = flags[1..].contains(&1);
         assert_eq!(orientation_notes(&stated), 1 + usize::from(set));
         assert_eq!(
@@ -248,7 +253,7 @@ fn orientation_notes(stated: &Stated) -> usize {
 }
 
 #[test]
-fn a_decal_height_runs_against_v_for_every_scope_code() {
+fn a_decal_frame_follows_its_stored_axes_for_every_scope_code() {
     for scope_code in [0x00, 0x01, 0x60, 0xe2] {
         for mirror in [0, 1] {
             let stated = edited_decal([1, mirror, 0], [0.0, 0.0, -1.0], 4, PNG, |wire| {
@@ -262,8 +267,8 @@ fn a_decal_height_runs_against_v_for_every_scope_code() {
             let frame = placed.frame.resolved.as_ref().unwrap();
             assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 0.0));
             assert_eq!(*frame.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
-            assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, 1.0, 0.0));
-            assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+            assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, -1.0, 0.0));
+            assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, -1.0));
             assert_eq!(placed.mirrored, Some(mirror == 1));
             assert_eq!(orientation_notes(&stated), 1 + usize::from(mirror));
             for (size, expected) in [

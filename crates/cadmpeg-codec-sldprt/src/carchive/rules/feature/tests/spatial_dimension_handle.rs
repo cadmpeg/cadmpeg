@@ -175,14 +175,15 @@ fn a_planar_handle_keeps_its_twelve_bytes() {
 }
 
 #[test]
-fn only_the_g2_handle_has_the_spatial_form() {
+fn another_handle_class_reads_the_operands_as_an_entity_handle_list() {
     let mut bytes = spatial_handle(None, false, 18);
     let name = "moSkDimHandleRadial_c";
     let mut other = declaration(name);
     other.extend_from_slice(&bytes[declaration("moSkDimHandleValG2_c").len()..]);
     bytes = other;
-    let (result, _) = read_handle(&bytes, 16000);
-    assert!(result.is_err());
+    let (result, end) = read_handle(&bytes, 16000);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
 }
 
 fn spatial_flag_at(version: Option<u32>) -> usize {
@@ -210,24 +211,27 @@ fn spatial_flag_one_preserves_the_strings_and_boundary_in_each_version() {
 }
 
 #[test]
-fn a_spatial_flag_above_one_stops() {
+fn a_spatial_flag_above_one_reads_the_operands_as_an_entity_handle_list() {
     for flag in [2_u32, u32::MAX] {
         let mut bytes = spatial_handle(None, false, 18);
         let at = spatial_flag_at(None);
         bytes[at..at + 4].copy_from_slice(&flag.to_le_bytes());
-        let (result, _) = read_handle(&bytes, 16000);
-        assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
+        let (result, end) = read_handle(&bytes, 16000);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(end, bytes.len());
     }
 }
 
 #[test]
-fn a_flagged_spatial_handle_with_a_nonzero_reserved_byte_stops() {
+fn a_flagged_spatial_handle_with_a_nonzero_reserved_byte_reads_the_operands_as_an_entity_handle_list(
+) {
     let mut bytes = spatial_handle(None, false, 18);
     let at = spatial_flag_at(None);
     bytes[at] = 1;
     bytes[at + 4] = 1;
-    let (result, _) = read_handle(&bytes, 16000);
-    assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
+    let (result, end) = read_handle(&bytes, 16000);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
 }
 
 #[test]

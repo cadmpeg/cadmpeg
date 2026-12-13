@@ -1062,9 +1062,7 @@ Co 1001000 +2 0 *
         Some(0.25)
     );
     let namespace = result.ir().native.namespace("fcstd").expect("native");
-    let census = namespace
-        .arena_as::<crate::native::CarrierCensusRecord>("carrier_census")
-        .expect("carrier census");
+    let census = crate::test_support::carrier_census(result.ir());
     assert_eq!(census.len(), 1);
     assert_eq!(census[0].topology_version, 1);
     assert_eq!(census[0].curves_2d["line"], 3);

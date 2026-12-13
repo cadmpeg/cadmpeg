@@ -184,8 +184,7 @@ fn read_operands(
 ) -> Reading<(Profile, Entities)> {
     let profile = features::profile(feature, profile_key, inputs)?;
     let sketches = inputs.sketches.borrow();
-    let selected =
-        features::sketch_entities_in_order(features::queries(feature, "path")?, &sketches, "EDGE")?;
+    let selected = features::sketch_path_entities(features::queries(feature, "path")?, &sketches)?;
     let path = Entities {
         entities: order_path(&selected.entities, &sketches)?,
         sketch: selected.sketch,
@@ -249,7 +248,19 @@ fn order_path(
         .map(|id| {
             let entity = sketch::find_entity(sketches, id.as_str())
                 .ok_or("the sweep path curve is missing")?;
-            endpoints(entity)
+            let owner = sketches
+                .iter()
+                .find(|sketch| sketch.entity(id.as_str()).is_some())
+                .ok_or("the sweep path sketch is missing")?;
+            endpoints(entity).map(|ends| {
+                ends.map(|[u, v]| {
+                    let frame = owner.frame;
+                    let y = topology::cross(frame.normal, frame.u_axis);
+                    std::array::from_fn::<_, 3, _>(|i| {
+                        frame.origin[i] + u * frame.u_axis[i] + v * y[i]
+                    })
+                })
+            })
         })
         .collect::<Mapping<Vec<_>>>()?;
     let tolerance = PATH_CONNECTION_ROUNDOFF_FACTOR
@@ -261,8 +272,9 @@ fn order_path(
             .copied()
             .map(f64::abs)
             .fold(1.0_f64, f64::max);
-    let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= tolerance;
-    let mut vertices: Vec<[f64; 2]> = Vec::new();
+    let close =
+        |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]) <= tolerance;
+    let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut edges = Vec::new();
     let mut degree = Vec::new();
     for pair in ends {

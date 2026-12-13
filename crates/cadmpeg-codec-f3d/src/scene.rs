@@ -496,10 +496,10 @@ pub(crate) fn bind(
 /// Renames the occurrence each bound display pose names by `renamed`. A
 /// pose's row keeps its full path, so a pose of one instance of a shared
 /// occurrence names that occurrence.
-pub(crate) fn rename_bound(
+pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    renamed: &std::collections::HashMap<String, String>,
+    renamed: &std::collections::HashMap<String, String, S>,
 ) -> Result<(), CodecError> {
     let Some(native) = ir.native.namespace("f3d") else {
         return Ok(());

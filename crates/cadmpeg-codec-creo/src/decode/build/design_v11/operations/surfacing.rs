@@ -28,3 +28,38 @@ pub(super) fn fill(
         source_settings: NativeOptions::new(),
     })))
 }
+
+/// Project the flat-wall profile and thickness; retain its signed source value.
+pub(super) fn wall(
+    profile: &Profile,
+    thickness: Option<cadmpeg_ir::scalar::NonZeroLength>,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+    mut native_options: NativeOptions,
+) -> Result<Projected, cadmpeg_core::CodecError> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::scalar::PositiveLength;
+    if let Some(signed) = thickness.and_then(|value| cadmpeg_ir::scalar::Length::new(value.get())) {
+        native_options.insert(
+            super::options::key("signed_thickness")?,
+            NativeOption::Length(Dimension::Literal(signed)),
+        );
+    }
+    Ok(Projected {
+        operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::Wall {
+                profile: selections::profile(profile, holder, stated),
+                thickness: thickness
+                    .and_then(|value| PositiveLength::new(value.get().abs()))
+                    .map(Dimension::Literal),
+                side: None,
+                rule: None,
+            },
+            native_options,
+            source_settings: NativeOptions::new(),
+        })),
+        partial: true,
+    })
+}

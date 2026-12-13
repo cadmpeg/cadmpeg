@@ -533,11 +533,14 @@ fn parse_hole_scope_in_state(
     tail: &[u8],
     history_state: u32,
 ) -> Option<crate::records::feature::scope::DesignParameterScope> {
+    parse_hole_frame(&hole_scope_frame(tail, history_state))
+}
+
+fn parse_hole_frame(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
     use crate::design::test_support::indexed_record_offsets_for_test;
-    let bytes = hole_scope_frame(tail, history_state);
     super::parse_parameter_scope(
-        &bytes,
-        &indexed_record_offsets_for_test(&bytes),
+        bytes,
+        &indexed_record_offsets_for_test(bytes),
         12,
         &"300".to_owned().try_into().unwrap(),
         0,
@@ -589,8 +592,65 @@ fn reciprocal_hole_tail_length_follows_its_members_and_further_reference() {
     }
 }
 
+/// `tail` with byte `marker` before its second suppression flag.
+fn marked_reciprocal_hole_tail(mut tail: Vec<u8>, marker: u8) -> Vec<u8> {
+    let second_flag = tail.len() - 25;
+    tail.insert(second_flag, marker);
+    tail
+}
+
+#[test]
+fn a_two_member_reciprocal_hole_tail_reads_its_second_flag_after_a_marker_byte() {
+    for (further, length) in [(false, 110), (true, 120)] {
+        for flags in [[0, 0], [1, 1], [0, 1], [1, 0]] {
+            let tail = marked_reciprocal_hole_tail(
+                reciprocal_hole_tail_with_flags(&[12, 100], further, flags),
+                1,
+            );
+            assert_eq!(tail.len(), length);
+            let scope = parse_hole_scope(&tail).expect("marked reciprocal Hole tail");
+            assert_eq!(scope.previous_history_state_id(), Some(8), "{length}");
+            assert_eq!(scope.stored_suppression(), Some(flags[0] == 1), "{length}");
+            let [first_at, second_at] = scope
+                .reciprocal_hole_suppression_offsets()
+                .expect("flag offsets");
+            let bytes = hole_scope_frame(&tail, 9);
+            let read = |at: u64| bytes[usize::try_from(at).unwrap()];
+            assert_eq!([read(first_at), read(second_at)], flags, "{length}");
+            assert_eq!(read(second_at - 1), 1, "{length}");
+            let wire = json::to_string(&scope).unwrap();
+            let decoded: crate::records::feature::scope::DesignParameterScope =
+                serde_json::from_str(&wire).unwrap();
+            assert_eq!(json::to_string(&decoded).unwrap(), wire);
+        }
+    }
+    for marker in [0, 2] {
+        let tail =
+            marked_reciprocal_hole_tail(reciprocal_hole_tail(&[12, 100], false, false), marker);
+        let scope = parse_hole_scope(&tail);
+        let read = scope.map(|scope| {
+            (
+                scope.stored_suppression(),
+                scope.previous_history_state_id(),
+            )
+        });
+        assert!(
+            matches!(read, None | Some((None, None))),
+            "marker {marker}: {read:?}"
+        );
+    }
+    let one_member = marked_reciprocal_hole_tail(reciprocal_hole_tail(&[12], false, false), 1);
+    assert!(parse_hole_scope(&one_member).is_none());
+}
+
 /// The 88-byte companion tail of Thread scope 12, which owns Hole 5.
 fn thread_companion_tail(suppressed: bool) -> Vec<u8> {
+    thread_companion_tail_with([u8::from(suppressed), 0, 0], 5)
+}
+
+/// An 88-byte Thread companion tail with the three flag-run bytes `flags`,
+/// which names Hole `hole`.
+fn thread_companion_tail_with(flags: [u8; 3], hole: u32) -> Vec<u8> {
     use crate::layout::thread_hole_companion_tail as companion;
     let marked = |tail: &mut [u8], at: usize, record_index: u32| {
         tail[at] = 1;
@@ -604,19 +664,25 @@ fn thread_companion_tail(suppressed: bool) -> Vec<u8> {
     tail[companion::EVALUATION_DURATION..companion::EVALUATION_DURATION + 8]
         .copy_from_slice(&0.25f64.to_le_bytes());
     marked(&mut tail, companion::SECOND_COMPANION, 8);
-    tail[companion::FLAGS] = u8::from(suppressed);
+    tail[companion::FLAGS..companion::THIRD_COMPANION].copy_from_slice(&flags);
     marked(&mut tail, companion::THIRD_COMPANION, 7);
-    marked(&mut tail, companion::HOLE, 5);
+    marked(&mut tail, companion::HOLE, hole);
     tail
 }
 
 /// A Thread scope 12 with current state 9 and two references, ending in
 /// `tail`; returns the frame and the end of the feature-family name.
 fn thread_scope_frame(tail: &[u8]) -> (Vec<u8>, usize) {
+    thread_scope_frame_for(12, tail)
+}
+
+/// A Thread scope `record` with current state 9 and two references, ending in
+/// `tail`; returns the frame and the end of the feature-family name.
+fn thread_scope_frame_for(record: u32, tail: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"344");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    bytes.extend_from_slice(&record.to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&2u32.to_le_bytes());
     push_marked(&mut bytes, 16);
@@ -627,7 +693,7 @@ fn thread_scope_frame(tail: &[u8]) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(tail);
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"262");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    bytes.extend_from_slice(&record.to_le_bytes());
     (bytes, kind_end)
 }
 
@@ -673,7 +739,7 @@ fn a_thread_companion_tail_decodes_its_suppression_flag() {
         for offset in [
             scope.feature_ordinal_offset(),
             flag_at - 1,
-            flag_at + 1,
+            flag_at + 2,
             scope.paired_byte_offset(),
         ] {
             let mut moved = wire.clone();
@@ -685,6 +751,271 @@ fn a_thread_companion_tail_decodes_its_suppression_flag() {
             );
         }
     }
+}
+
+/// A marked companion tail stores byte `01` before the suppression flag
+/// (f3d.md §3.1): `01 01 00` decodes a suppressed Thread from the second byte,
+/// `01 00 00` keeps the first-form reading on its own, and other flag runs
+/// leave the tail unread.
+#[test]
+fn a_marked_thread_companion_tail_reads_its_flag_after_the_marker() {
+    use crate::layout::thread_hole_companion_tail as companion;
+    for (flags, flag) in [([1, 1, 0], Some((true, 1))), ([1, 0, 0], Some((true, 0)))] {
+        let (bytes, kind_end) = thread_scope_frame(&thread_companion_tail_with(flags, 5));
+        let scope = parse_thread_scope(&bytes).expect("Thread companion tail");
+        let (value, after) = flag.unwrap();
+        assert_eq!(
+            scope.companion_suppressed,
+            Some(crate::records::identity::Located {
+                value,
+                offset: cadmpeg_core::decode::u64_from_index(kind_end + companion::FLAGS + after),
+            }),
+            "{flags:?}"
+        );
+        assert_eq!(scope.previous_history_state_id(), Some(8), "{flags:?}");
+        let wire = json::to_value(&scope).unwrap();
+        assert_eq!(
+            json::from_value::<crate::records::feature::scope::DesignParameterScope>(wire).unwrap(),
+            scope
+        );
+    }
+    for flags in [[1, 1, 1], [1, 2, 0], [2, 0, 0], [0, 1, 0]] {
+        let (bytes, _) = thread_scope_frame(&thread_companion_tail_with(flags, 5));
+        assert_eq!(
+            parse_thread_scope(&bytes).and_then(|scope| scope.companion_suppressed),
+            None,
+            "{flags:?}"
+        );
+    }
+}
+
+/// A Thread companion tail that stores `01 00 00` reads as the active marked
+/// form, with `feature.thread-flag-marked-form-assumed`, only when it names a
+/// Hole with the marked reciprocal tail that names the Thread and stores
+/// Thread flag `0` (DR-1196); with an unmarked Hole, another named Hole or a
+/// Hole Thread flag `1` it keeps the first-form reading with
+/// `feature.thread-flag-form-assumed`, and a disagreement with the Hole tail
+/// is noted.
+#[test]
+fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
+    use crate::layout::thread_hole_companion_tail as companion;
+    use crate::loss::F3dLossCode;
+    for (marked, named_hole, hole_flags, active) in [
+        (true, 12, [0, 0], true),
+        (false, 12, [0, 0], false),
+        (true, 11, [0, 0], false),
+        (true, 12, [0, 1], false),
+    ] {
+        let thread_flags = [1, 0, 0];
+        let hole_tail = reciprocal_hole_tail_with_flags(&[12, 100], false, hole_flags);
+        let hole_tail = if marked {
+            marked_reciprocal_hole_tail(hole_tail, 1)
+        } else {
+            hole_tail
+        };
+        let hole_frame = hole_scope_frame(&hole_tail, 9);
+        let (thread_frame, kind_end) =
+            thread_scope_frame_for(100, &thread_companion_tail_with(thread_flags, named_hole));
+        let bytes = [hole_frame.as_slice(), thread_frame.as_slice()].concat();
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let hole = parse_hole_frame(&hole_frame).expect("threaded reciprocal Hole");
+        assert_eq!(hole.reciprocal_hole_marked(), marked);
+        let thread_at = hole_frame.len();
+        let thread = super::parse_parameter_scope(
+            &bytes,
+            &records,
+            100,
+            &"344".to_owned().try_into().unwrap(),
+            cadmpeg_core::decode::u64_from_index(thread_at),
+        )
+        .unwrap()
+        .expect("Thread companion tail");
+        let mut scopes = vec![hole, thread];
+        let mut losses = Vec::new();
+        super::bind_reciprocal_hole_thread_suppression(&bytes, &mut scopes, &mut losses);
+        let case = format!("marked {marked}, Hole {named_hole}, flags {hole_flags:?}");
+        let flag_at = thread_at + kind_end + companion::FLAGS + usize::from(active);
+        assert_eq!(
+            scopes[1].companion_suppressed,
+            Some(crate::records::identity::Located {
+                value: !active,
+                offset: cadmpeg_core::decode::u64_from_index(flag_at),
+            }),
+            "{case}"
+        );
+        let codes = losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        let mut expected = Vec::new();
+        if active == (hole_flags[1] == 1) {
+            expected.push(F3dLossCode::FeatureThreadSuppressionConflict.kind());
+        }
+        expected.push(if active {
+            F3dLossCode::FeatureThreadFlagMarkedFormAssumed.kind()
+        } else {
+            F3dLossCode::FeatureThreadFlagFormAssumed.kind()
+        });
+        assert_eq!(codes, expected, "{case}");
+        let wire = json::to_value(&scopes[1]).unwrap();
+        assert_eq!(
+            &json::from_value::<crate::records::feature::scope::DesignParameterScope>(wire)
+                .unwrap(),
+            &scopes[1]
+        );
+    }
+}
+
+/// Hole scope `record` in history state 9 with `tail`, followed by its paired
+/// record header.
+fn hole_scope_frame_for(record: u32, tail: &[u8]) -> Vec<u8> {
+    let mut frame = hole_scope_frame(tail, 9);
+    let end = frame.len();
+    frame[7..11].copy_from_slice(&record.to_le_bytes());
+    frame[end - 4..].copy_from_slice(&record.to_le_bytes());
+    frame
+}
+
+/// Parses the Hole frames `holes` (record and frame each) and the Thread 100
+/// frame ending in `thread_tail` from one stream and binds them; returns the
+/// stream, the Thread frame start, the end of its kind, the scopes, and the
+/// notes.
+fn bind_thread_under_holes(
+    holes: &[(u32, Vec<u8>)],
+    thread_tail: &[u8],
+) -> (
+    Vec<u8>,
+    usize,
+    usize,
+    Vec<crate::records::feature::scope::DesignParameterScope>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let (thread_frame, kind_end) = thread_scope_frame_for(100, thread_tail);
+    let mut bytes = holes
+        .iter()
+        .flat_map(|(_, frame)| frame.iter().copied())
+        .collect::<Vec<_>>();
+    let thread_at = bytes.len();
+    bytes.extend_from_slice(&thread_frame);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let mut scopes = Vec::new();
+    let mut at = 0;
+    for (record, frame) in holes {
+        let mut hole = super::parse_parameter_scope(
+            &bytes,
+            &records,
+            *record,
+            &"300".to_owned().try_into().unwrap(),
+            cadmpeg_core::decode::u64_from_index(at),
+        )
+        .unwrap()
+        .expect("threaded reciprocal Hole");
+        assert!(
+            hole.companion_suppressed.is_some(),
+            "reciprocal Hole {record}"
+        );
+        hole.id = format!("f3d:stream:design-parameter-scope#{at}");
+        scopes.push(hole);
+        at += frame.len();
+    }
+    if let Some(thread) = super::parse_parameter_scope(
+        &bytes,
+        &records,
+        100,
+        &"344".to_owned().try_into().unwrap(),
+        cadmpeg_core::decode::u64_from_index(thread_at),
+    )
+    .unwrap()
+    {
+        scopes.push(thread);
+    }
+    let mut losses = Vec::new();
+    super::bind_reciprocal_hole_thread_suppression(&bytes, &mut scopes, &mut losses);
+    (bytes, thread_at, kind_end, scopes, losses)
+}
+
+/// A `01 00 00` flag run that no marked reciprocal Hole tail corroborates
+/// keeps the first-form reading and charges `feature.thread-flag-form-assumed`
+/// and not `feature.thread-flag-marked-form-assumed`, whatever the order of
+/// the tails; a tail that is not the companion form gets neither note.
+#[test]
+fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
+    use crate::layout::thread_hole_companion_tail as companion;
+    use crate::loss::F3dLossCode;
+    let hole = |record: u32, thread: u32, marker: Option<u8>| {
+        let mut tail = reciprocal_hole_tail_with_flags(&[record, thread], false, [0, 0]);
+        let closing = tail.len() - 11;
+        tail[closing..closing + 4].copy_from_slice(&record.to_le_bytes());
+        let tail = marker.map_or(tail.clone(), |marker| {
+            marked_reciprocal_hole_tail(tail, marker)
+        });
+        (record, hole_scope_frame_for(record, &tail))
+    };
+    let ambiguous = thread_companion_tail_with([1, 0, 0], 12);
+    for (case, holes) in [
+        ("no Hole", vec![]),
+        ("marked Hole of another Thread", vec![hole(12, 99, Some(1))]),
+        (
+            "marked and unmarked envelopes",
+            vec![hole(12, 100, Some(1)), hole(12, 100, None)],
+        ),
+        (
+            "unmarked and marked envelopes",
+            vec![hole(12, 100, None), hole(12, 100, Some(1))],
+        ),
+        (
+            "marked Holes 11 and 12",
+            vec![hole(11, 100, Some(1)), hole(12, 100, Some(1))],
+        ),
+    ] {
+        let (_, thread_at, kind_end, scopes, losses) = bind_thread_under_holes(&holes, &ambiguous);
+        let thread = scopes.last().expect("Thread scope");
+        assert_eq!(
+            thread.companion_suppressed,
+            Some(crate::records::identity::Located {
+                value: true,
+                offset: cadmpeg_core::decode::u64_from_index(
+                    thread_at + kind_end + companion::FLAGS
+                ),
+            }),
+            "{case}"
+        );
+        let count = |code: F3dLossCode| {
+            losses
+                .iter()
+                .filter(|loss| loss.code == code.kind())
+                .count()
+        };
+        assert_eq!(
+            count(F3dLossCode::FeatureThreadFlagFormAssumed),
+            1,
+            "{case}"
+        );
+        assert_eq!(
+            count(F3dLossCode::FeatureThreadFlagMarkedFormAssumed),
+            0,
+            "{case}"
+        );
+    }
+
+    let mut not_companion = ambiguous.clone();
+    not_companion[companion::EVALUATION_DURATION..companion::EVALUATION_DURATION + 8]
+        .copy_from_slice(&(-0.25f64).to_le_bytes());
+    let (_, thread_at, kind_end, scopes, losses) =
+        bind_thread_under_holes(&[hole(12, 100, Some(1))], &not_companion);
+    let marked_at =
+        cadmpeg_core::decode::u64_from_index(thread_at + kind_end + companion::FLAGS + 1);
+    let thread = scopes
+        .get(1)
+        .expect("Thread scope without a companion tail");
+    assert_ne!(
+        thread.companion_suppressed.as_ref().map(|flag| flag.offset),
+        Some(marked_at)
+    );
+    assert!(losses.iter().all(|loss| {
+        loss.code != F3dLossCode::FeatureThreadFlagFormAssumed.kind()
+            && loss.code != F3dLossCode::FeatureThreadFlagMarkedFormAssumed.kind()
+    }));
 }
 
 /// Two envelopes of one Thread that differ only in the suppression flag of
@@ -783,6 +1114,235 @@ fn named_reciprocal_hole_retains_its_label_preceding_state_and_suppression() {
     );
     tail[count_at] = 1;
     assert!(parse_hole_scope(&tail).is_none());
+}
+
+/// The named form of `reciprocal`, a two-member reciprocal Hole tail: the
+/// label follows the four zero bytes, and a zero byte follows the second
+/// suppression flag.
+fn named_reciprocal_hole_tail(mut reciprocal: Vec<u8>) -> Vec<u8> {
+    let closing_references_width = 2 * 11 + 1;
+    reciprocal.insert(reciprocal.len() - closing_references_width, 0);
+    let mut tail = reciprocal[..8].to_vec();
+    lp_utf16(&mut tail, "Tapped Hole");
+    tail.extend_from_slice(&reciprocal[12..]);
+    tail
+}
+
+/// With a Thread member, the first flag is the Hole state and the second flag
+/// is the Thread state (f3d.md §3.1). Only a suppressed Hole with a live
+/// Thread is a conflict, and only the first flag locates the Hole state.
+#[test]
+fn a_threaded_reciprocal_hole_reads_only_its_first_flag() {
+    use crate::loss::F3dLossCode;
+    for (form, further, named) in [
+        ("109", false, false),
+        ("119", true, false),
+        ("named 110", false, true),
+        ("named 120", true, true),
+    ] {
+        for (first, second) in [(0, 0), (1, 1), (1, 0), (0, 1)] {
+            let tail = reciprocal_hole_tail_with_flags(&[12, 100], further, [first, second]);
+            let tail = if named {
+                named_reciprocal_hole_tail(tail)
+            } else {
+                tail
+            };
+            let bytes = hole_scope_frame(&tail, 9);
+            let scope = parse_hole_frame(&bytes).expect("threaded reciprocal Hole");
+            let case = format!("{form}, flags {first}, {second}");
+            assert_eq!(scope.reciprocal_hole_member_count(), Some(2), "{case}");
+            let [first_at, second_at] = scope.reciprocal_hole_suppression_offsets().unwrap();
+            let at = |offset: u64| bytes[usize::try_from(offset).unwrap()];
+            assert_eq!((at(first_at), at(second_at)), (first, second), "{case}");
+            let thread_at = scope.reciprocal_hole_thread_reference_offset().unwrap();
+            assert_eq!(
+                super::super::shared_frames::marked_record_reference(
+                    &bytes,
+                    usize::try_from(thread_at).unwrap()
+                ),
+                Some(100),
+                "{case}"
+            );
+            assert_eq!(
+                scope.companion_suppressed,
+                Some(crate::records::identity::Located {
+                    value: first == 1,
+                    offset: first_at,
+                }),
+                "{case}"
+            );
+            let loss = super::reciprocal_hole_suppression_loss(&bytes, &scope);
+            assert_eq!(
+                loss.as_ref().map(|loss| loss.code.clone()),
+                (first == 1 && second == 0)
+                    .then(|| F3dLossCode::FeatureHoleSuppressionConflict.kind()),
+                "{case}"
+            );
+            let wire = json::to_value(&scope).unwrap();
+            assert_eq!(
+                json::from_value::<crate::records::feature::scope::DesignParameterScope>(
+                    wire.clone()
+                )
+                .unwrap(),
+                scope,
+                "{case}"
+            );
+            let mut moved = wire;
+            moved["companion_suppressed"]["offset"] = second_at.into();
+            let moved =
+                json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved)
+                    .unwrap();
+            assert_eq!(moved.stored_suppression(), None, "{case}");
+            assert_eq!(scope.stored_suppression(), Some(first == 1), "{case}");
+        }
+    }
+}
+
+/// Without a Thread member both flags store the Hole state, so either flag
+/// can locate it.
+#[test]
+fn a_one_member_reciprocal_hole_reads_either_flag() {
+    for (first, second) in [(1, 0), (0, 1)] {
+        let bytes = hole_scope_frame(
+            &reciprocal_hole_tail_with_flags(&[12], false, [first, second]),
+            9,
+        );
+        let scope = parse_hole_frame(&bytes).expect("reciprocal Hole");
+        let [first_at, second_at] = scope.reciprocal_hole_suppression_offsets().unwrap();
+        assert_eq!(scope.reciprocal_hole_thread_reference_offset(), None);
+        assert_eq!(
+            scope.companion_suppressed,
+            Some(crate::records::identity::Located {
+                value: true,
+                offset: if first == 1 { first_at } else { second_at },
+            })
+        );
+        assert!(super::reciprocal_hole_suppression_loss(&bytes, &scope).is_some());
+        let wire = json::to_value(&scope).unwrap();
+        assert_eq!(
+            json::from_value::<crate::records::feature::scope::DesignParameterScope>(wire).unwrap(),
+            scope
+        );
+    }
+}
+
+/// Thread scope `record` with no stored suppression, whose frame starts at
+/// `byte_offset`.
+fn stateless_thread_scope(
+    record: u32,
+    byte_offset: u64,
+) -> crate::records::feature::scope::DesignParameterScope {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut draft = DesignParameterScope::empty(
+        &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
+        DesignFeatureKind::Thread,
+        record,
+    )
+    .into_draft();
+    draft.byte_offset += byte_offset;
+    draft.kind_offset += byte_offset;
+    draft.feature_ordinal_offset += byte_offset;
+    draft.reference_count_offset += byte_offset;
+    draft.paired_byte_offset += byte_offset;
+    draft.reference_members =
+        crate::records::identity::ReferenceRun::located(vec![crate::records::identity::Located {
+            value: record,
+            offset: 14 + byte_offset,
+        }]);
+    DesignParameterScope::try_new(draft).unwrap()
+}
+
+/// The second flag of a two-member reciprocal tail is the state of the Thread
+/// member (f3d.md §3.1): a Thread scope with no stored state takes it, a
+/// Thread scope with a stored state keeps that state with a note when the two
+/// differ, and a flag whose member names no Thread scope is noted.
+#[test]
+fn the_thread_member_of_a_reciprocal_hole_takes_or_checks_its_suppression() {
+    use crate::loss::F3dLossCode;
+    for second in [0, 1] {
+        let bytes = hole_scope_frame(
+            &reciprocal_hole_tail_with_flags(&[12, 100], false, [0, second]),
+            9,
+        );
+        let hole = parse_hole_frame(&bytes).expect("threaded reciprocal Hole");
+        let [_, second_at] = hole.reciprocal_hole_suppression_offsets().unwrap();
+        let thread_at = cadmpeg_core::decode::u64_from_index(bytes.len());
+
+        let mut scopes = vec![hole.clone(), stateless_thread_scope(100, thread_at)];
+        let mut losses = Vec::new();
+        super::bind_reciprocal_hole_thread_suppression(&bytes, &mut scopes, &mut losses);
+        assert!(losses.is_empty(), "flag {second}");
+        assert_eq!(scopes[0], hole);
+        let thread = &scopes[1];
+        assert_eq!(
+            thread.companion_suppressed,
+            Some(crate::records::identity::Located {
+                value: second == 1,
+                offset: second_at,
+            })
+        );
+        assert_eq!(thread.stored_suppression(), Some(second == 1));
+        let wire = json::to_value(thread).unwrap();
+        assert_eq!(
+            &json::from_value::<crate::records::feature::scope::DesignParameterScope>(wire.clone())
+                .unwrap(),
+            thread
+        );
+        let mut moved = wire;
+        moved["companion_suppressed"]["offset"] = thread.byte_offset().into();
+        assert!(
+            json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved)
+                .is_err()
+        );
+
+        for own in [false, true] {
+            let mut thread = stateless_thread_scope(100, thread_at);
+            let stored = crate::records::identity::Located {
+                value: own,
+                offset: thread.feature_ordinal_offset() + 62,
+            };
+            thread.companion_suppressed = Some(stored);
+            let mut scopes = vec![hole.clone(), thread];
+            let mut losses = Vec::new();
+            super::bind_reciprocal_hole_thread_suppression(&bytes, &mut scopes, &mut losses);
+            assert_eq!(scopes[1].companion_suppressed, Some(stored));
+            let codes = losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>();
+            if own == (second == 1) {
+                assert!(codes.is_empty(), "flag {second}, own {own}");
+            } else {
+                assert_eq!(
+                    codes,
+                    [F3dLossCode::FeatureThreadSuppressionConflict.kind()],
+                    "flag {second}, own {own}"
+                );
+                assert!(losses[0].message.contains(&format!(
+                    "Thread suppression flag {second} at byte {second_at}"
+                )));
+            }
+        }
+
+        for others in [vec![], vec![stateless_thread_scope(101, thread_at)]] {
+            let mut scopes = vec![hole.clone()];
+            scopes.extend(others);
+            let unchanged = scopes.clone();
+            let mut losses = Vec::new();
+            super::bind_reciprocal_hole_thread_suppression(&bytes, &mut scopes, &mut losses);
+            assert_eq!(scopes, unchanged);
+            let [loss] = losses.as_slice() else {
+                panic!("one unbound Thread flag");
+            };
+            assert_eq!(
+                loss.code,
+                F3dLossCode::FeatureThreadSuppressionUnbound.kind()
+            );
+            assert!(loss.message.contains(&format!(
+                "Thread suppression flag {second} at byte {second_at} for record 100"
+            )));
+        }
+    }
 }
 
 #[test]

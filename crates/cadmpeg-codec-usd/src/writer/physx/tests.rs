@@ -91,7 +91,7 @@ fn placeholders_resolve_to_paths_and_unresolved_lines_are_dropped() {
         placeholder(&joint).unwrap()
     );
     let paths = BTreeMap::from([(placeholder(&occurrence).unwrap(), "/World/Arm".to_owned())]);
-    let (resolved, unresolved) = resolve(&text, &paths);
+    let (resolved, unresolved) = resolve(text, &paths);
     assert_eq!(resolved, "rel a = [</World/Arm>]\n");
     assert_eq!(unresolved, 1);
 }

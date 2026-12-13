@@ -16,7 +16,9 @@ use crate::external_reference::{parse as parse_ufrx, UfrxState};
 use crate::property_set::{inventory as property_set_inventory, PropertySetDescriptor};
 use crate::protein::{parse as parse_protein, ProteinState};
 use crate::rse::SegmentBulkState;
-use crate::rse::{database_band, direct_rse_child, RseInventory, SegmentMetaState};
+use crate::rse::{
+    band_storage, database_band, segment_stream_child, RseInventory, SegmentMetaState, StorageBand,
+};
 
 pub(crate) mod streams;
 use streams::Streams;
@@ -83,7 +85,10 @@ impl<'a> InventorContainer<'a> {
     }
 
     pub(crate) fn summary(&self, ctx: &DecodeContext<'_>) -> Result<ContainerSummary, CodecError> {
-        let mut entries = self.snapshot.container_entries(classify);
+        let segment_bands = self.rse.segment_bands();
+        let mut entries = self
+            .snapshot
+            .container_entries(|entry| classify(entry, &segment_bands));
         for segment in &self.rse.segments {
             let Some(entry) =
                 find_summary_entry(&mut entries, segment.pair.metadata.directory_id())
@@ -216,7 +221,9 @@ pub(crate) fn has_inventor_evidence(paths: &[String]) -> bool {
     false
 }
 
-fn classify(entry: &CompoundEntry) -> ContainerRole {
+/// The role of `entry`. A stream in a band storage takes a segment or
+/// revision-table role only when its band is one of `segment_bands`.
+fn classify(entry: &CompoundEntry, segment_bands: &[StorageBand]) -> ContainerRole {
     let path = entry.path();
     if path.eq_ignore_ascii_case("RSeStorage") {
         return ContainerRole::RseStorage;
@@ -227,7 +234,9 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
     if path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") {
         return ContainerRole::RseSegmentRegistry;
     }
-    if path.eq_ignore_ascii_case("RSeStorage/RSeDbRevisionInfo") {
+    if path.eq_ignore_ascii_case("RSeStorage/RSeDbRevisionInfo")
+        || is_band_revision_table(path, segment_bands)
+    {
         return ContainerRole::RseRevisionTable;
     }
     if path.eq_ignore_ascii_case("Protein") {
@@ -236,7 +245,9 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
     if path.eq_ignore_ascii_case("UFRxDoc") || is_reference_file(path) {
         return ContainerRole::ExternalReference;
     }
-    if let Some(name) = direct_rse_child(path) {
+    if let Some((_, name)) =
+        segment_stream_child(path).filter(|(storage, _)| storage.holds_segments(segment_bands))
+    {
         if name.starts_with('M') {
             return ContainerRole::RseSegmentMetadata;
         }
@@ -248,6 +259,13 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
         CompoundEntry::Storage(_) => ContainerRole::Storage,
         CompoundEntry::Stream(_) => ContainerRole::Stream,
     }
+}
+
+fn is_band_revision_table(path: &str, segment_bands: &[StorageBand]) -> bool {
+    path.rsplit_once('/').is_some_and(|(parent, name)| {
+        name.eq_ignore_ascii_case("RSeDbRevisionInfo")
+            && band_storage(parent).is_some_and(|band| segment_bands.contains(&band))
+    })
 }
 
 fn is_reference_file(path: &str) -> bool {

@@ -237,16 +237,33 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
         .unwrap()
         .write_to(&mut bytes)
         .unwrap();
-    assert!(report
-        .losses
+    assert!(ir
+        .model
+        .appearances
         .iter()
-        .any(|loss| loss.code.local_code() == "arena.omitted"
-            && loss.message.contains(appearance_id.as_str())));
-    for id in [material_id.as_str(), pmi_id.as_str()] {
-        assert!(report
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(id)));
+        .any(|row| row.id == appearance_id));
+    assert!(ir
+        .model
+        .physical_materials
+        .iter()
+        .any(|row| row.id == material_id));
+    assert!(ir.model.pmi.iter().any(|row| row.id == pmi_id));
+    for (label, records) in [
+        ("appearances", ir.model.appearances.len()),
+        ("physical_materials", ir.model.physical_materials.len()),
+        ("pmi", ir.model.pmi.len()),
+    ] {
+        let arena = format!("arena `{label}`");
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "arena.omitted"
+                    && loss.message.contains(&arena)
+                    && loss.count == Some(u64::try_from(records).unwrap())),
+            "{label}: {:#?}",
+            report.losses
+        );
     }
     for face in &ir.geometry.faces {
         assert!(report

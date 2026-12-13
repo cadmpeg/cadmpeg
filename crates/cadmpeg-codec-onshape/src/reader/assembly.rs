@@ -68,7 +68,12 @@ pub(super) fn read<'a>(
     let mut model = Model::from_decoded(empty(ctx, root));
     let mut bodies = BTreeMap::new();
     let mut single_bodies = BTreeMap::new();
-    let elements = rows(manifest, "elements").map_err(Error::Decode)?;
+    let mut all_elements = rows(manifest, "elements").map_err(Error::Decode)?.to_vec();
+    for (_, prefix) in super::external::entries(manifest) {
+        ctx.charge_entities(1, "Onshape fetched studio")?;
+        all_elements.push(cadmpeg_core::json!({"id":prefix,"type":"PARTSTUDIO"}));
+    }
+    let elements = all_elements.as_slice();
     let mut declared = BTreeMap::new();
     for (position, element) in elements.iter().enumerate() {
         if let Some(eid) = element.get("id").and_then(Value::as_str) {
@@ -128,7 +133,7 @@ pub(super) fn read<'a>(
                 continue;
             }
         };
-        if !element_id(eid) {
+        if !element_id(eid) && !eid.starts_with("external/") {
             report.give_up_as(
                 &format!("manifest.json#/elements/{position}"),
                 eid,
@@ -139,6 +144,19 @@ pub(super) fn read<'a>(
                 "element id has an invalid folder character",
             );
             continue;
+        }
+        if eid.starts_with("external/") {
+            let missing = ["features.json", "bodydetails.json", "export.step"]
+                .into_iter()
+                .find(|member| !bundle.contains(&format!("{eid}/{member}")));
+            if let Some(member) = missing {
+                report.push_coded(
+                    eid,
+                    OnshapeLossCode::ExternalMemberMissing,
+                    format!("{eid}/{member} is missing; reference remains unresolved"),
+                );
+                continue;
+            }
         }
         let part =
             match ctx.run_part(|| studio(&mut session, report, mid, eid).map_err(Into::into))? {
@@ -153,7 +171,7 @@ pub(super) fn read<'a>(
                 }
                 Err(error) => {
                     report.give_up_as(
-                        &format!("partstudios/{eid}"),
+                        &studio_prefix(eid),
                         eid,
                         (
                             crate::archive::cause_of(&error),
@@ -179,15 +197,47 @@ pub(super) fn read<'a>(
         annotations
             .map_ids(rescope)?
             .map_err(|e| Error::Decode(e.to_string()))?;
+        if eid.starts_with("external/") {
+            if let Ok(details) = bundle.json(&format!("{eid}/bodydetails.json")) {
+                if let Ok(final_bodies) = rows(details, "bodies") {
+                    for native in final_bodies {
+                        if let Some(native_id) = native.get("id").and_then(Value::as_str) {
+                            let name = native.pointer("/properties/name").and_then(Value::as_str);
+                            let found = ir
+                                .geometry
+                                .bodies
+                                .iter()
+                                .filter(|body| name.is_some() && body.name.as_deref() == name)
+                                .collect::<Vec<_>>();
+                            let body = if found.len() == 1 {
+                                found.first().copied()
+                            } else if final_bodies.len() == 1 && ir.geometry.bodies.len() == 1 {
+                                ir.geometry.bodies.first()
+                            } else {
+                                None
+                            };
+                            if let Some(body) = body {
+                                bodies.insert(
+                                    (eid.to_owned(), native_id.to_owned()),
+                                    Some(body.id.clone()),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for body in &ir.geometry.bodies {
             single_bodies
                 .entry(eid.to_owned())
                 .and_modify(|body| *body = None)
                 .or_insert_with(|| Some(body.id.clone()));
-            bodies
-                .entry((eid.to_owned(), body.name.clone().unwrap_or_default()))
-                .and_modify(|value| *value = None)
-                .or_insert_with(|| Some(body.id.clone()));
+            if !eid.starts_with("external/") {
+                bodies
+                    .entry((eid.to_owned(), body.name.clone().unwrap_or_default()))
+                    .and_modify(|value| *value = None)
+                    .or_insert_with(|| Some(body.id.clone()));
+            }
         }
         for definition in &mut ir.model.product_definitions {
             if definition.is_root() {
@@ -196,7 +246,8 @@ pub(super) fn read<'a>(
                         .clone()
                         .map_or(Storage::Embedded, |source| Storage::File {
                             document: ExternalDocument::path(format!(
-                                "partstudios/{eid}/export.step"
+                                "{}/export.step",
+                                studio_prefix(eid)
                             )),
                             source: Some(source),
                         });
@@ -462,7 +513,7 @@ impl Rehome {
                 let (format, rest) = text.split_once(':').unwrap_or((text, ""));
                 format!("{format}:{key}@{rest}")
             }
-            _ => id.with_key_tail(&self.tail).into_string(),
+            _ => id.with_key_tail(&self.tail).as_str().to_owned(),
         }
     }
 }
@@ -624,6 +675,16 @@ impl Structure<'_, '_> {
         Some(([local(first)?, local(second)?], component))
     }
 }
+/// The bundle member prefix of a Part Studio element: a fetched external
+/// studio is already named by its `external/<n>` prefix.
+fn studio_prefix(eid: &str) -> String {
+    if eid.starts_with("external/") {
+        eid.to_owned()
+    } else {
+        format!("partstudios/{eid}")
+    }
+}
+
 fn element_id(eid: &str) -> bool {
     !eid.is_empty()
         && eid
@@ -988,7 +1049,22 @@ impl Structure<'_, '_> {
         let single_part =
             part.is_some() && self.index.studios.get(&(document, element)) == Some(&1);
         let single_body = self.single_bodies.get(eid).and_then(Option::as_ref);
-        let matched = if local_document && pinned && default_configuration {
+        let fetched = super::external::resolve(self.index.manifest, instance);
+        let external_body = fetched.and_then(|prefix| {
+            self.bodies
+                .get(&(
+                    prefix.to_owned(),
+                    instance
+                        .get("partId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                ))
+                .and_then(Option::as_ref)
+        });
+        let matched = if external_body.is_some() {
+            external_body
+        } else if local_document && pinned && default_configuration {
             name.filter(|_| unique_name)
                 .and_then(|name| {
                     self.bodies
@@ -1008,6 +1084,12 @@ impl Structure<'_, '_> {
             self.claimed.insert(body.clone(), pid.clone());
             product.bodies.push(body.clone());
         } else {
+            if super::external::entries(self.index.manifest).any(|(entry, _)| {
+                entry.get("documentId") == instance.get("documentId")
+                    && entry.get("elementId") == instance.get("elementId")
+            }) {
+                self.report.push_coded(&native, OnshapeLossCode::ExternalReferenceMismatch, "fetched reference version, configuration or final part identity does not match");
+            }
             self.report.push_coded(
                 &native,
                 OnshapeLossCode::AssemblyReferenceUnresolved,

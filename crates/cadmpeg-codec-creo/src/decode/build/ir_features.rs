@@ -51,21 +51,14 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
     IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
 }
 
+/// Restates the output bodies of every admitted feature from `output_index`,
+/// which indexes the current IR.
 pub(in crate::decode) fn refresh_feature_outputs(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &CadIr,
+    output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let output_index = FeatureOutputIndex::new(scan, ir, source_carriers.features());
-    let mut outputs = Vec::new();
-    for feature in source_carriers.features() {
-        outputs.push(
-            crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
-                .map(|feature_id| output_index.output_bodies(ctx, feature_id))
-                .transpose()?,
-        );
-    }
+    let outputs = output_index.outputs_of_each(ctx, source_carriers.features())?;
     for (feature, outputs) in source_carriers.features_mut().iter_mut().zip(outputs) {
         if let Some(outputs) = outputs {
             feature.outputs = outputs;
@@ -123,6 +116,9 @@ pub(super) fn emit_model_features(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = FeatureSchemaClasses::new(scan);
+    // The IR does not change while features are admitted, so one index serves
+    // every refresh below.
+    let output_index = FeatureOutputIndex::new(scan, ir);
     let listings = listings(&scan.features);
     let listed_ids = listings
         .iter()
@@ -188,7 +184,7 @@ pub(super) fn emit_model_features(
             Operation::StoredGeometry
         };
         source_carriers.admit_feature(FeatureRecord::new(id, operation))?;
-        refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
+        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
         geometry_generator_feature_count += 1;
     }
     for listing in listings {
@@ -213,7 +209,7 @@ pub(super) fn emit_model_features(
             )?,
             Listing::Row(_) => {}
         }
-        refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
+        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
     }
     Ok(geometry_generator_feature_count)
 }

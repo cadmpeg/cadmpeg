@@ -19,6 +19,8 @@ use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod catalog;
+
 const EPS_HOLE_POSITION: f64 = 1.0e-8;
 const EPS_HOLE_GEOMETRY: f64 = 1.0e-9;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -249,7 +251,7 @@ fn hole_profile_from_position_source<'a>(
     }
     let unique_position = || {
         let mut positions = history.features.iter().filter(|candidate| {
-            (candidate.source_value() == Some(source) || candidate.ordinal == source)
+            (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
                 && classify(candidate) == Some(FeatureClass::Sketch)
         });
         let position = positions.next()?;
@@ -374,12 +376,12 @@ fn hole_profile_from_position_source<'a>(
     }
     let position = unique_position()?;
     let adjacent_ordinals = [
-        position.ordinal.checked_sub(1),
-        position.ordinal.checked_add(1),
+        position.source_ordinal().checked_sub(1),
+        position.source_ordinal().checked_add(1),
     ];
     let mut first = None;
     for candidate in &history.features {
-        if !adjacent_ordinals.contains(&Some(candidate.ordinal))
+        if !adjacent_ordinals.contains(&Some(candidate.source_ordinal()))
             || candidate.id == position.id
             || classify(candidate) != Some(FeatureClass::Sketch)
             || !profile_matches(candidate)
@@ -451,8 +453,8 @@ fn hole_profile_from_child_order<'a>(
     history: &'a crate::records::FeatureHistory,
 ) -> Option<(&'a crate::records::Feature, u8)> {
     let (Some(first_ordinal), Some(second_ordinal)) = (
-        feature.ordinal.checked_add(1),
-        feature.ordinal.checked_add(2),
+        feature.source_ordinal().checked_add(1),
+        feature.source_ordinal().checked_add(2),
     ) else {
         return None;
     };
@@ -461,7 +463,7 @@ fn hole_profile_from_child_order<'a>(
         let mut children = history
             .features
             .iter()
-            .filter(|child| child.ordinal == ordinal);
+            .filter(|child| child.source_ordinal() == ordinal);
         let child = children.next()?;
         children.next().is_none().then_some(child)
     };
@@ -1284,6 +1286,7 @@ pub(crate) fn feature_object_byte_ranges<'a>(
     for (input_index, feature) in histories
         .iter()
         .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         .enumerate()
     {
         let Some(name) = names.of(feature) else {
@@ -1313,6 +1316,66 @@ pub(crate) fn feature_object_byte_ranges<'a>(
         ranges.insert(feature.id.as_str(), (context_start, start, end));
     }
     ranges
+}
+
+/// The bytes of `feature`'s object block: from its object through the objects
+/// of its own descendant features (a hole's profile sketches, §2) to the next
+/// object of a feature that does not descend from it.
+pub(crate) fn feature_object_block(
+    histories: &[crate::records::FeatureHistory],
+    lane: &FeatureInputLane,
+    feature: &crate::records::Feature,
+) -> Option<(usize, usize)> {
+    let ranges = feature_object_byte_ranges(histories, lane);
+    feature_block_in(&ranges, histories, feature, lane.native_payload.len())
+}
+
+pub(super) fn feature_block_in<'h>(
+    ranges: &HashMap<&str, (usize, usize, usize)>,
+    histories: &'h [crate::records::FeatureHistory],
+    feature: &crate::records::Feature,
+    payload_len: usize,
+) -> Option<(usize, usize)> {
+    let &(_, start, _) = ranges.get(feature.id.as_str())?;
+    let features = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .map(|candidate| (candidate.id.as_str(), candidate))
+        .collect::<HashMap<_, _>>();
+    let child_of = |candidate: &crate::records::Feature| {
+        candidate.tree_parent_record_id() == Some(feature.id.as_str())
+            || feature.source_value().is_some_and(|source| {
+                candidate
+                    .parent_source_id()
+                    .and_then(crate::records::FeatureSource::value)
+                    == Some(source)
+            })
+    };
+    let descends = |start: &'h crate::records::Feature| {
+        let mut candidate = start;
+        for _ in 0..features.len() {
+            if child_of(candidate) {
+                return true;
+            }
+            match candidate
+                .tree_parent_record_id()
+                .and_then(|parent| features.get(parent))
+            {
+                Some(parent) => candidate = parent,
+                None => return false,
+            }
+        }
+        false
+    };
+    let end = ranges
+        .iter()
+        .filter(|(id, &(_, other, _))| {
+            other > start && !features.get(*id).is_some_and(|other| descends(other))
+        })
+        .map(|(_, &(_, other, _))| other)
+        .min()
+        .unwrap_or(payload_len);
+    Some((start, end))
 }
 
 fn resolved_support_component_frame(
@@ -1513,6 +1576,14 @@ pub(super) fn reference_support_frame_with_cache(
         resolved_support_component_frame(plane_frames, plane_index, [context_start, start, end])
     {
         return Some(SupportFrame::stored(frame));
+    }
+    if !plane_index.holds_plane_record(start, end) {
+        if let Some(frame) = payload
+            .get(start..end)
+            .and_then(super::reference_geometry::profile_face_plane_frame)
+        {
+            return Some(SupportFrame::stored(frame));
+        }
     }
     let reference = plane_index
         .profile_source_route(context_start, start, end)

@@ -1,0 +1,1857 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "xt:s0:body#2",
+          "kind": "solid"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "xt:s0:edge#44",
+          "id": "xt:s0:fin#100",
+          "owner_loop": "xt:s0:loop#11",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#114",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#49",
+          "id": "xt:s0:fin#101",
+          "owner_loop": "xt:s0:loop#11",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#122",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#43",
+          "id": "xt:s0:fin#102",
+          "owner_loop": "xt:s0:loop#11",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#116",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#41",
+          "id": "xt:s0:fin#103",
+          "owner_loop": "xt:s0:loop#12",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#107",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#46",
+          "id": "xt:s0:fin#104",
+          "owner_loop": "xt:s0:loop#12",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#111",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#45",
+          "id": "xt:s0:fin#105",
+          "owner_loop": "xt:s0:loop#12",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#99",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#42",
+          "id": "xt:s0:fin#106",
+          "owner_loop": "xt:s0:loop#12",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#115",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#41",
+          "id": "xt:s0:fin#107",
+          "owner_loop": "xt:s0:loop#13",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#103",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#52",
+          "id": "xt:s0:fin#108",
+          "owner_loop": "xt:s0:loop#13",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#118",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#47",
+          "id": "xt:s0:fin#109",
+          "owner_loop": "xt:s0:loop#13",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#120",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#51",
+          "id": "xt:s0:fin#110",
+          "owner_loop": "xt:s0:loop#13",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#112",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#46",
+          "id": "xt:s0:fin#111",
+          "owner_loop": "xt:s0:loop#14",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#104",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#51",
+          "id": "xt:s0:fin#112",
+          "owner_loop": "xt:s0:loop#14",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#110",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#50",
+          "id": "xt:s0:fin#113",
+          "owner_loop": "xt:s0:loop#14",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#119",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#44",
+          "id": "xt:s0:fin#114",
+          "owner_loop": "xt:s0:loop#14",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#100",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#42",
+          "id": "xt:s0:fin#115",
+          "owner_loop": "xt:s0:loop#15",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#106",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#43",
+          "id": "xt:s0:fin#116",
+          "owner_loop": "xt:s0:loop#15",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#102",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#48",
+          "id": "xt:s0:fin#117",
+          "owner_loop": "xt:s0:loop#15",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#121",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#52",
+          "id": "xt:s0:fin#118",
+          "owner_loop": "xt:s0:loop#15",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#108",
+          "sense": "reversed"
+        },
+        {
+          "edge": "xt:s0:edge#50",
+          "id": "xt:s0:fin#119",
+          "owner_loop": "xt:s0:loop#16",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#113",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#47",
+          "id": "xt:s0:fin#120",
+          "owner_loop": "xt:s0:loop#16",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#109",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#48",
+          "id": "xt:s0:fin#121",
+          "owner_loop": "xt:s0:loop#16",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#117",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#49",
+          "id": "xt:s0:fin#122",
+          "owner_loop": "xt:s0:loop#16",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#101",
+          "sense": "forward"
+        },
+        {
+          "edge": "xt:s0:edge#45",
+          "id": "xt:s0:fin#99",
+          "owner_loop": "xt:s0:loop#11",
+          "pcurves": [],
+          "radial_next": "xt:s0:fin#105",
+          "sense": "forward"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#10"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#11"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 10.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#2"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 10.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#3"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 10.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 10.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#5"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#6"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 0.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#7"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 10.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#8"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 10.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "xt:s0:crv#9"
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#0",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#54",
+            "start": "xt:s0:vertex#53"
+          },
+          "id": "xt:s0:edge#41"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#1",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#55",
+            "start": "xt:s0:vertex#54"
+          },
+          "id": "xt:s0:edge#42"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#2",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#59",
+            "start": "xt:s0:vertex#55"
+          },
+          "id": "xt:s0:edge#43"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#3",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#60",
+            "start": "xt:s0:vertex#56"
+          },
+          "id": "xt:s0:edge#44"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#4",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#56",
+            "start": "xt:s0:vertex#55"
+          },
+          "id": "xt:s0:edge#45"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#5",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#53",
+            "start": "xt:s0:vertex#56"
+          },
+          "id": "xt:s0:edge#46"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#6",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#58",
+            "start": "xt:s0:vertex#57"
+          },
+          "id": "xt:s0:edge#47"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#7",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#59",
+            "start": "xt:s0:vertex#58"
+          },
+          "id": "xt:s0:edge#48"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#8",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#60",
+            "start": "xt:s0:vertex#59"
+          },
+          "id": "xt:s0:edge#49"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#9",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#57",
+            "start": "xt:s0:vertex#60"
+          },
+          "id": "xt:s0:edge#50"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#10",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#57",
+            "start": "xt:s0:vertex#53"
+          },
+          "id": "xt:s0:edge#51"
+        },
+        {
+          "carrier": {
+            "curve": "xt:s0:crv#11",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "xt:s0:vertex#58",
+            "start": "xt:s0:vertex#54"
+          },
+          "id": "xt:s0:edge#52"
+        }
+      ],
+      "faces": [
+        {
+          "id": "xt:s0:face#10",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "xt:s0:loop#16"
+            ]
+          },
+          "sense": "forward",
+          "shell": "xt:s0:shell#4",
+          "surface": "xt:s0:surf#5"
+        },
+        {
+          "id": "xt:s0:face#5",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "xt:s0:loop#11"
+            ]
+          },
+          "sense": "forward",
+          "shell": "xt:s0:shell#4",
+          "surface": "xt:s0:surf#0"
+        },
+        {
+          "id": "xt:s0:face#6",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "xt:s0:loop#12"
+            ]
+          },
+          "sense": "forward",
+          "shell": "xt:s0:shell#4",
+          "surface": "xt:s0:surf#1"
+        },
+        {
+          "id": "xt:s0:face#7",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "xt:s0:loop#13"
+            ]
+          },
+          "sense": "forward",
+          "shell": "xt:s0:shell#4",
+          "surface": "xt:s0:surf#2"
+        },
+        {
+          "id": "xt:s0:face#8",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "xt:s0:loop#14"
+            ]
+          },
+          "sense": "forward",
+          "shell": "xt:s0:shell#4",
+          "surface": "xt:s0:surf#3"
+        },
+        {
+          "id": "xt:s0:face#9",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "xt:s0:loop#15"
+            ]
+          },
+          "sense": "forward",
+          "shell": "xt:s0:shell#4",
+          "surface": "xt:s0:surf#4"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "xt:s0:fin#99",
+              "xt:s0:fin#100",
+              "xt:s0:fin#101",
+              "xt:s0:fin#102"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "xt:s0:face#5",
+          "id": "xt:s0:loop#11"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "xt:s0:fin#103",
+              "xt:s0:fin#104",
+              "xt:s0:fin#105",
+              "xt:s0:fin#106"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "xt:s0:face#6",
+          "id": "xt:s0:loop#12"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "xt:s0:fin#107",
+              "xt:s0:fin#108",
+              "xt:s0:fin#109",
+              "xt:s0:fin#110"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "xt:s0:face#7",
+          "id": "xt:s0:loop#13"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "xt:s0:fin#111",
+              "xt:s0:fin#112",
+              "xt:s0:fin#113",
+              "xt:s0:fin#114"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "xt:s0:face#8",
+          "id": "xt:s0:loop#14"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "xt:s0:fin#115",
+              "xt:s0:fin#116",
+              "xt:s0:fin#117",
+              "xt:s0:fin#118"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "xt:s0:face#9",
+          "id": "xt:s0:loop#15"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "xt:s0:fin#119",
+              "xt:s0:fin#120",
+              "xt:s0:fin#121",
+              "xt:s0:fin#122"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "xt:s0:face#10",
+          "id": "xt:s0:loop#16"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "xt:s0:pt#0",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#1",
+          "position": {
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#2",
+          "position": {
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#3",
+          "position": {
+            "x": 0.0,
+            "y": 10.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#4",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#5",
+          "position": {
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#6",
+          "position": {
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "xt:s0:pt#7",
+          "position": {
+            "x": 0.0,
+            "y": 10.0,
+            "z": 10.0
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "xt:s0:body#2",
+          "id": "xt:s0:region#3",
+          "shells": [
+            "xt:s0:shell#4"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "xt:s0:shell#4",
+          "members": [],
+          "region": "xt:s0:region#3"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 10.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:surf#0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:surf#1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:surf#2"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:surf#3"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 10.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:surf#4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 10.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "xt:s0:surf#5"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "xt:s0:vertex#53",
+          "point": "xt:s0:pt#0"
+        },
+        {
+          "id": "xt:s0:vertex#54",
+          "point": "xt:s0:pt#1"
+        },
+        {
+          "id": "xt:s0:vertex#55",
+          "point": "xt:s0:pt#2"
+        },
+        {
+          "id": "xt:s0:vertex#56",
+          "point": "xt:s0:pt#3"
+        },
+        {
+          "id": "xt:s0:vertex#57",
+          "point": "xt:s0:pt#4"
+        },
+        {
+          "id": "xt:s0:vertex#58",
+          "point": "xt:s0:pt#5"
+        },
+        {
+          "id": "xt:s0:vertex#59",
+          "point": "xt:s0:pt#6"
+        },
+        {
+          "id": "xt:s0:vertex#60",
+          "point": "xt:s0:pt#7"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [
+            "xt:s0:body#2"
+          ],
+          "bom_properties": {},
+          "id": "xt:s0:part#root",
+          "instance_bodies": [],
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "xt": {
+        "unknowns": [
+          {
+            "id": "xt:container:parasolid#0",
+            "links": [
+              "xt:s0:surf#0",
+              "xt:s0:surf#1",
+              "xt:s0:surf#2",
+              "xt:s0:surf#3",
+              "xt:s0:surf#4",
+              "xt:s0:surf#5",
+              "xt:s0:crv#0",
+              "xt:s0:crv#1",
+              "xt:s0:crv#2",
+              "xt:s0:crv#3",
+              "xt:s0:crv#4",
+              "xt:s0:crv#5",
+              "xt:s0:crv#6",
+              "xt:s0:crv#7",
+              "xt:s0:crv#8",
+              "xt:s0:crv#9",
+              "xt:s0:crv#10",
+              "xt:s0:crv#11"
+            ]
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "parasolid_schema": "SCH_999_13006",
+        "preamble.1.FORMAT": "binary",
+        "preamble.1.GUISE": "transmit",
+        "preamble.1.MC": "fixture",
+        "preamble.2.SCH": "SCH_999_999",
+        "preamble.2.USFLD_SIZE": "0",
+        "transmit_description": ": TRANSMIT FILE (partition)"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [
+            {
+              "admission": {
+                "kind": "residual"
+              },
+              "declared": {
+                "carrier": "xt:stream",
+                "schema": "SCH_999_13006"
+              },
+              "dialect": "parasolid:format-13006"
+            }
+          ],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "xt:transmit-binary"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-11,
+      "linear": 0.00001
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [
+          {
+            "admission": {
+              "kind": "residual"
+            },
+            "declared": {
+              "carrier": "xt:stream",
+              "schema": "SCH_999_13006"
+            },
+            "dialect": "parasolid:format-13006"
+          }
+        ],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "xt:transmit-binary"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "xt"
+          }
+        },
+        "message": "The Parasolid stream at xt:stream declares schema \"SCH_999_13006\", which maps to the named `parasolid:format-13006` row, but the host did not verify that row's schema grammar. It was admitted without substituting another schema grammar; bounded structural recovery retains the source stream.",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {
+        "xt:container:parasolid#0": {
+          "entity": "derived",
+          "fields": {
+            "links": "derived"
+          },
+          "kind": "entity"
+        },
+        "xt:s0:crv#0": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#1": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#10": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#11": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#2": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#3": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#4": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#5": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#6": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#7": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#8": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:crv#9": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#0": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#1": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#2": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#3": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#4": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#5": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#6": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:pt#7": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:region#3": {
+          "fields": {
+            "body": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:surf#0": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:surf#1": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:surf#2": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:surf#3": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:surf#4": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "xt:s0:surf#5": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        }
+      },
+      "provenance": {
+        "xt:container:parasolid#0": {
+          "offset": 344,
+          "stream": "xt:container",
+          "tag": "plain"
+        },
+        "xt:s0:body#2": {
+          "offset": 1907,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "BODY"
+        },
+        "xt:s0:crv#0": {
+          "offset": 2514,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#1": {
+          "offset": 2581,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#10": {
+          "offset": 3184,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#11": {
+          "offset": 3251,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#2": {
+          "offset": 2648,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#3": {
+          "offset": 2715,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#4": {
+          "offset": 2782,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#5": {
+          "offset": 2849,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#6": {
+          "offset": 2916,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#7": {
+          "offset": 2983,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#8": {
+          "offset": 3050,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:crv#9": {
+          "offset": 3117,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LINE"
+        },
+        "xt:s0:edge#41": {
+          "offset": 1150,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#42": {
+          "offset": 1182,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#43": {
+          "offset": 1214,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#44": {
+          "offset": 1246,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#45": {
+          "offset": 1278,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#46": {
+          "offset": 1310,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#47": {
+          "offset": 1342,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#48": {
+          "offset": 1374,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#49": {
+          "offset": 1406,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#50": {
+          "offset": 1438,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#51": {
+          "offset": 1470,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:edge#52": {
+          "offset": 1502,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "EDGE"
+        },
+        "xt:s0:face#10": {
+          "offset": 1825,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FACE"
+        },
+        "xt:s0:face#5": {
+          "offset": 1630,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FACE"
+        },
+        "xt:s0:face#6": {
+          "offset": 1669,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FACE"
+        },
+        "xt:s0:face#7": {
+          "offset": 1708,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FACE"
+        },
+        "xt:s0:face#8": {
+          "offset": 1747,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FACE"
+        },
+        "xt:s0:face#9": {
+          "offset": 1786,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FACE"
+        },
+        "xt:s0:fin#100": {
+          "offset": 621,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#101": {
+          "offset": 644,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#102": {
+          "offset": 667,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#103": {
+          "offset": 690,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#104": {
+          "offset": 713,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#105": {
+          "offset": 736,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#106": {
+          "offset": 759,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#107": {
+          "offset": 782,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#108": {
+          "offset": 805,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#109": {
+          "offset": 828,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#110": {
+          "offset": 851,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#111": {
+          "offset": 874,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#112": {
+          "offset": 897,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#113": {
+          "offset": 920,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#114": {
+          "offset": 943,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#115": {
+          "offset": 966,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#116": {
+          "offset": 989,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#117": {
+          "offset": 1012,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#118": {
+          "offset": 1035,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#119": {
+          "offset": 1058,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#120": {
+          "offset": 1081,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#121": {
+          "offset": 1104,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#122": {
+          "offset": 1127,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:fin#99": {
+          "offset": 598,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "FIN"
+        },
+        "xt:s0:loop#11": {
+          "offset": 1534,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LOOP"
+        },
+        "xt:s0:loop#12": {
+          "offset": 1550,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LOOP"
+        },
+        "xt:s0:loop#13": {
+          "offset": 1566,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LOOP"
+        },
+        "xt:s0:loop#14": {
+          "offset": 1582,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LOOP"
+        },
+        "xt:s0:loop#15": {
+          "offset": 1598,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LOOP"
+        },
+        "xt:s0:loop#16": {
+          "offset": 1614,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "LOOP"
+        },
+        "xt:s0:pt#0": {
+          "offset": 54,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#1": {
+          "offset": 94,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#2": {
+          "offset": 134,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#3": {
+          "offset": 174,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#4": {
+          "offset": 214,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#5": {
+          "offset": 254,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#6": {
+          "offset": 294,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:pt#7": {
+          "offset": 334,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "POINT"
+        },
+        "xt:s0:region#3": {
+          "offset": 1888,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "REGION"
+        },
+        "xt:s0:shell#4": {
+          "offset": 1864,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "SHELL"
+        },
+        "xt:s0:surf#0": {
+          "offset": 1968,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "PLANE"
+        },
+        "xt:s0:surf#1": {
+          "offset": 2059,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "PLANE"
+        },
+        "xt:s0:surf#2": {
+          "offset": 2150,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "PLANE"
+        },
+        "xt:s0:surf#3": {
+          "offset": 2241,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "PLANE"
+        },
+        "xt:s0:surf#4": {
+          "offset": 2332,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "PLANE"
+        },
+        "xt:s0:surf#5": {
+          "offset": 2423,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "PLANE"
+        },
+        "xt:s0:vertex#53": {
+          "offset": 374,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#54": {
+          "offset": 402,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#55": {
+          "offset": 430,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#56": {
+          "offset": 458,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#57": {
+          "offset": 486,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#58": {
+          "offset": 514,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#59": {
+          "offset": 542,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        },
+        "xt:s0:vertex#60": {
+          "offset": 570,
+          "stream": "xt:parasolid#0:plain",
+          "tag": "VERTEX"
+        }
+      }
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "973ef7750e78c600850775a6b2cf8a0756ead0f5e85f77fe0a99b9985f98c697",
+    "file_digests": {},
+    "retained_records": {
+      "xt:container:parasolid#0": {
+        "bytes": {
+          "data": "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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/hHrhR64UewCFAFsAAABbAAEAAQABAAEAASsATwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP4R64UeuFHsAhQBcAAAAXAABAAEAAQABAAErAFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+EeuFHrhR7AIUAXQAAAF0AAQABAAEAAQABKwBRAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/hHrhR64UewCFAF4AAABeAAEAAQABAAEAASsAUgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP4R64UeuFHsAhQBfAAAAXwABAAEAAQABAAErAFMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+EeuFHrhR7AIUAYAAAAGAAAQABAAEAAQABKwBUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/hHrhR64UewCFAGEAAABhAAEAAQABAAEAASsAVQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP4R64UeuFHsAhQBiAAAAYgABAAEAAQABAAErAFYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+EeuFHrhR7AAEAAQ==",
+          "kind": "inline"
+        },
+        "offset": 344,
+        "stream": "xt:container",
+        "untyped": [
+          "model"
+        ]
+      }
+    },
+    "unrepresented": [
+      "model"
+    ]
+  }
+}

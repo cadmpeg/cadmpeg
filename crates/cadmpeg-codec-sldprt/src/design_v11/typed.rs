@@ -26,7 +26,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{ops, sketch, swept};
+use super::{ops, sheet_metal, sketch, swept};
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
@@ -79,6 +79,8 @@ pub(super) struct Scope<'a> {
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
     pub(super) active: Option<&'a ConfigurationId>,
+    /// What the sheet-metal features are typed from.
+    pub(super) sheet: sheet_metal::Inputs<'a>,
 }
 
 /// Type the sketches, then the other operations, of `timeline`.
@@ -110,11 +112,10 @@ pub(super) fn project<'a>(
         .iter()
         .map(|entity| &entity.id)
         .collect::<HashSet<_>>();
+    let generators = SideGenerators::derive(stated, read.histories, read.lanes)
+        .retain_stated(|id| designed.contains(id));
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
-        .with_generators(
-            SideGenerators::derive(stated, read.histories, read.lanes)
-                .into_stated(|id| designed.contains(id)),
-        );
+        .with_generators(generators.clone().into_stated(|_| true));
     let order = timeline
         .features
         .iter()
@@ -155,7 +156,13 @@ pub(super) fn project<'a>(
         profiles: RefCell::default(),
     };
     let untyped = timeline.features.clone();
-    let operations = ops::project(&mut timeline.features, &context);
+    let mut operations = ops::project(&mut timeline.features, &context);
+    let sheet = sheet_metal::project(&mut timeline.features, &context, &scope.sheet);
+    let walls = sheet
+        .bound
+        .into_iter()
+        .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
+    operations.bound.extend(walls);
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -236,6 +243,14 @@ pub(super) fn project<'a>(
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes();
+    crate::resolved_features::projections::note_blend_edge_generators(
+        &timeline.features,
+        read.lanes,
+        read.histories,
+        &generators,
+        &mut notes,
+    );
+    notes.extend(sheet.notes);
     if scope.configured.is_empty() && !operations.configuration_conflicts.is_empty() {
         let mut conflicts = operations
             .configuration_conflicts
@@ -365,14 +380,27 @@ fn stated_profiles(
 /// coincidences of one point.
 fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
     let native_entities = sketches
-        .native_entities
+        .entities
         .iter()
-        .map(|entity| entity.as_str().to_owned())
+        .filter_map(|entity| {
+            use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
+            let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+                return None;
+            };
+            let EntityForm::Native(kind) = form.as_ref() else {
+                return None;
+            };
+            Some(format!(
+                "{} ({kind}: stored geometry has no resolved planar curve)",
+                entity.id
+            ))
+        })
         .chain(sketches.spatial.iter().flat_map(|restated| {
-            restated
-                .native_entities
-                .iter()
-                .map(|entity| entity.as_str().to_owned())
+            restated.native_entities.iter().map(|entity| {
+                format!(
+                    "{entity} (line: stored endpoints have no finite nonzero spatial direction)"
+                )
+            })
         }))
         .collect::<Vec<_>>();
     let unbound = sketches

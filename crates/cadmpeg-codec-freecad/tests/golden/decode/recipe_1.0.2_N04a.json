@@ -30,6 +30,7 @@
       "evaluations": [],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -97,6 +98,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -108,7 +110,128 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:11%40location17"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#14:1;:Ha12,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#c:1;:Ha12,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:9%40location20"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#a:1;:Ha12,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:3%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#e:1;:Ha12,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:4%40location21"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#6:1;:Ha12,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:5%40location18"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#12:1;:Ha12,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:1%40location19"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#8:1;:Ha12,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:2%40location19"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:1;:Ha12,V"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -1338,7 +1461,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -1349,10 +1500,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:Body.Shape.brp:13%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1370,7 +1539,6 @@
           "applications": 10,
           "attachments": 9,
           "byte_coverage": 1,
-          "carrier_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 4,
@@ -1385,7 +1553,6 @@
           "physical_ledger": 85,
           "product_nodes": 0,
           "properties": 128,
-          "shape_payloads": 6,
           "string_tables": 1
         }
       },
@@ -1394,11 +1561,10 @@
           "annotations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "applications": "31b8b0d7cb387609225791bf2b5bcc2b060dfdc5f565d0c8ea0e04653b55edc2",
           "byte_coverage": "94aa031ec7b60d6f8ba07f531ee113f7291bb349b5849f99cf54a3f55e13a7a8",
-          "carrier_census": "e6872fc999c055fa7380c0cd02e243fe13048a30fba4598c54f55a3df39f282b",
           "document": "ae0e6ed15e2332651d2cc88f1bb22f5594d57b2484e1f0b361391e6794c5dc30",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "39e53a137fafe7e8f6313554831744bbedc27ccb98f6b63a7905becd19b948d6",
-          "entries": "6d51b05816558944bd4fe75f0de2be8c2fdd5e039b09ef2ace746b561e4dc4d6",
+          "entries": "f4c1f323afc1eb76c79a15c555e2f569a924302cc8bc1f79f219cffdf42afb92",
           "extensions": "58f71917c2ba5d018c154283d0fe95b8b698c0ea841176c9ec2560f7564f8a46",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -1409,7 +1575,6 @@
           "physical_ledger": "37702022c84a7c132c82281be8eb0e37a6938e7c73195b869b2f594756ff0f68",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "085ba9594150911ed1c7f19c03eb64ff0c1f5d62efe27951ffd6e79a738f559b",
-          "shape_payloads": "9cd5381d05c4858a207ea83c9482587c1873d08682a220159302bf7300402714",
           "string_tables": "c474a38f343ac67df68be7e0eeb7f131ef1bbe90d77b9069cec6d51e3221ff7a"
         }
       },

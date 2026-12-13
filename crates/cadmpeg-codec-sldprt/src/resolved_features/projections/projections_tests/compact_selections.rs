@@ -518,4 +518,53 @@ fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
     assert_eq!(settled(&both), 0);
     let one = SideGenerators::default().with_face(45, 4, entity("four"));
     assert_eq!(settled(&one), 1);
+    let mut losses = Vec::new();
+    super::super::note_blend_edge_generators(
+        &[design_fillet(true)],
+        &[lane],
+        &histories,
+        &one,
+        &mut losses,
+    );
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0]
+        .message
+        .contains("component 1: side face 2 has no unique sketch generator"));
+    assert!(!losses[0].message.contains("component 0:"));
+}
+
+#[test]
+fn blend_generator_loss_states_each_missing_input() {
+    let note = |feature, lanes: &[FeatureInputLane]| {
+        let mut losses = Vec::new();
+        super::super::note_blend_edge_generators(
+            &[feature],
+            lanes,
+            &[],
+            &crate::resolved_features::side_generators::SideGenerators::default(),
+            &mut losses,
+        );
+        losses.remove(0).message
+    };
+    let mut feature = design_fillet(true);
+    feature.native_ref = None;
+    assert!(note(feature, &[]).contains("native feature owner is unresolved"));
+    assert!(note(design_fillet(true), &[]).contains("native edge operands are unresolved"));
+    let lane = blend_edge_fixture(vec![blend_edge_vector(0, [4, 2, 1, 0], false)]);
+    assert!(note(design_fillet(true), std::slice::from_ref(&lane))
+        .contains("surface identity classes are unresolved"));
+    let lane = surface_class_lane(lane);
+    assert!(note(design_fillet(true), &[lane]).contains("terminal producer source is unresolved"));
+}
+
+#[test]
+fn blend_reason_summary_counts_duplicates_and_limits_items() {
+    let reasons = (0..20)
+        .flat_map(|at| [format!("reason {at}"), format!("reason {at}")])
+        .collect::<Vec<_>>();
+    let text = super::super::summarize_generator_reasons(&reasons);
+    assert_eq!(text.matches("(2)").count(), 8);
+    assert!(text.ends_with("12 more reason kinds"));
+    let long = super::super::summarize_generator_reasons(&["x".repeat(10_000)]);
+    assert!(long.len() < 200);
 }

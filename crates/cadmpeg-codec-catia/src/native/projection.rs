@@ -239,6 +239,7 @@ pub(crate) fn consolidated_edge_runs(
     records: &[ConsolidatedRecord],
     pcurves: &[CatiaConsolidatedPcurve],
     nodes: &[CatiaConsolidatedEdgeNode],
+    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<CatiaConsolidatedEdgeRun>, CodecError> {
     let mut pcurve_ids = HashMap::new();
@@ -269,7 +270,7 @@ pub(crate) fn consolidated_edge_runs(
         .map(|run| run.edge.pcurves[0].pos)
         .collect::<std::collections::HashSet<_>>();
     let mut resolved = HashMap::new();
-    for block in crate::families::consolidated::records::resolve_selected_consolidated_edge_blocks(
+    for block in edge_blocks.resolve_selected(
         ctx,
         bytes,
         records,
@@ -1036,6 +1037,7 @@ mod consolidated_edge_run_tests {
                 &records,
                 &[],
                 &[],
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         })

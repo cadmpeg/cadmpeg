@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Corpus tests for binding resolved Fusion B-rep picks to stored state
+//! entities in `.f3d` and `.f3z` designs.
+
+use std::io::Cursor;
+
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::options::{Boolean, Targets};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{MemberOrder, Members, Picks, Selection};
+use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::validate::validate_neutral;
+use cadmpeg_ir::{Codec, DecodeOptions};
+
+use crate::F3dCodec;
+
+fn decode_clean(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode fixture");
+    let report = validate_neutral(result.ir()).expect("validate document");
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "validation errors: {errors:#?}");
+    result
+}
+
+fn resolved_entities<O: MemberOrder>(selection: &Selection<O>) -> Vec<&EntityRef> {
+    match &selection.picks {
+        Picks::Unread => Vec::new(),
+        Picks::Named(members) => members
+            .as_slice()
+            .iter()
+            .flat_map(|pick| pick.resolved.iter().flatten())
+            .collect(),
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => terms
+            .iter()
+            .chain(excluded)
+            .flat_map(|term| term.seeds.as_slice())
+            .chain(resolved.iter().flat_map(Members::as_slice))
+            .flat_map(|pick| pick.resolved.iter().flatten())
+            .collect(),
+    }
+}
+
+#[test]
+fn combine_join_control_resolves_target_and_tool_bodies() {
+    let result = decode_clean(include_bytes!(
+        "../../../../corpus/f3d/combine_join_control.f3d"
+    ));
+    let mut combine_count = 0usize;
+    for feature in &result.ir().design.features {
+        if let FeatureOperation::Combine(combine) = &feature.definition.operation {
+            combine_count += 1;
+            let targets = resolved_entities(combine.target.as_ref().expect("combine target"));
+            let tools = resolved_entities(&combine.tools);
+            assert!(
+                !targets.is_empty()
+                    && targets
+                        .iter()
+                        .all(|entity| matches!(entity, EntityRef::Body(_))),
+                "combine target not resolved to body: {targets:?}"
+            );
+            assert!(
+                !tools.is_empty()
+                    && tools
+                        .iter()
+                        .all(|entity| matches!(entity, EntityRef::Body(_))),
+                "combine tools not resolved to body: {tools:?}"
+            );
+        }
+    }
+    assert!(combine_count > 0);
+}
+
+#[test]
+fn controller_design_resolves_brep_picks_across_feature_families() {
+    let result = decode_clean(include_bytes!(
+        "../../../../corpus/f3d/1WireRGBWController.f3d"
+    ));
+    let mut chamfer_edges = 0usize;
+    let mut fillet_edges = 0usize;
+    let mut extrude_target_bodies = 0usize;
+    let mut shell_bodies = 0usize;
+    let mut split_bodies = 0usize;
+
+    for feature in &result.ir().design.features {
+        match &feature.definition.operation {
+            FeatureOperation::Chamfer(chamfer) => {
+                for set in &chamfer.sets {
+                    chamfer_edges += resolved_entities(&set.edges)
+                        .into_iter()
+                        .filter(|entity| matches!(entity, EntityRef::Edge(_)))
+                        .count();
+                }
+            }
+            FeatureOperation::Fillet(fillet) => {
+                for set in &fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        fillet_edges += resolved_entities(edges)
+                            .into_iter()
+                            .filter(|entity| matches!(entity, EntityRef::Edge(_)))
+                            .count();
+                    }
+                }
+            }
+            FeatureOperation::Extrude(extrude) => {
+                if let Some(Boolean::Apply {
+                    targets: Some(Targets::Selected(selection)),
+                    ..
+                }) = &extrude.output.boolean
+                {
+                    extrude_target_bodies += resolved_entities(selection)
+                        .into_iter()
+                        .filter(|entity| matches!(entity, EntityRef::Body(_)))
+                        .count();
+                }
+            }
+            FeatureOperation::Shell(shell) => {
+                if let Some(bodies) = &shell.bodies {
+                    shell_bodies += resolved_entities(bodies)
+                        .into_iter()
+                        .filter(|entity| matches!(entity, EntityRef::Body(_)))
+                        .count();
+                }
+            }
+            FeatureOperation::Split(split) => {
+                if let SplitMode::ByTools {
+                    targets: Some(targets),
+                    tools: SplitTool::Plane(_),
+                    ..
+                } = &split.mode
+                {
+                    split_bodies += resolved_entities(targets)
+                        .into_iter()
+                        .filter(|entity| matches!(entity, EntityRef::Body(_)))
+                        .count();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    assert!(chamfer_edges >= 40, "chamfer_edges={chamfer_edges}");
+    assert!(fillet_edges >= 10, "fillet_edges={fillet_edges}");
+    assert!(
+        extrude_target_bodies >= 30,
+        "extrude_target_bodies={extrude_target_bodies}"
+    );
+    assert!(shell_bodies >= 1, "shell_bodies={shell_bodies}");
+    assert!(split_bodies >= 1, "split_bodies={split_bodies}");
+}
+
+#[test]
+fn f3z_archive_member_features_emit_states_and_resolve_brep_picks() {
+    let result = decode_clean(include_bytes!(
+        "../../../../corpus/f3d/component_insert_moved_by_joint.f3z"
+    ));
+    let ir = result.ir();
+    assert!(
+        ir.design.evaluations.len() >= 9,
+        "expected member evaluations, got {}",
+        ir.design.evaluations.len()
+    );
+
+    let mut member_resolved_faces = 0usize;
+    let mut member_resolved_edges = 0usize;
+    let mut member_resolved_bodies = 0usize;
+
+    for feature in &ir.design.features {
+        if !feature.id.as_str().contains('@') {
+            continue;
+        }
+        match &feature.definition.operation {
+            FeatureOperation::Thread(thread) => {
+                member_resolved_faces += resolved_entities(&thread.face)
+                    .into_iter()
+                    .filter(|entity| matches!(entity, EntityRef::Face(_)))
+                    .count();
+            }
+            FeatureOperation::Fillet(fillet) => {
+                for set in &fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        member_resolved_edges += resolved_entities(edges)
+                            .into_iter()
+                            .filter(|entity| matches!(entity, EntityRef::Edge(_)))
+                            .count();
+                    }
+                }
+            }
+            FeatureOperation::Extrude(extrude) => {
+                if let Some(Boolean::Apply {
+                    targets: Some(Targets::Selected(selection)),
+                    ..
+                }) = &extrude.output.boolean
+                {
+                    member_resolved_bodies += resolved_entities(selection)
+                        .into_iter()
+                        .filter(|entity| matches!(entity, EntityRef::Body(_)))
+                        .count();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    assert!(
+        member_resolved_faces >= 1,
+        "member_resolved_faces={member_resolved_faces}"
+    );
+    assert!(
+        member_resolved_edges >= 1,
+        "member_resolved_edges={member_resolved_edges}"
+    );
+    assert!(
+        member_resolved_bodies >= 1,
+        "member_resolved_bodies={member_resolved_bodies}"
+    );
+}

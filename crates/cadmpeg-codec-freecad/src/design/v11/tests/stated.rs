@@ -270,10 +270,13 @@ fn a_section_of_a_part_of_an_object_is_not_the_whole_object() {
         ]);
         operation(&ir, "Loft")["value"]["sections"][1].to_string()
     };
-    assert!(section("").contains("\"named\""));
+    assert!(section("").contains("\"sketch\""));
     for part in ["Vertex1", "Edge1"] {
-        assert!(section(part).contains("\"unread\""), "{part}");
-        assert!(!section(part).contains("\"named\""), "{part}");
+        let stated = section(part);
+        assert!(stated.contains("\"named\""), "{part}: {stated}");
+        assert!(stated.contains("\"native\""), "{part}: {stated}");
+        assert!(stated.contains(part), "{part}: {stated}");
+        assert!(!stated.contains("\"sketch\""), "{part}: {stated}");
     }
 }
 
@@ -966,10 +969,13 @@ fn a_mirrored_pattern_of_a_vertical_plane_states_its_layout() {
         &faces("MirrorPlane", "Seed", &["Face1"]),
     );
     assert_eq!(mirrored["value"]["layout"]["kind"], json!("mirror"));
+    let picks =
+        &mirrored["value"]["layout"]["value"]["plane"]["inputs"][0]["reference"]["value"]["picks"];
+    assert_eq!(picks["kind"], json!("named"));
+    assert_eq!(picks["value"][0]["target"]["kind"], json!("native"));
     assert_eq!(
-        mirrored["value"]["layout"]["value"]["plane"]["inputs"][0]["reference"]["value"]["picks"]
-            ["kind"],
-        json!("unread")
+        picks["value"][0]["native"]["value"]["value"],
+        json!("Face1")
     );
 }
 
@@ -1310,7 +1316,7 @@ fn a_pick_in_the_current_state_has_the_entity_it_resolves_to() {
 }
 
 #[test]
-fn a_pick_of_a_sketch_has_no_entity_of_the_current_state() {
+fn a_pick_of_a_sketch_resolves_in_the_current_state_unproduced_body() {
     let spine = "type=\"Part::Feature\" name=\"SweepSpine\"";
     let bytes = rewrite_entry(CORE_OPERATIONS, "Document.xml", |data| {
         let text = std::str::from_utf8(data).unwrap();
@@ -1322,7 +1328,11 @@ fn a_pick_of_a_sketch_has_no_entity_of_the_current_state() {
     let sweep = operation(&ir, "Sweep");
     let path = sweep["value"]["path"]["picks"]["value"].as_array().unwrap();
     assert_eq!(path.len(), 2);
-    assert!(path.iter().all(|pick| pick.get("resolved").is_none()));
+    assert!(path.iter().all(|pick| {
+        pick["resolved"]
+            .as_array()
+            .is_some_and(|items| items.len() == 1 && items[0]["kind"] == "edge")
+    }));
 }
 
 #[test]

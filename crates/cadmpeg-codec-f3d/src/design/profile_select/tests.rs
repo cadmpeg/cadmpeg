@@ -43,6 +43,7 @@ use std::collections::{HashMap, HashSet};
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
+mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod resolution_rules;
 mod revolve_axis;
@@ -193,6 +194,7 @@ fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveId
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 

@@ -14,14 +14,6 @@ fn intersection_surface_source_with_error(chordal_error: f64) -> Vec<u8> {
     intersection_surface_source_with(&[chordal_error], 0.0, None)
 }
 
-fn splice(body: &mut Vec<u8>, old: &[u8], new: Vec<u8>) {
-    let at = body
-        .windows(old.len())
-        .position(|bytes| bytes == old)
-        .unwrap();
-    body.splice(at..at + old.len(), new);
-}
-
 /// The offset of the one record that starts with `head`.
 fn record_at(body: &[u8], head: [u8; 8]) -> usize {
     let mut starts = body
@@ -34,44 +26,7 @@ fn record_at(body: &[u8], head: [u8; 8]) -> usize {
     at
 }
 
-fn chart_composite(body: &mut Vec<u8>, attrs: [u16; 4], chordal_error: f64, points: [[f64; 3]; 3]) {
-    use crate::test_support::parasolid::{be16, be32, bef64};
-    let [composite, chart, start, end] = attrs;
-    body.extend_from_slice(&[0, 0x26]);
-    be16(body, composite);
-    body.extend_from_slice(&[0; 14]);
-    body.push(0x2b);
-    for reference in [180, 200, chart, start, end] {
-        be16(body, reference);
-    }
-    body.extend_from_slice(&[0, 0x28]);
-    be32(body, 3);
-    be16(body, chart);
-    bef64(body, 0.0);
-    bef64(body, 1.0);
-    be32(body, 3);
-    bef64(body, chordal_error);
-    body.extend_from_slice(&[0; 8]);
-    for _ in 0..2 {
-        bef64(body, -31_415_800_000_000.0);
-    }
-    for point in points {
-        for coordinate in point {
-            bef64(body, coordinate);
-        }
-    }
-    for (reference, point) in [(start, points[0]), (end, points[2])] {
-        body.extend_from_slice(&[0, 0x29]);
-        be32(body, 1);
-        be16(body, reference);
-        body.extend_from_slice(b"L?");
-        for coordinate in point {
-            bef64(body, coordinate);
-        }
-    }
-}
-
-/// A triangle whose first edge, and for a second error its second edge, runs
+/// A triangle whose second edge, and for a second error its third edge, runs
 /// on an intersection chart. The shared vertex moves `vertex_offset_m` off the
 /// first chart's end and stores `vertex_tolerance_m`.
 fn intersection_surface_source_with(
@@ -79,50 +34,61 @@ fn intersection_surface_source_with(
     vertex_offset_m: f64,
     vertex_tolerance_m: Option<f64>,
 ) -> Vec<u8> {
-    use crate::test_support::parasolid::{
-        edge_use, nurbs_surface_carrier, plane_carrier, triangle_body,
-    };
-    let mut body = triangle_body();
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0, 0x0e])
-        .unwrap();
-    body[bridge + 26..bridge + 28].copy_from_slice(&180_u16.to_be_bytes());
-    let edge = body
-        .windows(2)
-        .position(|window| window == [0, 0x10])
-        .unwrap();
-    body[edge + 24..edge + 26].copy_from_slice(&190_u16.to_be_bytes());
-    if chordal_errors.len() > 1 {
-        splice(&mut body, &edge_use(41, 0), edge_use(41, 290));
+    use crate::test_support::parasolid::{triangle_line, triangle_sheet, Triangle};
+    let origin = [0.0; 3];
+    let two_charts = chordal_errors.len() > 1;
+    let mut nodes = triangle_sheet(&[Triangle::at(10, origin).on_surface(180).with_curves([
+        70,
+        190,
+        if two_charts { 290 } else { 72 },
+    ])]);
+    triangle_line(&mut nodes, 10, origin, 0);
+    if !two_charts {
+        triangle_line(&mut nodes, 10, origin, 2);
     }
+    nodes
+        .nurbs_surface(
+            180,
+            181,
+            ([1, 1], [2, 2]),
+            &[
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.5],
+            ],
+            [&[0.0, 1.0], &[0.0, 1.0]],
+            [&[2, 2], &[2, 2]],
+        )
+        .plane(200, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .intersection(190, [180, 200], 194, (195, 196))
+        .chart(
+            194,
+            (0.0, 1.0),
+            chordal_errors[0],
+            &[[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        )
+        .limit(195, b'L', [0.0, 0.0, 0.0])
+        .limit(196, b'L', [1.0, 0.0, 0.0]);
+    if let Some(&error) = chordal_errors.get(1) {
+        nodes
+            .intersection(290, [180, 200], 294, (295, 296))
+            .chart(
+                294,
+                (0.0, 1.0),
+                error,
+                &[[1.0, 0.0, 0.0], [0.5, 0.5, 0.0], [0.0, 1.0, 0.0]],
+            )
+            .limit(295, b'L', [1.0, 0.0, 0.0])
+            .limit(296, b'L', [0.0, 1.0, 0.0]);
+    }
+    let mut body = nodes.stream_body();
     if let Some(tolerance) = vertex_tolerance_m {
         let vertex = record_at(&body, [0, 0x12, 0, 51, 0, 0, 0, 0]);
         body[vertex + 18..vertex + 26].copy_from_slice(&tolerance.to_be_bytes());
     }
     let point = record_at(&body, [0, 0x1d, 0, 61, 0, 0, 0, 0]);
     body[point + 24..point + 32].copy_from_slice(&vertex_offset_m.to_be_bytes());
-    body.extend(nurbs_surface_carrier(180, 181, 10));
-    body.extend(plane_carrier(
-        200,
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    chart_composite(
-        &mut body,
-        [190, 194, 195, 196],
-        chordal_errors[0],
-        [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]],
-    );
-    if let Some(&error) = chordal_errors.get(1) {
-        chart_composite(
-            &mut body,
-            [290, 294, 295, 296],
-            error,
-            [[1.0, 0.0, 0.0], [0.5, 0.5, 0.0], [0.0, 1.0, 0.0]],
-        );
-    }
     crate::test_support::container::sldprt_with_body(&body)
 }
 
@@ -151,20 +117,20 @@ fn intersection_chart_losses(decoded: &cadmpeg_test_support::EditableDecodeResul
         .collect()
 }
 
-/// The parameter range and tolerance in mm of the edge on chart 190.
+/// The parameter range and tolerance in mm of the edge on the intersection
+/// curve of chart 190.
 fn chart_edge(
     decoded: &cadmpeg_test_support::EditableDecodeResult,
 ) -> (Option<[f64; 2]>, Option<f64>) {
-    let curve = cadmpeg_ir::ids::CurveId::compose(
-        &cadmpeg_ir::identity_namespace!("sldprt", "brep", "curve"),
-        190_u32,
-    );
     let edge = decoded
         .ir()
         .geometry
         .edges
         .iter()
-        .find(|edge| edge.curve() == Some(&curve))
+        .find(|edge| {
+            edge.curve()
+                .is_some_and(|curve| curve.as_str().contains(":intersection-crv#"))
+        })
         .expect("edge on the chart");
     (
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
@@ -172,6 +138,41 @@ fn chart_edge(
     )
 }
 
+#[test]
+fn geometry_surface_solver_derives_intersection_pcurve() {
+    let source = intersection_surface_source();
+    let options = DecodeOptions {
+        policy: DecodePolicy::service(),
+        ..DecodeOptions::default()
+    };
+    let decoded = cadmpeg_test_support::EditableDecodeResult::from(
+        crate::SldprtCodec
+            .decode(&mut Cursor::new(&source), &options)
+            .unwrap(),
+    );
+    let model = &decoded.ir().geometry;
+    assert!(model
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.edge.as_str().ends_with("edge#41"))
+        .all(|coedge| !coedge.pcurves.is_empty()));
+    assert!(!model.pcurves.is_empty());
+}
+
+#[test]
+fn exact_native_carriers_have_no_approximation_loss() {
+    let source = crate::test_support::container::sldprt_with_body(
+        &crate::test_support::parasolid::nurbs_sketch_body(false),
+    );
+    let decoded = crate::SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    assert!(!decoded.ir().geometry.curves.is_empty());
+    assert!(!decoded.ir().geometry.surfaces.is_empty());
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
+    }));
+}
 #[test]
 fn intersection_chart_edge_tolerance_is_the_chordal_error() {
     let source = intersection_surface_source();
@@ -263,48 +264,4 @@ fn intersection_charts_with_numeric_and_null_errors_report_separately() {
             "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
         ]
     );
-}
-
-#[test]
-fn geometry_surface_solver_derives_intersection_pcurve() {
-    let source = intersection_surface_source();
-    let options = DecodeOptions {
-        policy: DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(
-        crate::SldprtCodec
-            .decode(&mut Cursor::new(&source), &options)
-            .unwrap(),
-    );
-    assert!(decoded.ir().geometry.pcurves.iter().any(|pcurve| {
-        pcurve.id.as_str().contains("#intersection:")
-            && !decoded
-                .source_fidelity()
-                .annotations
-                .provenance
-                .contains_key(pcurve.id.as_str())
-    }));
-}
-
-#[test]
-fn exact_native_carriers_have_no_approximation_loss() {
-    use crate::test_support::parasolid::{edge_use, linear_nurbs_curve_carrier, triangle_body};
-    let mut body = triangle_body();
-    let old_edge = edge_use(40, 0);
-    let at = body
-        .windows(old_edge.len())
-        .position(|bytes| bytes == old_edge)
-        .unwrap();
-    body.splice(at..at + old_edge.len(), edge_use(40, 70));
-    body.extend(linear_nurbs_curve_carrier(70, 80));
-    let source = crate::test_support::container::sldprt_with_body(&body);
-    let decoded = crate::SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert!(!decoded.ir().geometry.curves.is_empty());
-    assert!(!decoded.ir().geometry.surfaces.is_empty());
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
-    }));
 }

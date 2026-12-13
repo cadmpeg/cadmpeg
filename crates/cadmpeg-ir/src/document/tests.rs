@@ -23,6 +23,47 @@ mod scope;
 mod unknowns;
 
 #[test]
+fn procedural_owner_maps_agree_with_the_owner_scan() {
+    let construction = |key: &str| {
+        ProceduralCurveId::mint(format!("test:model:construction#{key}")).expect("valid identity")
+    };
+    let mut model = Topology::default();
+    for (key, owner) in [
+        ("unique", Some("unique")),
+        ("first-shared", Some("shared")),
+        ("second-shared", Some("shared")),
+        ("solved", None),
+    ] {
+        model.curves.push(Curve {
+            parameter_range: None,
+            id: CurveId::mint(format!("test:model:curve#{key}")).expect("valid identity"),
+            geometry: match owner {
+                Some(owner) => CurveGeometry::Procedural {
+                    construction: construction(owner),
+                    cache: None,
+                },
+                None => CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            },
+            source_object: None,
+        });
+    }
+    let owners = model.procedural_curve_owners();
+    for key in ["unique", "shared", "missing"] {
+        let construction = construction(key);
+        assert_eq!(
+            owners.get(construction.as_str()),
+            model.procedural_curve_owner(&construction),
+            "{key}"
+        );
+    }
+    assert_eq!(
+        owners.get(construction("unique").as_str()),
+        Some(&model.curves[0].id)
+    );
+    assert_eq!(owners.get(construction("shared").as_str()), None);
+}
+
+#[test]
 fn procedural_curve_attachment_moves_the_solved_carrier_into_the_cache() {
     let build = || {
         let owner = CurveId::mint("test:model:curve#charged").expect("valid curve identity");

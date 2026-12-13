@@ -181,6 +181,8 @@ impl SurfaceClasses {
                     .or_insert(identity.offset);
             }
         }
+        let last_first_use = first_use.values().copied().max()?;
+        inline.retain(|(_, first, _)| *first < last_first_use);
         // Where the inline identities do not pair with the cells but the
         // declared classes do, every declared class takes a cell: a class
         // whose first identity the lane does not hold inline still takes the
@@ -403,6 +405,23 @@ fn linked_polygon_faces(
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
+fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
+    super::markers::marker_native_code(payload, offset) == Some(1)
+        && super::markers::marker_is_geometry_locus(payload, offset)
+        && [
+            side_words::LINE_STATE,
+            side_words::NEXT_SIDE,
+            side_words::IDENTITY,
+        ]
+        .into_iter()
+        .all(|word| {
+            offset
+                .checked_add(word)
+                .and_then(|at| View::u32_le_at(payload, at))
+                == Some(0)
+        })
+}
+
 /// The sketch whose profile each record of `read` names.
 fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
     let nodes = read
@@ -437,7 +456,7 @@ fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
 /// The sketch entity that generates each side face the join settles, by the
 /// source identifier of the extruding feature and the face's local
 /// identifier.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct SideGenerators {
     by_face: HashMap<(u32, u32), Vec<SketchEntityId>>,
 }
@@ -530,6 +549,14 @@ impl SideGenerators {
                                 &lane.native_payload,
                                 offset,
                             )
+                        })
+                        || by_marker.get(marker.id()).is_some_and(|entity| {
+                            matches!(
+                                entity.geometry.definition(),
+                                SketchGeometryDefinition::Line { .. }
+                            ) && usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                                zero_tail_geometry_line(&lane.native_payload, offset)
+                            })
                         }))
                     && !by_marker
                         .get(marker.id())
@@ -602,25 +629,7 @@ impl SideGenerators {
             records = linked_records;
             Some(faces)
         });
-        let faces = linked_faces.unwrap_or_else(|| {
-            let original = records
-                .iter()
-                .zip(&stream)
-                .filter(|(_, marker)| marker.line_sides().is_some())
-                .map(|(record, _)| record.clone())
-                .collect::<Vec<_>>();
-            let mut faces = polygon_faces(&original, &sides).into_iter();
-            stream
-                .iter()
-                .map(|marker| {
-                    if marker.line_sides().is_some() {
-                        faces.next().flatten()
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
-        });
+        let faces = linked_faces.unwrap_or_else(|| polygon_faces(&records, &sides));
         for (record, face) in records.iter().zip(faces) {
             if let (Some(face), Some((_, _, entity))) = (face, &record.read) {
                 self.by_face
@@ -646,6 +655,12 @@ impl SideGenerators {
             .collect()
     }
 
+    pub(crate) fn retain_stated(mut self, stated: impl Fn(&SketchEntityId) -> bool) -> Self {
+        self.by_face
+            .retain(|_, entities| matches!(entities.as_slice(), [one] if stated(one)));
+        self
+    }
+
     /// The one sketch entity that generates the side face with local
     /// identifier `face` of the feature with source identifier `source`.
     pub(crate) fn generator(&self, source: u32, face: u32) -> Option<&SketchEntityId> {
@@ -655,25 +670,39 @@ impl SideGenerators {
         }
     }
 
-    /// Whether every side face that the path of `selection` names has a
-    /// generator, where the path lists its four entries and each names a
-    /// side face or an end face of `classes`. `source` is the source
-    /// identifier of the feature that holds the terminal component.
-    pub(crate) fn settle(
+    pub(crate) fn unresolved_components(
         &self,
         selection: &FeatureInputEdgeSelection,
         classes: &SurfaceClasses,
         source: u32,
-    ) -> bool {
-        selection.references.is_empty()
-            && selection.components.len() == 4
-            && selection.components.iter().all(|entry| {
-                match classes.face(entry.instance, entry.local_id) {
-                    Some(PathFace::Side(face)) => self.generator(source, face).is_some(),
-                    Some(PathFace::End) => true,
-                    None => false,
+    ) -> Vec<String> {
+        let mut reasons = Vec::new();
+        let face_references = selection.references.len() == selection.components.len()
+            && selection.references.iter().zip(&selection.components).all(
+                |(reference, component)| reference.as_slice() == std::slice::from_ref(component),
+            );
+        if !selection.references.is_empty() && !face_references {
+            reasons.push("component path carries edge references".into());
+        }
+        if selection.components.len() != 4 {
+            reasons.push("component path does not have four face entries".into());
+        }
+        for (index, entry) in selection.components.iter().enumerate() {
+            let reason = match classes.face(entry.instance, entry.local_id) {
+                Some(PathFace::Side(face)) if self.generator(source, face).is_none() => {
+                    Some(format!("side face {face} has no unique sketch generator"))
                 }
-            })
+                None => Some(format!(
+                    "unresolved face class or local identifier (instance {:?}, local {:?})",
+                    entry.instance, entry.local_id
+                )),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                reasons.push(format!("component {index}: {reason}"));
+            }
+        }
+        reasons
     }
 
     #[cfg(test)]

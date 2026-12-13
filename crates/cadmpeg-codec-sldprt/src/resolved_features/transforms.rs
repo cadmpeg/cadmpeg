@@ -54,6 +54,18 @@ pub(super) enum ProfileAxis {
 }
 
 impl MarkerTransform {
+    /// The transform that turns the pair half a turn about the frame origin.
+    fn half_turn() -> Self {
+        Self {
+            axes: Axes::Aligned {
+                swap: false,
+                u: Sign::Negative,
+                v: Sign::Negative,
+            },
+            translation: (0, 0),
+        }
+    }
+
     pub(super) fn identity() -> Self {
         Self {
             axes: Axes::Aligned {
@@ -187,6 +199,9 @@ pub(super) fn frame_marker_transform(
     {
         return Some(MarkerTransform::identity());
     }
+    if support_plane_sketch_kind(sketch) && turned_right_frame(origin, normal, u_axis) {
+        return Some(MarkerTransform::half_turn());
+    }
     axis_aligned_sketch_frame_marker_transform(frame, quantum)
         .or_else(|| affine_sketch_frame_marker_transform(frame, quantum))
 }
@@ -209,8 +224,9 @@ pub(super) fn local_markers(sketch: &cadmpeg_ir::design::ids::SketchId, nodes: &
 
 /// The transform the sketch placement gives the feature-input marker pair. On
 /// the frame of a support plane whose frame family `local_pair_frame` admits,
-/// the pair is the local sketch coordinate (`sldprt.md` §2); on any other frame
-/// it is the model-component reading.
+/// the pair is the local sketch coordinate (`sldprt.md` §2); on a frame that
+/// `turned_right_frame` admits, it is the local coordinate of the Right frame;
+/// on any other frame it is the model-component reading.
 pub(super) fn sketch_frame_marker_transform(
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
@@ -324,7 +340,9 @@ fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool
 /// normal is oblique to the model axes; on a frame with `N=+X`, `U=-Z` (the
 /// Right frame and its offsets) or `N=-X`, `U=+Z` whose origin lies on the `X`
 /// axis; and on a frame with `N=+Y` whose origin lies on the `Y` axis, with
-/// `U=-X`, or with `U=+X` other than the Top frame itself. On every other
+/// `U=-X`, or with `U=+X` other than the Top frame itself. On a frame with
+/// `N=+X`, `U=+Z` whose origin lies on the `X` axis, `turned_right_frame`
+/// reads the pair as the local coordinate of the Right frame. On every other
 /// axis-parallel frame, the Top frame and the frames whose origin is displaced
 /// within the plane among them, the decoder keeps the model-component reading
 /// (open item DI-80); a Top sketch that a principal-plane component record
@@ -349,6 +367,25 @@ fn local_pair_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
         || along(normal, 1, 1.0)
             && on_y_axis
             && (along(u_axis, 0, -1.0) || along(u_axis, 0, 1.0) && origin.y.abs() > EPS)
+}
+
+/// Whether the frame has `N=+X` and `U=+Z` and its origin lies on the `X`
+/// axis. On such a frame the feature-input marker pair of a sketch on its
+/// support plane is the local sketch coordinate of the Right frame
+/// (`N=+X`, `U=-Z`), the frame turned half a turn about its normal
+/// (`sldprt.md` §2).
+fn turned_right_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
+    const EPS: f64 = EPS_TRANSFORMS_LOCAL_PAIR_FRAME_E8;
+    let (normal_length, u_length) = (normal.norm(), u_axis.norm());
+    if !(normal_length > f64::EPSILON && u_length > f64::EPSILON) {
+        return false;
+    }
+    let normal = [normal.x, normal.y, normal.z].map(|value| value / normal_length);
+    let u_axis = [u_axis.x, u_axis.y, u_axis.z].map(|value| value / u_length);
+    origin.y.abs() <= EPS
+        && origin.z.abs() <= EPS
+        && (normal[0] - 1.0).abs() <= EPS
+        && (u_axis[2] - 1.0).abs() <= EPS
 }
 
 /// The model-component reading of the feature-input marker pair on a frame the
@@ -945,81 +982,137 @@ pub(super) fn marker_entities<'a>(
     filter: MarkerEntityFilter<'_>,
 ) -> Result<Vec<SketchEntityId>, cadmpeg_core::CodecError> {
     let sort = matches!(filter, MarkerEntityFilter::All) && markers_by_id.contains_key(marker_id);
-    let mut result = marker_entities_inner(
+    let mut walk = MarkerEntityWalk {
         ctx,
-        marker_id,
         markers_by_id,
         loci_by_marker,
         filter,
-        &mut HashSet::new(),
-    )?
-    .into_iter()
-    .cloned()
-    .collect::<Vec<_>>();
+        visited: HashSet::new(),
+        settled: HashMap::new(),
+        remaining: MARKER_ENTITY_WALK_EXPANSIONS,
+    };
+    let mut result = walk
+        .entities(marker_id)?
+        .entities
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
     if sort {
         sort_marker_entity_ids(&mut result);
     }
     Ok(result)
 }
 
-fn marker_entities_inner<'a, 'loci>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    marker_id: &'a str,
-    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+/// The entities one marker resolves to, and whether the walk met a marker
+/// already on its path.
+struct MarkerEntities<'loci> {
+    entities: HashSet<&'loci SketchEntityId>,
+    cut_by_path: bool,
+}
+
+/// Marker expansions one linked-entity walk performs before it stops.
+const MARKER_ENTITY_WALK_EXPANSIONS: usize = 1 << 16;
+
+/// One depth-first walk over marker links.
+///
+/// A result whose walk met no marker on its path does not depend on the
+/// path, so `settled` reuses it for every later visit of that marker. After
+/// [`MARKER_ENTITY_WALK_EXPANSIONS`] expansions, each further marker
+/// contributes no entities.
+struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
+    ctx: &'m cadmpeg_core::decode::DecodeContext<'c>,
+    markers_by_id: &'m HashMap<&'m str, &'a SketchInputEntity>,
     loci_by_marker: &'loci HashMap<String, Vec<SketchLocus>>,
-    filter: MarkerEntityFilter<'_>,
-    visited: &mut HashSet<&'a str>,
-) -> Result<HashSet<&'loci SketchEntityId>, cadmpeg_core::CodecError> {
-    const OPERATION: &str = "resolve SLDPRT linked marker entities";
-    let _nesting = ctx.enter_nested(OPERATION)?;
-    let mut direct = None;
-    if let Some(loci) = loci_by_marker.get(marker_id) {
-        let mut identities = HashSet::new();
-        for locus in loci {
-            let identity = locus_entity(locus);
-            if let MarkerEntityFilter::Lines(entities) = filter {
-                let Some(entity) = super::relation_loci::find_profile_entity(entities, identity)
-                else {
-                    continue;
-                };
-                if !matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Line { .. }
-                ) {
-                    continue;
+    filter: MarkerEntityFilter<'f>,
+    visited: HashSet<&'a str>,
+    settled: HashMap<&'a str, HashSet<&'loci SketchEntityId>>,
+    remaining: usize,
+}
+
+impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
+    fn entities(
+        &mut self,
+        marker_id: &'a str,
+    ) -> Result<MarkerEntities<'loci>, cadmpeg_core::CodecError> {
+        const OPERATION: &str = "resolve SLDPRT linked marker entities";
+        let _nesting = self.ctx.enter_nested(OPERATION)?;
+        let mut direct = None;
+        if let Some(loci) = self.loci_by_marker.get(marker_id) {
+            let mut identities = HashSet::new();
+            for locus in loci {
+                let identity = locus_entity(locus);
+                if let MarkerEntityFilter::Lines(entities) = self.filter {
+                    let Some(entity) =
+                        super::relation_loci::find_profile_entity(entities, identity)
+                    else {
+                        continue;
+                    };
+                    if !matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Line { .. }
+                    ) {
+                        continue;
+                    }
                 }
+                identities.insert(identity);
             }
-            identities.insert(identity);
+            if matches!(self.filter, MarkerEntityFilter::Lines(_)) || identities.len() == 1 {
+                return Ok(MarkerEntities {
+                    entities: identities,
+                    cut_by_path: false,
+                });
+            }
+            direct = Some(identities);
         }
-        if matches!(filter, MarkerEntityFilter::Lines(_)) || identities.len() == 1 {
-            return Ok(identities);
+        if let Some(settled) = self.settled.get(marker_id) {
+            return Ok(MarkerEntities {
+                entities: settled.clone(),
+                cut_by_path: false,
+            });
         }
-        direct = Some(identities);
+        if self.remaining == 0 || !self.visited.insert(marker_id) {
+            return Ok(MarkerEntities {
+                entities: HashSet::new(),
+                cut_by_path: true,
+            });
+        }
+        self.remaining -= 1;
+        let result = self.linked_entities(marker_id, direct);
+        self.visited.remove(marker_id);
+        let result = result?;
+        if !result.cut_by_path {
+            self.settled.insert(marker_id, result.entities.clone());
+        }
+        Ok(result)
     }
-    if !visited.insert(marker_id) {
-        return Ok(HashSet::new());
-    }
-    let result = (|| -> Result<HashSet<&'loci SketchEntityId>, cadmpeg_core::CodecError> {
-        let Some(marker) = markers_by_id.get(marker_id) else {
-            return Ok(direct.unwrap_or_default());
+
+    fn linked_entities(
+        &mut self,
+        marker_id: &'a str,
+        direct: Option<HashSet<&'loci SketchEntityId>>,
+    ) -> Result<MarkerEntities<'loci>, cadmpeg_core::CodecError> {
+        let Some(marker) = self.markers_by_id.get(marker_id).copied() else {
+            return Ok(MarkerEntities {
+                entities: direct.unwrap_or_default(),
+                cut_by_path: false,
+            });
         };
         let mut selected = direct;
+        let mut cut_by_path = false;
         for link in marker.links() {
+            if selected.as_ref().is_some_and(HashSet::is_empty) {
+                break;
+            }
             if link.entity_ref == marker_id
-                || (matches!(filter, MarkerEntityFilter::Lines(_))
+                || (matches!(self.filter, MarkerEntityFilter::Lines(_))
                     && matches!(marker.kind(), SketchInputKind::Relation(_))
                     && super::typed_relations::relation_link_identifies_owner(marker, link))
             {
                 continue;
             }
-            let candidates = marker_entities_inner(
-                ctx,
-                &link.entity_ref,
-                markers_by_id,
-                loci_by_marker,
-                filter,
-                visited,
-            )?;
+            let candidates = self.entities(&link.entity_ref)?;
+            cut_by_path |= candidates.cut_by_path;
+            let candidates = candidates.entities;
             if candidates.is_empty() {
                 continue;
             }
@@ -1029,10 +1122,11 @@ fn marker_entities_inner<'a, 'loci>(
             };
             entities.retain(|identity| candidates.contains(identity));
         }
-        Ok(selected.unwrap_or_default())
-    })()?;
-    visited.remove(marker_id);
-    Ok(result)
+        Ok(MarkerEntities {
+            entities: selected.unwrap_or_default(),
+            cut_by_path,
+        })
+    }
 }
 
 pub(super) fn sort_marker_entity_ids(entities: &mut Vec<SketchEntityId>) {

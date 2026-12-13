@@ -285,3 +285,101 @@ fn versions_25_and_31_refuse_wrong_stamp_count_length_suffix_and_version() {
     let v31_component = component_at(31, 0);
     assert!(super::parser(super::COMPONENT_TYPE, view(&v31_component), 25).is_none());
 }
+
+#[test]
+fn segment_major_16_source_has_one_local_reference_and_no_component_reading() {
+    let mut bytes = content_at(5, 16, &[]);
+    push_u32(&mut bytes, 0x8000_0006);
+    assert!(super::parser(
+        super::SOURCE_TYPE,
+        cadmpeg_core::decode::View::over_retained(&bytes),
+        16
+    )
+    .is_some());
+    let record = parsed(&bytes, true, 16).expect("source");
+    assert!(matches!(record.kind, PmDcFeaturePropertyKind::Derived {
+        definition: Property::Source { component }
+    } if component == crate::pmdc::PmDcReference::from_packed(0x8000_0006)));
+    for len in 0..bytes.len() {
+        assert!(super::parser(
+            super::SOURCE_TYPE,
+            cadmpeg_core::decode::View::over_retained(&bytes[..len]),
+            16
+        )
+        .is_none());
+    }
+    for reference in [0_u32, 6, 0x8000_0000] {
+        let mut invalid = bytes.clone();
+        invalid[crate::layout::pm_dc_content_header::LEN..]
+            .copy_from_slice(&reference.to_le_bytes());
+        assert!(super::parser(
+            super::SOURCE_TYPE,
+            cadmpeg_core::decode::View::over_retained(&invalid),
+            16
+        )
+        .is_none());
+    }
+    bytes.push(0);
+    assert!(super::parser(
+        super::SOURCE_TYPE,
+        cadmpeg_core::decode::View::over_retained(&bytes),
+        16
+    )
+    .is_none());
+    assert!(super::parser(
+        super::COMPONENT_TYPE,
+        cadmpeg_core::decode::View::over_retained(&component()),
+        16
+    )
+    .is_none());
+}
+
+#[test]
+fn segment_major_16_component_keeps_variable_lists_native() {
+    let mut bytes = content_at(4, 16, &[]);
+    push_u32(&mut bytes, u32::MAX);
+    for value in [1, 2, 3, 4] {
+        push_u32(&mut bytes, 0x8000_0000 | value);
+    }
+    push_u32(&mut bytes, fields::MARKER_VALUE);
+    push_u32(&mut bytes, fields::COUNT_VALUE);
+    push_u32(&mut bytes, 0);
+    for tail in [vec![], vec![0_u32], vec![2, 0x8000_0007, 0x8000_0008]] {
+        let mut candidate = bytes.clone();
+        for value in tail {
+            push_u32(&mut candidate, value);
+        }
+        assert!(super::parser(super::COMPONENT_TYPE, view(&candidate), 16).is_none());
+        assert!(parsed(&candidate, false, 16).is_err());
+    }
+}
+
+#[test]
+fn segment_major_16_source_loss_names_variable_component_questions() {
+    assert!(super::native_source_loss(&[]).is_none());
+    for version in [16, 19] {
+        let label = json::from_value(cadmpeg_core::json!({
+            "id": "inventor:pmdc:feature-label#generated-0",
+            "segment_token": "generated", "record_ordinal": 0,
+            "type_id": "2ba4482bd2115864600074b79b49ebb0", "save_version_major": version,
+            "header": {"header_value": 0, "header_id": 0, "values": [0, 0],
+                "owner": {"index": 2, "qualified": true},
+                "parent": {"index": 0, "qualified": false},
+                "next": {"index": 0, "qualified": false}},
+            "index": 1, "name": "", "class_id": super::CLASS_ID,
+            "participants": {"marker": 2, "references": []}
+        }))
+        .expect("derived label");
+        let note = super::native_source_loss(&[label]).expect("native source loss");
+        assert_eq!(
+            note.code,
+            crate::loss::InventorLossCode::FeatureDerivedSourceNative
+                .note("native source")
+                .code
+        );
+        assert_eq!(note.message.contains("segment-major-16"), version == 16);
+        if version == 16 {
+            assert!(note.message.ends_with("1 segment-major-16 component(s) retain variable lists with unresolved bounds and roles, source-body selection, and placement."));
+        }
+    }
+}

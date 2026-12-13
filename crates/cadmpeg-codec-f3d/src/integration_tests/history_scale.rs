@@ -73,6 +73,7 @@ fn decode_charged(bytes: &[u8], policy: &DecodePolicy) -> Charged {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     let retained_bytes = available - ctx.retained_bytes_available();
     assert_eq!(

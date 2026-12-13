@@ -38,6 +38,7 @@
       "evaluations": [],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "primitive",
@@ -145,6 +146,7 @@
           "native_ref": "fcstd:native:object#AdditiveBox"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -156,6 +158,7 @@
           "native_ref": "fcstd:native:object#Sketch"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "datum",
@@ -2066,7 +2069,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -2077,10 +2108,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:PartShape.brp:34%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2098,7 +2147,6 @@
           "applications": 11,
           "attachments": 10,
           "byte_coverage": 1,
-          "carrier_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -2113,7 +2161,6 @@
           "physical_ledger": 43,
           "product_nodes": 0,
           "properties": 119,
-          "shape_payloads": 5,
           "string_tables": 0
         }
       },
@@ -2122,11 +2169,10 @@
           "annotations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "applications": "ee9583d4482577d5687793eda35658f89578e5fe43b60e58a7946dfb9d4dd79a",
           "byte_coverage": "6f8615325eb1e914b29dd43edcd5b03b98774dafecd131f84b9933c81e6cd28d",
-          "carrier_census": "17379f92e48b45c07be5e33a0c36f55f957c09e395e0804b2f34f3db15df77a6",
           "document": "8ae2ef5717a8d274402952609b5de35965b5e0a01ee2477485238bb270f198f3",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "24c051c4ba16d9dcae1f4b657fc8e041419d548a8167f35048ee525a5db1c765",
+          "entries": "94b0b007b8e4c88baffea55e155ebd02ed4028c9186457463389b26433aa2eb6",
           "extensions": "c148558161956b6eea3ca579e13015ff4e941a9050a7b6812e2e37e0198d5606",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -2137,7 +2183,6 @@
           "physical_ledger": "901369cfa3a292db9dce23ecfab0551ff1fd37740ba686793f2af76ea88ac81d",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "52aab35e74b1083f37534c6da1de7c0aba3cb0113778e3866b4f021392f234ce",
-          "shape_payloads": "6b94d70284bb93611317e925202739df8ed10e55dbeda043e3564a43e9a178e2",
           "string_tables": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
         }
       },

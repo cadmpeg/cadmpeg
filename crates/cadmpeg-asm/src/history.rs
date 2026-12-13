@@ -461,6 +461,20 @@ pub fn decode_record_archive(
     )
 }
 
+/// The records that [`crate::sab::frame`] framed from `bytes[start..limit]`
+/// with `width` and no declared entity count.
+#[derive(Debug)]
+pub struct FramedSpan {
+    /// Byte offset of the first record.
+    pub start: usize,
+    /// Byte offset that ends the framing.
+    pub limit: usize,
+    /// Reference width of the framing.
+    pub width: RefWidth,
+    /// The framed records.
+    pub records: Vec<Record>,
+}
+
 /// Variant of [`decode_record_archive`] that reuses already-framed history
 /// records keyed by byte offset when their span and name match the stream,
 /// avoiding redundant lexing of archived records.
@@ -469,15 +483,34 @@ pub fn decode_record_archive_with_preframed<S: std::hash::BuildHasher>(
     states: &[DeltaStateView<'_>],
     bytes: &[u8],
     width: RefWidth,
+    preframed: Option<&mut HashMap<usize, Record, S>>,
+) -> Result<Option<RecordArchiveFrames>, CodecError> {
+    decode_record_archive_with_frames(ctx, states, bytes, width, None, preframed)
+}
+
+/// Variant of [`decode_record_archive_with_preframed`] that also takes the
+/// active records of `active` when it frames the same span with the same
+/// width.
+pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
+    ctx: &DecodeContext<'_>,
+    states: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    width: RefWidth,
+    active: Option<FramedSpan>,
     mut preframed: Option<&mut HashMap<usize, Record, S>>,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
     let Some(start) = crate::asm_header::record_stream_start(bytes) else {
         return Ok(None);
     };
     let active_limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-    let mut framed = match crate::sab::frame(ctx, bytes, start, active_limit, width, None) {
-        Ok(records) => records,
-        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+    let reused = active
+        .filter(|span| span.start == start && span.limit == active_limit && span.width == width);
+    let mut framed = match reused {
+        Some(span) => span.records,
+        None => match crate::sab::frame(ctx, bytes, start, active_limit, width, None) {
+            Ok(records) => records,
+            Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+        },
     };
 
     let insert_only = insert_only_active_record_count(states);

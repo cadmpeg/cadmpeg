@@ -14,10 +14,11 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
+use crate::ahead::integrate_piece;
 use crate::area::LoopCut;
-use crate::boundary::piece::Piece;
+use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::Column;
 use crate::canonical::surface::{Chart, Partials, PlaneChart};
@@ -173,10 +174,13 @@ fn density(partials: &Partials, origin: Point3) -> [f64; FLUX] {
 /// component's power of the distance from the reference point, at most
 /// `reach`, and at least `scale`.
 fn scales(scale: f64, reach: f64) -> [f64; TRACKED] {
-    let distance_powers = [1, 2, 2, 2, 0, 0, 0, 3, 3, 3, 3, 3, 3, 1, 1, 1];
     let distance = reach.max(scale);
-    std::array::from_fn(|k| scale * scale * distance.powi(distance_powers[k % FLUX]))
+    std::array::from_fn(|k| scale * scale * distance.powi(DISTANCE_POWERS[k % FLUX]))
 }
+
+/// The power of the distance from the reference point in each component's
+/// density, which is otherwise an area density.
+const DISTANCE_POWERS: [i32; FLUX] = [1, 2, 2, 2, 0, 0, 0, 3, 3, 3, 3, 3, 3, 1, 1, 1];
 
 /// The components a measurement pass targets. The second moments ride
 /// along without a goal of their own.
@@ -225,6 +229,67 @@ pub(crate) fn plane_orientation_flux(
     flux
 }
 
+/// The flux integrals of the triangle `corners` about `origin`, oriented
+/// by `N = (b − a) × (c − a)`, and a bound of each integral's magnitude.
+///
+/// The triangle is `P(s, t) = a + s (b − a) + t (c − a)` on the unit
+/// parameter triangle of area `½`, so `N` is constant and every density is
+/// a polynomial in the barycentric coordinates. For linear functions
+/// `f g h` with corner values `f_k`:
+///
+/// - `∫ f g = (Σ f_k g_k + Σf Σg) / 24`;
+/// - `∫ f g h = (Σf Σg Σh + Σ_k (f_k g_k Σh + f_k h_k Σg + g_k h_k Σf) + 2 Σ f_k g_k h_k) / 120`.
+///
+/// The bound of a component is `|N|` times the component's power of the
+/// largest corner distance from `origin`.
+pub(crate) fn triangle_flux(corners: [Point3; 3], origin: Point3) -> ([f64; FLUX], [f64; FLUX]) {
+    let d = corners.map(|corner| corner.vector_from(origin));
+    let normal = corners[1]
+        .vector_from(corners[0])
+        .cross(corners[2].vector_from(corners[0]));
+    let magnitude = normal.norm();
+    let x = d.map(|corner| corner.x);
+    let y = d.map(|corner| corner.y);
+    let z = d.map(|corner| corner.z);
+    let total = |f: [f64; 3]| f[0] + f[1] + f[2];
+    let quadratic = |f: [f64; 3]| {
+        let own = f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
+        (own + total(f) * total(f)) / 24.0
+    };
+    let cubic = |f: [f64; 3], g: [f64; 3], h: [f64; 3]| {
+        let (sf, sg, sh) = (total(f), total(g), total(h));
+        let mut mixed = 0.0;
+        let mut own = 0.0;
+        for k in 0..3 {
+            mixed += f[k] * g[k] * sh + f[k] * h[k] * sg + g[k] * h[k] * sf;
+            own += f[k] * g[k] * h[k];
+        }
+        (sf * sg * sh + mixed + 2.0 * own) / 120.0
+    };
+    let sum = [total(x), total(y), total(z)];
+    let value = [
+        (sum[0] * normal.x + sum[1] * normal.y + sum[2] * normal.z) / 18.0,
+        normal.x * quadratic(x) / 2.0,
+        normal.y * quadratic(y) / 2.0,
+        normal.z * quadratic(z) / 2.0,
+        normal.x / 2.0,
+        normal.y / 2.0,
+        normal.z / 2.0,
+        normal.x * cubic(x, x, x) / 3.0,
+        normal.y * cubic(y, y, y) / 3.0,
+        normal.z * cubic(z, z, z) / 3.0,
+        normal.x * cubic(x, x, y) / 2.0,
+        normal.y * cubic(y, y, z) / 2.0,
+        normal.z * cubic(z, z, x) / 2.0,
+        magnitude * sum[0] / 6.0,
+        magnitude * sum[1] / 6.0,
+        magnitude * sum[2] / 6.0,
+    ];
+    let reach = d.iter().map(Vector3::norm).fold(0.0, f64::max);
+    let bound = std::array::from_fn(|k| magnitude * reach.powi(DISTANCE_POWERS[k]));
+    (value, bound)
+}
+
 /// What one flux integral reads.
 pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) chart: &'a Chart<'ir>,
@@ -238,18 +303,18 @@ pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) active: [bool; FLUX],
 }
 
-/// A piece's breaks, with the parameters where it crosses a `v` knot when
-/// the inner integrals run along `u`: there the inner integral has a kink.
+/// A piece's breaks, with the parameters where it crosses a knot line of
+/// a NURBS chart. Across a knot line the surface, and with it the inner
+/// integral at the piece's point, loses smoothness, so the outer integrand
+/// has a kink there.
 pub(crate) fn outer_breaks(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
     piece: &Piece<'_>,
-    along_u: Option<f64>,
 ) -> Measure<Vec<f64>> {
     let mut breaks = piece.breaks();
-    if along_u.is_some() {
-        breaks.extend(piece.v_knot_crossings(eval, chart)?);
-    }
+    breaks.extend(piece.knot_crossings(eval, chart, 0)?);
+    breaks.extend(piece.knot_crossings(eval, chart, 1)?);
     Ok(breaks)
 }
 
@@ -408,6 +473,12 @@ impl FluxFrame<'_, '_> {
             return Ok(exact);
         }
         let column = Column::new(eval, self.chart, u)?;
+        if let Some((value, error)) = column
+            .affine(eval)?
+            .and_then(|a| a.orientation(interval[0], interval[1], self.origin))
+        {
+            return Ok((value, error));
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
             Ok(orientation_density(&column.partials(eval, s)?, self.origin))
@@ -438,6 +509,12 @@ impl FluxFrame<'_, '_> {
         [from, to]: [f64; 2],
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         let row = Column::across(eval, self.chart, v)?;
+        if let Some((value, error)) = row
+            .affine(eval)?
+            .and_then(|a| a.orientation(from, to, self.origin))
+        {
+            return Ok((value, error));
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
             Ok(orientation_density(&row.partials(eval, s)?, self.origin))
@@ -551,50 +628,47 @@ impl FluxFrame<'_, '_> {
         }
         let mut flux = Flux::ZERO;
         let along_u = self.along_u();
-        for (position, piece) in resolved.pieces.iter().enumerate() {
-            let mut charge = |units| eval.charge(units);
-            let mut integrand = |t: f64| -> Measure<[f64; TRACKED]> {
-                let sample = piece.sample(eval, self.chart, t)?;
-                if let Some(u0) = along_u {
-                    if sample.duv[1] == 0.0 {
-                        return Ok([0.0; TRACKED]);
-                    }
-                    let (value, error) =
-                        self.inner_across(eval, sample.uv[1], [u0, sample.uv[0]])?;
-                    let speed = sample.duv[1];
-                    return Ok(std::array::from_fn(|k| {
-                        if k < FLUX {
-                            value[k] * speed
-                        } else {
-                            error[k - FLUX] * speed.abs()
-                        }
-                    }));
-                }
-                if sample.duv[0] == 0.0 {
+        let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
+            if let Some(u0) = along_u {
+                if sample.duv[1] == 0.0 {
                     return Ok([0.0; TRACKED]);
                 }
-                let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-                let (value, error) = self.inner(eval, sample.uv[0], [base, v])?;
-                let speed = sample.duv[0];
-                Ok(std::array::from_fn(|k| {
+                let (value, error) = self.inner_across(eval, sample.uv[1], [u0, sample.uv[0]])?;
+                let speed = sample.duv[1];
+                return Ok(std::array::from_fn(|k| {
                     if k < FLUX {
-                        -value[k] * speed
+                        value[k] * speed
                     } else {
                         error[k - FLUX] * speed.abs()
                     }
-                }))
-            };
-            let integral = integrate(
-                &mut charge,
-                &mut integrand,
-                piece.t0,
-                piece.t1,
+                }));
+            }
+            if sample.duv[0] == 0.0 {
+                return Ok([0.0; TRACKED]);
+            }
+            let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
+            let (value, error) = self.inner(eval, sample.uv[0], [base, v])?;
+            let speed = sample.duv[0];
+            Ok(std::array::from_fn(|k| {
+                if k < FLUX {
+                    -value[k] * speed
+                } else {
+                    error[k - FLUX] * speed.abs()
+                }
+            }))
+        };
+        for (position, piece) in resolved.pieces.iter().enumerate() {
+            let integral = integrate_piece(
+                eval,
+                self.chart,
+                piece,
                 &LoopCut::breaks(
                     cut.as_ref(),
                     position,
-                    outer_breaks(eval, self.chart, piece, along_u)?,
+                    outer_breaks(eval, self.chart, piece)?,
                 ),
                 Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
+                &node,
             )?;
             if !integral.converged {
                 return Err(not_converged());
@@ -686,7 +760,7 @@ impl FluxFrame<'_, '_> {
                 &LoopCut::breaks(
                     cut.as_ref(),
                     position,
-                    outer_breaks(eval, self.chart, piece, along_u)?,
+                    outer_breaks(eval, self.chart, piece)?,
                 ),
                 target,
             )?;

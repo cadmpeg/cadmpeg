@@ -2,7 +2,7 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
-use crate::history_records::AsmHistoricalTopology;
+use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
@@ -26,6 +26,10 @@ pub(super) fn bind_operation_operand<'a>(
             DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces | DesignFeatureKind::Shell
         )
     {
+        return None;
+    }
+    if !FaceRecipeIndex::reads(operand) {
+        operand.resolved_face_slots.clear();
         return None;
     }
     let index = indices.get(topology, FaceRecipeIndex::new);
@@ -67,6 +71,21 @@ pub(super) struct FaceRecipeIndex {
     vertex_edges: HashMap<i64, BTreeSet<i64>>,
 }
 
+fn members_by_owner<'a>(
+    relations: &'a [AsmHistoricalRelation],
+) -> impl Fn(i64) -> Option<&'a [i64]> {
+    let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
+    move |owner| {
+        if !ordered {
+            return super::face_resolution::relation_members(relations, owner);
+        }
+        let index = relations
+            .binary_search_by_key(&owner, |row| row.owner_ref)
+            .ok()?;
+        Some(&relations[index].member_refs)
+    }
+}
+
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
@@ -87,18 +106,17 @@ impl FaceRecipeIndex {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(row));
         }
+        let loops_of = members_by_owner(&topology.face_loops);
+        let coedges_of = members_by_owner(&topology.loop_coedges);
         for &face in &topology.faces {
-            let Some(loops) = super::face_resolution::relation_members(&topology.face_loops, face)
-            else {
+            let Some(loops) = loops_of(face) else {
                 continue;
             };
             let mut boundary = Vec::new();
             let mut loop_boundaries = Vec::new();
             let mut face_corners = Vec::new();
             let complete = loops.iter().all(|&loop_| {
-                let Some(coedges) =
-                    super::face_resolution::relation_members(&topology.loop_coedges, loop_)
-                else {
+                let Some(coedges) = coedges_of(loop_) else {
                     return false;
                 };
                 if coedges.is_empty() {
@@ -364,11 +382,19 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, true)
     }
 
-    fn prepare<'a>(
-        &self,
-        operand: &'a DesignFaceOperand,
-        prior_feature: bool,
-    ) -> Option<BoundaryRecipe<'a>> {
+    /// Whether an index can resolve `operand`: a bounded-face recipe whose
+    /// counted program states one structure per node, each over reference
+    /// ordinals the recipe holds. The index answers no other operand, so a
+    /// caller builds it only for one that passes.
+    pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
+        Self::counted(operand).is_some()
+    }
+
+    /// The reference ordinals and node structures of a counted bounded-face
+    /// recipe.
+    fn counted(
+        operand: &DesignFaceOperand,
+    ) -> Option<(Vec<usize>, Vec<&DesignFaceRecipeStructure>)> {
         use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
         if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
             return None;
@@ -382,6 +408,26 @@ impl FaceRecipeIndex {
             return None;
         }
         let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
+        let nodes = operand
+            .recipe_nodes
+            .iter()
+            .map(|node| node.recipe_structure.as_ref())
+            .collect::<Option<Vec<_>>>()?;
+        if nodes
+            .iter()
+            .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
+        {
+            return None;
+        }
+        Some((ordinals, nodes))
+    }
+
+    fn prepare<'a>(
+        &self,
+        operand: &'a DesignFaceOperand,
+        prior_feature: bool,
+    ) -> Option<BoundaryRecipe<'a>> {
+        let (ordinals, nodes) = Self::counted(operand)?;
         let mut lanes = Vec::<BTreeSet<i64>>::new();
         for (reference, &ordinal) in operand.recipe_references.iter().zip(&ordinals) {
             if ordinal == lanes.len() {
@@ -398,17 +444,6 @@ impl FaceRecipeIndex {
                     }
                 }
             }
-        }
-        let nodes = operand
-            .recipe_nodes
-            .iter()
-            .map(|node| node.recipe_structure.as_ref())
-            .collect::<Option<Vec<_>>>()?;
-        if nodes
-            .iter()
-            .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
-        {
-            return None;
         }
         let mut candidates = None::<BTreeSet<i64>>;
         for node in &nodes {

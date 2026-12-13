@@ -26,6 +26,7 @@
       "evaluations": [],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "primitive",
@@ -1417,7 +1418,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -1428,10 +1457,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:PartShape.brp:34%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1449,7 +1496,6 @@
           "applications": 9,
           "attachments": 8,
           "byte_coverage": 1,
-          "carrier_census": 3,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -1464,7 +1510,6 @@
           "physical_ledger": 29,
           "product_nodes": 0,
           "properties": 91,
-          "shape_payloads": 3,
           "string_tables": 0
         }
       },
@@ -1473,11 +1518,10 @@
           "annotations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "applications": "902cfe8714fd80db4bed0bf5e9e788ad129d457a5237d8470d9806391b5884a8",
           "byte_coverage": "0fe056fe5f453dd441b17df732e8dcf534933e845ae5bba646ef4aad4bfa8d27",
-          "carrier_census": "fe4f9c79bd7923900478bc231a58f64616ab4ec3e61a249712c9f5b887d5d186",
           "document": "109068a11cb4418acaf363ac1c5ed8a7aa9a2e5ff06e9153c38e9a59fadf952e",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "53df8fa77530769ac8c0955ffb743ff6f7c0cbbb84d6437556335d1d984c5aea",
+          "entries": "39871fa961bd6f22c520a590c17c18cf793c1ca7363a8a107bdccb61bc9c1f7b",
           "extensions": "e25e59dd2b1b0189a606b5dd33e0200938203075d98bd8005b2ee31574c2f5b5",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -1488,7 +1532,6 @@
           "physical_ledger": "561e9fc1129f56d7889a75fc04c49c5a8113033652b56561b193566a2c9d73bc",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "f1c68320770b0ecb934c2a6158ceff3e8610b40794ed6818fda7d48cd692fc1b",
-          "shape_payloads": "23a9bc7db978885a68ba64c21d333a55af1ccdd95e4662b6e8bd6e3909a37e99",
           "string_tables": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
         }
       },

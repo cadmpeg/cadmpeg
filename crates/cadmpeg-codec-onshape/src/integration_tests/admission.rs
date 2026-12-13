@@ -18,26 +18,33 @@ fn refusal(bytes: &[u8]) -> CodecError {
 }
 
 /// The message of an unsupported-dialect refusal and its primary dialect.
+/// The refusal identifies the dialect it refused, not an admitted one.
 fn unsupported(error: CodecError) -> (String, String) {
     let CodecError::UnsupportedDialect { dialects, message } = error else {
         panic!("a refusal that is not damage is an unsupported dialect: {error}")
     };
+    assert_eq!(
+        dialects.primary().admission(),
+        &cadmpeg_core::dialect::Admission::Refused
+    );
     (message, dialects.primary().dialect().as_str().to_owned())
 }
 
 #[test]
-fn inconsistent_manifest_is_refused_as_unsupported_input() {
+fn inconsistent_manifest_decodes_with_a_named_loss() {
     let bytes = edit(&fixture("plate-fillet"), |path, response| {
         if path == "manifest.json" {
             response["consistent"] = json!(false);
         }
     });
-    let (message, dialect) = unsupported(refusal(&bytes));
-    assert_eq!(
-        message,
-        "Onshape bundle is marked inconsistent: its files do not reflect one microversion; fetch it again, or use a version link"
-    );
-    assert_eq!(dialect, "onshape:bundle-1");
+    let result = decode(&bytes);
+    assert_eq!(result.ir().design.features.len(), 3);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| {
+        crate::loss::OnshapeLossCode::RecordMalformed.matches(loss)
+            && loss.message.contains("bundle consistency is false")
+    }));
+    validate(result);
 }
 
 #[test]
@@ -63,7 +70,20 @@ fn bundle_without_history_or_geometry_is_refused_as_unsupported_input() {
             members.remove(ROOT_STEP);
         },
     );
-    let (message, dialect) = unsupported(refusal(&bytes));
+    let error = refusal(&bytes);
+    let CodecError::UnsupportedDialect { dialects, .. } = &error else {
+        panic!("a bundle without history or geometry is an unsupported dialect: {error}")
+    };
+    assert_eq!(
+        dialects
+            .primary()
+            .declared()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["dutchman.onshape-bundle/1"]
+    );
+    let (message, dialect) = unsupported(error);
     assert_eq!(message, "Onshape bundle has no history or final geometry");
     assert_eq!(dialect, "onshape:bundle-1");
 }

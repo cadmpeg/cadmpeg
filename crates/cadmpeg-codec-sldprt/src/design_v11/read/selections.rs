@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::Read;
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, ContainerScan};
+use crate::loss::SldprtLossCode;
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
     FeatureInputSurfaceSelection,
@@ -19,6 +20,7 @@ use crate::resolved_features::projections::{
     operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
 use crate::resolved_features::terminations::compact_surface_selection_value;
+use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
 use super::super::units::is_configuration;
@@ -40,6 +42,7 @@ impl Hops {
         scan: Option<&ContainerScan<'_>>,
         persistent: Persistent<'_>,
         active: Option<usize>,
+        losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut by_vector = HashMap::new();
         for lane in lanes {
@@ -62,7 +65,12 @@ impl Hops {
                 .faces
                 .iter()
                 .map(|identity| identity.values.as_slice());
-            let mut hops = selection_hops(lane, declared, faces);
+            let (mut hops, contradicted) = selection_hops(lane, declared, faces);
+            if !contradicted.is_empty() {
+                losses.push(SldprtLossCode::DesignHopClassJoinContradicted.note(format!(
+                    "Lane {} uses declaration-order classes for tags {contradicted:?} that contradict the face-list join.", lane.id
+                )));
+            }
             for vector in &lane.edge_selections {
                 if let Some(hops) = hops.remove(&vector.offset) {
                     by_vector.insert(vector.id.clone(), hops);

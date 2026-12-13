@@ -36,7 +36,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -86,6 +86,10 @@ pub(crate) struct Expansion {
     root: Option<Sha256Digest>,
     /// The most occurrences the expansion places.
     limit: usize,
+    /// The inclusions of the assembly that was decoded last, by the upper-case
+    /// GUID of their members: the nested occurrences that a member of a
+    /// parent assembly names.
+    members: Option<BTreeMap<String, OccurrenceId>>,
 }
 
 impl Default for Expansion {
@@ -95,6 +99,7 @@ impl Default for Expansion {
             occurrences: 0,
             root: None,
             limit: MAX_OCCURRENCES,
+            members: None,
         }
     }
 }
@@ -125,6 +130,14 @@ struct Build {
     split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
+    /// The occurrences of the flexible inclusions.
+    flexible: BTreeSet<OccurrenceId>,
+    /// The occurrences of each subassembly definition, by the upper-case GUID
+    /// of the member of the subassembly that a nested member names.
+    nested: BTreeMap<ProductDefinitionId, BTreeMap<String, OccurrenceId>>,
+    /// The hidden nested members that no occurrence of a decoded subassembly
+    /// answers, by inclusion.
+    nested_unread: BTreeMap<u32, usize>,
     /// The group that holds the joint features of the constraints, where the
     /// assembly has any.
     joints: Option<ContainerId>,
@@ -225,6 +238,9 @@ pub(crate) fn decode_assembly<'a>(
         datums: BTreeMap::new(),
         split: BTreeMap::new(),
         grounded: BTreeSet::new(),
+        flexible: BTreeSet::new(),
+        nested: BTreeMap::new(),
+        nested_unread: BTreeMap::new(),
         joints: None,
     };
     let mut owned = Vec::new();
@@ -247,6 +263,18 @@ pub(crate) fn decode_assembly<'a>(
         )?);
         prototypes.push(prototype);
     }
+    // The occurrences that a parent assembly names by the members of this one.
+    let mut named = BTreeMap::new();
+    for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
+        for guid in inclusion
+            .members
+            .iter()
+            .filter_map(|member| member.guid.as_ref())
+        {
+            named.insert(guid.to_ascii_uppercase(), occurrence.clone());
+        }
+    }
+    expansion.members = Some(named);
     if !build.unplaced.is_empty() {
         let examples = build
             .unplaced
@@ -286,7 +314,20 @@ pub(crate) fn decode_assembly<'a>(
         definition.source_name = name;
         definition.occurrences.clone_from(&owned);
     }
-    let active = configure(&mut build, &model, &owned, &root);
+    let active = configure(&mut build, &model, &owned, &prototypes, &root);
+    if !build.nested_unread.is_empty() {
+        let inclusions = build.nested_unread.keys().copied().collect::<Vec<_>>();
+        let total = build.nested_unread.values().sum::<usize>();
+        let note = format!(
+            "{} inclusion(s) hide {total} component(s) of their subassembly that no occurrence \
+             of a decoded subassembly answers: {}; the occurrence states no hidden state for them",
+            inclusions.len(),
+            numbers(&inclusions)
+        );
+        build
+            .losses
+            .push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
+    }
     scope(&mut build, active);
     let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
@@ -303,9 +344,14 @@ pub(crate) fn decode_assembly<'a>(
 /// States the design scope of the root definition: its occurrences with their
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
-/// with one configuration, no anchored inclusion, and no joint has no scope.
+/// with one configuration, no anchored inclusion, no flexible inclusion, and no
+/// joint has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
-    if build.grounded.is_empty() && active.is_none() && build.joints.is_none() {
+    if build.grounded.is_empty()
+        && build.flexible.is_empty()
+        && active.is_none()
+        && build.joints.is_none()
+    {
         return;
     }
     let Some(root) = build
@@ -327,7 +373,7 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
                     configuration: None,
                     arrangements: Vec::new(),
                     grounded: build.grounded.contains(id).then_some(true),
-                    flexible: None,
+                    flexible: build.flexible.contains(id).then_some(true),
                     parameters: BTreeMap::new(),
                 },
             )
@@ -415,7 +461,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             .collect::<Vec<_>>()
             .join("; ");
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(format!(
-            "{} assembly record(s) do not read: {shown}{}",
+            "{} assembly record(s) do not read or disagree: {shown}{}",
             model.unreadable.len(),
             more(model.unreadable.len())
         )));
@@ -507,33 +553,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
              a subassembly); the occurrence carries the GUID of its inclusion only"
         )));
     }
-    let mut nested = Vec::new();
-    let mut total = 0_usize;
-    for inclusion in &model.inclusions {
-        let hidden = inclusion
-            .members
-            .iter()
-            .filter(|member| member.nested())
-            .filter(|member| {
-                member.hidden
-                    || model
-                        .active_configuration()
-                        .is_some_and(|configuration| configuration.hidden.contains(&member.id))
-            })
-            .count();
-        if hidden > 0 {
-            nested.push(inclusion.id);
-            total += hidden;
-        }
-    }
-    if !nested.is_empty() {
-        losses.push(AlibreLossCode::AssemblyNestedStateUnread.note(format!(
-            "{} inclusion(s) hide {total} component(s) of their subassembly: {}; the occurrence \
-             carries no per-instance state of nested occurrences",
-            nested.len(),
-            numbers(&nested)
-        )));
-    }
     losses
 }
 
@@ -615,6 +634,7 @@ fn component(
             decoded,
             datums,
             split,
+            members,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
             let mut document = reference.clone();
@@ -663,6 +683,15 @@ fn component(
                     "component {file}: design records of the file are not merged into the assembly"
                 )));
             }
+            let mut nested = BTreeMap::new();
+            for (guid, occurrence) in members {
+                if let Some(id) = crate::merge::scoped(&scope, occurrence.as_str())
+                    .and_then(|id| OccurrenceId::mint(id).ok())
+                {
+                    nested.insert(guid, id);
+                }
+            }
+            build.nested.insert(merged.definition.clone(), nested);
             build.datums.insert(merged.definition.clone(), datums);
             build.split.insert(merged.definition.clone(), split);
             merged.definition
@@ -695,6 +724,8 @@ enum Loaded<'a> {
         decoded: Box<Decoded>,
         datums: Datums,
         split: BTreeSet<String>,
+        /// The occurrences of a subassembly by member GUID; empty for a part.
+        members: BTreeMap<String, OccurrenceId>,
     },
     Absent,
 }
@@ -746,6 +777,7 @@ fn load<'a>(
     }
     let _depth = ctx.enter_nested("decode Alibre component")?;
     expansion.stack.push(opened.id.clone());
+    expansion.members = None;
     let result = decode_file(
         ctx,
         opened.view,
@@ -761,6 +793,7 @@ fn load<'a>(
             decoded,
             datums,
             split,
+            members: expansion.members.take().unwrap_or_default(),
         }),
         Ok(FileDecode::OtherDocument(actual)) => {
             losses.push(AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
@@ -867,6 +900,7 @@ fn place(
         member.hidden
             || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
     });
+    let known = build.nested.get(&prototype).cloned().unwrap_or_default();
     let file = stem(&inclusion.path);
     let counter = build.ordinals.entry(file.to_ascii_lowercase()).or_insert(1);
     let ordinal = next(counter)?;
@@ -889,6 +923,21 @@ fn place(
             .push(record);
         occurrence.native_ref = Some(id);
     }
+    // A hidden member that names a member of the subassembly hides the nested
+    // occurrence of that member.
+    let mut unread = 0_usize;
+    for member in inclusion.members.iter().filter(|member| member.nested()) {
+        if !hides(configuration, member) {
+            continue;
+        }
+        match answered(&known, member) {
+            Some(target) => occurrence.overrides.push(nested_visibility(target, false)),
+            None => unread += 1,
+        }
+    }
+    if unread > 0 {
+        build.nested_unread.insert(inclusion.id, unread);
+    }
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =
@@ -897,7 +946,41 @@ fn place(
     if inclusion.anchored {
         build.grounded.insert(id.clone());
     }
+    if inclusion.flexible {
+        build.flexible.insert(id.clone());
+    }
     Ok(id)
+}
+
+/// Whether a member is hidden, by its own flag or by the list of a
+/// configuration.
+fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Member) -> bool {
+    member.hidden
+        || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
+}
+
+/// The nested occurrence that a member names, among the occurrences of its
+/// subassembly by member GUID.
+fn answered<'k>(
+    known: &'k BTreeMap<String, OccurrenceId>,
+    member: &assembly::Member,
+) -> Option<&'k OccurrenceId> {
+    known.get(&member.target.as_ref()?.to_ascii_uppercase())
+}
+
+/// The visible state of the occurrence below an occurrence that `target`
+/// names, a direct occurrence of the subassembly.
+fn nested_visibility(target: &OccurrenceId, visible: bool) -> NestedOverride {
+    NestedOverride {
+        path: OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(target.clone()),
+            configuration: None,
+        }]),
+        transform: None,
+        suppressed: None,
+        visible: Some(visible),
+        representation: None,
+    }
 }
 
 /// One operand of a mate, resolved to a datum of its component.
@@ -1419,6 +1502,7 @@ fn configure(
     build: &mut Build,
     model: &Assembly,
     owned: &[OccurrenceId],
+    prototypes: &[ProductDefinitionId],
     root: &ProductDefinitionId,
 ) -> Option<ConfigurationId> {
     let active = model.active?;
@@ -1431,7 +1515,9 @@ fn configure(
     for (at, configuration) in model.configurations.iter().enumerate() {
         let mut overrides = Overrides::default();
         if at != active {
-            for (inclusion, occurrence) in model.inclusions.iter().zip(owned) {
+            for ((inclusion, occurrence), prototype) in
+                model.inclusions.iter().zip(owned).zip(prototypes)
+            {
                 let (suppressed, visible) = state(configuration, inclusion);
                 let (base_suppressed, base_visible) = state(base, inclusion);
                 let suppressed = (suppressed != base_suppressed).then_some(suppressed);
@@ -1440,7 +1526,35 @@ fn configure(
                 } else {
                     visible
                 };
-                if suppressed.is_some() || visible.is_some() {
+                // The occurrence states the flag of the inclusion; a
+                // configuration that lists another state overrides it.
+                let flexible = configuration
+                    .flexible
+                    .as_ref()
+                    .map(|listed| listed.contains(&inclusion.id))
+                    .filter(|listed| *listed != inclusion.flexible);
+                let known = build.nested.get(prototype).cloned().unwrap_or_default();
+                let mut nested = Vec::new();
+                let mut unread = 0_usize;
+                for member in inclusion.members.iter().filter(|member| member.nested()) {
+                    let hidden = hides(Some(configuration), member);
+                    if hidden == hides(Some(base), member) {
+                        continue;
+                    }
+                    match answered(&known, member) {
+                        Some(target) => nested.push(nested_visibility(target, !hidden)),
+                        None => unread += 1,
+                    }
+                }
+                if unread > 0 {
+                    let count = build.nested_unread.entry(inclusion.id).or_default();
+                    *count = (*count).max(unread);
+                }
+                if suppressed.is_some()
+                    || visible.is_some()
+                    || flexible.is_some()
+                    || !nested.is_empty()
+                {
                     overrides.occurrences.insert(
                         occurrence.clone(),
                         OccurrenceOverride {
@@ -1451,8 +1565,8 @@ fn configure(
                             configuration: None,
                             prototype: None,
                             grounded: None,
-                            flexible: None,
-                            nested: Vec::new(),
+                            flexible,
+                            nested,
                         },
                     );
                 }

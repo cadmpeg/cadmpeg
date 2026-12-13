@@ -11,7 +11,9 @@ use cadmpeg_ir::design::ops::surface::{
     CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection, ImplicitSweep, Knit,
     Patch, PatchBounds, PatchEdge,
 };
-use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart, SpineLimits};
+use cadmpeg_ir::design::ops::swept::{
+    Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
+};
 use cadmpeg_ir::design::options::{
     BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
 };
@@ -186,6 +188,10 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
             turns,
         },
     };
+    let taper = fit
+        .as_ref()
+        .and_then(|(fit, _)| fit.taper)
+        .map(|angle| helix_taper(reader, angle));
     let mut placement = reader.unread_construction("the frame of a helix");
     let hand = fit.as_ref().map(|(fit, _)| {
         reader.inferred("definition.operation.value.definition.value.hand");
@@ -212,10 +218,25 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         }),
         shape: HelixShape::Helix {
             law: Some(law),
-            taper: None,
+            taper,
         },
         hand,
     })
+}
+
+/// The cone angle of a fitted conical helix, positive where the radius grows
+/// along the advance. The record states its magnitude as `D6`: a bound
+/// dimension takes the sign by negation, and a magnitude that no record
+/// binds stays a literal of the fitted sign.
+fn helix_taper(reader: &mut Reader<'_>, angle: Angle) -> HelixTaper {
+    reader.inferred("definition.operation.value.definition.value.shape.value.taper");
+    match reader.named_size("D6", &ANGLE, Angle::new) {
+        Some(Dimension::Parameter(parameter)) if angle.get() < 0.0 => {
+            HelixTaper::Angle(Dimension::Negated(parameter))
+        }
+        Some(bound @ Dimension::Parameter(_)) => HelixTaper::Angle(bound),
+        _ => HelixTaper::Angle(Dimension::Literal(angle)),
+    }
 }
 
 /// A frame whose axis advances the fitted curve, and whose x axis places its
@@ -277,6 +298,7 @@ mod fitted_helix_tests {
                 pitch: NonZeroLength::new(pitch).unwrap(),
                 start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
                 clockwise: false,
+                taper: None,
             };
             let frame = fitted_frame(&fit).unwrap();
             let x = Vector3::from(frame.x_axis);

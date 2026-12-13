@@ -586,11 +586,11 @@ pub(in crate::design_v11) fn selected(
     let input = history.topology(previous)?;
     let output = history.topology(state)?;
     let changes = face_changes(histories, history, state, previous.state_id)?;
-    let direct = selection_among(members, motion, &changes, input, output);
-    let recipes = recipe_face_selection(members, operands, input);
+    let direct = selection_among(members, motion, &changes, &input, &output);
+    let recipes = recipe_face_selection(members, operands, &input);
     group_selection(direct, recipes, || {
-        let moved = moved_faces(motion, &changes.updated, input, output)?;
-        shared_surface_selection(members, &moved, operands, input)
+        let moved = moved_faces(motion, &changes.updated, &input, &output)?;
+        shared_surface_selection(members, &moved, operands, &input)
     })
 }
 #[cfg(test)]

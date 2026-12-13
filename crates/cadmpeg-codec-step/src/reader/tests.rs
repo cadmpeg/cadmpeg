@@ -7,7 +7,6 @@ use super::{
     ValueExt,
 };
 use crate::loss::StepLossCode;
-use std::collections::HashSet;
 use std::fmt::Write as _;
 
 #[test]
@@ -261,8 +260,14 @@ fn byte_accounting_reports_an_unrecognized_suffix() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&extended, &arena, &policy)
         .expect("root fits the test policy");
 
-    let accounting = byte_accounting(&extended, &exchange, &HashSet::new(), &[], &ctx)
-        .expect("byte accounting allocation");
+    let accounting = byte_accounting(
+        &extended,
+        &exchange,
+        &super::claims::Claims::default(),
+        &[],
+        &ctx,
+    )
+    .expect("byte accounting allocation");
 
     assert_eq!(accounting.unclassified, 1);
     assert_eq!(
@@ -316,8 +321,14 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
         assert_eq!(end, record.span.end);
     }
 
-    let counts =
-        byte_accounting(input, &exchange, &HashSet::new(), &[], &ctx).expect("byte classes");
+    let counts = byte_accounting(
+        input,
+        &exchange,
+        &super::claims::Claims::default(),
+        &[],
+        &ctx,
+    )
+    .expect("byte classes");
 
     assert_eq!(counts.unclassified, 0);
     assert_eq!(
@@ -1160,8 +1171,14 @@ fn byte_coverage_classifies_whitespace_as_structural() {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&source, &arena, &policy)
         .expect("context");
-    let counts =
-        byte_accounting(&source, &exchange, &HashSet::new(), &[], &ctx).expect("byte classes");
+    let counts = byte_accounting(
+        &source,
+        &exchange,
+        &super::claims::Claims::default(),
+        &[],
+        &ctx,
+    )
+    .expect("byte classes");
     assert_eq!(counts.structural, source.len());
     assert_eq!(counts.unclassified, 0);
 }
@@ -1209,9 +1226,14 @@ fn a_record_whose_need_holds_no_record_is_undecoded() {
         exchange
             .lost()
             .drop_record_with(1, crate::ids::data(kind!("point"), 1_u64), 99);
-        let (parts, losses) =
-            super::give_up_instances(input, &exchange, &HashSet::<u64>::new(), &[], ctx)
-                .expect("settle the lost instances");
+        let (parts, losses) = super::give_up_instances(
+            input,
+            &exchange,
+            &super::claims::Claims::default(),
+            &[],
+            ctx,
+        )
+        .expect("settle the lost instances");
         assert!(parts.is_empty());
         let [loss] = losses.as_slice() else {
             panic!("one loss names the dropped record: {losses:?}");

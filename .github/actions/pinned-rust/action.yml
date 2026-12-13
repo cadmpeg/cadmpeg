@@ -5,6 +5,9 @@ inputs:
   components:
     description: Additional rustup components (comma separated)
     default: ''
+  targets:
+    description: Additional rustup targets (comma separated)
+    default: ''
 runs:
   using: composite
   steps:
@@ -32,6 +35,7 @@ runs:
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         components: ${{ steps.toolchain.outputs.components }}
+        targets: ${{ inputs.targets }}
     - name: Remove other toolchains
       # rust-cache hashes every installed toolchain into its key; the runner
       # image's own stable toolchain would change the key with each image.

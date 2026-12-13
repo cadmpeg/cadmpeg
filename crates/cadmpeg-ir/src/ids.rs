@@ -26,6 +26,7 @@ fn deserialize_local_id<'de, D: serde::Deserializer<'de>>(
     }
 }
 use std::fmt::{self, Display};
+use std::sync::Arc;
 
 /// True when `id` matches `<format>:<scope>:<kind>#<key>`.
 ///
@@ -96,23 +97,80 @@ fn is_valid_identity_unicode(id: &str) -> bool {
 }
 
 /// An entity identity with validated namespace and key grammar.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Deserialize,
-    cadmpeg_derive::StructuralOrd,
-)]
-#[serde(try_from = "String")]
-pub struct Identity(String);
+///
+/// The text is shared: a clone is a reference-count increment, and two
+/// clones of one identity compare equal by pointer before any text compare.
+#[derive(Debug, Clone, Eq, cadmpeg_derive::StructuralOrd)]
+pub struct Identity(Arc<str>);
+
+impl PartialEq for Identity {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl std::hash::Hash for Identity {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl PartialOrd for Identity {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Identity {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            std::cmp::Ordering::Equal
+        } else {
+            self.0.cmp(&other.0)
+        }
+    }
+}
 
 impl serde::Serialize for Identity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Identity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
+
+        impl serde::de::Visitor<'_> for Text {
+            type Value = Identity;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Identity, E> {
+                if is_valid_identity(value) {
+                    Ok(Identity(read_text(value)))
+                } else {
+                    Err(E::custom(IdentityError::InvalidId {
+                        value: value.to_owned(),
+                    }))
+                }
+            }
+
+            fn visit_bytes<E: serde::de::Error>(self, value: &[u8]) -> Result<Identity, E> {
+                match std::str::from_utf8(value) {
+                    Ok(text) => self.visit_str(text),
+                    Err(_) => Err(E::invalid_value(serde::de::Unexpected::Bytes(value), &self)),
+                }
+            }
+        }
+
+        deserializer.deserialize_string(Text)
     }
 }
 
@@ -145,15 +203,33 @@ impl Identity {
     /// Admit owned text, returning it unchanged when the grammar does not match.
     pub(crate) fn admit_text(value: String) -> Result<Self, String> {
         if is_valid_identity(&value) {
-            Ok(Self(value))
+            Ok(Self(Arc::from(value)))
         } else {
             Err(value)
         }
     }
 
+    /// Admit shared text without copying it, so the identity and every other
+    /// holder of `text` keep one allocation.
+    pub fn from_shared(text: Arc<str>) -> Result<Self, IdentityError> {
+        if is_valid_identity(&text) {
+            Ok(Self(text))
+        } else {
+            Err(IdentityError::InvalidId {
+                value: text.as_ref().to_owned(),
+            })
+        }
+    }
+
     /// Borrow the identity string.
     #[must_use]
+    #[inline]
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The shared text, for a key that holds the same text.
+    pub(crate) fn shared_text(&self) -> &Arc<str> {
         &self.0
     }
 
@@ -172,46 +248,74 @@ impl Identity {
     /// Replace the kind while retaining the admitted format, scope, and key.
     #[must_use]
     pub fn with_kind(&self, kind: &IdentityComponent) -> Self {
-        let mut value = String::with_capacity(self.0.len() + kind.as_str().len());
         // Admission guarantees three namespace components and one key separator.
-        for component in self.0.split(':').take(2) {
-            value.push_str(component);
-            value.push(':');
-        }
-        value.push_str(kind.as_str());
-        value.push('#');
-        for key in self.0.split('#').skip(1) {
-            value.push_str(key);
-        }
-        Self(value)
+        let mut components = self.0.splitn(3, ':');
+        let format = components.next().unwrap_or("");
+        let scope = components.next().unwrap_or("");
+        let key = self.0.split_once('#').map_or("", |(_, key)| key);
+        Self(joined(&[format, ":", scope, ":", kind.as_str(), "#", key]))
     }
 
     /// Append an admitted tail to this identity's key.
     #[must_use]
-    pub fn with_key_tail(mut self, tail: &IdentityKeyTail) -> Self {
-        self.0.push_str(tail.as_str());
-        self
+    pub fn with_key_tail(self, tail: &IdentityKeyTail) -> Self {
+        if tail.as_str().is_empty() {
+            return self;
+        }
+        Self(joined(&[self.as_str(), tail.as_str()]))
     }
+}
 
-    /// Append an admitted key tail after fallibly reserving string capacity.
-    ///
-    /// # Errors
-    ///
-    /// Returns an allocation error when the enlarged identity cannot reserve storage.
-    pub fn try_with_key_tail(
-        mut self,
-        tail: &IdentityKeyTail,
-    ) -> Result<Self, std::collections::TryReserveError> {
-        self.0.try_reserve(tail.as_str().len())?;
-        self.0.push_str(tail.as_str());
-        Ok(self)
-    }
+thread_local! {
+    static COMPOSE_BUFFER: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
 
-    /// Consume the identity into its string.
-    #[must_use]
-    pub fn into_string(self) -> String {
-        self.0
+/// Shared text of `parts` in order, built in a reused per-thread buffer so the
+/// only allocation is the shared text itself.
+fn joined(parts: &[&str]) -> Arc<str> {
+    COMPOSE_BUFFER.with_borrow_mut(|buffer| {
+        buffer.clear();
+        for part in parts {
+            buffer.push_str(part);
+        }
+        Arc::from(buffer.as_str())
+    })
+}
+
+thread_local! {
+    static READ_TEXT: std::cell::RefCell<Option<std::collections::HashSet<Arc<str>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Shared text for a deserialized identity: inside [`sharing_read_text`],
+/// equal texts share one allocation.
+fn read_text(text: &str) -> Arc<str> {
+    READ_TEXT.with_borrow_mut(|texts| {
+        let Some(texts) = texts else {
+            return Arc::from(text);
+        };
+        if let Some(shared) = texts.get(text) {
+            return Arc::clone(shared);
+        }
+        let shared: Arc<str> = Arc::from(text);
+        texts.insert(Arc::clone(&shared));
+        shared
+    })
+}
+
+/// Run `read` with identity deserialization on this thread sharing the text
+/// of equal identities, as a decode shares them by cloning.
+pub(crate) fn sharing_read_text<T>(read: impl FnOnce() -> T) -> T {
+    struct Restore(Option<std::collections::HashSet<Arc<str>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = self.0.take();
+            READ_TEXT.with_borrow_mut(|texts| *texts = outer);
+        }
     }
+    let _restore = Restore(READ_TEXT.replace(Some(std::collections::HashSet::new())));
+    read()
 }
 
 impl From<&Identity> for Identity {
@@ -230,7 +334,13 @@ impl TryFrom<String> for Identity {
 impl TryFrom<&str> for Identity {
     type Error = IdentityError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::new(value)
+        if is_valid_identity(value) {
+            Ok(Self(Arc::from(value)))
+        } else {
+            Err(IdentityError::InvalidId {
+                value: value.to_owned(),
+            })
+        }
     }
 }
 
@@ -1251,22 +1361,27 @@ impl Identity {
     #[inline]
     pub fn compose(namespace: &IdentityNamespace, key: impl Into<IdentityKey>) -> Self {
         let key = key.into();
-        let mut value = String::with_capacity(
-            namespace.format().len()
-                + namespace.scope().len()
-                + namespace.kind().len()
-                + key.as_str().len()
-                + 4,
-        );
-        value.push_str(namespace.format());
-        value.push(':');
-        value.push_str(namespace.scope());
-        value.push(':');
-        value.push_str(namespace.kind());
-        value.push('#');
-        value.push_str(key.as_str());
-        Self(value)
+        Self(joined(&composed_parts(namespace, &key)))
     }
+}
+
+/// The text pieces of `<format>:<scope>:<kind>#<key>`.
+fn composed_parts<'a>(namespace: &'a IdentityNamespace, key: &'a IdentityKey) -> [&'a str; 7] {
+    [
+        namespace.format(),
+        ":",
+        namespace.scope(),
+        ":",
+        namespace.kind(),
+        "#",
+        key.as_str(),
+    ]
+}
+
+/// The text of [`Identity::compose`] as an owned string, for the state-local
+/// identities that hold their own text.
+pub(crate) fn composed_text(namespace: &IdentityNamespace, key: &IdentityKey) -> String {
+    composed_parts(namespace, key).concat()
 }
 
 /// Failure to mint an entity identity.
@@ -1403,7 +1518,7 @@ macro_rules! id_type {
             type Error = $crate::ids::IdentityError;
 
             fn try_from(value: &str) -> Result<Self, Self::Error> {
-                Self::mint(value)
+                $crate::ids::Identity::try_from(value).map(Self)
             }
         }
     };
@@ -1415,13 +1530,6 @@ macro_rules! id_type {
             key: impl Into<$crate::ids::IdentityKey>,
         ) -> Self {
             Self($crate::ids::Identity::compose(namespace, key))
-        }
-    };
-    (@helper into_string) => {
-        /// Return the underlying id string.
-        #[must_use]
-        pub fn into_string(self) -> String {
-            self.0.into_string()
         }
     };
     (@helper key) => {
@@ -1490,7 +1598,7 @@ macro_rules! local_id_type {
                 namespace: &$crate::ids::IdentityNamespace,
                 key: impl Into<$crate::ids::IdentityKey>,
             ) -> Self {
-                Self($crate::ids::Identity::compose(namespace, key).into_string())
+                Self($crate::ids::composed_text(namespace, &key.into()))
             }
 
             /// Borrow the underlying id string.
@@ -1526,7 +1634,7 @@ macro_rules! local_id_type {
 
 id_type!(
     /// Identifies a [`crate::topology::Body`].
-    BodyId, compose, into_string
+    BodyId, compose
 );
 id_type!(
     /// Identifies one feature-input topology state.
@@ -1562,7 +1670,7 @@ id_type!(
 );
 id_type!(
     /// Identifies a [`crate::topology::Face`].
-    FaceId, compose, into_string, key
+    FaceId, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Loop`].
@@ -1574,11 +1682,11 @@ id_type!(
 );
 id_type!(
     /// Identifies a [`crate::topology::Edge`].
-    EdgeId, compose, into_string, key
+    EdgeId, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Vertex`].
-    VertexId, compose, into_string, key
+    VertexId, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::Surface`] carrier.
@@ -1594,11 +1702,11 @@ id_type!(
 );
 id_type!(
     /// Identifies a [`crate::geometry::ProceduralSurface`] construction.
-    ProceduralSurfaceId, compose, into_string
+    ProceduralSurfaceId, compose
 );
 id_type!(
     /// Identifies a [`crate::geometry::ProceduralCurve`] construction.
-    ProceduralCurveId, compose, into_string
+    ProceduralCurveId, compose
 );
 id_type!(
     /// Identifies a [`crate::subd::SubdSurface`] carrier.
@@ -1610,7 +1718,7 @@ id_type!(
 );
 id_type!(
     /// Identifies a passthrough [`crate::unknown::UnknownRecord`].
-    UnknownId, compose, into_string
+    UnknownId, compose
 );
 
 #[derive(
@@ -1715,7 +1823,7 @@ id_type!(
 );
 id_type!(
     /// Identifies a linked [`crate::attributes::SourceAttribute`] record.
-    AttributeId, compose, into_string
+    AttributeId, compose
 );
 id_type!(
     /// Identifies a canonical [`crate::products::ProductDefinition`].
@@ -1727,7 +1835,7 @@ id_type!(
 );
 id_type!(
     /// Identifies a document-level [`crate::pmi::PmiAnnotation`].
-    PmiId, compose, into_string
+    PmiId, compose
 );
 id_type!(
     /// Identifies a [`crate::presentation::PresentationLayer`].

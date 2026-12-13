@@ -13,6 +13,7 @@ use super::axes::{
     without_rounding, TypedRun,
 };
 use super::bindings::history_metadata_ids;
+use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::datums::PlaneFrame;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjectNames;
@@ -37,6 +38,7 @@ pub(crate) struct PatternOperands<'a> {
     pub(crate) axes: Vec<AxisValue>,
     /// The frames of its mirror plane.
     pub(crate) planes: Vec<PlaneFrame>,
+    pub(crate) plane_sources: Vec<&'a Feature>,
     pub(crate) seeds: Vec<&'a Feature>,
     /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
@@ -62,6 +64,7 @@ pub(crate) fn pattern_operands<'a>(
             &lane.generated_surface_identities
         };
         let names = FeatureObjectNames::new(&lane.names);
+        let plane_index = CompactReferencePlaneIndex::new(&lane.native_payload);
         let mut starts = records
             .iter()
             .filter(|record| !metadata_ids.contains(record.id.as_str()))
@@ -94,6 +97,15 @@ pub(crate) fn pattern_operands<'a>(
                 let frame = explicit_reference_plane_frame(&lane.native_payload[start..end]);
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.planes, frame.ok().flatten());
+                if let Some(source) = plane_index.reference_source(start, end) {
+                    let mut matching = records.iter().copied().filter(|candidate| {
+                        candidate.source_value() == Some(source)
+                            && candidate.input_class.as_deref() == Some("moRefPlane_c")
+                    });
+                    if let Some(plane) = matching.next().filter(|_| matching.next().is_none()) {
+                        extend(&mut pattern.plane_sources, Some(plane));
+                    }
+                }
             } else if class == "moCirPattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.seeds, object.seed(identities, &records));

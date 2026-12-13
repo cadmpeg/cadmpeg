@@ -1,6 +1,6 @@
 use super::read_object;
 use crate::carchive::reader::Stop;
-use crate::carchive::rules::feature::refdimhandle;
+use crate::carchive::rules::feature::dimension::refdimhandle;
 use crate::carchive::rules::rule;
 
 /// A new-class declaration of `name`, whose object follows.
@@ -73,33 +73,37 @@ fn a_reference_dimension_handle_reads_its_dimension_with_42_zero_bytes_from_1900
     assert_eq!(end, bytes.len());
 }
 
-#[test]
-fn a_reference_dimension_of_the_other_zero_run_stops() {
-    let short = handle_with_dimension(None, &dimension_body(0x31, 0x17, 41));
-    let (late, _) = read_object(&short, Some(19000), refdimhandle);
-    assert!(matches!(late, Err(Stop::Bad(_))));
-    let long = handle_with_dimension(None, &dimension_body(0x31, 0x17, 42));
-    let (early, _) = read_object(&long, Some(16000), refdimhandle);
-    assert!(matches!(early, Err(Stop::Bad(_))));
+/// The handle reads the dimension at `bytes` to its end in a file of `version`.
+fn reads_to_the_end(bytes: &[u8], version: u32) {
+    let (result, end) = read_object(bytes, Some(version), refdimhandle);
+    assert!(result.is_ok(), "{version}: {result:?}");
+    assert_eq!(end, bytes.len(), "{version}");
 }
 
 #[test]
-fn a_reference_dimension_whose_first_word_is_not_two_stops() {
+fn the_shorter_zero_run_reads_from_19000_and_the_longer_one_does_not_read_before_19000() {
+    reads_to_the_end(
+        &handle_with_dimension(None, &dimension_body(0x31, 0x17, 41)),
+        19000,
+    );
+    let long = handle_with_dimension(None, &dimension_body(0x31, 0x17, 42));
+    let (_, end) = read_object(&long, Some(16000), refdimhandle);
+    assert!(end < long.len());
+}
+
+#[test]
+fn a_reference_dimension_reads_a_first_word_that_is_not_two() {
     let mut body = dimension_body(0x31, 0x17, 41);
     body[0] = 3;
-    let bytes = handle_with_dimension(None, &body);
-    let (result, _) = read_object(&bytes, Some(16000), refdimhandle);
-    assert!(matches!(result, Err(Stop::Bad(_))));
+    reads_to_the_end(&handle_with_dimension(None, &body), 16000);
 }
 
 #[test]
-fn a_reference_dimension_with_a_changed_tail_stops() {
+fn a_reference_dimension_keeps_a_changed_tail_in_its_body() {
     let mut body = dimension_body(0x31, 0x17, 41);
     let last = body.len() - 1;
     body[last] = 1;
-    let bytes = handle_with_dimension(None, &body);
-    let (result, _) = read_object(&bytes, Some(16000), refdimhandle);
-    assert!(matches!(result, Err(Stop::Bad(_))));
+    reads_to_the_end(&handle_with_dimension(None, &body), 16000);
 }
 
 #[test]
@@ -135,7 +139,7 @@ fn framed_dimension(version: u32, flag: u8) -> Vec<u8> {
 
 #[test]
 fn a_reference_dimension_retains_its_full_frame_and_direction() {
-    use crate::carchive::rules::feature::refdim2e;
+    use crate::carchive::rules::feature::dimension::refdim2e;
 
     for version in [14000, 16000, 19000] {
         let bytes = framed_dimension(version, 1);
@@ -159,7 +163,7 @@ fn a_reference_dimension_retains_its_full_frame_and_direction() {
 
 #[test]
 fn an_unknown_reference_dimension_frame_flag_stops() {
-    use crate::carchive::rules::feature::refdim2e;
+    use crate::carchive::rules::feature::dimension::refdim2e;
 
     let bytes = framed_dimension(16000, 2);
     let (result, _) = read_object(&bytes, Some(16000), refdim2e);
@@ -168,7 +172,7 @@ fn an_unknown_reference_dimension_frame_flag_stops() {
 
 #[test]
 fn a_truncated_reference_dimension_frame_stops() {
-    use crate::carchive::rules::feature::refdim2e;
+    use crate::carchive::rules::feature::dimension::refdim2e;
 
     let bytes = framed_dimension(19000, 1);
     let (result, _) = read_object(&bytes[..80], Some(19000), refdim2e);

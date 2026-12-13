@@ -10,7 +10,8 @@
 #      rejected push starts a new attempt. Concurrent merges to main are
 #      expected.
 #   2. Waits for the CI run on the bump commit. The bump changes Cargo.toml, so
-#      that run is the full gate on Linux, macOS, and Windows.
+#      that run is the full Linux gate (macOS and Windows tests currently run on
+#      nightly and manual CI dispatches rather than the release critical path).
 #   3. Tags the bump commit, which triggers the Release workflow (release.yml)
 #      that builds artifacts and creates the GitHub Release. The tag push mints
 #      its own App token: an installation token expires after one hour, and
@@ -52,10 +53,13 @@ concurrency:
   cancel-in-progress: false
 
 # The default GITHUB_TOKEN needs no contents write access: every push below
-# uses the GitHub App token instead. `actions: write` re-runs a superseded CI run.
+# uses the GitHub App token instead. `actions: write` re-runs a superseded or
+# runner-starved CI run; `checks: read` inspects check-run annotations to
+# confirm a failure was hosted-runner starvation before retrying.
 permissions:
   contents: read
   actions: write
+  checks: read
 
 jobs:
   release:
@@ -183,17 +187,70 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
+
+          is_runner_starved() {
+            local run_id="$1"
+            local attempt="$2"
+            local jobs non_green non_green_count disqualified job_id annotations
+            local -a starved_ids
+
+            jobs="$(
+              gh api --paginate \
+                "repos/${REPO}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" \
+                --jq '.jobs[]' | jq -s '.'
+            )"
+            non_green="$(
+              jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<<"${jobs}"
+            )"
+            non_green_count="$(jq 'length' <<<"${non_green}")"
+            if [[ "${non_green_count}" -eq 0 ]]; then
+              return 1
+            fi
+
+            disqualified="$(
+              jq --raw-output '
+                .[]
+                | select(.conclusion != "cancelled" or ((.steps // []) | length) != 0)
+                | .name
+              ' <<<"${non_green}"
+            )"
+            if [[ -n "${disqualified}" ]]; then
+              return 1
+            fi
+
+            mapfile -t starved_ids < <(jq --raw-output '.[].id' <<<"${non_green}")
+            for job_id in "${starved_ids[@]}"; do
+              annotations="$(gh api "repos/${REPO}/check-runs/${job_id}/annotations")"
+              if ! jq -e 'any(.[]; (.message // "") | contains("was not acquired by Runner"))' <<<"${annotations}" >/dev/null; then
+                return 1
+              fi
+            done
+            return 0
+          }
+
           while :; do
-            run="$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${SHA}&event=push" \
-              --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")][0] // {} | "\(.id) \(.status) \(.conclusion)"')"
-            read -r id status conclusion <<<"${run}"
+            run="$(gh api "repos/${REPO}/actions/runs?head_sha=${SHA}&event=push" \
+              --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")][0] // {} | "\(.id) \(.status) \(.conclusion) \(.run_attempt)"')"
+            read -r id status conclusion attempt <<<"${run}"
             case "${status}/${conclusion}" in
               completed/success) break ;;
-              # A newer push to main replaced the run while it was queued.
-              completed/cancelled) gh api -X POST "repos/${{ github.repository }}/actions/runs/${id}/rerun" ;;
+              completed/failure|completed/cancelled)
+                if [[ "${attempt}" -lt 4 ]] && is_runner_starved "${id}" "${attempt}"; then
+                  echo "CI run ${id} attempt ${attempt} starved waiting for a hosted runner; retrying failed jobs in 120s."
+                  sleep 120
+                  gh run rerun "${id}" --failed --repo "${REPO}"
+                elif [[ "${conclusion}" == "cancelled" ]]; then
+                  # A newer push to main replaced the run while it was queued.
+                  gh api -X POST "repos/${REPO}/actions/runs/${id}/rerun"
+                else
+                  echo "::error::CI failed on ${SHA}; nothing was tagged. Fix main, then release the next version." >&2
+                  exit 1
+                fi
+                ;;
               completed/*)
                 echo "::error::CI failed on ${SHA}; nothing was tagged. Fix main, then release the next version." >&2
                 exit 1

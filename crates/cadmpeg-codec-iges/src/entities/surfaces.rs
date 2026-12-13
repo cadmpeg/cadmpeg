@@ -1086,8 +1086,9 @@ fn homogeneous_curve_boundary_matches(
     Ok(Some(true))
 }
 
-pub(super) fn surface_boundary_is_closed(
+pub(crate) fn surface_boundary_is_closed(
     ctx: &DecodeContext<'_>,
+    admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     fixed_axis: SurfaceParameterAxis,
     fixed_range: [f64; 2],
@@ -1095,12 +1096,12 @@ pub(super) fn surface_boundary_is_closed(
     resolution: f64,
 ) -> Result<Option<bool>, CodecError> {
     let Some(first) =
-        cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed_range[0])?
+        cadmpeg_ir::eval::nurbs_surface_isocurve(admission, surface, fixed_axis, fixed_range[0])?
     else {
         return Ok(None);
     };
     let Some(second) =
-        cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed_range[1])?
+        cadmpeg_ir::eval::nurbs_surface_isocurve(admission, surface, fixed_axis, fixed_range[1])?
     else {
         return Ok(None);
     };
@@ -1328,16 +1329,19 @@ pub(super) fn project(
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
 
-    let composite_index = CompositeIndex::from_ir(ir);
+    // Only ruled, revolved and tabulated surfaces read their curves through
+    // the index.
+    let composite_index = if directory
+        .iter()
+        .any(|entry| matches!(entry.entity_type, 118 | 120 | 122))
+    {
+        CompositeIndex::from_ir(ir)
+    } else {
+        CompositeIndex::default()
+    };
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
@@ -3109,6 +3113,7 @@ pub(super) fn project(
         ] {
             let Some(actual) = surface_boundary_is_closed(
                 ctx,
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
                 &surface,
                 fixed_axis,
                 fixed_range,

@@ -27,6 +27,7 @@ fn traced(coedge: &Coedge, uv: Vec<[f64; 2]>, points: Vec<Point3>) -> Traced<'_>
         params: Vec::new(),
         degenerate: false,
         from_pcurve: false,
+        refinement_exhausted: false,
     }
 }
 
@@ -142,8 +143,15 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
     };
     let (mut params, mut points) = (vec![0.0], vec![noisy(0.0).unwrap()]);
     let end = (1.0, noisy(1.0).unwrap());
+    let mut exhausted = false;
     sampler
-        .bisect(&noisy, (0.0, points[0]), end, 0, &mut params, &mut points)
+        .bisect(
+            &noisy,
+            (0.0, points[0]),
+            end,
+            0,
+            (&mut params, &mut points, &mut exhausted),
+        )
         .unwrap();
     assert_eq!(params, [0.0, 1.0]);
 }

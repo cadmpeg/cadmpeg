@@ -2,13 +2,11 @@
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
+use cadmpeg_parasolid::xt::carrier::intersection::SupportUvLane;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
-use crate::decode::blend::blend_surface_point;
-use crate::decode::offset::test_support::{
-    offset_surface_parameters, offset_surface_parameters_with_tolerance,
-};
-use crate::decode::support_uv::{complete_ext11_support_uv, SerializedSupportUv};
+use crate::test_support::test_bytes::record_offset;
 use crate::test_support::test_bytes::{put_f64, put_ref, put_vec3, record};
 use crate::test_support::test_deltas::bspline_partition_stream;
 use crate::test_support::test_deltas::fully_extend_common_header;
@@ -31,6 +29,12 @@ use crate::test_support::test_streams::two_support_charted_intersection_curve_st
 use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_parasolid::xt::carrier::blend::blend_surface_point;
+use cadmpeg_parasolid::xt::carrier::offset::test_support::{
+    offset_surface_parameters, offset_surface_parameters_with_tolerance,
+};
+use cadmpeg_parasolid::xt::carrier::support_uv::{complete_ext11_support_uv, SerializedSupportUv};
+use cadmpeg_parasolid::xt::identity::XtIdScope;
 
 use std::io::Cursor;
 
@@ -70,8 +74,9 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
         .unwrap()
         .get();
 
-        let actual =
-            offset_surface_parameters(geometry_ctx, result.ir(), &surface, point, None).unwrap();
+        let actual = offset_surface_parameters(geometry_ctx, result.ir(), &surface, point, None)
+            .expect("evaluation stays within session limits")
+            .unwrap();
 
         assert!((actual.u - expected.u).abs() < 1.0e-8);
         assert!((actual.v - expected.v).abs() < 1.0e-8);
@@ -110,6 +115,7 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
             Some(Point2::new(expected.u + 0.1, expected.v - 0.1)),
             Some(1.0e-3),
         )
+        .expect("evaluation stays within session limits")
         .expect("exact offset tangents are independent of model-space magnitude");
         assert!((translated_parameters.u - expected.u).abs() < 1.0e-3);
         assert!((translated_parameters.v - expected.v).abs() < 1.0e-3);
@@ -169,6 +175,7 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
             Some(Point2::new(expected.u - 0.1, expected.v + 0.1)),
             Some(1.0e-3),
         )
+        .expect("evaluation stays within session limits")
         .expect("nested offsets share the exact base-surface normal derivative");
         assert!((nested_parameters.u - expected.u).abs() < 1.0e-3);
         assert!((nested_parameters.v - expected.v).abs() < 1.0e-3);
@@ -199,7 +206,7 @@ fn offset_surface_parameter_solver_accepts_a_seed_within_fit_tolerance() {
     .get();
     point.x += 0.01;
 
-    for work_limit in [256, 32768] {
+    for work_limit in [64, 32768] {
         crate::test_support::with_decode_context(|geometry_ctx| {
             let actual = offset_surface_parameters_with_tolerance(
                 geometry_ctx,
@@ -209,16 +216,18 @@ fn offset_surface_parameter_solver_accepts_a_seed_within_fit_tolerance() {
                 Some(seed),
                 Some(0.02),
             )
+            .expect("evaluation stays within session limits")
             .unwrap();
 
             assert_eq!(actual, seed);
 
-            let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
-                geometry_ctx,
-                work_limit,
-            );
+            let geometry_budget =
+                cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                    geometry_ctx,
+                    work_limit,
+                );
             let local =
-                crate::decode::offset::refine_offset_surface_parameters_with_index_and_budget(
+                cadmpeg_parasolid::xt::carrier::offset::refine_offset_surface_parameters_with_index_and_budget(
                     &index,
                     &surface,
                     point,
@@ -226,7 +235,7 @@ fn offset_surface_parameter_solver_accepts_a_seed_within_fit_tolerance() {
                     0.02,
                     &geometry_budget,
                 );
-            if work_limit == 256 {
+            if work_limit == 64 {
                 // The original slice cannot admit all evaluation work: the
                 // refinement is skipped and the session continues.
                 assert_eq!(local, Ok(None));
@@ -334,6 +343,7 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
             Some(Point2::new(0.8, expected.v)),
             Some(FIT_TOLERANCE),
         )
+        .expect("evaluation stays within session limits")
         .expect("global inverse fallback");
 
         assert!((actual.u - expected.u).abs() <= PARAMETER_TOLERANCE);
@@ -387,6 +397,7 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
             Some(Point2::new(0.8, expected.v)),
             Some(FIT_TOLERANCE),
         )
+        .expect("evaluation stays within session limits")
         .expect("nested global inverse fallback");
         assert!((nested_actual.u - expected.u).abs() <= PARAMETER_TOLERANCE);
         assert!((nested_actual.v - expected.v).abs() <= PARAMETER_TOLERANCE);
@@ -396,7 +407,14 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
 #[test]
 fn decode_tracks_fully_extended_offset_common_header() {
     let stream = offset_surface_with_fully_extended_common_header();
-    assert_eq!(crate::topology::offset_surfaces(&stream).len(), 1);
+    assert_eq!(
+        cadmpeg_parasolid::xt::topology::offset_surfaces(
+            &stream,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout
+        )
+        .len(),
+        1
+    );
     let mut cur = Cursor::new(prt_with_partition(&stream));
     let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
 
@@ -425,22 +443,42 @@ fn decode_tracks_fully_extended_offset_common_header() {
 fn decode_tracks_fully_extended_compact_geometry_headers() {
     let mut blend = blend_surface_topology_partition_stream();
     fully_extend_common_header(&mut blend, [0, 56, 0, 12]);
-    assert_eq!(crate::topology::blend_surfaces(&blend).len(), 1);
+    assert_eq!(
+        cadmpeg_parasolid::xt::topology::blend_surfaces(
+            &blend,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout
+        )
+        .len(),
+        1
+    );
 
     let mut intersection = intersection_curve_topology_partition_stream();
     fully_extend_common_header(&mut intersection, [0, 38, 0, 12]);
-    assert_eq!(crate::topology::composite_curves(&intersection).len(), 1);
+    assert_eq!(
+        cadmpeg_parasolid::xt::topology::composite_curves(
+            &intersection,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout
+        )
+        .len(),
+        1
+    );
 
     let mut surface_curve = surface_curve_topology_partition_stream();
     fully_extend_common_header(&mut surface_curve, [0, 137, 0, 12]);
-    let surface_curves = crate::topology::surface_curves(&surface_curve);
+    let surface_curves = cadmpeg_parasolid::xt::topology::surface_curves(
+        &surface_curve,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     assert_eq!(surface_curves.len(), 1);
     assert_eq!(surface_curves[0].xmt, 12);
     assert_eq!(surface_curves[0].state.pcurve(), 9);
 
     let mut trimmed = trimmed_topology_partition_stream();
     fully_extend_common_header(&mut trimmed, [0, 133, 0, 12]);
-    let trims = crate::topology::trimmed_curves(&trimmed);
+    let trims = cadmpeg_parasolid::xt::topology::trimmed_curves(
+        &trimmed,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     assert_eq!(trims.len(), 1);
     assert_eq!(trims[0].state.parameters(), [0.000_25, 0.000_75]);
 
@@ -581,6 +619,38 @@ fn decode_emits_blend_with_extended_support_reference() {
             .geometry
             .procedural_surface_owner(&result.ir().geometry.procedural_surfaces[0].id)
             .expect("blend owner")
+    );
+}
+
+#[test]
+fn decode_transfers_a_blend_of_an_undocumented_subtype_by_assumption() {
+    let mut stream = blend_surface_topology_partition_stream();
+    let blend = record_offset(&stream, 56, 12);
+    stream[blend + 19] = b'E';
+    let mut cur = Cursor::new(prt_with_partition(&stream));
+    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+
+    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind()
+            && loss.message.contains("subtype E")
+    }));
+}
+
+#[test]
+fn decode_accepts_blend_boundary_and_limit_references() {
+    let mut stream = blend_surface_topology_partition_stream();
+    let blend = record_offset(&stream, 56, 12);
+    put_ref(&mut stream, blend + 58, 30);
+    put_ref(&mut stream, blend + 60, 31);
+
+    assert_eq!(
+        cadmpeg_parasolid::xt::topology::blend_surfaces(
+            &stream,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout
+        )
+        .len(),
+        1
     );
 }
 
@@ -737,22 +807,24 @@ fn ext11_uv_assignment_eliminates_the_complementary_support_lane() {
         result.ir_mut().geometry.surfaces[1].geometry =
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         let lanes = [
-            crate::intersection::SupportUvLane::new(vec![[0.0, 0.0], [0.01, 0.0]], 2),
-            crate::intersection::SupportUvLane::new(vec![[0.0, 0.0], [0.0, 0.01]], 2),
+            SupportUvLane::new(vec![[0.0, 0.0], [0.01, 0.0]], 2),
+            SupportUvLane::new(vec![[0.0, 0.0], [0.0, 0.01]], 2),
         ];
 
-        let assigned = crate::decode::support_uv::assign_ext11_support_uv_to_surfaces(
-            geometry_ctx,
-            result.ir(),
-            [&surfaces[0], &surfaces[1]],
-            &[
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
-            ],
-            0.01,
-            &lanes,
-        )
-        .unwrap();
+        let assigned =
+            cadmpeg_parasolid::xt::carrier::support_uv::assign_ext11_support_uv_to_surfaces(
+                geometry_ctx,
+                result.ir(),
+                [&surfaces[0], &surfaces[1]],
+                &[
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
+                ],
+                0.01,
+                &lanes,
+            )
+            .expect("evaluation stays within session limits")
+            .unwrap();
 
         assert_eq!(assigned, [lanes[0].clone(), None]);
     });
@@ -908,21 +980,27 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
         } else {
             Vec::new()
         };
-        let graph = crate::topology::Graph::parse(&raw);
-        let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
-            geometry_ctx,
-            usize::MAX,
+        let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+            &raw,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
         );
+        let geometry_budget =
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                usize::MAX,
+            );
 
-        crate::decode::support_uv::attach_completed_intersection_pcurves_for_stream_with_budget(
+        cadmpeg_parasolid::xt::carrier::support_uv::attach_completed_intersection_pcurves_for_stream_with_budget(
             &mut ir,
-            crate::decode::support_uv::IntersectionStream {
+            cadmpeg_parasolid::xt::carrier::support_uv::IntersectionStream {
                 graph: &graph,
-                scope: &crate::decode::ids::IdScope::stream(0),
+                scope: &XtIdScope::stream("nx", 0).expect("static NX scope"),
                 coedge_start: target_index + 1,
                 procedural_start: 0,
                 source_stream: source_stream.clone(),
                 validated_endpoint_witnesses: &std::collections::BTreeMap::new(),
+                profiles: crate::decode::xt_host::NX_PROFILES,
+                raises: &cadmpeg_parasolid::xt::carrier::support_uv::CompletionLedger::default(),
             },
             &mut annotations,
             &geometry_budget,
@@ -933,18 +1011,22 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             .pcurves
             .iter()
             .any(|pcurve| pcurve.id.as_str().contains("intersection-pcurve-completed")));
-        let source = crate::decode::support_uv::IntersectionCompletionSource {
-            scope: crate::decode::ids::IdScope::stream(0),
+        let source = cadmpeg_parasolid::xt::carrier::support_uv::IntersectionCompletionSource {
+            scope: XtIdScope::stream("nx", 0).expect("static NX scope"),
+            profiles: crate::decode::xt_host::NX_PROFILES,
             graph: &graph,
             source_stream,
             coedge_start: 0,
             procedural_start: 0,
         };
-        crate::decode::support_uv::attach_completed_intersection_pcurves_for_model_with_budget(
+        cadmpeg_parasolid::xt::carrier::support_uv::attach_completed_intersection_pcurves_for_model_with_budget(
             &mut ir,
             std::slice::from_ref(&source),
             &mut annotations,
-            &std::collections::BTreeMap::new(),
+            (
+                &std::collections::BTreeMap::new(),
+                &cadmpeg_parasolid::xt::carrier::support_uv::CompletionLedger::default(),
+            ),
             &geometry_budget,
         )
         .expect("valid exactness fields");
@@ -1010,7 +1092,9 @@ fn linear_intersection_endpoint_witness_requires_a_clamped_linear_curve() {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
     assert_eq!(
-        crate::decode::pcurves::linear_nurbs_curve_endpoint_witness_with_index(&index, &curve_id),
+        cadmpeg_parasolid::xt::carrier::pcurves::linear_nurbs_curve_endpoint_witness_with_index(
+            &index, &curve_id
+        ),
         Some([first, last])
     );
 
@@ -1026,8 +1110,10 @@ fn linear_intersection_endpoint_witness_requires_a_clamped_linear_curve() {
     ));
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     assert!(
-        crate::decode::pcurves::linear_nurbs_curve_endpoint_witness_with_index(&index, &curve_id)
-            .is_none()
+        cadmpeg_parasolid::xt::carrier::pcurves::linear_nurbs_curve_endpoint_witness_with_index(
+            &index, &curve_id
+        )
+        .is_none()
     );
 }
 
@@ -1082,7 +1168,7 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
         }
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
+            ChartSamples::from_test_values(
                 vec![
                     cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                     cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
@@ -1162,7 +1248,7 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
         }
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
+            ChartSamples::from_test_values(
                 vec![
                     cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                     cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
@@ -1174,7 +1260,7 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
             SerializedSupportUv::default(),
         )];
 
-        crate::decode::support_uv::complete_support_uv(
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv(
             geometry_ctx,
             &mut result.ir_mut(),
             &pending,
@@ -1297,11 +1383,7 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                 .collect::<Vec<_>>();
             let pending = vec![(
                 procedural_id,
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
-                    points,
-                    vec![0.0, 1.0],
-                )
-                .unwrap(),
+                ChartSamples::from_test_values(points, vec![0.0, 1.0]).unwrap(),
                 FIT_TOLERANCE,
                 SerializedSupportUv::from_values([
                     Some(
@@ -1312,16 +1394,26 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     None,
                 ]),
             )];
-            let lane_work = crate::decode::geometry_work::LaneGeometryWork::from_context(
-                geometry_ctx,
-                work_limit,
-            );
+            let support_budget = cadmpeg_core::decode::WorkBudget::new(2);
+            let geometry_budget =
+                cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                    geometry_ctx,
+                    work_limit,
+                );
+            let coupled_support_budget = cadmpeg_core::decode::WorkBudget::new(2);
 
-            let result = crate::decode::support_uv::complete_support_uv_with_budget(
-                &mut ir, &pending, &lane_work, &lane_work,
-            );
-            // At 64 units the lane budget runs out; the serialized seed
-            // still completes the lane and the session continues.
+            let result =
+                cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv_with_budget(
+                    &mut ir,
+                    &pending,
+                    &support_budget,
+                    &geometry_budget,
+                    &coupled_support_budget,
+                    &geometry_budget,
+                );
+            // At 64 units a lane slice runs out and skips that attempt; the
+            // serialized seed still completes the lane and the session
+            // continues.
             result.unwrap();
             assert!(geometry_ctx.resource_refusal().is_none());
 
@@ -1462,20 +1554,17 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
         let parameters = vec![0.0, 2.0, 5.0];
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
-                points.clone(),
-                parameters.clone(),
-            )
-            .unwrap(),
+            ChartSamples::from_test_values(points.clone(), parameters.clone()).unwrap(),
             1.0e-3,
             SerializedSupportUv::default(),
         )];
 
-        crate::decode::support_uv::complete_coupled_support_uv_for_test(
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_coupled_support_uv_for_test(
             geometry_ctx,
             &mut ir,
             &pending,
-        );
+        )
+        .expect("the coupled support-uv wave pairs its lanes");
 
         let procedural = &ir.geometry.procedural_curves[0];
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -1708,17 +1797,13 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
         let pending = vec![
             (
                 dependent_id,
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
-                    points,
-                    parameters.clone(),
-                )
-                .unwrap(),
+                ChartSamples::from_test_values(points, parameters.clone()).unwrap(),
                 0.01,
                 SerializedSupportUv::default(),
             ),
             (
                 spine_id,
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
+                ChartSamples::from_test_values(
                     vec![
                         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                         cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
@@ -1731,7 +1816,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             ),
         ];
 
-        crate::decode::support_uv::complete_support_uv(
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv(
             geometry_ctx,
             &mut result.ir_mut(),
             &pending,
@@ -1832,7 +1917,7 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
         let pending = vec![
             (
                 successful_id,
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
+                ChartSamples::from_test_values(
                     vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.01, 0.0, 0.0)],
                     vec![0.0, 0.01],
                 )
@@ -1842,7 +1927,7 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
             ),
             (
                 failed_id,
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
+                ChartSamples::from_test_values(
                     vec![
                         Point3::new(100.0, 100.0, 100.0),
                         Point3::new(100.01, 100.0, 100.0),
@@ -1854,13 +1939,21 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
                 SerializedSupportUv::default(),
             ),
         ];
-        let lane_work = crate::decode::geometry_work::LaneGeometryWork::from_context(
-            geometry_ctx,
-            crate::decode::support_uv::MAX_SUPPORT_UV_LANE_GEOMETRY_WORK,
-        );
+        let support_budget = cadmpeg_core::decode::WorkBudget::new(10);
+        let geometry_budget =
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                cadmpeg_parasolid::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            );
+        let coupled_support_budget = cadmpeg_core::decode::WorkBudget::new(10);
         let mut ir = result.ir().clone();
-        crate::decode::support_uv::complete_support_uv_with_budget(
-            &mut ir, &pending, &lane_work, &lane_work,
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv_with_budget(
+            &mut ir,
+            &pending,
+            &support_budget,
+            &geometry_budget,
+            &coupled_support_budget,
+            &geometry_budget,
         )
         .unwrap();
 
@@ -1882,11 +1975,13 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
         };
         assert!(!missing(successful));
         assert!(missing(failed));
+        // Two fits for the successful lane; the failed lane takes one attempt
+        // from its chart alone and one with its serialized opposite lane.
+        assert_eq!(support_budget.remaining(), 4);
     });
 }
 
+mod completion_order;
 mod support_repair;
 
 mod deltas;
-mod equivalence;
-mod lane_work;
