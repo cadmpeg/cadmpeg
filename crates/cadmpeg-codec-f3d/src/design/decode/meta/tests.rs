@@ -1481,3 +1481,58 @@ fn a_member_meta_scope_matches_its_decoded_bulk_sibling() {
         "role-b/reference-0/occurrence-0@Design@1/BulkStream.dat"
     ));
 }
+
+#[test]
+fn only_one_row_with_one_record_registers_the_settings_record() {
+    let meta = |rows: Vec<Vec<u64>>| crate::metastream::MetaStream {
+        types: rows
+            .into_iter()
+            .map(|ids| {
+                crate::design::test_support::design_type(
+                    super::ASSET_SETTINGS_TYPE_GUID,
+                    None,
+                    18,
+                    "CommonData",
+                    ids,
+                )
+            })
+            .collect(),
+        records: Vec::new(),
+        secondary_records: Vec::new(),
+    };
+    assert_eq!(
+        super::registered_asset_settings(&meta(vec![vec![4]])),
+        super::AssetSettingsRegistration::Record(4)
+    );
+    assert_eq!(
+        super::registered_asset_settings(&meta(vec![vec![]])),
+        super::AssetSettingsRegistration::Unregistered
+    );
+    assert_eq!(
+        super::registered_asset_settings(&meta(vec![vec![4, 5]])),
+        super::AssetSettingsRegistration::Unregistered
+    );
+    assert_eq!(
+        super::registered_asset_settings(&meta(vec![vec![4], vec![4]])),
+        super::AssetSettingsRegistration::Unregistered
+    );
+    assert_eq!(
+        super::registered_asset_settings(&meta(Vec::new())),
+        super::AssetSettingsRegistration::Unregistered
+    );
+    let lower = crate::metastream::MetaStream {
+        types: vec![crate::design::test_support::design_type(
+            &super::ASSET_SETTINGS_TYPE_GUID.to_ascii_lowercase(),
+            None,
+            18,
+            "CommonData",
+            vec![4],
+        )],
+        records: Vec::new(),
+        secondary_records: Vec::new(),
+    };
+    assert_eq!(
+        super::registered_asset_settings(&lower),
+        super::AssetSettingsRegistration::Record(4)
+    );
+}

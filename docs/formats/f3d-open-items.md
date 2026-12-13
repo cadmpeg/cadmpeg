@@ -1231,6 +1231,14 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** Saves that differ in one view or display setting, compared at the separator and at the two records that the long run references.
 
+### DR-1265. `AssetSettings` record without a single registration
+
+**Question.** Which record is the `AssetSettings` record of a Design stream whose `MetaStream` type table has no row of type `23FD63FB-4EBE-4c85-A42B-5D9809AA3499`, more than one such row, or a row that lists no entity or more than one entity, and what does a stream state whose registered record holds no readable direction pair?
+
+**Known.** `f3d.md` §3.1 "**`AssetSettings` record index.**" gives the registered record. In a stream without a single registration, the decoder reads record 0 when it is the first indexed record or holds the `AssetSettings` key. When the registered record is missing or unreadable and record 0 stores a Z-up or Y-up pair, the decoder states that axis and charges `settings.up-axis-record-zero-assumed`.
+
+**Need.** Streams whose type table lists the `AssetSettings` type with no entity or with more than one entity, and streams whose registered record holds no direction pair, compared with the up axis the producer reports.
+
 ### DR-914. Layout of the OGS display scene
 
 **Question.** What is the layout of the members of `OGS.BlobFolder/OGS/DefaultScene/` (`world`, `stream_mesh_<n>`, `Fusion_mesh_<n>`), and what selects the numbers `<n>` in their names?
