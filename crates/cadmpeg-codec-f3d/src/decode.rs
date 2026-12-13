@@ -2707,13 +2707,7 @@ impl<'a> F3dDecodeSession<'a> {
             if geometry.is_none() {
                 self.unknowns.clear();
             }
-            let mut annotations = AnnotationBuilder::new();
-            for record in records.unwrap_or_default() {
-                for field in &record.derived_fields {
-                    annotations.derived(&record.id, field)?;
-                }
-            }
-            appearance_annotations(&self.ir, scan, annotations)?.build()
+            derived_only_annotations(&self.ir, &self.sketches, scan, &self.native, records)?
         };
         let mut admitted_entities = self.admitted_entities;
         decode_result(
@@ -4369,6 +4363,54 @@ fn note_source_annotation(
     }
 }
 
+fn mark_planar_z_noise_fields(
+    annotations: &mut AnnotationBuilder,
+    projected: &cadmpeg_ir::design::ids::SketchEntityId,
+    planar_z_noise: Option<[f64; 3]>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    // Admitted z noise is read as zero, so the projected endpoints are
+    // derived rather than byte-exact.
+    if planar_z_noise.is_some() {
+        for field in ["geometry.start", "geometry.end"] {
+            annotations.derived(projected, field)?;
+        }
+    }
+    Ok(())
+}
+
+fn derived_only_annotations(
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    let mut annotations = AnnotationBuilder::new();
+    for record in brep.unwrap_or_default() {
+        for field in &record.derived_fields {
+            annotations.derived(&record.id, field)?;
+        }
+    }
+    if native
+        .sketch_curve_identities
+        .iter()
+        .any(|entity| entity.planar_z_noise.is_some())
+    {
+        let mut entities_by_native = std::collections::HashMap::new();
+        for entity in &sketches.entities {
+            if let Some(native_ref) = entity.native_ref.as_deref() {
+                entities_by_native.entry(native_ref).or_insert(entity.id());
+            }
+        }
+        for entity in &native.sketch_curve_identities {
+            if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
+                mark_planar_z_noise_fields(&mut annotations, projected, entity.planar_z_noise)?;
+            }
+        }
+    }
+    Ok(appearance_annotations(ir, scan, annotations)?.build())
+}
+
 fn populate_annotations(
     ir: &CadIr,
     sketches: &crate::design::sketches::Sketches,
@@ -4585,13 +4627,7 @@ fn populate_annotations(
             note!(&entity.id, "sketch_curve");
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_entity");
-                // Admitted z noise is read as zero, so the projected
-                // endpoints are derived rather than byte-exact.
-                if entity.planar_z_noise.is_some() {
-                    for field in ["geometry.start", "geometry.end"] {
-                        annotations.derived(*projected, field)?;
-                    }
-                }
+                mark_planar_z_noise_fields(&mut annotations, projected, entity.planar_z_noise)?;
             }
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
