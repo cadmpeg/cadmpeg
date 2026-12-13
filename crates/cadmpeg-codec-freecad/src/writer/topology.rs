@@ -57,7 +57,7 @@ impl Shapes {
         let tolerance = vertex.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok(self.add(
             id,
-            format!("Ve\n{tolerance}\n{} {} {}\n0 0\n\n", p.x, p.y, p.z),
+            format!("Ve\n{tolerance:?}\n{:?} {:?} {:?}\n0 0\n\n", p.x, p.y, p.z),
             vec![],
         ))
     }
@@ -89,13 +89,16 @@ impl Shapes {
                 let p = line.origin().get();
                 let d = Vector3::from(line.direction());
                 (
-                    format!("1 {} {} {} {} {} {}\n", p.x, p.y, p.z, d.x, d.y, d.z),
+                    format!(
+                        "1 {:?} {:?} {:?} {:?} {:?} {:?}\n",
+                        p.x, p.y, p.z, d.x, d.y, d.z
+                    ),
                     None,
                 )
             }
             SolvedCurveGeometry::Circle(circle) => (
                 format!(
-                    "2 {} {}\n",
+                    "2 {} {:?}\n",
                     frame(circle.center().get(), circle.frame()),
                     circle.radius().get()
                 ),
@@ -103,7 +106,7 @@ impl Shapes {
             ),
             SolvedCurveGeometry::Ellipse(c) => (
                 format!(
-                    "3 {} {} {}\n",
+                    "3 {} {:?} {:?}\n",
                     frame(c.center().get(), c.frame()),
                     c.major_radius().get(),
                     c.minor_radius().get()
@@ -112,7 +115,7 @@ impl Shapes {
             ),
             SolvedCurveGeometry::Parabola(c) => (
                 format!(
-                    "4 {} {}\n",
+                    "4 {} {:?}\n",
                     frame(c.vertex().get(), c.frame()),
                     c.focal_distance().get()
                 ),
@@ -120,7 +123,7 @@ impl Shapes {
             ),
             SolvedCurveGeometry::Hyperbola(c) => (
                 format!(
-                    "5 {} {} {}\n",
+                    "5 {} {:?} {:?}\n",
                     frame(c.center().get(), c.frame()),
                     c.major_radius().get(),
                     c.minor_radius().get()
@@ -139,10 +142,10 @@ impl Shapes {
                 );
                 for (index, point) in points.iter().enumerate() {
                     let p = point.get();
-                    write!(text, "{} {} {} ", p.x, p.y, p.z)
+                    write!(text, "{:?} {:?} {:?} ", p.x, p.y, p.z)
                         .map_err(|_| unsupported("BREP text"))?;
                     if let Some(weights) = &weights {
-                        write!(text, "{} ", weights[index].get())
+                        write!(text, "{:?} ", weights[index].get())
                             .map_err(|_| unsupported("BREP text"))?;
                     }
                 }
@@ -196,7 +199,7 @@ impl Shapes {
         Ok(self.add(
             id,
             format!(
-                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n0\n\n",
+                "Ed\n{tolerance:?} 1 1 0\n1 {} 0 {:?} {:?}\n0\n\n",
                 self.curves.len(),
                 range[0],
                 range[1]
@@ -231,7 +234,7 @@ impl Shapes {
                     format!("1 {}\n", frame(p.origin().get(), p.frame()))
                 }
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => format!(
-                    "2 {} {}\n",
+                    "2 {} {:?}\n",
                     frame(c.origin().get(), c.frame()),
                     c.radius().get()
                 ),
@@ -239,19 +242,19 @@ impl Shapes {
                     if c.ratio().get() == 1.0 =>
                 {
                     format!(
-                        "3 {} {} {}\n",
+                        "3 {} {:?} {:?}\n",
                         frame(c.origin().get(), c.frame()),
                         c.radius().get(),
                         c.half_angle().get()
                     )
                 }
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(c)) => format!(
-                    "4 {} {}\n",
+                    "4 {} {:?}\n",
                     frame(c.center().get(), c.frame()),
                     c.radius().get()
                 ),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(c)) => format!(
-                    "5 {} {} {}\n",
+                    "5 {} {:?} {:?}\n",
                     frame(c.center().get(), c.frame()),
                     c.major_radius().get(),
                     c.minor_radius().get()
@@ -279,10 +282,10 @@ impl Shapes {
                                 .pole(u, v)
                                 .ok_or_else(|| unsupported("missing surface pole"))?
                                 .get();
-                            write!(text, "{} {} {} ", p.x, p.y, p.z)
+                            write!(text, "{:?} {:?} {:?} ", p.x, p.y, p.z)
                                 .map_err(|_| unsupported("BREP text"))?;
                             if let Some(weight) = surface.weight(u, v) {
-                                write!(text, "{} ", weight.get())
+                                write!(text, "{:?} ", weight.get())
                                     .map_err(|_| unsupported("BREP text"))?;
                             }
                         }
@@ -334,7 +337,7 @@ impl Shapes {
             faces.push((
                 self.add(
                     face.id.as_str(),
-                    format!("Fa\n0 {tolerance} {surface_index} 0\n\n"),
+                    format!("Fa\n0 {tolerance:?} {surface_index} 0\n\n"),
                     wires,
                 ),
                 if reversed {
@@ -460,7 +463,7 @@ fn knots(values: &[f64]) -> (String, usize) {
         while index < values.len() && values[index] == value {
             index += 1;
         }
-        text.push_str(&value.to_string());
+        text.push_str(&format!("{value:?}"));
         text.push(' ');
         text.push_str(&(index - start).to_string());
         text.push(' ');
@@ -478,7 +481,7 @@ fn frame(point: Point3, frame: &OrthonormalFrame3) -> String {
         normal.x * reference.y - normal.y * reference.x,
     );
     format!(
-        "{} {} {} {} {} {} {} {} {} {} {} {}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         point.x,
         point.y,
         point.z,
@@ -548,7 +551,7 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<WrittenBody, CodecError> {
                 .affine_rows()
                 .into_iter()
                 .flatten()
-                .map(|value| value.to_string())
+                .map(|value| format!("{value:?}"))
                 .collect::<Vec<_>>()
                 .join(" ");
             (format!("1\n1 {values}\n"), 1)
@@ -587,6 +590,18 @@ mod tests {
 
     fn close(actual: [f64; 2], expected: [f64; 2]) -> bool {
         (actual[0] - expected[0]).abs() < 1e-9 && (actual[1] - expected[1]).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_small_real_is_written_in_exponent_form() {
+        let text = frame(
+            Point3::new(6.982_962_677_686_268e-14, 0.0, -20.000_000_000_000_004),
+            &OrthonormalFrame3::IDENTITY,
+        );
+        assert!(
+            text.starts_with("6.982962677686268e-14 0.0 -20.000000000000004 "),
+            "{text}"
+        );
     }
 
     #[test]

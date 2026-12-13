@@ -132,6 +132,88 @@ pub(super) fn placement(
     Ok(())
 }
 
+/// The `App::Origin` feature types and roles, in the order `App::Origin`
+/// lists them, with the rotation of each origin feature.
+pub(super) const ORIGIN: [(&str, &str, [f64; 4]); 7] = [
+    ("App::Line", "X_Axis", [0.0, 0.0, 0.0, 1.0]),
+    (
+        "App::Line",
+        "Y_Axis",
+        [0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2],
+    ),
+    (
+        "App::Line",
+        "Z_Axis",
+        [0.0, -FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2],
+    ),
+    ("App::Plane", "XY_Plane", [0.0, 0.0, 0.0, 1.0]),
+    (
+        "App::Plane",
+        "XZ_Plane",
+        [FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2],
+    ),
+    ("App::Plane", "YZ_Plane", [0.5, 0.5, 0.5, 0.5]),
+    ("App::Point", "Origin", [0.0, 0.0, 0.0, 1.0]),
+];
+const FRAC_1_SQRT_2: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+pub(super) fn quaternion_placement(rotation: [f64; 4]) -> FcstdPropertyValue {
+    value(
+        "PropertyPlacement",
+        &[
+            ("Px", "0".into()),
+            ("Py", "0".into()),
+            ("Pz", "0".into()),
+            ("Q0", rotation[0].to_string()),
+            ("Q1", rotation[1].to_string()),
+            ("Q2", rotation[2].to_string()),
+            ("Q3", rotation[3].to_string()),
+        ],
+        vec![],
+    )
+}
+
+/// The `App::Origin` that `FreeCAD` requires of an `App::Part`.
+fn part_origin(builder: &mut FcstdDocumentBuilder, part: &str) -> Result<(), CodecError> {
+    let origin = format!("{part}_Origin");
+    builder.add_object(&origin, "App::Origin")?;
+    let mut features = Vec::new();
+    for (type_name, role, rotation) in ORIGIN {
+        let feature = format!("{part}_{type_name}_{role}").replace("::", "_");
+        builder.add_object(&feature, type_name)?;
+        builder.add_property(
+            &feature,
+            "Role",
+            "App::PropertyString",
+            vec![FcstdPropertyValue::attribute("String", "value", role)],
+        )?;
+        builder.add_property(
+            &feature,
+            "Placement",
+            "App::PropertyPlacement",
+            vec![quaternion_placement(rotation)],
+        )?;
+        features.push(FcstdPropertyValue::attribute("Link", "value", &feature));
+    }
+    builder.add_property(
+        &origin,
+        "OriginFeatures",
+        "App::PropertyLinkList",
+        vec![value(
+            "LinkList",
+            &[("count", features.len().to_string())],
+            features,
+        )],
+    )?;
+    builder.add_property(
+        part,
+        "Origin",
+        "App::PropertyLink",
+        vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
+    )?;
+    Ok(())
+}
+
 pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
     let mut builder = FcstdDocumentBuilder::new("Model");
@@ -233,6 +315,7 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
             )
             .collect::<Vec<_>>();
         group(&mut builder, name, &children)?;
+        part_origin(&mut builder, name)?;
         dropped(
             &mut losses,
             definition.id.as_str(),

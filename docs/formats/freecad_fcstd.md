@@ -2768,7 +2768,9 @@ Topology synthesis applies when the input has no design history. Each supported 
 becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
 placement is stored in the root shape location and the `Placement` property. Product
 definitions become `App::Part` containers; occurrences become `App::Link` objects with
-`LinkedObject` and `LinkPlacement`. `GuiDocument.xml` stores body RGB color,
+`LinkedObject` and `LinkPlacement`. Each `App::Part` has its `App::Origin` with the
+three axes, the three planes and the origin point, because `FreeCAD` refuses to
+recompute a part without an origin. `GuiDocument.xml` stores body RGB color,
 transparency, and visibility. RGB channels have eight-bit precision; transparency is a
 percentage.
 
@@ -2783,7 +2785,11 @@ and equal ends give one full turn. A non-periodic NURBS curve uses its knot doma
 its first and last control points are the end vertices. Each vertex must lie on the
 carrier within the larger of the edge and vertex tolerances. Closed circles and ellipses
 without vertices use a full turn. `fcstd/writer.interval-assumed` names each derived or
-assumed interval. Partial boundaries, non-face shell members, and unsupported carriers
+assumed interval. The text writes each real number in the shortest form that reads
+back to the same value, with an exponent below magnitude `1e-5`; the OCCT reader
+refuses long decimal tokens. Each shape record ends its geometry lines with an empty
+line, because the OCCT reader reads the face triangulation marker from the character
+that follows the face line. Partial boundaries, non-face shell members, and unsupported carriers
 omit the affected body with `fcstd/writer.record-omitted`. The same code names unwritten
 topology and geometry, product fields, face display fields, and reduced color precision.
 The export arena vocabulary reports omitted features, PMI, materials, drawings, pcurves,
