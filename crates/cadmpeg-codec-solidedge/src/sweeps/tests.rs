@@ -128,7 +128,7 @@ fn a_sweep_without_a_section_stays_unresolved() {
     let result = decode(sweep_document(Some((&PATH_FRAME, &path())), None));
     assert!(matches!(
         operation(&result),
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
