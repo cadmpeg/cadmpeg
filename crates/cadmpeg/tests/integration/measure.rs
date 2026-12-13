@@ -79,7 +79,6 @@ fn measure_text(args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-#[cfg(any(feature = "step", feature = "iges", feature = "fcstd"))]
 /// Assert a measured quantity within its numeric error plus the test floor
 /// relative to `max(|expected|, scale)`.
 fn assert_measured(quantity: &Value, expected: f64, scale: f64) {
