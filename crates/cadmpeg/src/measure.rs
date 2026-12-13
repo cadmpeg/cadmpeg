@@ -10,6 +10,7 @@
 mod args;
 pub(crate) mod geometry_diff;
 mod history;
+mod mesh;
 mod render;
 mod surface_diff;
 
@@ -58,6 +59,12 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) options: DecodeOptions,
     pub(crate) profile: WorkProfile,
     pub(crate) density: Option<cadmpeg_measure::Density>,
+    /// Tessellate every body in scope and report each face.
+    pub(crate) mesh: bool,
+    /// Chord deviation of `--mesh`, in model length units.
+    pub(crate) chord: Option<f64>,
+    /// Angular tolerance of `--mesh`, in radians.
+    pub(crate) angle: Option<f64>,
     /// Refuse a measurement that charges `measure:output.empty`.
     pub(crate) reject_empty: bool,
     pub(crate) history: &'a HistoryArgs,
@@ -78,6 +85,8 @@ struct MeasureBody<'a> {
     state: Option<&'a history::MeasuredState>,
     #[serde(flatten)]
     report: &'a MeasureReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mesh: Option<&'a mesh::MeshReport>,
 }
 
 /// The `measure` body of a command report.
@@ -155,12 +164,22 @@ pub(crate) fn measure(
         if let Some(note) = command.selection.empty_note(&report) {
             eprintln!("{note}");
         }
+        let mesh_report = command.mesh.then(|| {
+            mesh::diagnose(
+                &loaded.ir,
+                &selection,
+                &report,
+                command.chord,
+                command.angle,
+            )
+        });
         let payload = MeasurePayload {
             load: loaded.load_reports(),
             measure: MeasureBody {
                 input: input_summary(&loaded),
                 state: selected.as_ref(),
                 report: &report,
+                mesh: mesh_report.as_ref(),
             },
         };
         write_json_report(command.path, command.report, "measure", &payload)?;
@@ -179,6 +198,9 @@ pub(crate) fn measure(
                     writeln!(stdout, "{}", state.line())?;
                 }
                 render::text(&mut stdout, &report)?;
+                if let Some(mesh_report) = &mesh_report {
+                    mesh::write_text(&mut stdout, mesh_report)?;
+                }
             }
         }
         Ok(ExitCode::SUCCESS)

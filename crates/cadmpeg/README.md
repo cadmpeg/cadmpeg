@@ -195,7 +195,7 @@ cadmpeg diff part.step part_rt.step --geometry
 cadmpeg diff part.step part_rt.step --geometry --tsv
 ```
 
-Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
+Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. A paired body whose face the tessellator refuses or whose refinement stops early is named in the text and in `geometry.surface_diagnostics`, with the face ID and the reason. The cause remains `compare.surface-unverified`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
 
 ## Measure models
 
@@ -205,6 +205,7 @@ Area, volume, centroid, bounding box, shell closure, and orientation compare wit
 cadmpeg measure part.step
 cadmpeg measure part.step --faces --kind cylinder --tsv
 cadmpeg measure part.step --face face#46 --json
+cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25
 ```
 
 Selection and filtering:
@@ -221,6 +222,8 @@ Face rows report carrier kind and parameters, trimmed area, boundary and seam le
 `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one of `--faces`, `--edges`, or `--surfaces`. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
 
 With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `status`). TSV keeps its columns. `status` is `current`, `stale`, `failed`, or `none`. A status other than `current` writes a warning to standard error and exits 0. `--reject-stale` exits 1 with `stale_state_rejected`. Passed alone, `--reject-stale` exits 1 when any current state is not `current`.
+
+`--mesh` tessellates every body in scope and writes `measure.mesh`. `--chord FLOAT` is the chord deviation in model length units (default `0.01`). `--angle FLOAT` is the angular tolerance in radians (default `0.25`). Both require `--mesh`. Each value is finite and greater than 0; any other value exits `2`. Each face row has `body`, `face`, `status` (`meshed`, `exhausted`, or `refused`), `triangles`, `vertices`, `max_boundary_deviation` when the face has a mesh, and `reason` when the tessellator refuses the face or stops refinement early. `mesh.summary` counts faces, the three statuses, triangles, and vertices. `mesh.chord` and `mesh.angle` record the tolerances; `angle` is in radians. `--body`, `--occurrence`, and `--instances` limit the bodies. A face, edge, or surface selector leaves those bodies in the mesh. The command exits `0` when a face is refused. `--tsv` prints the measure table. The mesh section is in the text output and in the JSON report.
 
 ## Inputs and outputs
 

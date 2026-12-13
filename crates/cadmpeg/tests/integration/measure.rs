@@ -188,6 +188,7 @@ mod history;
 #[cfg(feature = "iges")]
 mod iges;
 mod instances;
+mod mesh;
 #[cfg(feature = "step")]
 mod occurrence;
 

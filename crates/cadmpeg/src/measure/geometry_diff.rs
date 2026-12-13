@@ -39,6 +39,7 @@ pub(crate) struct GeometryDiff {
     a: MeasureReport,
     b: MeasureReport,
     comparison: Comparison,
+    surface_diagnostics: Vec<super::surface_diff::SurfaceDiagnostic>,
 }
 
 /// The `geometry` member of a `diff` report.
@@ -47,6 +48,12 @@ pub(crate) struct GeometryBody<'a> {
     a: MeasureBody<'a>,
     b: MeasureBody<'a>,
     comparison: &'a Comparison,
+    #[serde(skip_serializing_if = "empty_diagnostics")]
+    surface_diagnostics: &'a [super::surface_diff::SurfaceDiagnostic],
+}
+
+fn empty_diagnostics(items: &&[super::surface_diff::SurfaceDiagnostic]) -> bool {
+    items.is_empty()
 }
 
 /// The TSV header of the comparison table.
@@ -114,8 +121,20 @@ impl GeometryDiff {
         }) {
             comparison.add_inconclusive_cause(CompareCause::IncompleteDecode);
         }
-        super::surface_diff::compare_surfaces(left, right, &a, &b, &args.compare, &mut comparison);
-        Ok(Self { a, b, comparison })
+        let surface_diagnostics = super::surface_diff::compare_surfaces(
+            left,
+            right,
+            &a,
+            &b,
+            &args.compare,
+            &mut comparison,
+        );
+        Ok(Self {
+            a,
+            b,
+            comparison,
+            surface_diagnostics,
+        })
     }
 
     /// The comparison verdict.
@@ -134,13 +153,16 @@ impl GeometryDiff {
                 input: input_summary(left),
                 state: None,
                 report: &self.a,
+                mesh: None,
             },
             b: MeasureBody {
                 input: input_summary(right),
                 state: None,
                 report: &self.b,
+                mesh: None,
             },
             comparison: &self.comparison,
+            surface_diagnostics: &self.surface_diagnostics,
         }
     }
 
@@ -186,6 +208,21 @@ impl GeometryDiff {
             writeln!(out, "  pair {} = {}{marker}", pair.a(), pair.b())?;
             for row in pair.quantities() {
                 writeln!(out, "    {}", row_text(row))?;
+            }
+            for diagnostic in self
+                .surface_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.a == pair.a() && diagnostic.b == pair.b())
+            {
+                writeln!(
+                    out,
+                    "    surface {} {} face {} {}: {}",
+                    diagnostic.side,
+                    diagnostic.body,
+                    diagnostic.face,
+                    diagnostic.status,
+                    diagnostic.reason,
+                )?;
             }
         }
         for (label, ids) in [
