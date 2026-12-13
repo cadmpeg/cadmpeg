@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -25,7 +25,7 @@ use cadmpeg_ir::SourceFidelity;
 
 use super::{recover, write, Omissions};
 use crate::dialect::FcstdDialect;
-use crate::native::{DocumentFacts, EntryRecord};
+use crate::native::{DocumentFacts, EntryEncoding, EntryFacts, StoredEntry};
 use crate::persistence::Vocabulary;
 
 /// What resolving a [`cadmpeg_ir::codec::write::target::TargetRequest`] against the source decided.
@@ -51,7 +51,7 @@ pub(super) struct Resolution<'a> {
     target: DialectId,
     document_xml: String,
     /// The other retained entries that read, each name once, in arena order.
-    entries: Vec<EntryRecord>,
+    entries: Vec<Retained>,
     omitted: Omissions,
     /// Names of the archive members `omitted` already names by their entry
     /// record.
@@ -87,7 +87,7 @@ impl<'a> Resolution<'a> {
         &self.document_xml
     }
 
-    pub(super) fn entries(&self) -> &[EntryRecord] {
+    pub(super) fn entries(&self) -> &[Retained] {
         &self.entries
     }
 
@@ -110,7 +110,8 @@ const PATCH_ONLY: &str =
      declares";
 
 /// Patch an available `FCStd` graph, or construct schema 4 from neutral topology
-/// when the input has no retained `FCStd` graph.
+/// when the input has no retained `FCStd` graph or is a geometry-depth decode
+/// with bodies.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -118,7 +119,8 @@ pub(crate) fn plan(
 ) -> Result<ExportBody, CodecError> {
     if input.ir.native.namespace("fcstd").is_none_or(|namespace| {
         !input.ir.geometry.bodies.is_empty()
-            && namespace.arenas().get("entries").is_none_or(Vec::is_empty)
+            && (input.ir.scope() == DecodeDepth::Geometry.scope()
+                || namespace.arenas().get("entries").is_none_or(Vec::is_empty))
     }) {
         return super::synthesis::plan(input, resolved);
     }
@@ -318,7 +320,7 @@ pub(super) fn retained_baseline<'a>(
         return Ok(None);
     };
     let mut omitted = Omissions::default();
-    let (records, unreadable) = super::read_arena::<EntryRecord>(ctx, namespace, "entries")?;
+    let (records, unreadable) = read_entries(ctx, namespace)?;
     let omitted_members = entry_names(ctx, namespace, &unreadable);
     for id in unreadable {
         omitted.push(super::UNREADABLE_ENTRY, id);
@@ -338,11 +340,11 @@ pub(super) fn retained_baseline<'a>(
     let Some(document_xml) = document_xml else {
         return Ok(None);
     };
-    let Some((document, schema_version, vocabulary)) = read_declaration(ctx, document_xml.data())?
-    else {
+    let document_xml = document_xml.expanded(ctx)?;
+    let Some((document, schema_version, vocabulary)) = read_declaration(ctx, &document_xml)? else {
         return Ok(None);
     };
-    let Ok(document_xml) = String::from_utf8(document_xml.data().to_vec()) else {
+    let Ok(document_xml) = String::from_utf8(document_xml.into_owned()) else {
         return Ok(None);
     };
     Ok(Some(Resolution {
@@ -357,6 +359,96 @@ pub(super) fn retained_baseline<'a>(
         omitted,
         omitted_members,
     }))
+}
+
+/// A retained entry whose bytes check, and the CRC-32 of its bytes.
+#[derive(Debug)]
+pub(super) struct Retained {
+    entry: StoredEntry,
+    crc32: u32,
+}
+
+impl Retained {
+    /// The entry's stored `data`, which `encoding` states the bytes by.
+    pub(super) fn data(&self) -> &[u8] {
+        self.entry.data()
+    }
+
+    pub(super) const fn encoding(&self) -> EntryEncoding {
+        self.entry.encoding()
+    }
+
+    pub(super) const fn crc32(&self) -> u32 {
+        self.crc32
+    }
+
+    /// The entry's bytes, expanded under the session limits of `ctx` where
+    /// the record stores them deflated.
+    pub(super) fn expanded(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<std::borrow::Cow<'_, [u8]>, CodecError> {
+        match self.entry.encoding() {
+            EntryEncoding::Raw => Ok(std::borrow::Cow::Borrowed(self.entry.data())),
+            EntryEncoding::Deflate => cadmpeg_container::compression::inflate_deflate_owned(
+                ctx,
+                cadmpeg_core::decode::View::over_retained(self.entry.data()),
+                cadmpeg_core::decode::ExpandSpec::Exact(self.entry.byte_len()),
+            )
+            .map(std::borrow::Cow::Owned),
+        }
+    }
+}
+
+impl EntryFacts for Retained {
+    fn id(&self) -> &str {
+        self.entry.id()
+    }
+    fn name(&self) -> &str {
+        self.entry.name()
+    }
+    fn byte_len(&self) -> u64 {
+        self.entry.byte_len()
+    }
+    fn sha256(&self) -> &str {
+        self.entry.sha256()
+    }
+}
+
+/// The entry records of `namespace` whose bytes check, each checked on a
+/// worker thread, and the ids of the others, both in arena order.
+fn read_entries(
+    ctx: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+) -> Result<(Vec<Retained>, Vec<String>), CodecError> {
+    let ids = namespace
+        .arenas()
+        .get("entries")
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id);
+    let mut read = Vec::new();
+    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<StoredEntry>(ctx, "entries")) {
+        match record {
+            Ok(record) => read.push((id, Some(record))),
+            Err(error) => {
+                super::recover(error.into())?;
+                read.push((id, None));
+            }
+        }
+    }
+    let checked = crate::parallel::ordered(&read, |(_, record)| {
+        record.as_ref().and_then(StoredEntry::check)
+    });
+    let mut records = Vec::with_capacity(read.len());
+    let mut unreadable = Vec::new();
+    for ((id, record), crc32) in read.into_iter().zip(checked) {
+        match (record, crc32) {
+            (Some(entry), Some(crc32)) => records.push(Retained { entry, crc32 }),
+            _ => unreadable.push(id.to_owned()),
+        }
+    }
+    Ok((records, unreadable))
 }
 
 /// The member names the entry records `ids` state, for each record whose

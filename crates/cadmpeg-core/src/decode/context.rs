@@ -64,7 +64,17 @@ impl<'a> DecodeContext<'a> {
         policy: &DecodePolicy,
         input_bytes: u64,
     ) -> Result<Self, CodecError> {
-        let ctx = Self::new(arena, policy, DecodeDepth::Design);
+        Self::for_loaded_input_with_demand(arena, policy, input_bytes, DecodeDemand::everything())
+    }
+
+    /// Admit a loaded input for validation with the consumer's decode demand.
+    pub fn for_loaded_input_with_demand(
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        input_bytes: u64,
+        demand: impl Into<DecodeDemand>,
+    ) -> Result<Self, CodecError> {
+        let ctx = Self::new(arena, policy, demand);
         ctx.budget
             .charge_input(input_bytes, "admit loaded input length")?;
         Ok(ctx)
@@ -161,6 +171,11 @@ impl<'a> DecodeContext<'a> {
     /// Returns whether the caller reads `product`.
     pub fn wants(&self, product: Product) -> bool {
         self.demand.wants(product)
+    }
+
+    /// Whether the caller reads the native namespace of `codec`.
+    pub fn wants_native(&self, codec: &str) -> bool {
+        self.demand.wants_native(codec)
     }
 
     /// Returns whether the caller requested only the container layer.

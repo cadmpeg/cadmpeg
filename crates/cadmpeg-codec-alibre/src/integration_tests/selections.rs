@@ -266,6 +266,7 @@ fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
             feature: Some(cut),
             from,
             piece: Some(wall),
+            side: None,
         }) = name_of_face(ir, piece)
         else {
             panic!("a piece of a split face");

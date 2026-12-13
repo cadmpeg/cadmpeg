@@ -145,6 +145,34 @@ fn inside(points: &[Uv], a: usize, b: usize, c: usize, p: usize) -> bool {
     cross2(pa, pb, pp) >= 0.0 && cross2(pb, pc, pp) >= 0.0 && cross2(pc, pa, pp) >= 0.0
 }
 
+/// What keeps the convex corner `b` of `a`, `b`, `c` from being an ear: a
+/// ring vertex in its triangle, or a ring segment across its diagonal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Blocker {
+    Vertex(usize),
+    Segment(usize, usize),
+}
+
+/// The first [`Blocker`] of the corner `b` of `a`, `b`, `c` in `ring`.
+fn blocker(points: &[Uv], ring: &[usize], [a, b, c]: [usize; 3]) -> Option<Blocker> {
+    if let Some(p) = ring
+        .iter()
+        .find(|p| **p != a && **p != b && **p != c && inside(points, a, b, c, **p))
+    {
+        return Some(Blocker::Vertex(*p));
+    }
+    // A bridged ring touches itself at its bridge ends, so an ear's
+    // diagonal must also stay clear of the rest of the ring.
+    let count = ring.len();
+    (0..count).find_map(|k| {
+        let (start, end) = (ring[k], ring[(k + 1) % count]);
+        let clear = [start, end].contains(&a)
+            || [start, end].contains(&c)
+            || !segments_cross(points[a], points[c], points[start], points[end]);
+        (!clear).then_some(Blocker::Segment(start, end))
+    })
+}
+
 /// The counterclockwise triangles of a region.
 pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> {
     let points = rings.points;
@@ -168,17 +196,30 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
     while ring.len() > 3 && points[ring[0]] == points[ring[ring.len() - 1]] {
         ring.pop();
     }
+    Ok(clip(points, ring))
+}
+
+/// The triangles of the counterclockwise `ring`, clipped one ear at a time:
+/// each time the first corner, from the start of the ring, that is an ear.
+///
+/// A corner keeps the [`Blocker`] that made it no ear until the blocker or
+/// the corner's neighbours leave the ring: until then it is still no ear.
+fn clip(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
+    let mut blockers: Vec<Option<Blocker>> = vec![None; ring.len()];
     let mut triangles = Vec::new();
     while ring.len() > 3 {
         let count = ring.len();
-        let mut best: Option<(usize, f64)> = None;
-        let mut clipped = None;
-        for at in 0..count {
-            let (a, b, c) = (
+        let corner = |at: usize| {
+            [
                 ring[(at + count - 1) % count],
                 ring[at],
                 ring[(at + 1) % count],
-            );
+            ]
+        };
+        let mut best: Option<(usize, f64)> = None;
+        let mut clipped = None;
+        for (at, blocked) in blockers.iter_mut().enumerate() {
+            let [a, b, c] = corner(at);
             let turn = cross2(points[a], points[b], points[c]);
             if turn <= 0.0 {
                 continue;
@@ -186,18 +227,10 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
             if best.is_none_or(|(_, largest)| turn > largest) {
                 best = Some((at, turn));
             }
-            // A bridged ring touches itself at its bridge ends, so an ear's
-            // diagonal must also stay clear of the rest of the ring.
-            if ring
-                .iter()
-                .all(|p| *p == a || *p == b || *p == c || !inside(points, a, b, c, *p))
-                && (0..count).all(|k| {
-                    let (start, end) = (ring[k], ring[(k + 1) % count]);
-                    [start, end].contains(&a)
-                        || [start, end].contains(&c)
-                        || !segments_cross(points[a], points[c], points[start], points[end])
-                })
-            {
+            if blocked.is_none() {
+                *blocked = blocker(points, &ring, [a, b, c]);
+            }
+            if blocked.is_none() {
                 clipped = Some(at);
                 break;
             }
@@ -205,20 +238,32 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
         // A ring with no clean ear is degenerate: clip its widest convex
         // corner, or its first corner, so that clipping ends.
         let at = clipped.or(best.map(|(at, _)| at)).unwrap_or(0);
-        let (a, b, c) = (
-            ring[(at + count - 1) % count],
-            ring[at],
-            ring[(at + 1) % count],
-        );
+        let [a, b, c] = corner(at);
         if cross2(points[a], points[b], points[c]) > 0.0 {
             triangles.push([a, b, c]);
         }
         ring.remove(at);
+        blockers.remove(at);
+        let gone = [
+            Blocker::Vertex(b),
+            Blocker::Segment(a, b),
+            Blocker::Segment(b, a),
+            Blocker::Segment(b, c),
+            Blocker::Segment(c, b),
+        ];
+        for blocker in &mut blockers {
+            if blocker.is_some_and(|blocker| gone.contains(&blocker)) {
+                *blocker = None;
+            }
+        }
+        let after = at % ring.len();
+        blockers[after] = None;
+        blockers[(after + ring.len() - 1) % ring.len()] = None;
     }
     if ring.len() == 3 && cross2(points[ring[0]], points[ring[1]], points[ring[2]]) > 0.0 {
         triangles.push([ring[0], ring[1], ring[2]]);
     }
-    Ok(triangles)
+    triangles
 }
 
 #[cfg(test)]

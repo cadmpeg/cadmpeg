@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Barrier, Mutex};
 use std::time::Duration;
 
+use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
 use crate::CodecError;
 
 use super::super::{
     Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit,
-    ResourceLimits,
+    ResourceLimits, Rollback,
 };
+use super::{ForkOptions, Forked};
 
 /// One resource operation of an item.
 #[derive(Debug, Clone, Copy)]
@@ -309,4 +313,373 @@ fn companion_requests_run_on_the_session() {
             Some(("d".to_owned(), 4))
         ]
     );
+}
+
+/// A pool of `threads` workers that stay while the test runs.
+fn worker_pool(threads: usize) -> WorkerPool {
+    WorkerPool::new(threads, Duration::from_secs(60))
+}
+
+fn entities(ctx: &DecodeContext<'_>) -> u64 {
+    ctx.budget.state().entities
+}
+
+/// The forks of `items` on `pool`, under `options`, weighed by `weigh`.
+fn fan_out<'i, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    pool: &WorkerPool,
+    options: ForkOptions,
+    items: &'i [I],
+    weigh: impl Fn(&I) -> u64,
+    fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
+) -> Vec<Forked<T>> {
+    let no_task = None::<fn(&DecodeContext<'_>) -> Option<()>>;
+    ctx.fan_out(pool, options, items, weigh, fork, no_task).0
+}
+
+/// Commits `forks` in order, then runs the items past the last committed
+/// one on `ctx`, in order.
+fn commit_in_order<I, T>(
+    ctx: &DecodeContext<'_>,
+    forks: Vec<Forked<T>>,
+    items: &[I],
+    run: impl Fn(&DecodeContext<'_>, &I) -> T,
+) -> Vec<T> {
+    let mut results: Vec<T> = forks
+        .into_iter()
+        .map_while(|forked| ctx.commit_fork(&forked).then_some(forked.value))
+        .collect();
+    while let Some(item) = items.get(results.len()) {
+        results.push(run(ctx, item));
+    }
+    results
+}
+
+fn options(workers: usize, max_inflight_weight: Option<u64>) -> ForkOptions {
+    ForkOptions {
+        workers,
+        max_inflight_weight,
+    }
+}
+
+/// A transaction that charges `entities`, then returns `Ok` or `Err`.
+fn transaction(ctx: &DecodeContext<'_>, entities: u64, keep: bool) -> Result<(), Rollback<String>> {
+    let arena = DecodeArena::new();
+    ctx.try_transaction(&arena, |local| {
+        local
+            .charge_entities(entities, "transaction entities")
+            .map_err(|error| error.to_string())?;
+        if keep {
+            Ok(())
+        } else {
+            Err("rolled back".to_owned())
+        }
+    })
+}
+
+#[test]
+fn a_transaction_commits_only_work_that_returns_ok_without_refusal() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(
+        &arena,
+        &policy(100, 1 << 20, 1 << 20, 8),
+        DecodeDepth::Design,
+    );
+    assert_eq!(transaction(&ctx, 40, true), Ok(()));
+    assert_eq!(entities(&ctx), 40);
+    assert_eq!(
+        transaction(&ctx, 30, false),
+        Err(Rollback::Failed("rolled back".to_owned()))
+    );
+    assert_eq!(entities(&ctx), 40);
+    assert_eq!(transaction(&ctx, 61, true), Err(Rollback::Unfit));
+    assert_eq!(entities(&ctx), 40);
+    assert_eq!(ctx.resource_refusal(), None);
+    assert_eq!(transaction(&ctx, 60, true), Ok(()));
+    assert_eq!(entities(&ctx), 100);
+}
+
+/// Each item tries 60 of 100 entities in a transaction that rolls back,
+/// then keeps 40. The forks commit both items only where the rolled-back
+/// draws return to the pool.
+#[test]
+fn a_rolled_back_transaction_on_a_fork_gives_its_draws_back_to_the_pool() {
+    let arena = DecodeArena::new();
+    let limits = policy(100, 1 << 20, 1 << 20, 8);
+    let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+    let item = |ctx: &DecodeContext<'_>, _: &u8| {
+        let tried = transaction(ctx, 60, false);
+        (tried, ctx.charge_entities(40, "kept").is_ok())
+    };
+    let items = [0_u8, 1];
+    let forks = fan_out(
+        &ctx,
+        &worker_pool(0),
+        options(2, None),
+        &items,
+        |_| 0,
+        |ctx, item_| Some(item(ctx, item_)),
+    );
+    assert_eq!(forks.len(), 2);
+    let results = commit_in_order(&ctx, forks, &items, item);
+    let failed = Err(Rollback::Failed("rolled back".to_owned()));
+    assert_eq!(results, [(failed.clone(), true), (failed, true)]);
+    assert_eq!(entities(&ctx), 80);
+}
+
+/// Two items each try to keep 75 of 100 entities in a transaction, at the
+/// same time on two threads. The pool admits one of them; the other
+/// abandons its fork, and the outcome is that of running them in order.
+#[test]
+fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
+    let arena = DecodeArena::new();
+    let limits = policy(100, 1 << 20, 1 << 20, 8);
+    let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+    let pool = worker_pool(1);
+    let barrier = Barrier::new(2);
+    let held = AtomicU64::new(0);
+    let most = AtomicU64::new(0);
+    let items = [0_u8, 1];
+    let forks = fan_out(
+        &ctx,
+        &pool,
+        options(2, None),
+        &items,
+        |_| 0,
+        |ctx, _| {
+            let arena = DecodeArena::new();
+            let result = ctx.try_transaction(&arena, |local| {
+                let kept = local.charge_entities(75, "speculative entities").is_ok();
+                if kept {
+                    most.fetch_max(held.fetch_add(75, Ordering::SeqCst) + 75, Ordering::SeqCst);
+                }
+                barrier.wait();
+                if kept {
+                    held.fetch_sub(75, Ordering::SeqCst);
+                    Ok(())
+                } else {
+                    Err(())
+                }
+            });
+            Some(result)
+        },
+    );
+    assert!(forks.len() <= 1);
+    let results = commit_in_order(&ctx, forks, &items, |ctx, _| {
+        let arena = DecodeArena::new();
+        ctx.try_transaction(&arena, |local| {
+            local
+                .charge_entities(75, "speculative entities")
+                .map_err(|_| ())
+        })
+    });
+    assert_eq!(most.into_inner(), 75);
+    assert_eq!(results, [Ok(()), Err(Rollback::Unfit)]);
+    assert_eq!(entities(&ctx), 75);
+    assert_eq!(ctx.resource_refusal(), None);
+}
+
+/// A transaction that a limit refuses on a fork commits with the fork
+/// where the session refuses it too.
+#[test]
+fn a_transaction_refused_on_a_fork_commits_where_the_session_refuses_it() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(
+        &arena,
+        &policy(100, 1 << 20, 1 << 20, 8),
+        DecodeDepth::Design,
+    );
+    let item = |ctx: &DecodeContext<'_>, &entities: &u64| transaction(ctx, entities, true);
+    let items = [10_u64, 101, 5];
+    let forks = fan_out(
+        &ctx,
+        &worker_pool(0),
+        options(3, None),
+        &items,
+        |_| 0,
+        |ctx, entities| Some(item(ctx, entities)),
+    );
+    assert_eq!(forks.len(), 3);
+    let results = commit_in_order(&ctx, forks, &items, item);
+    assert_eq!(results, [Ok(()), Err(Rollback::Unfit), Ok(())]);
+    assert_eq!(entities(&ctx), 15);
+}
+
+/// Items run through transactions that keep or roll back their charges.
+#[test]
+fn random_transactions_match_the_items_run_in_order() {
+    let mut random = Random(0x7a11);
+    for case in 0..48 {
+        let count = random.below(16) + 1;
+        let items: Vec<(Vec<(u64, bool)>, u64)> = (0..count)
+            .map(|_| {
+                let tries = (0..=random.below(3))
+                    .map(|_| (random.below(12), random.below(3) > 0))
+                    .collect();
+                (tries, random.below(6))
+            })
+            .collect();
+        let item = |ctx: &DecodeContext<'_>, (tries, kept): &(Vec<(u64, bool)>, u64)| {
+            let tried: Vec<_> = tries
+                .iter()
+                .map(|&(entities, keep)| transaction(ctx, entities, keep))
+                .collect();
+            (tried, charged(ctx.charge_entities(*kept, "kept entities")))
+        };
+        let limits = policy(random.below(10 * count) + 1, 1 << 20, 1 << 20, 8);
+        let arena = DecodeArena::new();
+        let serial = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+        let expected: Vec<_> = items.iter().map(|it| item(&serial, it)).collect();
+        for (workers, threads) in [(2, 0), (4, 3), (8, 2)] {
+            let arena = DecodeArena::new();
+            let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+            let forks = fan_out(
+                &ctx,
+                &worker_pool(threads),
+                options(workers, None),
+                &items,
+                |_| 0,
+                |ctx, it| Some(item(ctx, it)),
+            );
+            let results = commit_in_order(&ctx, forks, &items, item);
+            assert_eq!(results, expected, "case {case}, {workers} workers");
+            assert_eq!(
+                ctx.budget.state(),
+                serial.budget.state(),
+                "case {case}, {workers} workers"
+            );
+        }
+    }
+}
+
+/// With no worker thread the calling thread runs every item, in the order
+/// the fan-out starts them.
+#[test]
+fn heavier_items_start_first_and_forks_return_in_item_order() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let weights = [3_u64, 9, 1, 9, 0, 5];
+    let started = Mutex::new(Vec::new());
+    let forks = fan_out(
+        &ctx,
+        &worker_pool(0),
+        options(4, None),
+        &weights,
+        |&weight| weight,
+        |_, weight| {
+            started.lock().unwrap().push(*weight);
+            Some(*weight)
+        },
+    );
+    assert_eq!(started.into_inner().unwrap(), [9, 9, 5, 3, 1, 0]);
+    let returned: Vec<u64> = forks.iter().map(|forked| forked.value).collect();
+    assert_eq!(returned, weights);
+}
+
+#[test]
+fn the_weight_in_flight_stays_within_its_bound() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let weights = [5_u64, 5, 5, 5, 12, 3, 3, 3, 3, 8, 1, 1, 4, 4];
+    let running = Mutex::new((0_u64, 0_usize));
+    let most = Mutex::new((0_u64, 0_usize));
+    let alone = AtomicUsize::new(0);
+    let forks = fan_out(
+        &ctx,
+        &worker_pool(4),
+        options(4, Some(10)),
+        &weights,
+        |&weight| weight,
+        |_, &weight| {
+            {
+                let mut now = running.lock().unwrap();
+                *now = (now.0 + weight, now.1 + 1);
+                if weight > 10 && now.1 == 1 {
+                    alone.fetch_add(1, Ordering::SeqCst);
+                }
+                let mut most = most.lock().unwrap();
+                if now.1 > 1 {
+                    most.0 = most.0.max(now.0);
+                }
+                most.1 = most.1.max(now.1);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            let mut now = running.lock().unwrap();
+            *now = (now.0 - weight, now.1 - 1);
+            Some(weight)
+        },
+    );
+    assert_eq!(forks.len(), weights.len());
+    let (weight, count) = most.into_inner().unwrap();
+    assert!(weight <= 10, "{weight} in flight");
+    assert!(count <= 4, "{count} items at once");
+    assert_eq!(alone.into_inner(), 1);
+}
+
+/// An item that waits for room stops waiting once an earlier item
+/// abandons the fan-out.
+#[test]
+fn an_abandoned_fan_out_releases_the_items_that_wait_for_room() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(
+        &arena,
+        &policy(100, 1 << 20, 1 << 20, 8),
+        DecodeDepth::Design,
+    );
+    let items = [1000_u64, 1, 1, 1];
+    let forks = fan_out(
+        &ctx,
+        &worker_pool(3),
+        options(4, Some(10)),
+        &items,
+        |_| 10,
+        |ctx, &entities| ctx.charge_entities(entities, "item entities").ok(),
+    );
+    assert!(forks.is_empty());
+}
+
+/// Items of random weights under random bounds commit as the items run in
+/// order do.
+#[test]
+fn weighted_fan_outs_match_the_items_run_in_order() {
+    let mut random = Random(0xbea7);
+    for case in 0..32 {
+        let count = random.below(20) + 1;
+        let items: Vec<(u64, Vec<Op>)> = (0..count)
+            .map(|_| {
+                let ops = (0..=random.below(4))
+                    .map(|_| match random.below(4) {
+                        0 | 1 => Op::Entities(random.below(8)),
+                        2 => Op::Retain(random.below(64)),
+                        _ => Op::Available,
+                    })
+                    .collect();
+                (random.below(16), ops)
+            })
+            .collect();
+        let limits = policy(
+            random.below(8 * count) + 1,
+            random.below(48 * count) + 1,
+            1 << 20,
+            8,
+        );
+        let ops: Vec<Vec<Op>> = items.iter().map(|(_, ops)| ops.clone()).collect();
+        let expected = in_order(&limits, &ops);
+        for (workers, bound) in [(2, None), (4, Some(8)), (16, Some(1)), (8, Some(30))] {
+            let arena = DecodeArena::new();
+            let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+            let forks = ctx.fork_each_with(
+                options(workers, bound),
+                &items,
+                |(weight, _)| *weight,
+                |ctx, (_, ops)| Some(run(ctx, ops)),
+            );
+            let results = commit_in_order(&ctx, forks, &items, |ctx, (_, ops)| run(ctx, ops));
+            assert_eq!(
+                ending(&ctx, results),
+                expected,
+                "case {case}, {workers} workers"
+            );
+        }
+    }
 }

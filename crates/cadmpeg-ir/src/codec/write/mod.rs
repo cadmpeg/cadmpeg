@@ -456,23 +456,22 @@ fn plan_output<E: EncoderBackend>(
             E::DEMAND.depth()
         ));
     }
-    let unread: Vec<&Omitted> = input
-        .ir
-        .omitted()
-        .iter()
-        .filter(|omitted| match omitted {
-            Omitted::Product(product) => E::DEMAND.wants(*product),
-            Omitted::Unknown(_) => true,
-        })
-        .collect();
+    let mut unread = Vec::new();
+    for omitted in input.ir.omitted().iter() {
+        match omitted {
+            Omitted::Product(product) if !E::DEMAND.wants(*product) => {
+                losses.push(loss::ExportLossCode::ProductOmitted.note(format!(
+                    "the {} write does not represent `{product}`, which the decode skipped",
+                    E::FORMAT
+                )));
+            }
+            _ => unread.push(omitted.name()),
+        }
+    }
     if !unread.is_empty() {
         notes.push(format!(
             "the document omits {}; the {} writer plans from what it holds",
-            unread
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
+            unread.join(", "),
             E::FORMAT
         ));
     }
@@ -2064,7 +2063,7 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// fields of `ir`, its `fragment` flag, scope, omissions, source metadata, tolerances
 /// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
@@ -2073,6 +2072,7 @@ fn without_records(ir: &CadIr) -> CadIr {
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;
     empty.set_scope(ir.scope());
+    empty.omitted_mut().clone_from(ir.omitted());
     empty
 }
 

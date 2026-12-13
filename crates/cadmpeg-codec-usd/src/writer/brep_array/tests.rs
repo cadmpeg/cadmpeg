@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::codec::write::SceneOptions;
+
 use super::outward;
 
 #[test]
@@ -114,4 +116,40 @@ fn a_full_turn_whose_ends_differ_by_the_period_does_not_join() {
     brep.loops[0].oriented_edges = vec![0];
     brep.nurbs_pcurves[0].points = vec![[0.0, 0.5], [1.0, 0.5]];
     assert!(!super::loops_join(&brep));
+}
+
+#[test]
+fn preparation_follows_the_requested_bodies_and_skips_arena_neighbours() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\ndef Cube \"A\"\n{\n}\ndef Cube \"B\"\n{\n}\ndef Cube \"C\"\n{\n}\n",
+    );
+    let ir = source.ir();
+    let [a, b, c] = ir.geometry.bodies.as_slice() else {
+        panic!("three bodies");
+    };
+    crate::test_support::with_context(&[], |ctx| {
+        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        assert_eq!(writer.mesh_ahead(&[c, a, c], 20), 3);
+        assert!(writer.mesh_options.contains_key(&c.id));
+        assert!(writer.mesh_options.contains_key(&a.id));
+        assert!(!writer.mesh_options.contains_key(&b.id));
+    });
+}
+
+#[test]
+fn preparation_finishes_the_body_that_reaches_either_face_target() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\ndef Cube \"Box\"\n{\n}\ndef Sphere \"Round\"\n{\n}\n",
+    );
+    let ir = source.ir();
+    let [cube, sphere] = ir.geometry.bodies.as_slice() else {
+        panic!("two bodies");
+    };
+    crate::test_support::with_context(&[], |ctx| {
+        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        // A sphere contributes one export face, a cube six fallback faces.
+        assert_eq!(writer.mesh_ahead(&[sphere, sphere, cube], 2), 2);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 3);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere], 1), 1);
+    });
 }

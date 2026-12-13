@@ -526,12 +526,9 @@ impl Reader<'_, '_> {
             end
         };
         let (names, solves) = (self.names, self.solves);
-        let projections = std::sync::Arc::new(
-            cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections::default(),
-        );
         let read =
             |ctx: &DecodeContext<'_>, transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
-                projections.scope(|| read_state(ctx, names, solves, site, transmit, mark, prefix))
+                read_state(ctx, names, solves, site, transmit, mark, prefix)
             };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
@@ -713,21 +710,34 @@ impl Reader<'_, '_> {
 }
 
 impl Reader<'_, '_> {
-    /// The feature after `feature` where it reads `state`, the active
-    /// configuration's, and a pick of it resolves there.
-    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Option<Resolved> {
+    /// The features after `feature` up to and including the first that is not
+    /// stateless (§5.4), each where it reads `state`, the active
+    /// configuration's, and a pick of it resolves there. A stateless feature
+    /// in between, a suppressed one among them, reads the same state.
+    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Vec<Resolved> {
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return None;
+            return Vec::new();
         }
-        let index = self.features.iter().position(|held| &held.id == feature)?;
-        let next = self.features.get(index.checked_add(1)?)?;
-        let (operation, derived) = resolved::resolved(&next.definition.operation, state)?;
-        Some(Resolved {
-            feature: next.id.clone(),
-            operation,
-            at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
-            derived,
-        })
+        let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for next in self.features.iter().skip(index).skip(1) {
+            if let Some((operation, derived)) =
+                resolved::resolved(&next.definition.operation, state)
+            {
+                found.push(Resolved {
+                    feature: next.id.clone(),
+                    operation,
+                    at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+                    derived,
+                });
+            }
+            if !super::stateless(next) {
+                break;
+            }
+        }
+        found
     }
 }
 
