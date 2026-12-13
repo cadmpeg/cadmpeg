@@ -307,10 +307,7 @@ fn replace_key_runs<'a, R: Clone + 'a>(
     set: impl IntoIterator<Item = (i64, &'a [R])>,
     removed: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    let run = |family: &[R], target: i64| {
-        let start = family.partition_point(|row| key(row) < target);
-        start..start + family[start..].partition_point(|row| key(row) <= target)
-    };
+    let mut cursor = 0;
     let mut set = set.into_iter().peekable();
     let mut removed = removed.iter().copied().peekable();
     let mut resized = Vec::new();
@@ -329,7 +326,12 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         if remove {
             removed.next();
         }
-        let run = run(family, target);
+        let start = cursor + family[cursor..].partition_point(|row| key(row) < target);
+        cursor = start;
+        while cursor < family.len() && key(&family[cursor]) == target {
+            cursor += 1;
+        }
+        let run = start..cursor;
         if remove && run.is_empty() {
             return Err(AsmTransitionError::RemovedRowAbsent);
         }
@@ -1478,6 +1480,20 @@ impl AsmHistory {
         }
     }
 
+    pub(crate) fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {
+        let cache = self
+            .materialized
+            .states
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if position.is_multiple_of(CHECKPOINT_SPACING) {
+            if let Some(topology) = cache.get(index) {
+                cache.checkpoint(index, &topology);
+            }
+        }
+        cache.recent.retain(|&(ordinal, _)| ordinal == index);
+    }
+
     /// Materialize the member state at `index` by applying its transitions to
     /// the nearest older materialization in place; that older state is no
     /// longer kept.
@@ -1508,7 +1524,9 @@ impl AsmHistory {
         else {
             return;
         };
-        cache.forget(order[older]);
+        if !cache.checkpoints.contains_key(&order[older]) {
+            cache.forget(order[older]);
+        }
         let mut materialized = Arc::try_unwrap(base).unwrap_or_else(|shared| (*shared).clone());
         let slice = &order[position..older];
         reserve_topology_prefix(&self.states, slice, &mut materialized);
@@ -1656,6 +1674,8 @@ impl AsmHistory {
         requested: &std::collections::HashSet<i64>,
         entities: &std::collections::HashSet<i64>,
     ) -> AsmIdentityMemberships {
+        use crate::history::binding::{FastBuildHasher, FastMap};
+        type Slots = HashSet<i64, FastBuildHasher>;
         const KINDS: [AsmHistoricalEntityKind; 12] = [
             AsmHistoricalEntityKind::Body,
             AsmHistoricalEntityKind::Region,
@@ -1681,7 +1701,7 @@ impl AsmHistory {
             return AsmIdentityMemberships::default();
         };
         let (validity, retained) = self.validity_and_retained(order);
-        let mut tracked = entities.clone();
+        let mut tracked: Slots = entities.iter().copied().collect();
         if !requested.is_empty() {
             for &index in order.iter().rev() {
                 if !validity[index] {
@@ -1696,8 +1716,8 @@ impl AsmHistory {
                 }
             }
         }
-        let mut active: [HashSet<i64>; 12] = std::array::from_fn(|_| HashSet::new());
-        let mut selected: HashMap<i64, i64> = HashMap::new();
+        let mut active: [Slots; 12] = std::array::from_fn(|_| Slots::default());
+        let mut selected = FastMap::default();
         let mut result = AsmIdentityMemberships::default();
         let mut available = 0;
         for &index in order.iter().rev() {

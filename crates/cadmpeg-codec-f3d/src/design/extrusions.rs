@@ -23,6 +23,7 @@ use crate::records::topology::face::DesignFaceOperand;
 
 /// One extrusion. The resolvers narrow its profile to what the sketches and
 /// the states of the design show that it selects.
+#[derive(Clone)]
 pub(crate) struct Extrusion<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) feature: FeatureId,

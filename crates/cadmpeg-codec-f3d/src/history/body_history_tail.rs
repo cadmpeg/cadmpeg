@@ -153,11 +153,8 @@ fn collect_with_work(
             }
         }
     }
-    let mut tails = Vec::new();
+    let mut jobs = Vec::new();
     let mut unread = Vec::new();
-    let mut state_maps = HashMap::new();
-    let mut revision_maps = HashMap::new();
-    let mut touch_cache = HashMap::new();
     for (body, change) in latest {
         let Some(history_id) = super::history_bodies::output_history(
             std::iter::once(body.as_str()),
@@ -167,7 +164,7 @@ fn collect_with_work(
             unread.push((body.clone(), change.feature.clone()));
             continue;
         };
-        let Some((history_index, history)) = histories
+        let Some((history_index, _)) = histories
             .iter()
             .enumerate()
             .find(|(_, history)| history.id == history_id)
@@ -175,6 +172,44 @@ fn collect_with_work(
             unread.push((body.clone(), change.feature.clone()));
             continue;
         };
+        jobs.push((history_index, body, change));
+    }
+    let workers = cadmpeg_core::parallelism();
+    if workers > 1 && jobs.iter().any(|job| job.0 != jobs[0].0) {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for &job in &jobs {
+            groups.entry(job.0).or_default().push(job);
+        }
+        let groups = groups.into_values().collect::<Vec<_>>();
+        let limit = work.remaining();
+        let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
+        let results = crate::scoped::ordered(groups.len(), |i| {
+            let local = WorkBudget::drawing_from(&pool, limit);
+            let tails = collect_group(changes, histories, &groups[i], &local);
+            (!local.exhausted()).then_some(tails)
+        });
+        if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
+            let mut tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
+            tails.sort_unstable_by(|a, b| a.body.cmp(&b.body));
+            return BodyHistoryTails { tails, unread };
+        }
+    }
+    let tails = collect_group(changes, histories, &jobs, work);
+    BodyHistoryTails { tails, unread }
+}
+
+fn collect_group(
+    changes: &[Change<'_>],
+    histories: &[AsmHistory],
+    jobs: &[(usize, &BodyId, &Change<'_>)],
+    work: &WorkBudget,
+) -> Vec<BodyHistoryTail> {
+    let mut tails = Vec::new();
+    let mut state_maps = HashMap::new();
+    let mut revision_maps = HashMap::new();
+    let mut touch_cache = HashMap::new();
+    for &(history_index, body, change) in jobs {
+        let history = &histories[history_index];
         let unproved = |start, state, bounded| BodyHistoryTail {
             body: body.clone(),
             previous: change.feature.clone(),
@@ -258,7 +293,7 @@ fn collect_with_work(
             ));
         }
     }
-    BodyHistoryTails { tails, unread }
+    tails
 }
 
 /// The cached touch result of each delta state and touch mode.
@@ -327,7 +362,7 @@ enum CachedStateTouch {
     NoChange,
     MissingTopology,
     Bounded,
-    Touched(Option<BTreeSet<i64>>),
+    Touched(Option<Vec<i64>>),
 }
 
 #[cfg(test)]
@@ -435,7 +470,7 @@ fn changed_after_with_cache(
                     let Some(bodies) = bodies else {
                         return true;
                     };
-                    if bodies.contains(&body) {
+                    if bodies.binary_search(&body).is_ok() {
                         return true;
                     }
                 }

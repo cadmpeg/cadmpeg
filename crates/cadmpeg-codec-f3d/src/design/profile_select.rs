@@ -169,7 +169,63 @@ pub(crate) fn bind_extrude_profile_selections(
         inputs.sketches,
         inputs.resolution.entities,
         || {
-            for extrusion in extrusions {
+            let ExtrudeBindInputs {
+                groups,
+                members,
+                sketches,
+                curve_resolution,
+                resolution,
+            } = *inputs;
+            let ExtrudeProfileResolution {
+                entities,
+                spatial_sketches,
+                spatial_entities,
+                histories,
+                scope_histories,
+                linear_tolerance,
+                angular_tolerance,
+                profile_work,
+                ctx,
+            } = resolution;
+            let workers = cadmpeg_core::parallelism().min(extrusions.len());
+            let mut done = 0;
+            if let Some(forks) = (workers > 1).then(|| profile_work.forks(workers)).flatten() {
+                let results = ctx.fork_each(workers, extrusions, |ctx, extrusion| {
+                    let local = forks.local();
+                    let mut extrusion = extrusion.clone();
+                    let mut notes = Vec::new();
+                    let inputs = ExtrudeBindInputs {
+                        groups,
+                        members,
+                        sketches,
+                        curve_resolution,
+                        resolution: ExtrudeProfileResolution {
+                            entities,
+                            spatial_sketches,
+                            spatial_entities,
+                            histories,
+                            scope_histories,
+                            linear_tolerance,
+                            angular_tolerance,
+                            profile_work: &local,
+                            ctx,
+                        },
+                    };
+                    bind_one_extrude_profile_selection(&mut extrusion, &inputs, &mut notes).ok()?;
+                    Some((extrusion, notes, local.completed()?))
+                });
+                for result in results {
+                    if !ctx.commit_fork(&result) {
+                        break;
+                    }
+                    let (extrusion, notes, work) = result.value;
+                    profile_work.merge(&work);
+                    extrusions[done] = extrusion;
+                    done += 1;
+                    losses.extend(notes);
+                }
+            }
+            for extrusion in &mut extrusions[done..] {
                 bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
             }
             Ok::<(), CodecError>(())

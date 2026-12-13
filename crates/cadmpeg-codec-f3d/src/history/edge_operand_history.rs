@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge operand history candidates, transitions, and active edge operands.
 
-use super::binding_histories::{
-    history_state_indexes, visit_state_groups_oldest_first, BindingHistories,
-};
+use super::binding_histories::{visit_histories_parallel, BindingHistories};
 use super::body_closures::{same_axis_line, stable_ref};
 use super::face_boundaries::{
     collect_reference_edge_sets, edge_changes_across_state_chain, edge_recipe_reference_context_by,
@@ -13,9 +11,7 @@ use super::face_boundaries::{
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
-use super::history_states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, history_state_index,
-};
+use super::history_states::{history_state_index, StateLookup};
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
@@ -71,17 +67,15 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
         }
     }
-    let mut scope_index = HashMap::<
-        (Option<&str>, u32),
-        Option<&crate::records::feature::scope::DesignParameterScope>,
-    >::with_capacity(scopes.len());
-    for scope in scopes {
-        let key = (crate::ids::native_stream(&scope.id), scope.record_index);
-        scope_index
-            .entry(key)
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(scope));
-    }
+    let lookup = StateLookup::new(histories.get());
+    let scope_index = super::binding_histories::scope_index(scopes);
+    let mut state_keys = super::binding::FastSet::default();
+    let independent = histories
+        .get()
+        .iter()
+        .flat_map(AsmHistory::states)
+        .all(|state| state_keys.insert((state.id.as_str(), state.byte_offset)));
+    drop(state_keys);
     let mut active = Vec::new();
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
@@ -112,34 +106,31 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             continue;
         };
         let Some(state_id) = scope.history_state_id() else {
-            active.push((position, scope));
+            active.push((position, scope, operand));
             continue;
         };
-        let Some(previous_state_id) =
-            effective_scope_previous_history_state_id(scope, histories.get())
+        let Some(previous) = scope
+            .previous_history_state_id()
+            .or_else(|| lookup.previous(None, state_id))
         else {
-            active.push((position, scope));
+            active.push((position, scope, operand));
             continue;
         };
-        let Some((history, state, previous)) = bound_history_state_pair(
-            &scope.id,
-            state_id,
-            previous_state_id,
-            scope_histories,
-            histories.get(),
-        ) else {
+        let Some(bound) = scope_histories
+            .get(&scope.id)
+            .and_then(|name| lookup.named(name))
+        else {
             continue;
         };
-        let (Some((history_index, state_index)), Some((_, previous_index))) = (
-            history_state_indexes(histories.get(), history, state),
-            history_state_indexes(histories.get(), history, previous),
-        ) else {
+        let Some((history_index, state_index, previous_index)) =
+            lookup.pair(Some(bound), state_id, previous)
+        else {
             continue;
         };
         jobs.push((
             history_index,
             previous_index,
-            (position, scope, state_index),
+            (position, scope, state_index, operand),
         ));
     }
     let mut first_error = None;
@@ -150,10 +141,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             .map(|(state_id, topology)| (*state_id, &**topology))
             .collect();
         let mut topology_queries = TopologyQueryCache::default();
-        for (position, scope) in active {
-            let Some(operand) = operands.get_mut(position) else {
-                continue;
-            };
+        for (position, scope, operand) in active {
             if let Err(error) = bind_active_edge_operand_for_scope(
                 operand,
                 scope,
@@ -166,64 +154,78 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     }
     let mut face_boundaries = FaceBoundaryArena::default();
     let mut inferred = Vec::new();
-    visit_state_groups_oldest_first(
-        histories,
-        jobs,
-        |histories, history_index, previous_index, group| {
-            let Some(history) = histories.get(history_index) else {
-                return;
-            };
-            let Some(previous) = history.states().get(previous_index) else {
-                return;
-            };
-            let held = crate::history_records::HeldTopologies::new(histories);
-            let Some(topology) = held.topology(history, previous) else {
-                return;
-            };
-            let states = history_state_index(history);
-            let mut caches = EdgeOperandCaches::default();
-            for (position, scope, state_index) in group {
-                let (Some(operand), Some(state)) = (
-                    operands.get_mut(position),
-                    history.states().get(state_index),
-                ) else {
-                    continue;
+    let results =
+        visit_histories_parallel(
+            histories,
+            jobs,
+            independent,
+            |histories,
+             history_index,
+             previous_index,
+             group,
+             (first_error, face_boundaries, inferred): &mut (
+                Option<_>,
+                FaceBoundaryArena,
+                Vec<_>,
+            )| {
+                let Some(history) = histories.get(history_index) else {
+                    return;
                 };
-                let Some(result_topology) = held.topology(history, state) else {
-                    continue;
+                let Some(previous) = history.states().get(previous_index) else {
+                    return;
                 };
-                let transition = EdgeOperandTransition {
-                    scope,
-                    state,
-                    previous,
-                    result_topology,
-                    topology,
-                    states: &states,
+                let held = crate::history_records::HeldTopologies::new(histories);
+                let Some(topology) = held.topology(history, previous) else {
+                    return;
                 };
-                match bind_historical_edge_operand(
-                    operand,
-                    &transition,
-                    &recipe_record_indices,
-                    &mut caches,
-                    &mut face_boundaries,
-                ) {
-                    Ok(EdgeReading::Plain) => {}
-                    Ok(reading) => {
-                        if let Some(edge) = operand.resolved_edge_slot {
-                            inferred.push((
-                                position,
-                                reading,
-                                operand.id.clone(),
-                                previous.state_id,
-                                edge,
-                            ));
+                let states = history_state_index(history);
+                let mut caches = EdgeOperandCaches::default();
+                for (position, scope, state_index, operand) in group {
+                    let Some(state) = history.states().get(state_index) else {
+                        continue;
+                    };
+                    let Some(result_topology) = held.topology(history, state) else {
+                        continue;
+                    };
+                    let transition = EdgeOperandTransition {
+                        scope,
+                        state,
+                        previous,
+                        result_topology,
+                        topology,
+                        states: &states,
+                    };
+                    match bind_historical_edge_operand(
+                        operand,
+                        &transition,
+                        &recipe_record_indices,
+                        &mut caches,
+                        face_boundaries,
+                    ) {
+                        Ok(EdgeReading::Plain) => {}
+                        Ok(reading) => {
+                            if let Some(edge) = operand.resolved_edge_slot {
+                                inferred.push((
+                                    position,
+                                    reading,
+                                    operand.id.clone(),
+                                    previous.state_id,
+                                    edge,
+                                ));
+                            }
                         }
+                        Err(error) => keep_first_error(first_error, position, error),
                     }
-                    Err(error) => keep_first_error(&mut first_error, position, error),
                 }
-            }
-        },
-    );
+            },
+        );
+    for (error, local, notes) in results {
+        face_boundaries.absorb(local);
+        inferred.extend(notes);
+        if let Some((position, error)) = error {
+            keep_first_error(&mut first_error, position, error);
+        }
+    }
     if let Some((_, error)) = first_error {
         return Err(error);
     }

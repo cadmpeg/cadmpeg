@@ -1773,4 +1773,4 @@ pub(crate) enum AsmTransitionError {
 pub(crate) use chain::{
     AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
 };
-mod chain;
+pub(crate) mod chain;

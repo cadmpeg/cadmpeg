@@ -46,6 +46,61 @@ impl BindingHistories<'_> {
     }
 }
 
+use super::binding::FastMap;
+use crate::records::feature::scope::DesignParameterScope;
+
+pub(super) fn scope_index(
+    scopes: &[DesignParameterScope],
+) -> FastMap<(Option<&str>, u32), Option<&DesignParameterScope>> {
+    let mut index = FastMap::default();
+    for scope in scopes {
+        index
+            .entry((crate::ids::native_stream(&scope.id), scope.record_index))
+            .and_modify(|value| *value = None)
+            .or_insert(Some(scope));
+    }
+    index
+}
+
+pub(super) fn visit_histories_parallel<J: Send, R: Send + Default>(
+    histories: BindingHistories<'_>,
+    jobs: Vec<(usize, usize, J)>,
+    independent: bool,
+    visit: impl Fn(&[AsmHistory], usize, usize, Vec<J>, &mut R) + Sync,
+) -> Vec<R> {
+    let run = |histories, jobs| {
+        let mut result = R::default();
+        visit_state_groups_oldest_first(histories, jobs, |all, h, s, group| {
+            visit(all, h, s, group, &mut result);
+        });
+        result
+    };
+    if let BindingHistories::Shared(all) = histories {
+        if independent
+            && cadmpeg_core::parallelism() > 1
+            && jobs.iter().any(|job| job.0 != jobs[0].0)
+        {
+            let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+            for job in jobs {
+                groups.entry(job.0).or_default().push(job);
+            }
+            let groups = groups
+                .into_values()
+                .map(std::sync::Mutex::new)
+                .collect::<Vec<_>>();
+            return crate::scoped::ordered(groups.len(), |i| {
+                let group = std::mem::take(
+                    &mut *groups[i]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                run(BindingHistories::Shared(all), group)
+            });
+        }
+    }
+    vec![run(histories, jobs)]
+}
+
 /// Visit the jobs of each `(history index, state index)` group, oldest state
 /// first within each history. Jobs keep their relative order within a group.
 pub(super) fn visit_state_groups_oldest_first<J>(
@@ -53,16 +108,20 @@ pub(super) fn visit_state_groups_oldest_first<J>(
     mut jobs: Vec<(usize, usize, J)>,
     mut visit: impl FnMut(&[AsmHistory], usize, usize, Vec<J>),
 ) {
-    let orders = histories
-        .get()
-        .iter()
-        .map(AsmHistory::states_oldest_first)
-        .collect::<Vec<_>>();
+    let mut orders = FastMap::default();
     jobs.sort_by_cached_key(|&(history_index, state_index, _)| {
-        let position = orders
-            .get(history_index)
-            .and_then(Option::as_ref)
-            .and_then(|order| order.iter().position(|&index| index == state_index));
+        let order = orders.entry(history_index).or_insert_with(|| {
+            histories
+                .get()
+                .get(history_index)
+                .and_then(AsmHistory::states_oldest_first)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(|(rank, index)| (index, rank))
+                .collect::<FastMap<_, _>>()
+        });
+        let position = order.get(&state_index).copied();
         (history_index, position.is_none(), position)
     });
     let mut jobs = jobs.into_iter().peekable();

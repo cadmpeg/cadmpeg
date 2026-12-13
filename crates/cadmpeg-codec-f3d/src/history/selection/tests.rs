@@ -87,3 +87,68 @@ fn a_start_face_candidate_lane_wins_over_the_resolved_slot() {
         Some(vec![crate::ids::brep_face_id(5).as_str().to_owned()])
     );
 }
+
+#[test]
+fn shared_loops_and_coedges_preserve_face_ambiguity() {
+    use super::AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
+        AsmHistoricalTopology,
+    };
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let topology = AsmHistoricalTopology {
+        face_loops: vec![relation(1, vec![10, 11, 12]), relation(2, vec![12, 13])],
+        loop_coedges: vec![
+            relation(10, vec![20, 21]),
+            relation(11, vec![20]),
+            relation(12, vec![22]),
+            relation(13, vec![21]),
+        ],
+        coedge_pcurves: vec![
+            AsmHistoricalOptionalCarrierBinding {
+                entity: 20,
+                carrier: Some(30),
+            },
+            AsmHistoricalOptionalCarrierBinding {
+                entity: 21,
+                carrier: Some(31),
+            },
+        ],
+        face_surfaces: vec![
+            AsmHistoricalCarrierBinding {
+                entity: 1,
+                carrier: 40,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 2,
+                carrier: 40,
+            },
+        ],
+        ..Default::default()
+    };
+    let queries = super::FastSet::from_iter([
+        (Face, 1),
+        (Loop, 10),
+        (Loop, 12),
+        (Coedge, 20),
+        (Coedge, 21),
+        (Coedge, 22),
+        (Pcurve, 30),
+        (Pcurve, 31),
+        (Surface, 40),
+    ]);
+    let mut found = super::FastMap::default();
+    super::identity_faces(&topology, &queries, |kind, key, face| {
+        found.insert((kind, key), face);
+    });
+    for key in queries {
+        assert_eq!(
+            found.get(&key).copied(),
+            super::unique_identity_face(key, &topology)
+        );
+    }
+    assert_eq!(found.len(), 4);
+}
