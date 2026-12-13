@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use cadmpeg_tessellate::{CoedgeTrace, Tessellator};
+use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, Tessellator};
 
 use super::brep::FaceMeshes;
 
@@ -1517,9 +1517,25 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
-    /// A degree-one NURBS pcurve through a derived trace, parameterized by
-    /// its chord length in the record chart.
+    /// The NURBS pcurve of a derived trace in the record chart: the cubic
+    /// pcurve the tessellator derived, or a degree-one pcurve through the
+    /// traced parameters, parameterized by its chord length.
     fn derived_pcurve(&mut self, trace: &CoedgeTrace, chart: Chart) -> Option<Reference> {
+        if let Some(derived) = &trace.derived {
+            let points: Vec<[f64; 2]> = derived
+                .control_points
+                .iter()
+                .map(|uv| chart.apply(*uv))
+                .collect();
+            self.brep.nurbs_pcurves.push(NurbsCurveRecord {
+                order: DerivedPcurve::DEGREE + 1,
+                weights: vec![1.0; points.len()],
+                points,
+                knots: derived.knots.clone(),
+                form: Form::Open,
+            });
+            return Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1));
+        }
         let mut points: Vec<[f64; 2]> = Vec::new();
         for uv in &trace.uv {
             let mapped = chart.apply(*uv);

@@ -10,7 +10,6 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
-use std::collections::HashMap;
 
 use super::{FastMap, FastSet};
 
@@ -60,11 +59,11 @@ pub struct AnnotationRecord {
 
 /// Emit annotation records mapping every emitted entity, attribute, unknown,
 /// and synthetic procedural id back to its source record offset.
-pub(super) fn emit_annotation_records(
+pub(super) fn emit_annotation_records<const DERIVED_ONLY: bool>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     carriers: &Carriers,
     stream: &str,
     format: IdFormat,
@@ -98,52 +97,69 @@ pub(super) fn emit_annotation_records(
         .filter(|edge| edge.param_range().is_some())
         .filter_map(|edge| entity_index(edge.id.as_str()))
         .collect::<FastSet<_>>();
-    let emitted = out
-        .bodies
-        .iter()
-        .map(|entity| entity.id.as_str())
-        .chain(out.regions.iter().map(|entity| entity.id.as_str()))
-        .chain(out.shells.iter().map(|entity| entity.id.as_str()))
-        .chain(out.faces.iter().map(|entity| entity.id.as_str()))
-        .chain(out.loops.iter().map(|entity| entity.id.as_str()))
-        .chain(out.coedges.iter().map(|entity| entity.id.as_str()))
-        .chain(out.edges.iter().map(|entity| entity.id.as_str()))
-        .chain(out.vertices.iter().map(|entity| entity.id.as_str()))
-        .chain(out.points.iter().map(|entity| entity.id.as_str()))
-        .chain(out.surfaces.iter().map(|entity| entity.id.as_str()))
-        .chain(out.curves.iter().map(|entity| entity.id.as_str()))
-        .chain(out.pcurves.iter().map(|entity| entity.id.as_str()))
-        .filter_map(entity_index)
-        .collect::<FastSet<_>>();
-    let attributes = out
-        .attributes
-        .iter()
-        .filter_map(|attribute| prefixes.attribute.index(attribute.id.as_str()))
-        .collect::<FastSet<_>>();
-    let unknowns = out
-        .unknowns
-        .iter()
-        .filter_map(|unknown| prefixes.unknown(unknown.id().as_str()))
-        .collect::<FastSet<_>>();
-    let procedural = out
-        .procedural_surfaces
-        .iter()
-        .map(|(_, entity)| entity.id.as_str())
-        .chain(
-            out.procedural_curves
-                .iter()
-                .map(|(_, entity)| entity.id.as_str()),
-        )
-        .filter_map(|procedural_id| prefixes.procedural(procedural_id))
-        .collect::<FastSet<_>>();
+    let emitted = if DERIVED_ONLY {
+        FastSet::default()
+    } else {
+        out.bodies
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .chain(out.regions.iter().map(|entity| entity.id.as_str()))
+            .chain(out.shells.iter().map(|entity| entity.id.as_str()))
+            .chain(out.faces.iter().map(|entity| entity.id.as_str()))
+            .chain(out.loops.iter().map(|entity| entity.id.as_str()))
+            .chain(out.coedges.iter().map(|entity| entity.id.as_str()))
+            .chain(out.edges.iter().map(|entity| entity.id.as_str()))
+            .chain(out.vertices.iter().map(|entity| entity.id.as_str()))
+            .chain(out.points.iter().map(|entity| entity.id.as_str()))
+            .chain(out.surfaces.iter().map(|entity| entity.id.as_str()))
+            .chain(out.curves.iter().map(|entity| entity.id.as_str()))
+            .chain(out.pcurves.iter().map(|entity| entity.id.as_str()))
+            .filter_map(entity_index)
+            .collect::<FastSet<_>>()
+    };
+    let attributes = if DERIVED_ONLY {
+        FastSet::default()
+    } else {
+        out.attributes
+            .iter()
+            .filter_map(|attribute| prefixes.attribute.index(attribute.id.as_str()))
+            .collect::<FastSet<_>>()
+    };
+    let unknowns = if DERIVED_ONLY {
+        FastSet::default()
+    } else {
+        out.unknowns
+            .iter()
+            .filter_map(|unknown| prefixes.unknown(unknown.id().as_str()))
+            .collect::<FastSet<_>>()
+    };
+    let procedural = if DERIVED_ONLY {
+        FastSet::default()
+    } else {
+        out.procedural_surfaces
+            .iter()
+            .map(|(_, entity)| entity.id.as_str())
+            .chain(
+                out.procedural_curves
+                    .iter()
+                    .map(|(_, entity)| entity.id.as_str()),
+            )
+            .filter_map(|procedural_id| prefixes.procedural(procedural_id))
+            .collect::<FastSet<_>>()
+    };
     // A head names an identity component for every index once it does for
     // one, so each head mints its unknown id once before it is trusted.
     let mut unknown_heads = FastSet::default();
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
-        if emitted.contains(&index) {
+        let head = record.head();
+        if !unknown_heads.contains(head) {
+            unknown_record_id(record, format)?;
+            unknown_heads.insert(head);
+        }
+        if DERIVED_ONLY || emitted.contains(&index) {
             let mut derived_fields = Vec::new();
             match record.head() {
                 "plane"
@@ -212,6 +228,9 @@ pub(super) fn emit_annotation_records(
                 }
             }
 
+            if DERIVED_ONLY && derived_fields.is_empty() {
+                continue;
+            }
             out.annotation_records.push(AnnotationRecord {
                 id: id(format, index),
                 stream: stream_copy()?,
@@ -219,6 +238,9 @@ pub(super) fn emit_annotation_records(
                 tag: AnnotationTag::Record(record.name.clone()),
                 derived_fields,
             });
+        }
+        if DERIVED_ONLY {
+            continue;
         }
         if attributes.contains(&index) {
             out.annotation_records.push(AnnotationRecord {
@@ -228,11 +250,6 @@ pub(super) fn emit_annotation_records(
                 tag: AnnotationTag::Record(record.name.clone()),
                 derived_fields: Vec::new(),
             });
-        }
-        let head = record.head();
-        if !unknown_heads.contains(head) {
-            unknown_record_id(record, format)?;
-            unknown_heads.insert(head);
         }
         if unknowns.contains(&(unknown_kind(head), index)) {
             out.annotation_records.push(AnnotationRecord {
@@ -268,6 +285,9 @@ pub(super) fn emit_annotation_records(
             });
         }
     }
+    if DERIVED_ONLY {
+        return Ok(());
+    }
     for (index, entity_id, tag) in carriers
         .procedural_support_sources
         .iter()
@@ -301,14 +321,14 @@ pub(super) fn emit_annotation_records(
 pub(super) fn charge_annotation_records(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     carriers: &Carriers,
     stream: &str,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let Some(count) = annotation_count(out, records, by_index, carriers, format) else {
-        emit_annotation_records(ctx, out, records, by_index, carriers, stream, format)?;
+        emit_annotation_records::<false>(ctx, out, records, by_index, carriers, stream, format)?;
         out.annotation_records.clear();
         return Ok(());
     };
@@ -325,8 +345,8 @@ pub(super) fn charge_annotation_records(
 pub(super) fn emit_unknown_annotation_records(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     carriers: &Carriers,
     stream: &str,
     format: IdFormat,
@@ -335,7 +355,7 @@ pub(super) fn emit_unknown_annotation_records(
         .zip(unknown_sources(out, by_index, carriers, format));
     let Some((count, sources)) = sourced else {
         let built = out.annotation_records.len();
-        emit_annotation_records(ctx, out, records, by_index, carriers, stream, format)?;
+        emit_annotation_records::<false>(ctx, out, records, by_index, carriers, stream, format)?;
         let unknowns = out
             .unknowns
             .iter()
@@ -352,7 +372,7 @@ pub(super) fn emit_unknown_annotation_records(
     for _ in 0..count {
         ctx.retain_bytes(bytes, "ASM annotation stream")?;
     }
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         let Ok(index) = i64::try_from(record.index) else {
             continue;
         };
@@ -376,7 +396,7 @@ pub(super) fn emit_unknown_annotation_records(
 /// id of a matched record does not read back.
 fn unknown_sources(
     out: &AsmBrep,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     carriers: &Carriers,
     format: IdFormat,
 ) -> Option<FastSet<i64>> {
@@ -437,8 +457,8 @@ fn unknown_sources(
 /// whose source record is missing, or two records with one index.
 fn annotation_count(
     out: &AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     carriers: &Carriers,
     format: IdFormat,
 ) -> Option<usize> {
@@ -446,7 +466,7 @@ fn annotation_count(
         return None;
     }
     let mut heads = FastMap::default();
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         if !*heads
             .entry(record.head())
             .or_insert_with(|| unknown_record_id(record, format).is_ok())

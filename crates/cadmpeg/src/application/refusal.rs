@@ -811,6 +811,7 @@ mod tests {
             refusal: Box::new(TargetRefusal::unknown_explicit("iges:9.9", IGES_CATALOG)),
             decode_report: None,
             validation: Some(ValidationReport {
+                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
                 entity_counts: BTreeMap::new(),
                 findings: Vec::new(),
             }),
@@ -970,6 +971,7 @@ mod tests {
         let refusal = ConversionRefusal::CheckFailed {
             decode_report: None,
             validation: ValidationReport {
+                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
                 entity_counts: BTreeMap::new(),
                 findings: Vec::new(),
             },

@@ -45,8 +45,18 @@ impl FileDestination {
 
     /// Writes checked output bytes atomically.
     pub(crate) fn write(&self, input: &Path, bytes: &[u8]) -> Result<()> {
+        self.write_with(input, |writer| Ok(writer.write_all(bytes)?))
+    }
+
+    /// Writes checked output atomically: `write` renders it into a buffered
+    /// temporary file that replaces the output once `write` succeeds.
+    pub(crate) fn write_with(
+        &self,
+        input: &Path,
+        write: impl FnOnce(&mut dyn Write) -> Result<()>,
+    ) -> Result<()> {
         self.check(input)?;
-        write_bytes_atomic(&self.path, bytes)
+        write_atomic(&self.path, write)
     }
 }
 
@@ -304,13 +314,20 @@ pub(crate) fn check_plan_outputs(
 
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
+}
+
+fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
     let parent = parent_dir(output);
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+    let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    temporary
-        .write_all(bytes)
+    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
+    write(&mut buffered)
         .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    temporary
+    buffered
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
@@ -684,6 +701,31 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_streamed_write_keeps_the_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, _) = plan_paths(dir.path(), &[]);
+        let output = destination(dir.path(), true);
+        std::fs::write(&output.path, b"kept").unwrap();
+        let error = output
+            .write_with(&input, |writer| {
+                writer.write_all(b"partial")?;
+                Err(anyhow::anyhow!("renderer failed"))
+            })
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("renderer failed"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"kept");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+        output
+            .write_with(&input, |writer| Ok(writer.write_all(b"written")?))
+            .unwrap();
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"written");
+    }
+
+    #[test]
     fn an_existing_further_output_is_refused_without_force() {
         let dir = tempfile::tempdir().unwrap();
         let (input, paths) = plan_paths(dir.path(), &["part.sldprt"]);
@@ -851,6 +893,41 @@ mod tests {
 
         let error = check_output_path(&source, &source, true).unwrap_err();
         assert!(error.to_string().contains("refusing to overwrite input"));
+    }
+
+    #[test]
+    fn sidecar_streams_a_large_retained_image_as_one_padded_string() {
+        use cadmpeg_ir::hash::digest::Sha256Digest;
+        use cadmpeg_ir::ids::UnknownId;
+        use cadmpeg_ir::RetainedSourceRecord;
+
+        let directory = tempfile::tempdir().unwrap();
+        let cadir = directory.path().join("part.cadir.json");
+        let path = decode_sidecar_path(&cadir).unwrap();
+        let data: Vec<_> = (0..=255u8).cycle().take((3 << 20) + 1).collect();
+        let mut fidelity = SourceFidelity::new(Sha256Digest::digest(&data));
+        let id = UnknownId::mint("test:source:image#0").unwrap();
+        fidelity
+            .insert_retained_record(id.clone(), RetainedSourceRecord::whole("", data))
+            .unwrap();
+        let digest = Sha256Digest::digest(b"document");
+        super::write_decode_sidecar(
+            &cadir,
+            &path,
+            &digest,
+            &cadmpeg_core::json!({}),
+            &fidelity,
+            Some(&cadmpeg_ir::Annotations::default()),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.ends_with("}\n"));
+        let (read, _) = DecodeSidecar::read(&text).unwrap();
+        assert_eq!(read.ir_sha256, digest);
+        assert_eq!(
+            read.fidelity.unwrap().retained_record(id.as_str()),
+            fidelity.retained_record(id.as_str())
+        );
     }
 
     #[test]

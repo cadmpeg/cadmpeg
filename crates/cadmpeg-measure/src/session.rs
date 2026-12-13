@@ -468,8 +468,19 @@ impl<'ir> Measurer<'ir> {
             needed_faces.extend(self.owners.body_faces(body.id.as_str()));
             needed_edges.extend(self.owners.body_edges(body.id.as_str()));
         }
-        for face in &face_rows {
-            needed_faces.extend(self.witness_shell(face));
+        if face_rows.len() < geometry.faces.len() {
+            let shells: BTreeSet<_> = face_rows
+                .iter()
+                .filter_map(|id| self.witness_shell(id))
+                .collect();
+            for shell in shells {
+                needed_faces.extend(
+                    self.owners
+                        .stated_shell_faces(shell)
+                        .iter()
+                        .map(|face| face.id.as_str()),
+                );
+            }
         }
         for face in &needed_faces {
             if let Some(face) = self.owners.face(face) {
@@ -612,7 +623,8 @@ impl<'ir> Measurer<'ir> {
             flux_origins.insert(id, self.flux_origin(id, &edges, &placement_of(Some(id))));
         }
         let fidelity = self.input.fidelity;
-        let measure_face = |ctx: &DecodeContext<'_>,
+        let measure_face = |need_flux: bool,
+                            ctx: &DecodeContext<'_>,
                             slice: &ItemBudget<'_>,
                             &(face_id, face): &(&'ir str, &'ir Face)| {
             let body = owners.face_body(face);
@@ -632,7 +644,9 @@ impl<'ir> Measurer<'ir> {
                 fidelity,
                 body,
                 placement: placement_of(body),
-                flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
+                flux_origin: body
+                    .filter(|_| need_flux)
+                    .and_then(|body| flux_origins.get(body).copied()),
             };
             input.measure(&eval, face)
         };
@@ -653,18 +667,14 @@ impl<'ir> Measurer<'ir> {
                 .filter(|face_id| needed_faces.remove(face_id))
                 .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
                 .collect();
-            let cut = FaceCut::new(
-                body_reads,
-                || crate::body::open_shells_by_faces(owners, &edges, body),
-                || crate::body::shells_open_by_edges(owners, &edges, body),
-            );
+            let cut = FaceCut::new(body_reads, owners, &edges, body, &body_faces);
             let measured = measured_until(
                 ctx,
                 &pass,
                 ItemKind::Face,
                 workers,
                 &body_faces,
-                measure_face,
+                |ctx, slice, item| measure_face(cut.needs_flux(item.1), ctx, slice, item),
                 cut.clone(),
             )?;
             let cut = cut.read_all(
@@ -689,12 +699,37 @@ impl<'ir> Measurer<'ir> {
                             ItemKind::Face,
                             workers,
                             missing,
-                            measure_face,
+                            |ctx, slice, item| {
+                                measure_face(cut.needs_flux(item.1), ctx, slice, item)
+                            },
                             Every,
                         )?;
                         Ok(measured.into_iter().map(|(result, _)| result).collect())
                     },
                 )?;
+            }
+            if read < body_faces.len() && cut.needs_closure() {
+                let placement = placement_of(Some(id)).ok();
+                let remaining: Vec<_> = body_faces[read..]
+                    .iter()
+                    .copied()
+                    .filter(|(id, _)| !faces.contains_key(id))
+                    .filter(|(_, face)| {
+                        placement
+                            .is_some_and(|body| crate::face::can_open_shell(owners, face, body))
+                    })
+                    .collect();
+                let measured = measured_in_order(
+                    ctx,
+                    &pass,
+                    ItemKind::Face,
+                    workers,
+                    &remaining,
+                    |ctx, slice, item| measure_face(false, ctx, slice, item),
+                )?;
+                for (&(id, _), (result, _)) in remaining.iter().zip(measured) {
+                    faces.insert(id, result);
+                }
             }
         }
         let needed_faces: Vec<(&'ir str, &'ir Face)> =
@@ -708,7 +743,7 @@ impl<'ir> Measurer<'ir> {
             ItemKind::Face,
             workers,
             &needed_faces,
-            measure_face,
+            |ctx, slice, item| measure_face(true, ctx, slice, item),
         )?;
         for (&(face_id, _), (result, _)) in needed_faces.iter().zip(measured_faces) {
             faces.insert(face_id, result);
@@ -734,7 +769,7 @@ impl<'ir> Measurer<'ir> {
             .iter()
             .filter_map(|id| faces.get(id))
             .filter(|result| filter_matches(selection, result))
-            .map(|result| result.row.clone())
+            .map(|result| result.row.as_ref().clone())
             .collect();
         let mut edge_out: Vec<EdgeMeasures> = edge_rows
             .iter()
@@ -890,13 +925,9 @@ impl<'ir> Measurer<'ir> {
         Ok(placements)
     }
 
-    /// The faces of the shell of a face whose region may rest on its
-    /// declared orientation: their witnesses read the whole shell. A face
-    /// on a plane, cylinder or cone has none.
-    fn witness_shell(&self, face: &str) -> Vec<&'ir str> {
-        let Some(face) = self.owners.face(face) else {
-            return Vec::new();
-        };
+    /// A face whose region may rest on its declared orientation needs witnesses from its whole shell.
+    fn witness_shell(&self, face: &str) -> Option<&'ir cadmpeg_ir::ids::ShellId> {
+        let face = self.owners.face(face)?;
         let settled = self
             .owners
             .surface(face.surface.as_str())
@@ -910,14 +941,7 @@ impl<'ir> Measurer<'ir> {
                     )
                 )
             });
-        if settled {
-            return Vec::new();
-        }
-        self.owners
-            .stated_shell_faces(&face.shell)
-            .iter()
-            .map(|face| face.id.as_str())
-            .collect()
+        (!settled).then_some(&face.shell)
     }
 
     /// The reference point of a body's fluxes: the centre of the box of its
@@ -1312,6 +1336,38 @@ mod tests {
 
     use crate::owners::Owners;
     use crate::test_support::builders::Builder;
+
+    #[test]
+    fn selected_ruled_faces_need_their_whole_shell() {
+        use super::{MeasureInput, MeasureOptions, Measurer};
+        use crate::select::Selection;
+
+        let ir = crate::integration_tests::procedural::ruled_cube();
+        let measurer = Measurer::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let faces = &ir.geometry.faces;
+        let expected: BTreeSet<_> = faces.iter().map(|face| face.id.as_str()).collect();
+        for count in [1, 2, faces.len()] {
+            let rows = measurer
+                .resolve_rows(&Selection {
+                    faces: faces
+                        .iter()
+                        .take(count)
+                        .map(|face| face.id.clone())
+                        .collect(),
+                    ..Selection::default()
+                })
+                .unwrap();
+            assert_eq!(rows.face_rows.len(), count);
+            assert_eq!(rows.needed_faces, expected);
+        }
+    }
 
     #[test]
     fn procedural_carriers_follow_selected_rows() {

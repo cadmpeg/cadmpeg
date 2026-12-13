@@ -122,12 +122,22 @@ pub(crate) mod type_compact_record {
     pub(crate) const LINK: usize = 18;
 }
 
-/// Byte offsets for the `part_feature_object` record.
+/// Byte offsets for the `function_object` record.
 ///
-/// Spec §4.3. Record length 12 B.
-pub(crate) mod part_feature_object {
-    /// Offset of `state` (`u32`, little-endian). Spec §4.3.
+/// Spec §4.2. Record length 136 B.
+pub(crate) mod function_object {
+    /// Offset of `state` (`u32`, little-endian). Spec §4.2.
     pub(crate) const STATE: usize = 8;
+    /// Offset of `block_count` (`u32`, little-endian). Spec §4.2.
+    pub(crate) const BLOCK_COUNT: usize = 132;
+}
+
+/// Byte offsets for the `navigator_prefix` record.
+///
+/// Spec §4.1. Record length 28 B.
+pub(crate) mod navigator_prefix {
+    /// Offset of `guid` (`bytes[16]`). Spec §4.1.
+    pub(crate) const GUID: usize = 12;
 }
 
 /// Byte offsets for the `group_feature_object` record.
@@ -252,4 +262,14 @@ pub(crate) mod parts_lite_body_entry {
     pub(crate) const BODY_ID: usize = 20;
     /// Offset of `name_count` (`u32`, little-endian). Spec §9.2.
     pub(crate) const NAME_COUNT: usize = 28;
+}
+
+/// Byte offsets for the `parts_lite_body_name` record.
+///
+/// Spec §9.2. Record length 80 B.
+pub(crate) mod parts_lite_body_name {
+    /// Record length in bytes. Spec §9.2.
+    pub(crate) const LEN: usize = 80;
+    /// Offset of `count` (`u32`, little-endian). Spec §9.2.
+    pub(crate) const COUNT: usize = 76;
 }

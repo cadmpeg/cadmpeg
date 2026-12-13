@@ -8,9 +8,10 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs};
+use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -129,14 +130,11 @@ pub(crate) fn write_step_outcome(
     }
     b.drop_non_finite();
     b.note_written();
-    let outcome = b.finish_outcome();
-    let lines = b.emitter.into_lines();
+    let (outcome, emitter) = b.finish();
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    for line in &lines {
-        writeln!(w, "{line}")?;
-    }
+    emitter.write_data(w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok(outcome)
@@ -191,6 +189,23 @@ fn step_triangle_index(index: u32) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn helix_batch_keeps_later_fits_until_the_writer_requests_them() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let mut batch = super::Helices::new();
+        batch.pending = vec![("third", &3), ("second", &2), ("first", &1)];
+        let value = batch.fit(&context, "first", &1, 2, |&v| Ok(v)).unwrap();
+        assert_eq!(value, 1);
+        assert_eq!(batch.ready.len(), 1);
+        let second = batch
+            .fit(&context, "second", &2, 2, |_| panic!("refitted"))
+            .unwrap();
+        assert_eq!(second, 2);
+        assert_eq!(batch.pending.len(), 1);
+    }
+
     #[test]
     fn triangle_index_widens_before_one_based_conversion() {
         assert_eq!(super::step_triangle_index(0), 1);
@@ -298,6 +313,45 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 /// A set of text or ids the export writes, hashed like [`FastMap`].
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
+/// A bounded batch of fitted helices. Defer error reporting and entity
+/// allocation until the writer reaches the construction.
+struct Helices<'a, H, T> {
+    pending: Vec<(&'a str, &'a H)>,
+    ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
+}
+
+impl<H: Sync, T: Send> Helices<'_, H, T> {
+    fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+            ready: FastMap::default(),
+        }
+    }
+
+    fn fit(
+        &mut self,
+        context: &cadmpeg_core::decode::DecodeContext<'_>,
+        id: &str,
+        helix: &H,
+        workers: usize,
+        fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
+    ) -> Result<T, HelixNurbsError> {
+        if self.ready.is_empty() && self.pending.last().is_some_and(|(next, _)| *next == id) {
+            let count = self.pending.len().min(workers);
+            let batch = self.pending.split_off(self.pending.len() - count);
+            let jobs: Vec<_> = batch.into_iter().rev().collect();
+            let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
+            for (&(name, _), fork) in jobs.iter().zip(forks) {
+                if !context.commit_fork(&fork) {
+                    break;
+                }
+                self.ready.insert(name, fork.value);
+            }
+        }
+        self.ready.remove(id).unwrap_or_else(|| fit(helix))
+    }
+}
+
 pub(crate) struct Builder<'a> {
     ir: &'a CadIr,
     schema: StepSchema,
@@ -357,6 +411,8 @@ pub(crate) struct Builder<'a> {
     /// Helix constructions written as fitted B-splines because they carry no
     /// solved carrier.
     fitted_helix_curves: BTreeSet<String>,
+    helix_curves: Helices<'a, HelixCurveConstruction, NurbsCurve>,
+    helix_surfaces: Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
     /// Helix surface constructions written as fitted B-spline surfaces
     /// because they carry no solved carrier.
     fitted_helix_surfaces: BTreeSet<String>,
@@ -676,6 +732,8 @@ impl<'a> Builder<'a> {
             pcurve_period_shifts: FastMap::default(),
             implicit_outer_bounds: FastMap::default(),
             fitted_helix_curves: BTreeSet::new(),
+            helix_curves: Helices::new(),
+            helix_surfaces: Helices::new(),
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
             fitted_surface_pcurves: BTreeSet::new(),
@@ -762,6 +820,7 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn build(&mut self) {
         self.fit_sampled_surfaces_ahead();
+        self.fit_curves_ahead();
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4781,14 +4840,6 @@ impl<'a> Builder<'a> {
             });
             let solved = surf.geometry.solved();
             let emitted = procedural.and_then(|(id, definition)| {
-                // A replica under a transform that is not a similarity has
-                // no `SURFACE_REPLICA`; the solved carrier is written in its
-                // place, or the face is left out as on an unsupported surface.
-                if let ProceduralSurfaceDefinition::Replica { transform, .. } = &definition {
-                    if !geometry::states_similarity(transform) {
-                        return None;
-                    }
-                }
                 let mark = self.emitter.non_finite_mark();
                 let reference = self.emit_procedural_surface(solved, &definition);
                 if self.emitter.take_non_finite_since(mark) {
@@ -4839,7 +4890,14 @@ impl<'a> Builder<'a> {
                 if self.failed_helix_fits.contains_key(id) {
                     return None;
                 }
-                let fitted = match helix_surface_nurbs(helix, self.ir.tolerances.linear) {
+                let tolerance = self.ir.tolerances.linear;
+                let fitted = match self.helix_surfaces.fit(
+                    self.context,
+                    id,
+                    helix,
+                    cadmpeg_core::parallelism(),
+                    |h| helix_surface_nurbs(h, tolerance),
+                ) {
                     Ok(fitted) => fitted,
                     Err(error) => {
                         self.failed_helix_fits
@@ -4904,6 +4962,8 @@ impl<'a> Builder<'a> {
     /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
     /// fitted ahead is fitted when it is asked for.
     fn fit_sampled_surfaces_ahead(&mut self) {
+        let mut seen = FastSet::default();
+        let mut helices = Vec::new();
         let surfaces: Vec<&str> = self
             .ir
             .geometry
@@ -4911,33 +4971,89 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|face| face.surface.as_str())
             .filter(|surface| {
+                if let Some((id, helix)) = self.unsolved_helix_surface(surface) {
+                    if seen.insert(id) {
+                        helices.push((id, helix));
+                    }
+                    return false;
+                }
+                let carrier = self.surfaces.get(surface);
+                let solved = carrier.and_then(|carrier| carrier.geometry.solved());
                 let constructed = self
                     .procedural_surfaces
                     .get(surface)
                     .is_none_or(|procedural| {
-                        matches!(
-                            procedural.definition(),
-                            ProceduralSurfaceDefinition::LinearSweep(_)
-                                | ProceduralSurfaceDefinition::Extrusion(_)
-                                | ProceduralSurfaceDefinition::AxisRevolution(_)
-                                | ProceduralSurfaceDefinition::ParallelOffset(_)
-                                | ProceduralSurfaceDefinition::Offset(_)
-                                | ProceduralSurfaceDefinition::Subset(_)
-                                | ProceduralSurfaceDefinition::Replica { .. }
-                                | ProceduralSurfaceDefinition::DegenerateTorus { .. }
-                                | ProceduralSurfaceDefinition::Helix { .. }
-                        )
+                        let definition = procedural.definition();
+                        will_emit_procedural_surface(solved, definition)
+                            || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
                     });
-                let supported = self.surfaces.get(surface).is_none_or(|carrier| {
-                    carrier
-                        .geometry
-                        .solved()
-                        .is_some_and(geometry::surface_is_supported)
-                });
+                let supported =
+                    carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
                 !constructed && !supported
             })
             .collect();
+        helices.reverse();
+        self.helix_surfaces.pending = helices;
         self.approximations.fit_ahead(&surfaces);
+    }
+
+    /// Fits the edge curves that [`Self::emit_curve`] fits ahead, in parallel: the exact
+    /// intersections, and the sampled carriers of the procedural curves that no STEP
+    /// construction states and whose solved carrier STEP does not hold. The curves are in the
+    /// order of the faces that bound them, then of the edges. A curve fitted ahead and not
+    /// asked for costs only time, and one not fitted ahead is fitted when it is asked for.
+    fn fit_curves_ahead(&mut self) {
+        let mut exact = Vec::new();
+        let mut sampled = Vec::new();
+        let mut seen = FastSet::default();
+        let mut helices = Vec::new();
+        let face_edges = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .filter_map(|face| face.loops.boundary())
+            .flatten()
+            .filter_map(|loop_id| self.loops.get(loop_id.as_str()))
+            .flat_map(|loop_| loop_.coedges())
+            .filter_map(|coedge| self.coedges.get(coedge.as_str()))
+            .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied());
+        for curve in face_edges
+            .chain(&self.ir.geometry.edges)
+            .filter_map(Edge::curve)
+        {
+            let curve = curve.as_str();
+            let (Some(procedural), Some(carrier)) =
+                (self.procedural_curves.get(curve), self.curves.get(curve))
+            else {
+                continue;
+            };
+            let definition = procedural.definition();
+            if let Some((id, helix)) = self.unsolved_helix(curve) {
+                if seen.insert(id) {
+                    helices.push((id, helix));
+                }
+                continue;
+            }
+            let constructed = will_emit_procedural_curve(definition)
+                || matches!(definition, ProceduralCurveDefinition::Helix(_))
+                || matches!(
+                    carrier.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
+                );
+            if constructed {
+                continue;
+            }
+            if matches!(definition, ProceduralCurveDefinition::Intersection { .. }) {
+                exact.push(curve);
+            }
+            if !geometry::curve_is_supported(&carrier.geometry) {
+                sampled.push(curve);
+            }
+        }
+        helices.reverse();
+        self.helix_curves.pending = helices;
+        self.approximations.fit_curves_ahead(&exact, &sampled);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -4951,6 +5067,9 @@ impl<'a> Builder<'a> {
         solved: Option<&'a SolvedSurfaceGeometry>,
         definition: &ProceduralSurfaceDefinition,
     ) -> Option<Ref> {
+        if !will_emit_procedural_surface(solved, definition) {
+            return None;
+        }
         match definition {
             ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
                 let direction = definition_payload.direction();
@@ -4965,11 +5084,7 @@ impl<'a> Builder<'a> {
                     &format!("'',{directrix},{vector}"),
                 ))
             }
-            ProceduralSurfaceDefinition::Extrusion(payload)
-                if payload.parameter_interval().is_none()
-                    && payload.native_position().is_none()
-                    && payload.revision_form().is_none() =>
-            {
+            ProceduralSurfaceDefinition::Extrusion(payload) => {
                 let sweep = cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
                     payload.directrix().clone(), payload.direction().get(),
                 ).ok()?;
@@ -4999,9 +5114,7 @@ impl<'a> Builder<'a> {
                 payload.distance().get(),
                 *payload.self_intersect(),
             ),
-            ProceduralSurfaceDefinition::Offset(payload)
-                if payload.asm().is_none() && payload.linear_support_extension() != Some(true) =>
-            {
+            ProceduralSurfaceDefinition::Offset(payload) => {
                 self.emit_offset_surface(payload.support().as_str(), payload.distance().get(), None)
             }
             ProceduralSurfaceDefinition::Subset(payload) => {
@@ -5179,12 +5292,6 @@ impl<'a> Builder<'a> {
                 )
             });
             let emitted = procedural.and_then(|(id, definition)| {
-                // As a surface replica: the solved carrier, or no edge.
-                if let ProceduralCurveDefinition::Replica { transform, .. } = &definition {
-                    if !geometry::states_similarity(transform) {
-                        return None;
-                    }
-                }
                 let mark = self.emitter.non_finite_mark();
                 let reference = self.emit_procedural_curve(&definition);
                 if self.emitter.take_non_finite_since(mark) {
@@ -5206,7 +5313,14 @@ impl<'a> Builder<'a> {
                 if self.failed_helix_fits.contains_key(id) {
                     return None;
                 }
-                let fitted = match helix_nurbs(helix, self.ir.tolerances.linear) {
+                let tolerance = self.ir.tolerances.linear;
+                let fitted = match self.helix_curves.fit(
+                    self.context,
+                    id,
+                    helix,
+                    cadmpeg_core::parallelism(),
+                    |h| helix_nurbs(h, tolerance),
+                ) {
                     Ok(fitted) => fitted,
                     Err(error) => {
                         self.failed_helix_fits
@@ -5248,36 +5362,9 @@ impl<'a> Builder<'a> {
         result
     }
 
-    /// Whether `curve` has a STEP carrier: a supported solved carrier, a
-    /// helix construction the writer fits, a procedural curve the writer
-    /// samples, or a subset of a writable source, which [`Self::emit_curve`]
-    /// writes as a `TRIMMED_CURVE` whatever its cache.
     fn curve_is_writable(&mut self, curve: &Curve) -> bool {
-        let mut visited = BTreeSet::new();
-        let mut current = curve;
-        loop {
-            if geometry::curve_is_supported(&current.geometry)
-                || self.unsolved_helix(current.id.as_str()).is_some()
-                || self.approximations.curve(current.id.as_str()).is_some()
-            {
-                return true;
-            }
-            let Some(ProceduralCurveDefinition::Subset(subset)) = self
-                .procedural_curves
-                .get(current.id.as_str())
-                .copied()
-                .map(ProceduralCurve::definition)
-            else {
-                return false;
-            };
-            if !visited.insert(current.id.clone()) {
-                return false;
-            }
-            let Some(source) = self.curves.get(subset.source().as_str()).copied() else {
-                return false;
-            };
-            current = source;
-        }
+        geometry::curve_is_supported(&curve.geometry)
+            || self.emit_curve(curve.id.as_str()).is_some()
     }
 
     /// The construction id and helix of a curve whose helix construction
@@ -5321,6 +5408,9 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_procedural_curve(&mut self, definition: &ProceduralCurveDefinition) -> Option<Ref> {
+        if !will_emit_procedural_curve(definition) {
+            return None;
+        }
         match definition {
             ProceduralCurveDefinition::Subset(definition_payload) => {
                 let source = definition_payload.source();
@@ -6345,7 +6435,7 @@ impl<'a> Builder<'a> {
             self.loss(
                 StepLossCode::ProceduralSampledToBspline,
                 format!(
-                    "{} procedural curve definition(s) and {} procedural surface definition(s) without another STEP carrier were written as sampled cubic B-splines with sampled residuals of at most {}",
+                    "{} procedural curve definition(s) and {} procedural surface definition(s) without another STEP carrier were written as B-splines with sampled residuals of at most {}",
                     self.sampled_curves.len(),
                     self.sampled_surfaces.len(),
                     self.approximations.residual_limit()
@@ -6462,15 +6552,61 @@ impl<'a> Builder<'a> {
             ));
     }
 
-    fn finish_outcome(&self) -> StepWriteOutcome {
-        StepWriteOutcome {
+    fn finish(self) -> (StepWriteOutcome, Emitter) {
+        let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
                 basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
             },
-            losses: self.losses.clone(),
+            losses: self.losses,
             notes: Vec::new(),
+        };
+        (outcome, self.emitter)
+    }
+}
+
+/// Whether `Builder::emit_procedural_surface` states `definition`, over the
+/// carrier's `solved` geometry, as a STEP construction. A replica under a
+/// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
+/// carrier is written in its place, or the face is left out as on an
+/// unsupported surface.
+fn will_emit_procedural_surface(
+    solved: Option<&SolvedSurfaceGeometry>,
+    definition: &ProceduralSurfaceDefinition,
+) -> bool {
+    match definition {
+        ProceduralSurfaceDefinition::LinearSweep(_)
+        | ProceduralSurfaceDefinition::AxisRevolution(_)
+        | ProceduralSurfaceDefinition::ParallelOffset(_)
+        | ProceduralSurfaceDefinition::Subset(_) => true,
+        ProceduralSurfaceDefinition::Extrusion(payload) => {
+            payload.parameter_interval().is_none()
+                && payload.native_position().is_none()
+                && payload.revision_form().is_none()
         }
+        ProceduralSurfaceDefinition::Offset(payload) => {
+            payload.asm().is_none() && payload.linear_support_extension() != Some(true)
+        }
+        ProceduralSurfaceDefinition::Replica { transform, .. } => {
+            geometry::states_similarity(transform)
+        }
+        ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
+            matches!(solved, Some(SolvedSurfaceGeometry::Torus(_)))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `Builder::emit_procedural_curve` states `definition` as a STEP construction. A
+/// replica under a transform that is not a similarity is written as a surface replica is: the
+/// solved carrier, or no edge.
+fn will_emit_procedural_curve(definition: &ProceduralCurveDefinition) -> bool {
+    match definition {
+        ProceduralCurveDefinition::Subset(_) | ProceduralCurveDefinition::SpatialOffset(_) => true,
+        ProceduralCurveDefinition::Replica { transform, .. } => {
+            geometry::states_similarity(transform)
+        }
+        _ => false,
     }
 }
 

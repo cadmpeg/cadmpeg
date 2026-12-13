@@ -106,7 +106,51 @@ pub(super) fn project(
         };
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
             let binding = |slot: usize| {
-                let ordinal = record.properties.references().get(slot)?.record_ordinal()?;
+                if slot == 6
+                    && matches!(recorded, Operation::OffsetFaces { .. })
+                    && record.save_version_major() != 20
+                {
+                    return None;
+                }
+                let reference = if slot == 6
+                    && matches!(
+                        recorded,
+                        Operation::Thicken {
+                            controls: Some(_),
+                            ..
+                        } | Operation::OffsetFaces { .. }
+                    )
+                    && record.properties.references().get(slot)?.index() == 0
+                {
+                    let list = record.properties.references().first()?.record_ordinal()?;
+                    let list = properties
+                        .get(&(record.identity.segment_token.as_str(), list))?
+                        .as_ref()?;
+                    let crate::feature::PmDcFeaturePropertyKind::References { items, .. } =
+                        &list.kind
+                    else {
+                        return None;
+                    };
+                    let [selected] = items.references() else {
+                        return None;
+                    };
+                    let wrapper = properties
+                        .get(&(
+                            record.identity.segment_token.as_str(),
+                            selected.record_ordinal()?,
+                        ))?
+                        .as_ref()?;
+                    let crate::feature::PmDcFeaturePropertyKind::ThickenSelection {
+                        parameter, ..
+                    } = &wrapper.kind
+                    else {
+                        return None;
+                    };
+                    *parameter
+                } else {
+                    *record.properties.references().get(slot)?
+                };
+                let ordinal = reference.record_ordinal()?;
                 let parameter = parameters
                     .get(&(record.identity.segment_token.as_str(), ordinal))?
                     .as_ref()?;
@@ -207,6 +251,18 @@ pub(super) fn project(
                     .copied()
                     .flatten()
             });
+            let mut controls = controls;
+            if matches!(
+                recorded,
+                Operation::Thicken { .. } | Operation::OffsetFaces { .. }
+            ) {
+                if let Some(id) = binding(12) {
+                    controls.insert(
+                        cadmpeg_ir::codec_name!("inventor:property_12_parameter"),
+                        cadmpeg_ir::design::options::NativeOption::Real(Dimension::Parameter(id)),
+                    );
+                }
+            }
             if !controls.is_empty() {
                 if let Some(options) =
                     super::feature_options::options_mut(&mut definition.operation)
@@ -315,6 +371,55 @@ fn bind_operands(
     }
 
     match (recorded, operation) {
+        (Operation::Coil { .. }, FeatureOperation::HelicalSweep(coil)) => {
+            use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixTaper, SpiralLaw};
+            match &mut coil.helix.shape {
+                HelixShape::Helix { law, taper } => {
+                    match law {
+                        Some(HelixLaw::PitchTurns { pitch, turns }) => {
+                            set(pitch, binding(6));
+                            set(turns, binding(8));
+                        }
+                        Some(HelixLaw::HeightTurns { height, turns }) => {
+                            set(height, binding(7));
+                            set(turns, binding(8));
+                        }
+                        Some(HelixLaw::PitchHeight { pitch, height }) => {
+                            set(pitch, binding(6));
+                            set(height, binding(7));
+                        }
+                        Some(HelixLaw::Native(_)) | None => {}
+                    }
+                    if let Some(HelixTaper::Angle(angle)) = taper {
+                        if let Some(id) = binding(9) {
+                            *angle = Dimension::Parameter(id);
+                        }
+                    }
+                }
+                HelixShape::Spiral {
+                    law: Some(SpiralLaw::PitchTurns { pitch, turns }),
+                } => {
+                    set(pitch, binding(6));
+                    set(turns, binding(8));
+                }
+                _ => {}
+            }
+            for (key, slot) in [
+                (
+                    cadmpeg_ir::codec_name!("inventor:start_transition_angle"),
+                    11,
+                ),
+                (cadmpeg_ir::codec_name!("inventor:start_flat_angle"), 12),
+                (cadmpeg_ir::codec_name!("inventor:end_transition_angle"), 14),
+                (cadmpeg_ir::codec_name!("inventor:end_flat_angle"), 15),
+            ] {
+                if let (Some(cadmpeg_ir::design::options::NativeOption::Angle(angle)), Some(id)) =
+                    (coil.native_options.get_mut(&key), binding(slot))
+                {
+                    *angle = Dimension::Parameter(id);
+                }
+            }
+        }
         (Operation::Hole(_), FeatureOperation::Hole(hole)) => {
             if let Some(Limit::Amount(amount)) = &mut hole.extent {
                 if let Some(id) = binding(2) {
@@ -348,6 +453,19 @@ fn bind_operands(
                 _ => {}
             }
         }
+        (Operation::OffsetFaces { .. }, FeatureOperation::Offset(offset)) => {
+            if let ([set], Some(id)) = (offset.sets.as_mut_slice(), binding(6)) {
+                let negative = set
+                    .distance
+                    .as_ref()
+                    .is_some_and(|d| matches!(d, Dimension::Literal(v) if v.get() < 0.0));
+                set.distance = Some(if negative {
+                    Dimension::Negated(id)
+                } else {
+                    Dimension::Parameter(id)
+                });
+            }
+        }
         (Operation::Thicken { .. }, FeatureOperation::Thicken(thicken)) => {
             match (&mut thicken.thickness, binding(6)) {
                 (Some(Thickness::OneSide { value, .. }), Some(id)) => {
@@ -362,11 +480,15 @@ fn bind_operands(
         (
             Operation::Wall { .. } | Operation::AttachedPlate { .. },
             FeatureOperation::SheetMetal(sheet),
-        ) => {
-            if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
-                set(thickness, binding(3));
+        ) => match &mut sheet.kind {
+            SheetMetalKind::Wall { thickness, .. } => set(thickness, binding(3)),
+            SheetMetalKind::AttachedPlate { thickness, .. } => {
+                if let Some(id) = binding(3) {
+                    *thickness = Dimension::Parameter(id);
+                }
             }
-        }
+            _ => {}
+        },
         _ => {}
     }
 }

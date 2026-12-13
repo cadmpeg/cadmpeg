@@ -887,7 +887,7 @@ fn rotated_sketch_geometry_matches(
     }
 }
 
-pub(super) fn scalar_close(first: f64, second: f64) -> bool {
+pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
     first.is_finite()
         && second.is_finite()
         && (first - second).abs()
@@ -1028,20 +1028,136 @@ fn fixed_points<'a>(
         })
 }
 
+/// A Fixed relation for each point of `points` of the fixed form that sets
+/// no flag lane but lane 3, that no relation of `relations` names in either
+/// member run, and that projects to a point of a spatial sketch of
+/// `entities` that no relation or dimension of `constraints` uses.
+pub(crate) fn spatial_fixed_point_constraints(
+    points: &[SketchPoint],
+    relations: &[SketchRelation],
+    entities: &[crate::design::sketches::SpatialSketchEntity],
+    constraints: &[crate::design::sketches::SpatialSketchConstraint],
+) -> Vec<crate::design::sketches::SpatialSketchConstraint> {
+    use crate::design::sketches::{
+        SpatialSketchConstraintDefinition as Definition, SpatialSketchGeometry,
+    };
+    let used = constraints
+        .iter()
+        .flat_map(|constraint| point_operands(&constraint.definition))
+        .collect::<std::collections::BTreeSet<_>>();
+    let named = constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.definition {
+            Definition::Native { operands, .. } => Some(operands),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|operand| operand.native_ref.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut members = std::collections::BTreeSet::new();
+    for relation in relations {
+        let Some(stream) = native_stream(&relation.id) else {
+            continue;
+        };
+        members.extend(
+            relation
+                .members()
+                .iter()
+                .map(|member| (stream, member.reference.record_index())),
+        );
+        members.extend(
+            relation
+                .return_members()
+                .iter()
+                .map(|member| (stream, member.reference.record_index())),
+        );
+    }
+    points
+        .iter()
+        .filter(|point| {
+            point.fixed_form()
+                && point
+                    .stored_flags()
+                    .iter()
+                    .enumerate()
+                    .all(|(lane, set)| *set == (lane == 3))
+                && !named.contains(point.id.as_str())
+                && native_stream(&point.id)
+                    .is_some_and(|stream| !members.contains(&(stream, point.record_index)))
+        })
+        .filter_map(|point| {
+            let entity = entities.iter().find(|entity| {
+                entity.native_ref.as_deref() == Some(point.id.as_str())
+                    && matches!(entity.geometry, SpatialSketchGeometry::Point { .. })
+            })?;
+            (!used.contains(entity.id())).then(|| {
+                crate::design::sketches::SpatialSketchConstraint {
+                    id: crate::ids::neutral_sketch_constraint_id(&point.id, point.record_index),
+                    sketch: entity.sketch.clone(),
+                    definition: Definition::Fixed {
+                        entity: entity.id().clone(),
+                    },
+                    native_ref: Some(point.id.clone()),
+                }
+            })
+        })
+        .collect()
+}
+
+/// The entities of the spatial relation or dimension `definition` that can be
+/// points. The kinds left out name only curves or surfaces.
+fn point_operands(
+    definition: &crate::design::sketches::SpatialSketchConstraintDefinition,
+) -> Vec<&cadmpeg_ir::design::ids::SpatialSketchEntityId> {
+    use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
+    match definition {
+        Definition::Fixed { entity } => vec![entity],
+        Definition::Coincident { first, second }
+        | Definition::Tangent { first, second }
+        | Definition::PointDistance { first, second, .. } => vec![first, second],
+        Definition::Symmetric {
+            first,
+            second,
+            axis,
+        } => vec![first, second, axis],
+        Definition::PointOnSurface { point, .. }
+        | Definition::Midpoint { point, .. }
+        | Definition::PointLineDistance { point, .. } => vec![point],
+        Definition::SplineGroup { entities } => entities.iter().collect(),
+        Definition::Offset {
+            sources, results, ..
+        } => sources.iter().chain(results).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The losses of the points of `points` that set flag lane 3, per stream: one
 /// for the points of the fixed form that project to a planar sketch entity of
-/// `entities` and state a Fixed relation, one for the other points of that
-/// form, and one for the points that set lane 3 and clear lane 5 outside it.
+/// `entities`, or that state a Fixed relation of `spatial`, one for the other
+/// points of that form, and one for the points that set lane 3 and clear
+/// lane 5 outside it.
 pub(crate) fn fixed_point_losses(
     points: &[SketchPoint],
     entities: &[crate::design::sketches::SketchEntity],
+    spatial: &[crate::design::sketches::SpatialSketchConstraint],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     fn stream(point: &SketchPoint) -> &str {
         native_stream(&point.id).unwrap_or(crate::ids::DEFAULT_STREAM)
     }
+    let stated = spatial
+        .iter()
+        .filter(|constraint| {
+            matches!(
+                constraint.definition,
+                crate::design::sketches::SpatialSketchConstraintDefinition::Fixed { .. }
+            )
+        })
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
     let mut counts = std::collections::BTreeMap::<&str, [usize; 3]>::new();
     for (point, entity) in fixed_points(points, entities) {
-        counts.entry(stream(point)).or_default()[usize::from(entity.is_none())] += 1;
+        let projected = entity.is_some() || stated.contains(point.id.as_str());
+        counts.entry(stream(point)).or_default()[usize::from(!projected)] += 1;
     }
     for point in points
         .iter()
@@ -1053,12 +1169,12 @@ pub(crate) fn fixed_point_losses(
     for (stream, [projected, unprojected, outside]) in counts {
         if projected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note(format!(
-                "{projected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, is read as a fixed point, and states a Fixed relation."
+                "{projected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."
             )));
         }
         if unprojected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note(format!(
-                "{unprojected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity; the reader emits no Fixed relation for them."
+                "{unprojected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."
             )));
         }
         if outside != 0 {

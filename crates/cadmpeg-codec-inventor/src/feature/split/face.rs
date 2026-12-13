@@ -18,8 +18,7 @@ pub(super) fn definition<'a>(
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
 ) -> Option<super::super::operation::Operation> {
-    if source.save_version_major != 19
-        || source.properties.marker() != 2
+    if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
     {
         return None;
@@ -126,6 +125,10 @@ pub(super) fn definition<'a>(
         targets: resolve(faces.index())?.id(),
         plane: plane(work_plane.record_ordinal()?)?,
     })
+}
+
+pub(super) fn controls_assumed(source: &PmDcFeature) -> bool {
+    source.save_version_major != 19
 }
 
 #[cfg(test)]

@@ -166,6 +166,8 @@ pub(crate) enum SldprtLossCode {
     /// A sketch line, circle, or arc handle keeps its marker role because no
     /// geometry was admitted for it.
     SketchHandleUnresolved,
+    /// A sketch has no decoded placement frame.
+    SketchPlacementUnread,
     /// A sketch line handle keeps its marker role because its two read
     /// endpoints coincide.
     SketchLineDegenerate,
@@ -243,6 +245,7 @@ pub(crate) enum SldprtLossCode {
     FeatureSplitSurfacePrefixConflict,
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
+    FeatureImportedOptionsUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -906,6 +909,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
+            Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
             Self::SketchArcRecordConflict => "sketch.arc-record-conflict",
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
@@ -929,6 +933,7 @@ impl SldprtLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1288,6 +1293,7 @@ impl SldprtLossCode {
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
+            | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
@@ -1314,6 +1320,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1756,6 +1763,7 @@ impl SldprtLossCode {
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
+            | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
@@ -1784,6 +1792,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2046,6 +2055,7 @@ mod tests {
                 "history.xml-normalised",
                 "history.summary-ignored",
                 "sketch.handle-unresolved",
+                "sketch.placement-unread",
                 "sketch.line-degenerate",
                 "sketch.arc-record-conflict",
                 "sketch.marker-record-unread",
@@ -2072,6 +2082,7 @@ mod tests {
                 "feature.split-surface-prefix-conflict",
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
+                "feature.imported-options-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",

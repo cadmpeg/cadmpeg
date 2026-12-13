@@ -4,10 +4,9 @@
 pub(crate) mod reporting;
 
 use reporting::{
-    command_body_json, command_report_json, fidelity_diff, fidelity_differs, listing::FullReport,
-    print_check_report, print_decode_report, print_export_emission, print_fidelity_summary,
-    print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
-    Payload,
+    command_report_json, fidelity_diff, fidelity_differs, listing::FullReport, print_check_report,
+    print_decode_report, print_export_emission, print_fidelity_summary, print_id_delta,
+    print_source_diff, write_command_report, write_json_report, CommandReportBody, Payload,
 };
 
 use std::fs::File;
@@ -67,24 +66,17 @@ fn write_refusal<P: reporting::ReportBody>(
     input: &Path,
     output: Option<&FileDestination>,
     command: &'static str,
-    payload: Payload<'_, P>,
+    payload: &Payload<'_, P>,
     json: bool,
 ) {
-    if output.is_none() && !json {
-        return;
-    }
-    let report = match reporting::payload_report_json(command, payload) {
-        Ok(report) => report,
-        Err(error) => {
-            eprintln!("warning: could not serialize {command} refusal report: {error:#}; preserving the original refusal");
-            return;
-        }
-    };
-    if let Err(error) = reporting::write_report_text(input, output, &report) {
+    if let Err(error) = reporting::write_payload_report(input, output, command, payload) {
         eprintln!("warning: could not write {command} refusal report: {error:#}; preserving the original refusal");
     }
     if json {
-        println!("{report}");
+        match reporting::payload_report_json(command, payload) {
+            Ok(report) => println!("{report}"),
+            Err(error) => eprintln!("warning: could not serialize {command} refusal report: {error:#}; preserving the original refusal"),
+        }
     }
 }
 
@@ -130,7 +122,7 @@ pub(crate) fn report_failure<T>(
             input,
             output,
             command,
-            CommandReportBody::Refused(refusal, error.load_reports()).payload(),
+            &CommandReportBody::Refused(refusal, error.load_reports()).payload(),
             json,
         );
     })
@@ -328,7 +320,7 @@ pub(crate) fn inspect(
                     path,
                     report_path,
                     "inspect",
-                    Payload::Refused(&payload, refusal),
+                    &Payload::Refused(&payload, refusal),
                     json,
                 );
             } else {
@@ -336,7 +328,7 @@ pub(crate) fn inspect(
                     path,
                     report_path,
                     "inspect",
-                    Payload::Refused(cadmpeg_core::json!({ "summary": null }), refusal),
+                    &Payload::Refused(cadmpeg_core::json!({ "summary": null }), refusal),
                     json,
                 );
             }
@@ -461,11 +453,11 @@ pub(crate) fn check_cmd(
             GeometryFindings::All,
         )
         .map_err(|error| error.with_load(&loaded))?;
-        let check_refusal = (!report.is_ok()).then(|| ConversionRefusal::CheckFailed {
-            decode_report: loaded.reported_decode().cloned(),
-            validation: report.clone(),
-        });
-        if let Some(refusal) = check_refusal {
+        if !report.is_ok() {
+            let refusal = ConversionRefusal::CheckFailed {
+                decode_report: loaded.reported_decode().cloned(),
+                validation: report,
+            };
             return Err(ApplicationError::from(refusal).with_load(&loaded));
         }
         let body = CommandReportBody::Ok {
@@ -475,7 +467,11 @@ pub(crate) fn check_cmd(
         };
         write_command_report(path, report_path, "check", body)?;
         if json {
-            writeln!(stdout, "{}", command_body_json("check", body)?)?;
+            writeln!(
+                stdout,
+                "{}",
+                reporting::payload_report_json("check", &body.payload())?
+            )?;
         } else {
             print_check_report(&mut stdout, &report, FullReport::of(report_path))?;
         }
@@ -512,17 +508,17 @@ pub(crate) fn convert(
             }
         }
 
-        let demand = if conversion.full_decode || conversion.strictness.needs_full_decode() {
-            DecodeDemand::everything()
+        let options = if conversion.full_decode || conversion.strictness.needs_full_decode() {
+            args.policy.options_for(DecodeDemand::everything())
         } else {
-            target.demand()
+            args.options_for(target.demand())
         };
         let source = SourceRequest {
             path,
             forced: conversion.forced_input,
             options: cadmpeg_ir::DecodeOptions {
                 strictness: conversion.strictness.decode(),
-                ..args.options_for(demand)
+                ..options
             },
             work: args.policy.limits.work_profile(),
             geometry: if conversion.geometry_findings {
@@ -542,7 +538,7 @@ pub(crate) fn convert(
             )?;
         }
 
-        let (decode_report, read_report, sidecar_stale, validation) = {
+        let reports = {
             let prepared = planned.prepared();
             let mut stderr = io::stderr();
             if let Some(report) = prepared.document.decode_report() {
@@ -574,12 +570,15 @@ pub(crate) fn convert(
                     writeln!(stderr, "check: did not run to its end: {reason}")?;
                 }
             }
-            (
-                prepared.document.reported_decode().cloned(),
-                prepared.document.reported_read().cloned(),
-                prepared.document.stale_sidecar.clone(),
-                prepared.validation.report().cloned(),
-            )
+            conversion.report.as_ref().map(|destination| {
+                (
+                    destination,
+                    crate::application::document::OwnedLoadReports::from(
+                        prepared.document.load_reports(),
+                    ),
+                    prepared.validation.report().cloned(),
+                )
+            })
         };
         let emission = planned
             .write()
@@ -589,23 +588,21 @@ pub(crate) fn convert(
             &emission,
             FullReport::of(conversion.report.as_ref()),
         )?;
-        if let Err(error) = write_command_report(
-            path,
-            conversion.report.as_ref(),
-            "convert",
-            CommandReportBody::Ok {
-                load: crate::application::document::LoadReports {
-                    decode_report: decode_report.as_ref(),
-                    read_report: read_report.as_ref(),
-                    sidecar_stale: sidecar_stale.as_ref(),
+        if let Some((destination, load, validation)) = reports {
+            if let Err(error) = write_command_report(
+                path,
+                Some(destination),
+                "convert",
+                CommandReportBody::Ok {
+                    load: load.as_ref(),
+                    check_report: validation.as_ref(),
+                    export: Some(&emission.report),
                 },
-                check_report: validation.as_ref(),
-                export: Some(&emission.report),
-            },
-        ) {
-            eprintln!(
-                "warning: CAD output was written, but the convert report could not be written: {error:#}"
-            );
+            ) {
+                eprintln!(
+                    "warning: CAD output was written, but the convert report could not be written: {error:#}"
+                );
+            }
         }
         Ok(())
     })();
@@ -629,8 +626,6 @@ pub(crate) fn diff(
         }
         let left = loader::load_artifact(inputs, a.path, &args.options(), a.forced)?;
         let right = loader::load_artifact(inputs, b.path, &args.options(), b.forced)?;
-        let result = cadmpeg_ir::diff(&left.ir, &right.ir);
-        let fidelity = fidelity_diff(left.fidelity(), right.fidelity());
         let measured = match &geometry {
             Some(geometry) => Some(GeometryDiff::measure(
                 &left,
@@ -640,6 +635,16 @@ pub(crate) fn diff(
             )?),
             None => None,
         };
+        if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
+            if !json && report_path.is_none() {
+                measured.print(geometry, [a.path, b.path])?;
+                return Ok(ExitCode::from(u8::from(
+                    measured.verdict() != Verdict::Agree,
+                )));
+            }
+        }
+        let result = cadmpeg_ir::diff(&left.ir, &right.ir);
+        let fidelity = fidelity_diff(left.fidelity(), right.fidelity());
         let payload = DiffReportPayload {
             diff: &result,
             source_fidelity: &fidelity,
@@ -660,12 +665,7 @@ pub(crate) fn diff(
             return Ok(status);
         }
         if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
-            let mut stdout = std::io::stdout();
-            if geometry.tsv {
-                write!(stdout, "{}", measured.tsv())?;
-            } else {
-                measured.text(&mut stdout, [a.path, b.path])?;
-            }
+            measured.print(geometry, [a.path, b.path])?;
             return Ok(status);
         }
         println!("diff {} vs {}", a.path.display(), b.path.display());
@@ -680,6 +680,13 @@ pub(crate) fn diff(
                 "  scope: {} → {}",
                 reporting::render_scope(before),
                 reporting::render_scope(after)
+            );
+        }
+        if let Some((before, after)) = &result.omitted_change {
+            println!(
+                "  omitted: {} → {}",
+                reporting::render_omissions(before),
+                reporting::render_omissions(after)
             );
         }
         if let Some((before, after)) = result.fragment_change {
