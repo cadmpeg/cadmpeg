@@ -123,8 +123,9 @@ pub(crate) fn checked_entries(
         text.starts_with("{\"id\":")
             .then(|| Pending::Text(text.to_owned()))
     });
-    let mut output = Vec::new();
-    let width = cadmpeg_core::parallelism().saturating_mul(2);
+    let count = namespace.arenas().get("entries").map_or(0, Vec::len);
+    let mut output = Vec::with_capacity(count);
+    let width = 2 * cadmpeg_core::parallelism().min(count);
     loop {
         let batch = records
             .by_ref()

@@ -2035,7 +2035,7 @@ fn couple<'a>(
     drop(labels);
     let mut scratch = Vec::with_capacity(successors.iter().map(Vec::len).sum());
     let mut refined = Vec::with_capacity(colors.len());
-    loop {
+    let mut classes = loop {
         scratch.clear();
         scratch.extend(successors.iter().flatten().map(|&node| colors[node]));
         let mut remaining = scratch.as_slice();
@@ -2050,11 +2050,10 @@ fn couple<'a>(
         }
         std::mem::swap(&mut colors, &mut refined);
         if signatures.len() == count {
-            break;
+            break vec![VecDeque::new(); signatures.len()];
         }
         count = signatures.len();
-    }
-    let mut classes = vec![VecDeque::new(); count];
+    };
     for index in (0..nodes.len()).filter(|&index| !nodes[index].3) {
         classes[colors[index]].push_back(index);
     }
