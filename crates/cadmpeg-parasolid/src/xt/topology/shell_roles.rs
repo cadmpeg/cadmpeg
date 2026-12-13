@@ -388,8 +388,8 @@ pub(crate) type UnresolvedRoles = (RegionId, Vec<(ShellId, ShellRole)>);
 /// its cavities after it in stored order; one whose every shell is a cavity
 /// states no exterior. Any other REGION with more than one shell, or with a
 /// stored shell it does not emit, keeps its shells unclassified in stored
-/// order. Returns, for each such REGION with a proved role, its identity and
-/// the proved `(shell, role)` pairs.
+/// order. Returns each unresolved REGION identity and its proved
+/// `(shell, role)` pairs.
 ///
 /// # Errors
 ///
@@ -436,7 +436,14 @@ pub(crate) fn classify_native_shells<S: std::hash::BuildHasher>(
         let exterior = roles
             .iter()
             .position(|role| *role == Some(ShellRole::Exterior));
-        if let Some(exterior) = exterior.filter(|_| roles.iter().all(Option::is_some)) {
+        if let Some(exterior) = exterior.filter(|_| {
+            roles.iter().all(Option::is_some)
+                && roles
+                    .iter()
+                    .filter(|role| **role == Some(ShellRole::Exterior))
+                    .count()
+                    == 1
+        }) {
             shells[..=exterior].rotate_right(1);
             region.set_shells(shells);
             region.unstated = missing.then_some(RegionUnstated::Voids);
@@ -449,12 +456,81 @@ pub(crate) fn classify_native_shells<S: std::hash::BuildHasher>(
                 .zip(&roles)
                 .filter_map(|(shell, role)| Some((shell.clone(), (*role)?)))
                 .collect();
-            if !proven.is_empty() {
-                unresolved.push((region.id.clone(), proven));
-            }
+            unresolved.push((region.id.clone(), proven));
             region.set_shells(Vec::new());
             region.unstated = Some(RegionUnstated::Unclassified { shells });
         }
     }
     Ok(unresolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiple_exteriors_remain_unclassified() -> Result<(), CodecError> {
+        let scope = XtIdScope::new("sldprt", "s0")?;
+        let region = scope.id_from_display_kind::<RegionId>("region", 1)?;
+        let body = scope.id_from_display_kind("body", 2)?;
+        let shells = [3, 4]
+            .map(|key| scope.id_from_display_kind::<ShellId>("shell", key))
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut regions = vec![Region::new(region.clone(), body, shells.clone())];
+        let evidence = HashMap::from([(
+            1,
+            ShellEvidence {
+                shells: vec![
+                    (3, Some(ShellRole::Exterior)),
+                    (4, Some(ShellRole::Exterior)),
+                ],
+                complete: true,
+            },
+        )]);
+        let unresolved =
+            classify_native_shells(&mut regions, &evidence, &scope, "region", "shell")?;
+        assert_eq!(
+            unresolved,
+            vec![(
+                region,
+                vec![
+                    (shells[0].clone(), ShellRole::Exterior),
+                    (shells[1].clone(), ShellRole::Exterior),
+                ]
+            )]
+        );
+        assert_eq!(
+            regions[0].unstated,
+            Some(RegionUnstated::Unclassified { shells })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_roles_are_reported() -> Result<(), CodecError> {
+        let scope = XtIdScope::new("sldprt", "s0")?;
+        let region = scope.id_from_display_kind::<RegionId>("region", 1)?;
+        let body = scope.id_from_display_kind("body", 2)?;
+        let shells = [3, 4]
+            .map(|key| scope.id_from_display_kind::<ShellId>("shell", key))
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut regions = vec![Region::new(region.clone(), body, shells.clone())];
+        let evidence = HashMap::from([(
+            1,
+            ShellEvidence {
+                shells: vec![(3, None), (4, None)],
+                complete: true,
+            },
+        )]);
+        let unresolved =
+            classify_native_shells(&mut regions, &evidence, &scope, "region", "shell")?;
+        assert_eq!(unresolved, vec![(region, Vec::new())]);
+        assert_eq!(
+            regions[0].unstated,
+            Some(RegionUnstated::Unclassified { shells })
+        );
+        Ok(())
+    }
 }

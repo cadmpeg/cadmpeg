@@ -16,6 +16,7 @@ use crate::test_support::test_solids_and_structure::test_general_note_variants::
     new_general_note_parameters,
 };
 pub(crate) mod test_annotation_variants;
+pub(crate) mod test_drawing_views;
 mod test_general_note_variants;
 
 pub(crate) fn parametrically_bounded_plane_file() -> Vec<u8> {
@@ -497,7 +498,22 @@ pub(crate) fn explicit_vertex_loop_file_with_outer_flag(has_outer_loop: bool) ->
 }
 
 pub(crate) fn colored_explicit_vertex_loop_file() -> Vec<u8> {
-    let entities = [
+    explicit_vertex_loop_file_with_face_properties(&[])
+}
+
+/// [`colored_explicit_vertex_loop_file`] whose Type 510 face at D9 points to
+/// one physically dependent Type 406 Form 15 property for each Parameter Data
+/// of `names`, at D15, D17, and so on.
+pub(crate) fn explicit_vertex_loop_file_with_face_properties(names: &[&str]) -> Vec<u8> {
+    let face = if names.is_empty() {
+        "510,3,1,1,7;".to_owned()
+    } else {
+        let pointers = (0..names.len())
+            .map(|index| (15 + 2 * index).to_string())
+            .collect::<Vec<_>>();
+        format!("510,3,1,1,7,0,{},{};", names.len(), pointers.join(","))
+    };
+    let mut entities = vec![
         OwnedTestEntity {
             entity_type: 116,
             form: 0,
@@ -531,7 +547,7 @@ pub(crate) fn colored_explicit_vertex_loop_file() -> Vec<u8> {
             form: 1,
             label: "FACE".into(),
             status: "00010000",
-            parameters: "510,3,1,1,7;".into(),
+            parameters: face,
         },
         OwnedTestEntity {
             entity_type: 514,
@@ -548,6 +564,13 @@ pub(crate) fn colored_explicit_vertex_loop_file() -> Vec<u8> {
             parameters: "314,20,40,60,6Hcustom;".into(),
         },
     ];
+    entities.extend(names.iter().map(|name| OwnedTestEntity {
+        entity_type: 406,
+        form: 15,
+        label: "NAME".into(),
+        status: "00010000",
+        parameters: (*name).into(),
+    }));
     owned_test_file_with_colors(&entities, &[(9, -13), (11, 2), (13, 2)])
 }
 
@@ -583,6 +606,36 @@ pub(crate) fn line_font_definitions_file() -> Vec<u8> {
         },
     ];
     owned_test_file_with_display(&entities, &[], &[(3, 1), (5, 2), (7, -5)])
+}
+
+/// [`leveled_line_file_on`] with the line on level 5.
+pub(crate) fn leveled_line_file(properties: &[(i64, &str, i64)]) -> Vec<u8> {
+    leveled_line_file_on(5, properties)
+}
+
+/// A Type 110 line at D1 with the Directory level `line_level`, then one
+/// Type 406 property for each of `properties` (form, Parameter Data,
+/// Directory level) at D3, D5, and so on.
+pub(crate) fn leveled_line_file_on(line_level: i64, properties: &[(i64, &str, i64)]) -> Vec<u8> {
+    let mut entities = vec![OwnedTestEntity {
+        entity_type: 110,
+        form: 0,
+        label: "LINE".into(),
+        status: "00000000",
+        parameters: "110,0,0,0,1,0,0;".into(),
+    }];
+    let mut levels = vec![(1, line_level)];
+    for (index, (form, parameters, level)) in properties.iter().enumerate() {
+        entities.push(OwnedTestEntity {
+            entity_type: 406,
+            form: *form,
+            label: "PROPERTY".into(),
+            status: "00000200",
+            parameters: (*parameters).into(),
+        });
+        levels.push((u32::try_from(2 * index + 3).unwrap(), *level));
+    }
+    owned_test_file_with_levels(&entities, &levels)
 }
 
 pub(crate) fn definition_levels_file() -> Vec<u8> {

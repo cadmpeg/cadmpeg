@@ -240,18 +240,53 @@ pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
 }
 
 /// The output of a solid operation: a new body, or the record's boolean.
-pub(super) fn output(record: &Value) -> SolidOutput {
+///
+/// A join, cut, or intersect names its bodies in `targets`, or in
+/// `participants` when `targets` is empty. Each name is the feature that
+/// created that body. A star, a blank, or a name with no creator leaves the
+/// whole list unread.
+pub(super) fn output(
+    record: &Value,
+    bodies: &std::collections::BTreeMap<String, u64>,
+) -> SolidOutput {
     SolidOutput {
         body: None,
-        // A record that names no target does not state which bodies it joins
-        // or cuts.
         boolean: Some(
             boolean_op(record).map_or(Boolean::NewBody, |op| Boolean::Apply {
                 op,
-                targets: Some(Targets::unread(Anchor::Input)),
+                targets: Some(body_targets(record, bodies)),
             }),
         ),
     }
+}
+
+fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>) -> Targets {
+    let listed = record
+        .get("targets")
+        .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
+        .or_else(|| record.get("participants"));
+    let Some(names) = listed
+        .and_then(Value::as_array)
+        .filter(|names| !names.is_empty())
+    else {
+        return Targets::unread(Anchor::Input);
+    };
+    let mut picks = Vec::new();
+    for name in names {
+        let Some(name) = name
+            .as_str()
+            .filter(|name| !name.is_empty() && *name != "*")
+        else {
+            return Targets::unread(Anchor::Input);
+        };
+        let Some(id) = bodies.get(name) else {
+            return Targets::unread(Anchor::Input);
+        };
+        picks.push(picked(PickTarget::FeatureResult(feature_id(
+            &id.to_string(),
+        ))));
+    }
+    selection(picks).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
 /// The scalar as a native option; a blank text has none.

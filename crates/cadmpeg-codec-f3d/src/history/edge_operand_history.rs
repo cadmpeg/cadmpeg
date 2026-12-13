@@ -232,6 +232,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
         .into_iter()
         .map(|(_, reading, operand, state, edge)| match reading {
             EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
+            EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
             _ => inferred_edge_selection_note(&operand, state, edge),
         })
         .collect();
@@ -550,6 +551,12 @@ pub(super) fn bind_historical_edge_operand<'a>(
                     &operand.preceding_boundary_edge_slots,
                 )
             });
+        if operand.resolved_edge_slot.is_none() && operand.recipe_structure.is_none() {
+            operand.resolved_edge_slot = named_wire_edge(&operand.recipe_references, topology);
+            if operand.resolved_edge_slot.is_some() {
+                return Ok(EdgeReading::WireReference);
+            }
+        }
         return Ok(EdgeReading::Plain);
     }
     if crate::design::design_feature_family(&scope.kind())
@@ -753,6 +760,8 @@ pub(crate) fn one_side_zero_based_note(
 /// How a bound edge operand was read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum EdgeReading {
+    /// The persistent references name one wire edge.
+    WireReference,
     /// A proven reading, or no edge.
     Plain,
     /// The named faces alone select the edge.
@@ -1094,4 +1103,84 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
     operand.recipe_state_id = Some(state_id);
     operand.resolved_edge_slot = edge;
     Ok(())
+}
+
+fn named_wire_edge(
+    references: &[crate::records::dimensions::DesignRecipeReference],
+    topology: &AsmHistoricalTopology,
+) -> Option<i64> {
+    if references
+        .iter()
+        .any(|reference| !reference.candidate_faces.is_empty())
+    {
+        return None;
+    }
+    let candidates = references
+        .iter()
+        .flat_map(|reference| &reference.candidate_edges)
+        .map(|edge| stable_ref(edge.as_str()))
+        .collect::<Option<BTreeSet<_>>>()?;
+    let mut candidates = candidates.into_iter();
+    let edge = candidates.next()?;
+    if candidates.next().is_some() || !topology.edges.contains(&edge) {
+        return None;
+    }
+    topology
+        .shell_wire_edges
+        .iter()
+        .any(|row| topology.shells.contains(&row.owner_ref) && row.member_refs.contains(&edge))
+        .then_some(edge)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history_records::AsmHistoricalRelation;
+    use crate::records::dimensions::DesignRecipeReference;
+    use cadmpeg_ir::ids::EdgeId;
+
+    fn reference(edges: &[i64]) -> DesignRecipeReference {
+        DesignRecipeReference {
+            selector: 0,
+            selector_offset: 0,
+            token: String::new(),
+            token_integer: 0,
+            token_offset: 0,
+            design_reference: 0,
+            design_reference_offset: 0,
+            candidate_faces: Vec::new(),
+            candidate_edges: edges
+                .iter()
+                .map(|edge| EdgeId::mint(format!("test:model:edge#{edge}")).unwrap())
+                .collect(),
+            alternate_selector_faces: Vec::new(),
+            alternate_selector_edges: Vec::new(),
+            operand_offset: None,
+        }
+    }
+
+    #[test]
+    fn a_sweep_reference_selects_only_one_live_wire_edge() {
+        let mut topology = AsmHistoricalTopology {
+            edges: vec![20, 21],
+            shells: vec![10],
+            shell_wire_edges: vec![AsmHistoricalRelation {
+                owner_ref: 10,
+                member_refs: vec![20, 21],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            named_wire_edge(&[reference(&[20]), reference(&[20])], &topology),
+            Some(20)
+        );
+        assert_eq!(named_wire_edge(&[reference(&[20, 21])], &topology), None);
+        assert_eq!(named_wire_edge(&[reference(&[])], &topology), None);
+        assert_eq!(named_wire_edge(&[reference(&[22])], &topology), None);
+        topology.shells.clear();
+        assert_eq!(named_wire_edge(&[reference(&[20])], &topology), None);
+        topology.shells.push(10);
+        topology.shell_wire_edges.clear();
+        assert_eq!(named_wire_edge(&[reference(&[20])], &topology), None);
+    }
 }

@@ -2582,6 +2582,24 @@ impl F3dNative {
         })
     }
 
+    /// Store the bulletin boards, entity changes and history records of
+    /// `asm_histories` into `namespace`.
+    pub(crate) fn store_history_children(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        for row in F3D_FAMILIES.iter().filter(|row| {
+            matches!(
+                row.arena,
+                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
+            )
+        }) {
+            (row.emit)(ctx, self, row, namespace)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn store(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
