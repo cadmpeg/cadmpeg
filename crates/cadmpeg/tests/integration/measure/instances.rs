@@ -12,7 +12,9 @@ use predicates::prelude::predicate;
 use serde_json::Value;
 use tempfile::tempdir;
 
-use super::{assert_measured, cadmpeg, measure_json, only_body};
+#[cfg(feature = "step")]
+use super::only_body;
+use super::{assert_measured, cadmpeg, measure_json};
 
 #[cfg(feature = "step")]
 fn assembly() -> PathBuf {
