@@ -81,7 +81,7 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
     assert_eq!(
         table
             .poses
-            .get(&(crate::ids::native_scope(stream), 10))
+            .get(&(crate::ids::native_scope(stream), vec![10]))
             .and_then(Option::as_ref)
             .map(|pose| pose.path_ordinal),
         Some(Some(1))
@@ -121,10 +121,15 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
         parse(&path_ordinal_frame(&[10], 1, &[7])).map(|pose| pose.target_record_index),
         Some(10)
     );
+    // Three-reference version 4 paths parse cleanly.
+    let three = path_ordinal_frame(&[12, 10, 11], 3, &[1, 2, 3]);
+    let parsed_three = parse(&three).expect("three-ref path ordinal table");
+    assert_eq!(parsed_three.target_record_index, 11);
+    assert_eq!(parsed_three.path_record_indices, vec![12, 10, 11]);
+    assert_eq!(parsed_three.path_ordinal, Some(1));
     // Empty paths and null placements stay native.
     for refused in [
         path_ordinal_frame(&[], 0, &[]),
-        path_ordinal_frame(&[12, 10, 11], 3, &[1, 2, 3]),
         path_ordinal_frame(&[0], 1, &[1]),
     ] {
         assert!(parse(&refused).is_none());
@@ -391,6 +396,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 carrier: 20,
                 source_root_record_index: 3,
                 outer_record_index: None,
+                path_record_indices: vec![10],
                 path_ordinal: None,
                 table_version: Some(1),
             },
@@ -821,4 +827,122 @@ fn direct_table_targets_follow_the_zero_run_of_each_version() {
     );
     assert!(direct_table_targets([(4, six.as_slice()), (3, four.as_slice())]).is_empty());
     assert!(direct_table_targets([(0, six.as_slice()), (5, six.as_slice())]).is_empty());
+}
+
+fn multi_path_frame(prefix: usize, path: &[u64], x_cm: f64, removed_tail: bool) -> Vec<u8> {
+    let mut body = 3_u32.to_le_bytes().to_vec();
+    body.extend(b"318");
+    body.extend(20_u64.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.extend(std::iter::repeat_n(0, prefix));
+    body.extend(0_u32.to_le_bytes());
+    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
+    for placement in path {
+        body.extend(local_reference(*placement));
+    }
+    body.extend(local_reference(3));
+    body.extend(0_u32.to_le_bytes());
+    body.extend(1_u32.to_le_bytes());
+    body.extend(if removed_tail { [1, 1] } else { [1, 0] });
+    body.extend(local_reference(30));
+    if removed_tail {
+        body.push(1);
+    } else {
+        body.push(0);
+        let mut matrix = IDENTITY_ROWS;
+        matrix[0][3] = x_cm;
+        for value in matrix.into_iter().flatten() {
+            body.extend(value.to_le_bytes());
+        }
+    }
+    body
+}
+
+#[test]
+fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for version in [0_u32, 1, 2, 3] {
+        let prefix = if version == 0 { 2 } else { 6 };
+        let body = multi_path_frame(prefix, &[12, 10], 2.5, false);
+        let parsed = parse(&body).expect("multi-ref operation table");
+        assert_eq!(parsed.target_record_index, 10);
+        assert_eq!(parsed.path_record_indices, vec![12, 10]);
+
+        let removed = multi_path_frame(prefix, &[12, 10], 0.0, true);
+        assert!(parse(&removed).is_none());
+        let mut table = OperationTables::default();
+        register(
+            &ctx,
+            &mut table,
+            "Design/BulkStream.dat",
+            &removed,
+            Some(version),
+        )
+        .unwrap();
+        assert!(table.poses.is_empty());
+        assert_eq!(table.native, 0);
+
+        register(
+            &ctx,
+            &mut table,
+            "Design/BulkStream.dat",
+            &body,
+            Some(version),
+        )
+        .unwrap();
+        assert_eq!(table.poses.len(), 1);
+    }
+
+    let (mut ir, _) = model();
+    ir.model.occurrences.truncate(1);
+    let mut outer = ir.model.occurrences[0].clone();
+    outer.id = "f3d:model:occurrence#outer".try_into().unwrap();
+    outer.transform = Transform::affine([
+        [1.0, 0.0, 0.0, 40.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let mut outer_reference = reference();
+    outer_reference.id = "f3d:xref:reference#1-occurrence-1".into();
+    outer_reference.ordinal = 1;
+    outer_reference.occurrence_ordinal = 1;
+    outer_reference
+        .placement_source
+        .as_mut()
+        .unwrap()
+        .carrier_record_index = 12;
+    outer.native_ref = cadmpeg_ir::native::native_record_id(&outer_reference.id);
+    ir.model.occurrences.push(outer);
+    let inner_reference = reference();
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &ctx,
+            "xref_references",
+            &[inner_reference.clone(), outer_reference],
+        )
+        .unwrap();
+    let mut occurrences = ir.model.occurrences.clone();
+    ir.model.product_definitions = crate::tree::owned_by(&mut occurrences, &[Some(1), None]);
+    ir.model.occurrences = occurrences;
+
+    let mut table = OperationTables::default();
+    let stale = multi_path_frame(6, &[99, 10], 9.0, false);
+    let live = multi_path_frame(6, &[12, 10], 2.5, false);
+    register(&ctx, &mut table, "Design/BulkStream.dat", &stale, Some(2)).unwrap();
+    register(&ctx, &mut table, "Design/BulkStream.dat", &live, Some(2)).unwrap();
+    assert_eq!(table.poses.len(), 2);
+    let pose = table
+        .poses
+        .get(&(
+            crate::ids::native_scope("Design/BulkStream.dat"),
+            vec![12, 10],
+        ))
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .clone();
+    let poses = BTreeMap::from([(inner_reference.id, pose)]);
+    project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
+    assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] - 25.0).abs() < 1e-9);
 }
