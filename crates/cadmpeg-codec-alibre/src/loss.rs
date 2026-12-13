@@ -74,6 +74,8 @@ pub(crate) enum AlibreLossCode {
     HistoryChamferSettingsUnmapped,
     /// A sweep holds attributes, or a path condition, that the history does not map.
     HistorySweepSettingsUnmapped,
+    /// A sweep profile or path names a record without a decoded sketch state.
+    HistorySweepSketchUnresolved,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
     HistoryDirectionFlagAssumed,
     /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
@@ -165,6 +167,7 @@ impl AlibreLossCode {
             Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
             Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
+            Self::HistorySweepSketchUnresolved => "history.sweep-sketch-unresolved",
             Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
             Self::HistoryVariableFilletDirectionAssumed => {
@@ -228,6 +231,7 @@ impl AlibreLossCode {
             | Self::HistoryFaceSelectionUnresolved
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSketchUnresolved
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
@@ -293,6 +297,7 @@ impl AlibreLossCode {
             | Self::HistoryFaceSelectionUnresolved
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSketchUnresolved
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
@@ -377,6 +382,7 @@ mod tests {
                 "history.loft-settings-unmapped",
                 "history.chamfer-settings-unmapped",
                 "history.sweep-settings-unmapped",
+                "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",
                 "history.state-unread",

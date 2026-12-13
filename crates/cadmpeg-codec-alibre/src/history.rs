@@ -1256,6 +1256,20 @@ impl<'a> Reader<'a> {
             .ok_or_else(|| bad("an operation names a sketch that no state defines"))
     }
 
+    fn sweep_sketch(&mut self, record: u32, role: &str) -> Result<usize, CodecError> {
+        self.sketch_feature(record).inspect_err(|_| {
+            let class = self
+                .part
+                .get(record)
+                .map_or("missing record", |item| item.name.as_str());
+            self.history
+                .losses
+                .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
+                    "sweep {role} record #{record} ({class}) has no decoded sketch state"
+                )));
+        })
+    }
+
     fn feature(&mut self, state: &Instance, operation: &Instance) -> Result<Feature, CodecError> {
         let name = state
             .arg(0)
@@ -1528,13 +1542,14 @@ impl<'a> Reader<'a> {
                 Operation::Loft { sections }
             }
             "SWEEPSKETCHOPERATION" => {
-                let profile = self.sketch_feature(record(2, "a sweep has no profile sketch")?)?;
+                let profile =
+                    self.sweep_sketch(record(2, "a sweep has no profile sketch")?, "profile")?;
                 let path = operation
                     .arg(3)
                     .and_then(Value::refs)
                     .ok_or_else(|| bad("a sweep has no path sketches"))?
                     .into_iter()
-                    .map(|sketch| self.sketch_feature(sketch))
+                    .map(|sketch| self.sweep_sketch(sketch, "path"))
                     .collect::<Result<Vec<_>, _>>()?;
                 if path.is_empty() {
                     return Err(bad("a sweep names no path sketch"));
@@ -1630,6 +1645,39 @@ mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::report::Severity;
+
+    #[test]
+    fn a_sweep_names_the_record_class_of_an_unread_path() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(
+            &ctx,
+            b"DATA; #1=DESIGNSKETCHXYZ($); #2=DESIGNSKETCH($); ENDSEC;",
+        )
+        .unwrap();
+        let mut reader = Reader {
+            part: &part,
+            sketch_at: BTreeMap::from([(2, 3)]),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        assert_eq!(reader.sweep_sketch(2, "profile").unwrap(), 3);
+        assert!(reader.history.losses.is_empty());
+        assert!(reader.sweep_sketch(1, "path").is_err());
+        let [loss] = reader.history.losses.as_slice() else {
+            panic!("one unresolved sketch");
+        };
+        assert_eq!(
+            loss.code,
+            AlibreLossCode::HistorySweepSketchUnresolved.kind()
+        );
+        assert_eq!(
+            loss.message,
+            "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
+        );
+    }
 
     #[test]
     fn another_constraint_entity_keeps_the_sketch_readable() {
