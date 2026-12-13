@@ -635,6 +635,28 @@ fn a_loop_between_two_meridians_bounds_the_side_its_direction_selects() {
     );
 }
 
+/// Under limits so loose that the face takes no interior grid, each first
+/// triangle between the two meridians has corners within the chord limit
+/// of one another while it spans the far side of the sphere. Refinement
+/// still covers the face.
+#[test]
+fn a_triangle_whose_corners_meet_across_a_thin_gap_still_refines() {
+    let (ir, face) = sphere_less_a_lune();
+    let options = Options {
+        chord: 1.5 * LUNE_RADIUS,
+        angle: std::f64::consts::PI,
+        ..Options::default()
+    };
+    let mut tessellator = Tessellator::new(&ir, options);
+    let mesh = tessellator.face(&face).unwrap();
+    let expected = 2.0 * LUNE_RADIUS * LUNE_RADIUS * (std::f64::consts::TAU - LUNE_GAP);
+    assert!(
+        area(&mesh) >= 0.25 * expected,
+        "area {}, expected {expected}",
+        area(&mesh)
+    );
+}
+
 const TUBE_MAJOR: f64 = 40.0;
 const TUBE_MINOR: f64 = 6.0;
 const TUBE_SWEEP: [f64; 2] = [std::f64::consts::FRAC_PI_2, std::f64::consts::PI];

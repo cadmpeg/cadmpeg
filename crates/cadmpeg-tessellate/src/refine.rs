@@ -36,6 +36,9 @@ const ANISOTROPY_SAMPLES: u8 = 2;
 /// Ratio of a partial derivative's smallest length on a face to its
 /// largest above which the face's parameterization is regular.
 const ANISOTROPY_REGULAR_RATIO: f64 = 1e-2;
+/// Twice a triangle's area, as a share of its longest side squared, at or
+/// below which its corners span no area in space.
+const COLLAPSED_RATIO: f64 = 1e-9;
 /// Smallest ratio of one metric scale to the other.
 const METRIC_FLOOR: f64 = 1e-6;
 
@@ -282,6 +285,15 @@ impl Mesh {
         (delta[0] * delta[0] + delta[1] * delta[1]).sqrt()
     }
 
+    /// The squared length of the parameter run from `a` to `b` at the
+    /// surface's speed, in the surface metric.
+    fn run_sq(&self, (a, b): (usize, usize)) -> f64 {
+        let delta = [0, 1].map(|i| {
+            (self.uv[b][i] - self.uv[a][i]) * (0.5 * (self.scales[a][i] + self.scales[b][i]))
+        });
+        delta[0] * delta[0] + delta[1] * delta[1]
+    }
+
     pub(crate) fn refine(
         &mut self,
         carrier: &Carrier<'_, '_>,
@@ -319,13 +331,28 @@ impl Mesh {
                 matches!((self.normals[from], self.normals[to]),
                     (Some(first), Some(second)) if angle < std::f64::consts::PI && dot(first, second) < cosine)
             };
+            let centre = [0, 1].map(|i| (self.uv[a][i] + self.uv[b][i] + self.uv[c][i]) / 3.0);
+            let centred = |mesh: &Self| -> Result<bool, Refusal> {
+                Ok(carrier.point_uncached(centre)?.is_none_or(|on| {
+                    dist_sq(
+                        on,
+                        centroid3(mesh.points[a], mesh.points[b], mesh.points[c]),
+                    ) <= limit_sq
+                }))
+            };
             // A triangle with every side within the chord limit sags less
-            // than it on a smooth surface. A normal that still turns past
-            // the angle limit across so short a side comes from a crease or
-            // singular point, which no split removes.
-            let short = sides
+            // than it on a smooth surface, and an error past the limit comes
+            // from corners off the surface, which no split removes. A normal
+            // that still turns past the angle limit across so short a side
+            // comes from a crease or singular point. Corners that meet in
+            // space across a seam can still span the surface between them:
+            // a side that runs farther at the surface's speed needs the
+            // triangle's centre on the surface.
+            let near = sides
                 .iter()
                 .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= chord_sq);
+            let short =
+                near && (sides.iter().all(|&side| self.run_sq(side) <= limit_sq) || centred(self)?);
             if short && !self.faces_away([a, b, c]) {
                 continue;
             }
@@ -351,18 +378,10 @@ impl Mesh {
                     }
                 }
             }
-            let centre = [0, 1].map(|i| (self.uv[a][i] + self.uv[b][i] + self.uv[c][i]) / 3.0);
             // A short triangle that faces away is only repaired: a flip or
             // a split of a pole diameter. Splitting it further cannot unfold
             // a fold of the surface's own parameterization.
-            let within = short
-                || (missing == 0
-                    && carrier.point_uncached(centre)?.is_none_or(|on| {
-                        dist_sq(
-                            on,
-                            centroid3(self.points[a], self.points[b], self.points[c]),
-                        ) <= limit_sq
-                    }));
+            let within = short || (missing == 0 && !near && centred(self)?);
             if within {
                 if !self.faces_away([a, b, c]) {
                     continue;
@@ -595,10 +614,12 @@ impl Mesh {
         let twin = left.twin(side.slot());
         for old in std::iter::once(side).chain(twin) {
             let tri = self.triangles[old.at()];
-            if tri.fixed == 0 || self.faces_away(tri.corners()) {
+            let corners = tri.corners();
+            // A triangle whose corners meet in space, as across a seam, has
+            // no side of the surface to keep.
+            if tri.fixed == 0 || self.faces_away(corners) || self.collapsed(corners) {
                 continue;
             }
-            let corners = tri.corners();
             for k in 0..3 {
                 if !tri.fixed(k) {
                     continue;
@@ -842,6 +863,14 @@ impl Mesh {
             at = next.at();
         }
         self.triangles.iter().position(|tri| exit(*tri).is_none())
+    }
+
+    /// Whether the corners of a triangle span no area in space.
+    fn collapsed(&self, [a, b, c]: [usize; 3]) -> bool {
+        let (pa, pb, pc) = (self.points[a], self.points[b], self.points[c]);
+        let longest = dist_sq(pa, pb).max(dist_sq(pb, pc)).max(dist_sq(pc, pa));
+        crate::plane::length(crate::plane::cross(sub(pb, pa), sub(pc, pa)))
+            <= COLLAPSED_RATIO * longest
     }
 
     /// Whether flips judge angles in a metric stretched along one
