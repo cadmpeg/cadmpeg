@@ -338,7 +338,7 @@ impl ProfileForks {
 
 impl ProfileGeometryWork {
     pub(super) fn forks(&self, workers: usize) -> Option<ProfileForks> {
-        if self.flag_cells().iter().any(|cell| cell.get()) {
+        if self.selection_flags().iter().any(|(flag, _)| flag.get()) {
             return None;
         }
         let limits = [
@@ -943,10 +943,10 @@ impl ProfileGeometryWork {
         (result, assumed)
     }
 
-    /// Close one profile selection. Count it against each cap that skipped a
-    /// search since the previous selection closed.
-    pub(crate) fn finish_selection(&self) {
-        for (skipped, selections) in [
+    /// Each flag that the open selection can set, with the count of closed
+    /// selections that set it.
+    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 19] {
+        [
             (
                 &self.crossing_run_skipped,
                 &self.crossing_run_skipped_selections,
@@ -1023,7 +1023,13 @@ impl ProfileGeometryWork {
                 &self.spatial_transition_assumed,
                 &self.spatial_transition_assumed_selections,
             ),
-        ] {
+        ]
+    }
+
+    /// Close one profile selection. Count it against each cap that skipped a
+    /// search since the previous selection closed.
+    pub(crate) fn finish_selection(&self) {
+        for (skipped, selections) in self.selection_flags() {
             if skipped.take() {
                 selections.set(selections.get() + 1);
             }

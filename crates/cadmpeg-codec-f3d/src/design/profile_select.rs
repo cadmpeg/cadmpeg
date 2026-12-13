@@ -190,48 +190,53 @@ pub(crate) fn bind_extrude_profile_selections(
             let mut done = 0;
             // A round ends at the first fork that the serial order does not admit.
             // That extrusion binds serially, and the rest fork again. After a
-            // round that admits no fork, twice as many extrusions bind serially.
+            // round that admits or starts no fork, twice as many extrusions bind
+            // serially.
             let mut serial = 1;
             while done < extrusions.len() {
                 let start = done;
                 let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
-                let Some(forks) = (workers > 1).then(|| profile_work.forks(workers)).flatten()
-                else {
+                if workers < 2 {
                     break;
-                };
-                let results = ctx.fork_each(workers, &extrusions[done..], |ctx, extrusion| {
-                    let local = forks.local();
-                    let mut extrusion = extrusion.clone();
-                    let mut notes = Vec::new();
-                    let inputs = ExtrudeBindInputs {
-                        groups,
-                        members,
-                        sketches,
-                        curve_resolution,
-                        resolution: ExtrudeProfileResolution {
-                            entities,
-                            spatial_sketches,
-                            spatial_entities,
-                            histories,
-                            scope_histories,
-                            linear_tolerance,
-                            angular_tolerance,
-                            profile_work: &local,
-                            ctx,
-                        },
-                    };
-                    bind_one_extrude_profile_selection(&mut extrusion, &inputs, &mut notes).ok()?;
-                    Some((extrusion, notes, local.completed(&forks)?))
-                });
-                for result in results {
-                    if !ctx.commit_fork(&result) {
-                        break;
+                }
+                // A flag that an earlier step left open belongs to the next
+                // serial bind, so no extrusion forks while one is set.
+                if let Some(forks) = profile_work.forks(workers) {
+                    let results = ctx.fork_each(workers, &extrusions[done..], |ctx, extrusion| {
+                        let local = forks.local();
+                        let mut extrusion = extrusion.clone();
+                        let mut notes = Vec::new();
+                        let inputs = ExtrudeBindInputs {
+                            groups,
+                            members,
+                            sketches,
+                            curve_resolution,
+                            resolution: ExtrudeProfileResolution {
+                                entities,
+                                spatial_sketches,
+                                spatial_entities,
+                                histories,
+                                scope_histories,
+                                linear_tolerance,
+                                angular_tolerance,
+                                profile_work: &local,
+                                ctx,
+                            },
+                        };
+                        bind_one_extrude_profile_selection(&mut extrusion, &inputs, &mut notes)
+                            .ok()?;
+                        Some((extrusion, notes, local.completed(&forks)?))
+                    });
+                    for result in results {
+                        if !ctx.commit_fork(&result) {
+                            break;
+                        }
+                        let (extrusion, notes, work) = result.value;
+                        profile_work.merge(&work);
+                        extrusions[done] = extrusion;
+                        done += 1;
+                        losses.extend(notes);
                     }
-                    let (extrusion, notes, work) = result.value;
-                    profile_work.merge(&work);
-                    extrusions[done] = extrusion;
-                    done += 1;
-                    losses.extend(notes);
                 }
                 serial = if done == start {
                     (serial * 2).min(extrusions.len())

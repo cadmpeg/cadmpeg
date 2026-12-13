@@ -539,3 +539,15 @@ fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
         assert_eq!(work.arrangement_skipped_selections.get(), 1);
     });
 }
+
+#[test]
+fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
+    let work = ProfileGeometryWork::new();
+    work.sharing_arrangements(&[], &[], || {
+        work.note_piece_partition_assumed();
+        assert!(work.forks(2).is_none());
+        work.finish_selection();
+        assert_eq!(work.piece_partition_assumed_selections.get(), 1);
+        assert!(work.forks(2).is_some());
+    });
+}
