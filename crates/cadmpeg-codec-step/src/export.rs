@@ -835,9 +835,9 @@ impl<'a> Builder<'a> {
             .filter(|body| matches!(body.kind, BodyKind::Solid | BodyKind::Sheet))
             .flat_map(|body| self.children.stated_body_regions(&body.id))
             .map(|region| &region.id)
-            .collect::<BTreeSet<_>>();
-        let mut wire_edges = BTreeSet::new();
-        let mut free_vertices = BTreeSet::new();
+            .collect::<FastSet<_>>();
+        let mut wire_edges = FastSet::default();
+        let mut free_vertices = FastSet::default();
         for shell in &self.ir.geometry.shells {
             if surface_regions.contains(&shell.region) {
                 wire_edges.extend(shell.wire_edges());
@@ -3162,14 +3162,14 @@ impl<'a> Builder<'a> {
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {
         // Ownership is a property of the source/model graph, not of successful
         // emission. A failed face must never expose its full support as a root.
-        let owned_surfaces: BTreeSet<_> = self
+        let owned_surfaces: FastSet<_> = self
             .ir
             .geometry
             .faces
             .iter()
             .map(|face| face.surface.as_str())
             .collect();
-        let owned_curves: BTreeSet<_> = self
+        let owned_curves: FastSet<_> = self
             .ir
             .geometry
             .edges
@@ -3185,7 +3185,7 @@ impl<'a> Builder<'a> {
                     .map(|use_| use_.curve.as_str()),
             )
             .collect();
-        let owned_points: BTreeSet<_> = self
+        let owned_points: FastSet<_> = self
             .ir
             .geometry
             .vertices
@@ -5466,12 +5466,14 @@ impl<'a> Builder<'a> {
     }
 
     fn note_unrepresented(&mut self) {
-        let mut referenced_shells = BTreeSet::new();
-        let mut referenced_faces = BTreeSet::new();
-        let mut referenced_loops = BTreeSet::new();
-        let mut referenced_coedges = BTreeSet::new();
-        let mut referenced_edges = BTreeSet::new();
-        let mut referenced_vertices = BTreeSet::new();
+        let geometry = &self.ir.geometry;
+        let sized = |len: usize| FastSet::with_capacity_and_hasher(len, FastBuildHasher::default());
+        let mut referenced_shells = sized(geometry.shells.len());
+        let mut referenced_faces = sized(geometry.faces.len());
+        let mut referenced_loops = sized(geometry.loops.len());
+        let mut referenced_coedges = sized(geometry.coedges.len());
+        let mut referenced_edges = sized(geometry.edges.len());
+        let mut referenced_vertices = sized(geometry.vertices.len());
         for region in &self.ir.geometry.regions {
             for shell_id in region.stated_shells() {
                 if !referenced_shells.insert(shell_id.as_str()) {
