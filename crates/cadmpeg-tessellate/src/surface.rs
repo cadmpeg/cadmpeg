@@ -229,7 +229,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 carrier.size = torus.major_radius().get();
                 let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get());
                 if major < minor.abs() {
-                    let pole = (-major / minor).portable_acos();
+                    let cosine = if torus.parameter_frame_reversed() {
+                        major / minor
+                    } else {
+                        -major / minor
+                    };
+                    let pole = cosine.portable_acos();
                     carrier.pole_circles = vec![pole, TAU - pole];
                 }
             }

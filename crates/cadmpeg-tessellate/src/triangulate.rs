@@ -211,7 +211,7 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     let mut prev: Vec<_> = (0..size).map(|i| (i + size - 1) % size).collect();
     let mut next: Vec<_> = (0..size).map(|i| (i + 1) % size).collect();
     let mut reflex = Vec::new();
-    let mut slot = vec![None; size];
+    let mut slot = vec![None; ring.len()];
     let turn =
         |i: usize, j: usize, k: usize| cross2(points[ring[i]], points[ring[j]], points[ring[k]]);
     let mut update = |i: usize, before: usize, after: usize, list: &mut Vec<usize>| {
@@ -234,7 +234,7 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     }
     let mut triangles = Vec::with_capacity(size - 2);
     let mut head = 0;
-    let mut blocked = vec![None; size];
+    let mut blocked = vec![None; ring.len()];
     for count in (4..=size).rev() {
         let mut best = (head, 0.0);
         let mut i = head;

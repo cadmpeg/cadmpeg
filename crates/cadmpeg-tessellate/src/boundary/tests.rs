@@ -160,10 +160,11 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
 fn a_circle_uses_the_tighter_of_turn_and_sag() {
     assert_eq!(
         super::circle_segments(1.0, std::f64::consts::TAU, 0.1, 0.3),
-        Some(21)
+        Some(22)
     );
     assert_eq!(
         super::circle_segments(1.0, -std::f64::consts::TAU, 0.01, 0.3),
-        Some(23)
+        Some(24)
     );
+    assert_eq!(super::circle_segments(1.0, 1.4, 0.1, 0.3), Some(5));
 }

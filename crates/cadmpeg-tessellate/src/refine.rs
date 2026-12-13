@@ -315,9 +315,13 @@ impl Mesh {
             let tri = self.triangles[at];
             let [a, b, c] = tri.corners();
             let sides = [(a, b), (b, c), (c, a)];
-            if sides
-                .iter()
-                .all(|&(a, b)| dist_sq(self.points[a], self.points[b]) <= chord_sq)
+            let turned = |from: usize, to: usize| {
+                matches!((self.normals[from], self.normals[to]),
+                    (Some(first), Some(second)) if angle < std::f64::consts::PI && dot(first, second) < cosine)
+            };
+            if sides.iter().all(|&(from, to)| {
+                dist_sq(self.points[from], self.points[to]) <= chord_sq && !turned(from, to)
+            }) && !self.faces_away([a, b, c])
             {
                 continue;
             }
@@ -326,13 +330,11 @@ impl Mesh {
                 if tri.fixed(k) || tri.passed & (1 << k) != 0 {
                     continue;
                 }
-                let turned = matches!((self.normals[from],self.normals[to]),
-                    (Some(first),Some(second)) if angle < std::f64::consts::PI && dot(first,second) < cosine);
-                if turned
+                if turned(from, to)
                     || carrier
                         .point(midpoint(self.uv[from], self.uv[to]))?
-                        .is_some_and(|first_side| {
-                            dist_sq(first_side, mid3(self.points[from], self.points[to])) > limit_sq
+                        .is_some_and(|point| {
+                            dist_sq(point, mid3(self.points[from], self.points[to])) > limit_sq
                         })
                 {
                     missing |= 1 << k;
@@ -352,21 +354,29 @@ impl Mesh {
                     ) <= limit_sq
                 })
             {
-                if self.faces_away([a, b, c]) {
-                    let first = Side::first(at)?;
-                    if let Some([first_side, second_side]) = [first, first.next(), first.prev()]
-                        .into_iter()
-                        .find_map(|side| self.try_flip(side, true))
-                    {
-                        for side in [first_side, second_side] {
-                            if !self.triangles[side.at()].pending {
-                                self.triangles[side.at()].pending = true;
-                                queue.push(side.at());
-                            }
+                if !self.faces_away([a, b, c]) {
+                    continue;
+                }
+                let first = Side::first(at)?;
+                if let Some(pair) = [first, first.next(), first.prev()]
+                    .into_iter()
+                    .find_map(|side| self.try_flip(side, true))
+                {
+                    for side in pair {
+                        if !self.triangles[side.at()].pending {
+                            self.triangles[side.at()].pending = true;
+                            queue.push(side.at());
                         }
                     }
+                    continue;
                 }
-                continue;
+                let Some(k) = self.pole_diameter(tri) else {
+                    continue;
+                };
+                missing = 1 << k;
+            } else if !self.stretched() {
+                // In the surface metric the longest edge avoids slivers.
+                missing = 0;
             }
             if self.uv.len() >= limits.max_vertices {
                 return Ok(true);
@@ -376,9 +386,7 @@ impl Mesh {
                 continue;
             }
             let longest = (0..3)
-                .filter(|&k| {
-                    !tri.fixed(k) && (!self.stretched() || missing == 0 || missing & (1 << k) != 0)
-                })
+                .filter(|&k| !tri.fixed(k) && (missing == 0 || missing & (1 << k) != 0))
                 .max_by(|&i, &j| {
                     let (first_side, second_side) = (sides[i], sides[j]);
                     if self.stretched() {
@@ -406,6 +414,22 @@ impl Mesh {
             self.legalize(&mut stack, &mut queue);
         }
         Ok(exhausted)
+    }
+
+    /// A triangle with a pole as one corner and a diameter across
+    /// the other two runs edge-on through the axis. Bisect the diameter
+    /// when the two neighbouring facets cannot be retriangulated.
+    fn pole_diameter(&self, tri: Tri) -> Option<usize> {
+        let v = tri.corners();
+        (0..3).find(|&k| {
+            let [a, b, c] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]];
+            !tri.fixed(k)
+                && self.scales[c][0] <= METRIC_FLOOR * self.scales[c][1]
+                && cadmpeg_ir::compare::floats_agree(
+                    (self.uv[a][0] - self.uv[b][0]).abs(),
+                    std::f64::consts::PI,
+                )
+        })
     }
 
     pub(crate) fn flip(&mut self) -> Result<(), Refusal> {
@@ -852,10 +876,13 @@ impl Mesh {
             crate::plane::sub(self.points[b], self.points[a]),
             crate::plane::sub(self.points[c], self.points[a]),
         );
+        // At a pole, an edge spanning opposite meridians can face
+        // exactly sideways. Its winding is lost at display precision.
+        let edge_on = f64::from(f32::EPSILON) * crate::plane::length(facing);
         [a, b, c]
             .into_iter()
             .filter_map(|corner| self.normals[corner])
-            .any(|normal| crate::plane::dot(facing, normal) < 0.0)
+            .any(|normal| crate::plane::dot(facing, normal) < edge_on)
     }
 }
 

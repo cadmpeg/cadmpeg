@@ -11,7 +11,6 @@ use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
-use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
 mod sphere_cap;
@@ -34,8 +33,6 @@ const ON_EDGE_SAMPLES: usize = 16;
 const ON_EDGE_OFFSET: f64 = 0.43;
 /// Gauss-Newton steps of a point projection onto a NURBS surface.
 const PROJECTION_STEPS: usize = 24;
-/// Step of a surface difference quotient, as a share of the domain.
-const SURFACE_STEP: f64 = 1e-7;
 /// Relative parameter change at which a projection has converged.
 const PROJECTION_CONVERGED: f64 = 1e-14;
 
@@ -466,7 +463,6 @@ fn exact_points(
     ) {
         return None;
     }
-    let identity = [ParamMap::Identity, ParamMap::Identity];
     let mut out = Vec::new();
     let mut turns = Vec::new();
     let mut loops = Vec::new();
@@ -492,16 +488,20 @@ fn exact_points(
             };
             let curve = converted.nurbs_curves.get(oriented.edge)?;
             let range = converted.edges.get(oriented.edge)?.range;
-            let mut traced = projected_pcurve(
+            let analytic = match brep.edges.get(oriented.edge)?.curve {
+                Some((Catalog::Analytic, index)) => brep.analytic_curves.get(index),
+                _ => None,
+            };
+            let mut samples = projection_bounds(
                 surface,
                 &guide,
                 curve,
                 range,
                 oriented.orientation,
-                &identity,
                 tolerance,
+                analytic,
             )?;
-            let start = *traced.points.first()?;
+            let start = *samples.first()?;
             let first = if oriented.orientation {
                 range[0]
             } else {
@@ -522,16 +522,16 @@ fn exact_points(
                 _ => [0.0; 2],
             };
             if shift != [0.0; 2] {
-                traced.points = shifted(&traced.points, shift);
+                samples = shifted(&samples, shift);
                 turns.push((*index, shift));
             }
-            end = traced.points.last().copied();
-            begin = begin.or(traced.points.first().copied());
-            for point in &traced.points {
+            end = samples.last().copied();
+            begin = begin.or(samples.first().copied());
+            for point in &samples {
                 widen(&mut u_span, point[0]);
                 widen(&mut v_span, point[1]);
             }
-            out.extend(traced.points);
+            out.extend(samples);
         }
         if let Some(vertex) = loop_.vertex.and_then(|vertex| brep.vertices.get(vertex)) {
             out.push(inverse(surface, *vertex, [0.0, 0.0])?);
@@ -1416,6 +1416,64 @@ fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
     }))
 }
 
+/// A meridian or latitude on the angular branch selected by the guide
+/// has its extrema at the ends. Keep the full trace for non-monotone
+/// curves and pole crossings, where the branch samples can miss extrema.
+fn projection_bounds(
+    surface: &AnalyticSurface,
+    guide: &NurbsCurveRecord<2>,
+    curve: &NurbsCurveRecord<3>,
+    range: [f64; 2],
+    forward: bool,
+    tolerance: f64,
+    analytic: Option<&AnalyticCurve>,
+) -> Option<Vec<[f64; 2]>> {
+    let identity = [ParamMap::Identity, ParamMap::Identity];
+    let full = || {
+        projected_pcurve(surface, guide, curve, range, forward, &identity, tolerance)
+            .map(|c| c.points)
+    };
+    if !matches!(surface.kind, SurfaceKind::Cylinder | SurfaceKind::Cone) {
+        return full();
+    }
+    let Some(edge) = analytic else {
+        return full();
+    };
+    let axis = surface.frame.axis;
+    let offset = sub(edge.frame.position, surface.frame.position);
+    match edge.kind {
+        CurveKind::Line if dot(cross(axis, offset), edge.frame.axis) == 0.0 => {}
+        CurveKind::Circle
+            if cross(axis, edge.frame.axis) == [0.0; 3] && cross(axis, offset) == [0.0; 3] => {}
+        _ => return full(),
+    }
+    let low = *guide.knots.get(guide.order.checked_sub(1)?)?;
+    let high = *guide.knots.get(guide.points.len())?;
+    let point = |fraction: f64| {
+        let t = if forward {
+            range[0] + (range[1] - range[0]) * fraction
+        } else {
+            range[1] - (range[1] - range[0]) * fraction
+        };
+        let p = evaluate(curve, t)?;
+        (!on_axis(surface, p)).then_some(p)
+    };
+    let Some(samples) = angle_branches(surface, &point, &|fraction| {
+        evaluate(guide, low + (high - low) * fraction)
+    }) else {
+        return full();
+    };
+    if (0..2).any(|axis| {
+        samples.iter().all(|p| p[axis] == samples[0][axis])
+            && (samples.windows(2).all(|w| w[0][1 - axis] <= w[1][1 - axis])
+                || samples.windows(2).all(|w| w[0][1 - axis] >= w[1][1 - axis]))
+    }) {
+        Some(samples)
+    } else {
+        full()
+    }
+}
+
 /// The pcurve of an oriented edge on an analytic surface of revolution: the
 /// inverse image of its edge curve, traced within `tolerance`. Each angle
 /// is on the branch of [`angle_branches`] from the record pcurve `guide`,
@@ -1466,14 +1524,14 @@ const STACK_ORDER: usize = 16;
 /// Working values of one [`basis`] call: on the stack up to
 /// [`STACK_ORDER`], on the heap above it.
 struct BasisBuffer {
-    stack: [f64; 3 * STACK_ORDER],
+    stack: [f64; 4 * STACK_ORDER],
     heap: Vec<f64>,
 }
 
 impl BasisBuffer {
     const fn new() -> Self {
         Self {
-            stack: [0.0; 3 * STACK_ORDER],
+            stack: [0.0; 4 * STACK_ORDER],
             heap: Vec::new(),
         }
     }
@@ -1494,29 +1552,31 @@ impl BasisBuffer {
 
 /// The span index and the nonzero basis functions of degree `degree` at
 /// `t` on `knots`, for `count` control points.
-fn basis<'b>(
+fn basis<'b, const PARTIALS: bool>(
     knots: &[f64],
     degree: usize,
     count: usize,
     t: f64,
     buffer: &'b mut BasisBuffer,
-) -> Option<(usize, &'b [f64])> {
+) -> Option<(usize, &'b [f64], &'b [f64])> {
     let low = *knots.get(degree)?;
     let high = *knots.get(count)?;
     let t = t.clamp(low, high);
-    let span = (degree..count)
-        .rev()
-        .find(|index| knots[*index] <= t && knots[*index] < knots[*index + 1])
-        .unwrap_or(degree);
+    let end = knots
+        .get(degree..count)?
+        .partition_point(|k| *k <= t && *k < high);
+    let span = degree + end.checked_sub(1)?;
     let order = knots.get(..=degree)?.len();
-    let buffer = buffer.zeroed(3 * order);
-    let (values, sides) = buffer.split_at_mut(order);
+    let buffer = buffer.zeroed(4 * order);
+    let (values, rest) = buffer.split_at_mut(order);
+    let (partials, sides) = rest.split_at_mut(order);
     let (left, right) = sides.split_at_mut(order);
     values[0] = 1.0;
     for level in 1..=degree {
         left[level] = t - knots[span + 1 - level];
         right[level] = knots[span + level] - t;
         let mut saved = 0.0;
+        let mut slope = 0.0;
         for index in 0..level {
             let denominator = right[index + 1] + left[level - index];
             let term = if denominator == 0.0 {
@@ -1524,40 +1584,66 @@ fn basis<'b>(
             } else {
                 values[index] / denominator
             };
+            // The knot interval in the denominator is constant in t.
+            if PARTIALS {
+                let change = if denominator == 0.0 {
+                    0.0
+                } else {
+                    partials[index] / denominator
+                };
+                partials[index] = slope - term + right[index + 1] * change;
+                slope = term + left[level - index] * change;
+            }
             values[index] = saved + right[index + 1] * term;
             saved = left[level - index] * term;
         }
         values[level] = saved;
+        partials[level] = slope;
     }
-    Some((span, &buffer[..order]))
+    Some((span, values, partials))
 }
 
 /// The homogeneous point `(w·x, w·y, w·z, w)` at `(u, v)` of a NURBS
 /// surface record.
-pub(crate) fn surface_homogeneous(
+pub(crate) fn surface_homogeneous(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<[f64; 4]> {
+    Some(surface_sample::<false>(surface, uv)?[0])
+}
+
+/// The homogeneous point and, when projecting, both first derivatives.
+fn surface_sample<const PARTIALS: bool>(
     surface: &NurbsSurfaceRecord,
     [u, v]: [f64; 2],
-) -> Option<[f64; 4]> {
+) -> Option<[[f64; 4]; 3]> {
     let (p, q) = (
         surface.u_order.checked_sub(1)?,
         surface.v_order.checked_sub(1)?,
     );
     let (mut u_buffer, mut v_buffer) = (BasisBuffer::new(), BasisBuffer::new());
-    let (u_span, u_basis) = basis(&surface.u_knots, p, surface.u_count, u, &mut u_buffer)?;
-    let (v_span, v_basis) = basis(&surface.v_knots, q, surface.v_count, v, &mut v_buffer)?;
-    let mut sum = [0.0; 4];
+    let (u_span, u_basis, du) =
+        basis::<PARTIALS>(&surface.u_knots, p, surface.u_count, u, &mut u_buffer)?;
+    let (v_span, v_basis, dv) =
+        basis::<PARTIALS>(&surface.v_knots, q, surface.v_count, v, &mut v_buffer)?;
+    let mut sums = [[0.0; 4]; 3];
     for (a, nu) in u_basis.iter().enumerate() {
         for (b, nv) in v_basis.iter().enumerate() {
             let index = (u_span - p + a) * surface.v_count + (v_span - q + b);
-            let weight = surface.weights.get(index)? * nu * nv;
+            let weight = surface.weights.get(index)?;
             let point = surface.points.get(index)?;
-            for axis in 0..3 {
-                sum[axis] += point[axis] * weight;
+            let mut accumulate = |lane: usize, scale: f64| {
+                let sum = &mut sums[lane];
+                for axis in 0..3 {
+                    sum[axis] += point[axis] * scale;
+                }
+                sum[3] += scale;
+            };
+            accumulate(0, weight * nu * nv);
+            if PARTIALS {
+                accumulate(1, weight * du[a] * nv);
+                accumulate(2, weight * nu * dv[b]);
             }
-            sum[3] += weight;
         }
     }
-    Some(sum)
+    Some(sums)
 }
 
 /// The point at `(u, v)` of a NURBS surface record.
@@ -1593,17 +1679,14 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
     };
     let mut uv = clamp(start);
     for _ in 0..PROJECTION_STEPS {
-        let at = surface_point(surface, uv)?;
-        let partial = |axis: usize| -> Option<V3> {
-            let step = width[axis] * SURFACE_STEP;
-            let mut low = uv;
-            let mut high = uv;
-            low[axis] = (uv[axis] - step).max(domain[axis][0]);
-            high[axis] = (uv[axis] + step).min(domain[axis][1]);
-            let (a, b) = (surface_point(surface, low)?, surface_point(surface, high)?);
-            Some(scaled(sub(b, a), 1.0 / (high[axis] - low[axis])))
-        };
-        let (su, sv) = (partial(0)?, partial(1)?);
+        let [point_w, du_w, dv_w] = surface_sample::<true>(surface, uv)?;
+        let w = point_w[3];
+        if w == 0.0 {
+            return None;
+        }
+        let at = [0, 1, 2].map(|k| point_w[k] / w);
+        let partial = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - at[k] * d[3]) / w);
+        let (su, sv) = (partial(du_w), partial(dv_w));
         let residual = sub(at, point);
         let (a, b, c) = (dot(su, su), dot(su, sv), dot(sv, sv));
         let (g0, g1) = (dot(su, residual), dot(sv, residual));
@@ -2064,27 +2147,16 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             return Err(format!("edge {index} has no curve"));
         }
     }
-    let pcurve =
-        |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
-    // The pcurves of one body are a small batch, so they start on the
-    // workers at once.
-    let Ordered { serial, parallel } = Schedule {
-        serial_span: std::time::Duration::ZERO,
-        ..Schedule::default()
-    }
-    .ordered(
-        owners.len(),
-        &pcurve,
-        || Some(()),
-        |(), index| pcurve(index),
-    );
     let mut untrimmed = None;
-    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
+    for (oriented, owner) in owners.into_iter().enumerate() {
+        let mapped = owner
+            .and_then(|face| oriented_pcurve(brep, &out, &maps, &turns, tolerance, oriented, face));
         match mapped {
             Some(curve) => pcurves.push(curve),
             None => {
                 trimmed = false;
-                untrimmed.get_or_insert(oriented);
+                untrimmed = Some(oriented);
+                break;
             }
         }
     }

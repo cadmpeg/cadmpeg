@@ -231,6 +231,8 @@ pub(crate) fn tessellate_within(
         anisotropy: [1.0, 1.0],
     };
     let mut planar = carrier.planar();
+    let mut fan = false;
+    let single = regions.len() == 1;
     let mut fixed = Vec::new();
     let mut facets = Vec::new();
     for region in regions {
@@ -258,6 +260,18 @@ pub(crate) fn tessellate_within(
             rings_by_index.push(ring);
         }
         let outer = rings_by_index.remove(0);
+        if single
+            && rings_by_index.is_empty()
+            && carrier.apex.is_some()
+            && carrier.axially_symmetric()
+        {
+            if let Some(sectors) = cone_fan(&carrier, &mut mesh, options)? {
+                facets = sectors;
+                fixed.resize(mesh.uv.len(), None);
+                fan = true;
+                continue;
+            }
+        }
         let triangles = triangulate(Rings {
             points: &mesh.uv,
             outer,
@@ -271,10 +285,15 @@ pub(crate) fn tessellate_within(
         angle: options.angle,
         max_vertices: options.max_vertices,
     };
-    let grid = mesh.grid(&carrier, &limits)?;
+    let grid = if fan {
+        None
+    } else {
+        mesh.grid(&carrier, &limits)?
+    };
     let unrefined = mesh.stretched().then(|| mesh.clone());
     mesh.flip()?;
-    let mut refinement_exhausted = !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
+    let mut refinement_exhausted =
+        !fan && !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
     if let Some(original) = unrefined.filter(|_| mesh.folded()) {
         mesh = original;
         mesh.anisotropy = [1.0, 1.0];
@@ -333,6 +352,66 @@ pub(crate) fn tessellate_within(
         deviation,
         refinement_exhausted,
     ))
+}
+
+/// A circular cone bounded by a parallel and the apex is a fan of
+/// straight rulings. Its maximum chord error is on the parallel. Give the
+/// apex a normal for each sector, since there is no single normal there.
+fn cone_fan(
+    carrier: &Carrier<'_, '_>,
+    mesh: &mut Mesh,
+    options: Options,
+) -> Result<Option<Vec<[usize; 3]>>, Refusal> {
+    use cadmpeg_ir::compare::floats_agree;
+    let Some(apex) = carrier.apex else {
+        return Ok(None);
+    };
+    let n = mesh.uv.len();
+    if n < 5 || n > options.max_vertices / 2 {
+        return Ok(None);
+    }
+    let base = n - 2;
+    let level = mesh.uv[0][1];
+    if !mesh.uv[base..].iter().all(|uv| floats_agree(uv[1], apex))
+        || !mesh.uv[..base].iter().all(|uv| floats_agree(uv[1], level))
+        || !floats_agree((mesh.uv[base - 1][0] - mesh.uv[0][0]).abs(), TAU)
+        || !floats_agree(mesh.uv[base][0], mesh.uv[base - 1][0])
+        || !floats_agree(mesh.uv[base + 1][0], mesh.uv[0][0])
+    {
+        return Ok(None);
+    }
+    let mut sectors = Vec::with_capacity(base - 1);
+    for i in 0..base - 1 {
+        let j = i + 1;
+        let (a, b) = (mesh.uv[i], mesh.uv[j]);
+        let (Some(first), Some(second)) = (mesh.normals[i], mesh.normals[j]) else {
+            return Ok(None);
+        };
+        let Some(middle) = carrier.point(crate::plane::midpoint(a, b))? else {
+            return Ok(None);
+        };
+        if (b[0] - a[0]) * (apex - level) <= 0.0
+            || (b[0] - a[0]).abs() > std::f64::consts::PI
+            || crate::plane::angle(first, second) > options.angle
+            || crate::plane::distance(middle, crate::plane::mid3(mesh.points[i], mesh.points[j]))
+                > options.chord
+        {
+            return Ok(None);
+        }
+        sectors.push([i, j, base + i]);
+    }
+    let tip = mesh.points[base];
+    mesh.uv.truncate(base);
+    mesh.points.truncate(base);
+    mesh.normals.truncate(base);
+    mesh.scales.truncate(base);
+    for &[i, j, _] in &sectors {
+        mesh.uv.push([mesh.uv[i][0].midpoint(mesh.uv[j][0]), apex]);
+        mesh.points.push(tip);
+        mesh.scales.push([0.0, mesh.scales[i][1]]);
+        mesh.normals.push(None);
+    }
+    Ok(Some(sectors))
 }
 
 /// The traced loops of `face` and the regions they bound, with the face on
@@ -398,7 +477,13 @@ fn layout<'ir>(
     }
     let frame = Frame {
         periods: carrier.periods,
-        domain: carrier.domain,
+        // A spindle torus has two sheets meeting at pole circles. Its
+        // whole parameter rectangle crosses both poles, so it cannot be
+        // the outer boundary of a trimmed face on one sheet. A clockwise
+        // ring with no enclosing ring needs the opposite orientation.
+        domain: carrier
+            .domain
+            .filter(|_| carrier.pole_circles.is_empty() || traced_loops.is_empty()),
         poles,
         narrow: sampler.chord,
     };

@@ -295,6 +295,17 @@ pub(crate) struct Packed {
 /// The components of a packed list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Numbers {
+    DirectU32(Vec<u32>),
+    DirectConstU32 {
+        value: u32,
+        len: usize,
+    },
+    DirectF32(Vec<f32>),
+    DirectF64(Vec<f64>),
+    DirectCompressedI32 {
+        len: usize,
+        body: Vec<u8>,
+    },
     Reals(Vec<f64>),
     Integers(Vec<i128>),
     /// Integer literals: the exact value of each and its binary64 value,
@@ -329,11 +340,6 @@ impl Packing {
             (Some(integer), Some(integers)) => integers.push(integer),
             _ => self.integers = None,
         }
-    }
-
-    /// The count of numbers pushed.
-    pub(crate) fn len(&self) -> usize {
-        self.floats.len()
     }
 
     /// The numbers pushed, in order.

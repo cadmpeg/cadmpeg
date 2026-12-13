@@ -92,6 +92,14 @@ pub(crate) struct EdgeCache {
 }
 
 impl EdgeCache {
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        other.edges.keys().any(|key| self.edges.contains_key(key))
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.edges.extend(other.edges);
+    }
+
     pub(crate) fn get(&self, edge: &EdgeId) -> Option<&Sampled> {
         self.edges.get(edge.as_str())
     }
@@ -130,6 +138,14 @@ fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
 fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usize> {
     let step = 2.0 * (1.0 - chord / radius).clamp(-1.0, 1.0).portable_acos();
     let count = ceil_count(span.abs() / step.min(angle).min(std::f64::consts::PI))?.max(2);
+    // Concentric trims can start on opposite sides of a narrow annulus.
+    // Opposite seams must yield aligned polygons, or a vertex of the hole
+    // can project outside the chord of the outer ring.
+    let count = if cadmpeg_ir::compare::floats_agree(span.abs(), TAU) {
+        count.checked_next_multiple_of(2)?
+    } else {
+        count
+    };
     (count < MAX_EDGE_SAMPLES).then_some(count)
 }
 

@@ -137,7 +137,7 @@ fn preparation_follows_the_requested_bodies_and_skips_arena_neighbours() {
 }
 
 #[test]
-fn preparation_finishes_the_body_that_reaches_either_face_target() {
+fn preparation_finishes_the_body_that_reaches_the_face_target() {
     let source = crate::test_support::decode(
         "#usda 1.0\ndef Cube \"Box\"\n{\n}\ndef Sphere \"Round\"\n{\n}\n",
     );
@@ -147,9 +147,50 @@ fn preparation_finishes_the_body_that_reaches_either_face_target() {
     };
     crate::test_support::with_context(&[], |ctx| {
         let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
-        // A sphere contributes one export face, a cube six fallback faces.
+        // The face target counts both export and fallback faces.
         assert_eq!(writer.mesh_ahead(&[sphere, sphere, cube], 2), 2);
-        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 3);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 2);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 8), 3);
         assert_eq!(writer.mesh_ahead(&[cube, sphere], 1), 1);
     });
+}
+
+#[test]
+fn cone_sectors_share_the_apex_position_and_bound_the_normal_turn() {
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_tessellate::Tessellator;
+
+    let decoded = crate::test_support::decode(
+        "#usda 1.0\ndef Cone \"Funnel\" {\n double radius = 2\n double height = 3\n}\n",
+    );
+    let ir = decoded.ir();
+    let index = ModelIndex::new_model_only(ir);
+    let options = super::super::brep::mesh_options(&index, &ir.geometry.bodies[0]);
+    let mut tessellator = Tessellator::new(ir, options);
+    let side = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| {
+            index
+                .surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some_and(|s| {
+                    matches!(
+                        s.geometry.solved(),
+                        Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(_))
+                    )
+                })
+        })
+        .unwrap();
+    let mesh = tessellator.face(&side.id).unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(mesh.triangles.len() >= 3);
+    let apex = mesh.positions.last().copied().unwrap();
+    for &[a, b, c] in &mesh.triangles {
+        assert!([a, b, c].iter().any(|&i| mesh.positions[i] == apex));
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let (x, y) = (mesh.normals[u], mesh.normals[v]);
+            assert!(x.x * y.x + x.y * y.y + x.z * y.z >= options.angle.cos());
+        }
+    }
 }

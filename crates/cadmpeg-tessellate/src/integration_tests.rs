@@ -1955,3 +1955,53 @@ fn a_quarter_round_fillet_meets_both_limits_without_isotropic_subdivision() {
         }
     }
 }
+
+#[test]
+fn a_batch_reuses_the_first_sampling_of_a_shared_edge() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let (ir, face) = long_quarter_cylinder();
+    let fine = Options::default();
+    let coarse = Options {
+        angle: 0.5,
+        chord: 0.1,
+        ..fine
+    };
+    let run = |workers| {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let mut tessellator = Tessellator::new(&ir, fine).within(EvaluationAdmission::Write(&ctx));
+        tessellator.schedule.workers = workers;
+        tessellator.map_batches(
+            &[fine, coarse, coarse],
+            3,
+            |_| 1,
+            |options, batch| {
+                batch.set_options(*options);
+                batch.faces(&[&face])
+            },
+        )
+    };
+    let serial = run(1);
+    assert_ne!(serial[1], Tessellator::new(&ir, coarse).faces(&[&face]));
+    assert_eq!(serial, run(3));
+}
+
+#[test]
+fn a_clockwise_patch_on_a_spindle_stays_on_one_sheet() {
+    let (mut ir, face) = tube_patch(1.0, 2.0, std::f64::consts::FRAC_PI_4);
+    ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
+    let mesh = Tessellator::new(&ir, Options::default())
+        .face(&face)
+        .unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(!mesh.triangles.is_empty());
+    assert!(mesh.positions.iter().all(|p| p.x.hypot(p.y) > 2.0));
+    for &triangle in &mesh.triangles {
+        assert!(triangle
+            .iter()
+            .all(|&i| dot(facing(&mesh, triangle), mesh.normals[i]) > 0.0));
+    }
+}
