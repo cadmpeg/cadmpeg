@@ -1763,7 +1763,7 @@ fn geometry_depth_decode_states_no_design_records() {
         Feature::Part("JMRevolvedProtrusionFunction"),
     ]);
     let options = DecodeOptions {
-        depth: DecodeDepth::Geometry,
+        demand: DecodeDepth::Geometry.into(),
         ..DecodeOptions::default()
     };
     let result = SolidEdgeCodec
