@@ -252,6 +252,12 @@ pub(crate) enum RefusalCode {
     EncodeFailed,
     /// Binary container would stream to stdout without `--binary-stdout`.
     BinaryStdoutRejected,
+    /// An edit helper refused the requested change.
+    EditRejected,
+    /// The target writes evaluated geometry and cannot persist a parameter edit.
+    EditRequiresHistory,
+    /// The target's construction history is not verified for cache-free edit reopen.
+    EditTargetUnverified,
 }
 
 impl RefusalCode {
@@ -267,6 +273,9 @@ impl RefusalCode {
                 (RefusalStage::Plan, 1)
             }
             Self::EncodeFailed | Self::BinaryStdoutRejected => (RefusalStage::Plan, 2),
+            Self::EditRejected | Self::EditRequiresHistory | Self::EditTargetUnverified => {
+                (RefusalStage::Edit, 1)
+            }
         };
         RefusalDisposition { stage, exit_code }
     }
@@ -287,6 +296,9 @@ impl fmt::Display for RefusalCode {
             Self::UnsupportedOutputFormat => "unsupported_output_format",
             Self::EncodeFailed => "encode_failed",
             Self::BinaryStdoutRejected => "binary_stdout_rejected",
+            Self::EditRejected => "edit_rejected",
+            Self::EditRequiresHistory => "edit_requires_history",
+            Self::EditTargetUnverified => "edit_target_unverified",
         })
     }
 }
@@ -310,6 +322,8 @@ pub(crate) enum RefusalStage {
     Export,
     /// Measurement of a loaded document refused.
     Measure,
+    /// A parametric edit refused.
+    Edit,
 }
 
 impl fmt::Display for RefusalStage {
@@ -320,6 +334,7 @@ impl fmt::Display for RefusalStage {
             Self::Check => "check",
             Self::Export => "export",
             Self::Measure => "measure",
+            Self::Edit => "edit",
         })
     }
 }
@@ -428,6 +443,21 @@ pub(crate) enum ConversionRefusal {
         depth: DepthReport,
         /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
+    },
+    /// An edit helper refused the requested change.
+    EditRejected {
+        /// The edit helper's message.
+        message: String,
+    },
+    /// `--set` on a target that writes evaluated geometry only.
+    EditRequiresHistory {
+        /// The target format, named as evaluated-geometry-only.
+        message: String,
+    },
+    /// `--set` or `--config` on a target whose cache-free edit reopen is unverified.
+    EditTargetUnverified {
+        /// The fixed refusal message.
+        message: String,
     },
 }
 
@@ -705,6 +735,24 @@ impl ConversionRefusal {
                     check: None,
                     export: None,
                 },
+            },
+            Self::EditRejected { message } => RefusalEvidence {
+                code: RefusalCode::EditRejected,
+                message: Cow::Borrowed(message),
+                detail: None,
+                reports: RefusalReports::default(),
+            },
+            Self::EditRequiresHistory { message } => RefusalEvidence {
+                code: RefusalCode::EditRequiresHistory,
+                message: Cow::Borrowed(message),
+                detail: None,
+                reports: RefusalReports::default(),
+            },
+            Self::EditTargetUnverified { message } => RefusalEvidence {
+                code: RefusalCode::EditTargetUnverified,
+                message: Cow::Borrowed(message),
+                detail: None,
+                reports: RefusalReports::default(),
             },
         }
     }

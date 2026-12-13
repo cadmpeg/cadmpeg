@@ -9,6 +9,7 @@ mod convert;
 mod corpus_manifest;
 mod diff;
 mod dry_run;
+mod edit;
 #[cfg(all(feature = "f3d", feature = "fcstd"))]
 mod f3d_freecad;
 #[cfg(all(feature = "f3d", feature = "solidcraft"))]

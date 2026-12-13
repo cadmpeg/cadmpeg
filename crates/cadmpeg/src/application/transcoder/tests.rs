@@ -350,6 +350,8 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
 
@@ -733,6 +735,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
+            write_codes: &[],
         },
     )
     .expect("prepare must retain validation errors for the export plan gate")
@@ -1199,6 +1202,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
             destination: DestinationPolicy::DryRun {
                 target_path: Some(output.clone()),
             },
+            write_codes: &[],
         },
     )
     .expect("prepare a dry-run");
@@ -1223,6 +1227,8 @@ impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
