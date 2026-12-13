@@ -344,7 +344,8 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
             }
         }
         let fast = fast_jet(&lanes);
-        let bases = surface_bases::<2, { decode::INLINE_SUPPORT }>(&surface, at).unwrap();
+        let mut bases = [AxisBasis::EMPTY; 2];
+        surface_bases::<2, _>(&surface, at, &mut bases).unwrap();
         let truth = truth(&surface, &bases);
         let exact = exact_jet(&surface, at).expect("the exact path has partials");
         accepted[0] += 1;
@@ -379,7 +380,8 @@ fn fast_basis_is_the_exact_basis() {
         let degree = degree.min(knots.len() / 2 - 1);
         let count = knots.len() - degree - 1;
         let t = random_parameter(&mut random, &knots);
-        let Some(fast) = AxisBasis::at(&knots, degree, count, t, 2) else {
+        let mut fast = AxisBasis::EMPTY;
+        let Some(()) = fast.fill(&knots, degree, count, t, 2) else {
             continue;
         };
         let values = basis::bspline_basis(&scratch, &knots, degree, fast.span, t).unwrap();
@@ -394,9 +396,8 @@ fn fast_basis_is_the_exact_basis() {
                 .collect::<Vec<_>>()
         };
         if degree < super::CUBIC_SUPPORT {
-            let compact =
-                super::AxisBasis::<{ super::CUBIC_SUPPORT }>::at(&knots, degree, count, t, 2)
-                    .unwrap();
+            let mut compact = super::AxisBasis::<{ super::CUBIC_SUPPORT }>::EMPTY;
+            compact.fill(&knots, degree, count, t, 2).unwrap();
             assert_eq!(compact.span, fast.span);
             assert_eq!(compact.value_work(), fast.value_work());
             for level in 0..=2 {
@@ -521,7 +522,8 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
         let at = [0.3, 0.6];
         let lanes = surface_lanes::<2>(&surface, at, true).unwrap();
         let jet = fast_jet(&lanes);
-        let bases = surface_bases::<2, { decode::INLINE_SUPPORT }>(&surface, at).unwrap();
+        let mut bases = [AxisBasis::EMPTY; 2];
+        surface_bases::<2, _>(&surface, at, &mut bases).unwrap();
         let truth = truth(&surface, &bases);
         assert_eq!(jet.len(), 6);
         for order in 0..6 {
@@ -677,7 +679,8 @@ fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLan
 fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
     let degree = usize::try_from(curve.degree()).unwrap();
     let count = curve.pole_rows().count();
-    let basis = AxisBasis::at(curve.knots(), degree, count, t, 1).unwrap();
+    let mut basis = AxisBasis::EMPTY;
+    basis.fill(curve.knots(), degree, count, t, 1).unwrap();
     let poles = curve.pole_rows();
     let mut sums = [[Dd::new(0.0); 4]; 2];
     for local in 0..=degree {

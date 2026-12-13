@@ -32,7 +32,7 @@ enum LocalBase {
     Exact(Box<ExactLocal>),
     /// The first exact derivative reconstructs the paid base. The second
     /// derivative reads the same spans, bases and homogeneous sum.
-    Fast(OnceCell<Option<Box<ExactLocal>>>),
+    Fast(OnceCell<Box<ExactLocal>>),
 }
 
 struct ExactLocal {
@@ -137,14 +137,18 @@ impl NurbsSurfaceLocal<'_> {
     fn exact(&self) -> Result<&ExactLocal, EvaluationFailure<()>> {
         match &self.base {
             LocalBase::Exact(local) => Ok(local),
-            LocalBase::Fast(kept) => kept
-                .get_or_init(|| {
-                    nurbs_surface_local_unsettled(&unpaid_scratch(), self.surface, self.parameters)
-                        .ok()
-                        .map(Box::new)
-                })
-                .as_deref()
-                .ok_or(EvaluationFailure::NonFinite(())),
+            LocalBase::Fast(kept) => {
+                if let Some(local) = kept.get() {
+                    return Ok(local);
+                }
+                let local = super::finite_or_refusal(nurbs_surface_local_unsettled(
+                    &unpaid_scratch(),
+                    self.surface,
+                    self.parameters,
+                ))?
+                .ok_or(EvaluationFailure::NonFinite(()))?;
+                Ok(kept.get_or_init(|| Box::new(local)))
+            }
         }
     }
 
