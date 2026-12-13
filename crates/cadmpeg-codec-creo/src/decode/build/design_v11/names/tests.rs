@@ -122,3 +122,36 @@ fn a_pick_names_only_a_producer_before_the_picking_feature() {
         Some(native(7))
     );
 }
+
+#[test]
+fn stored_carriers_supply_witnesses_without_input_extents() {
+    let scan = scan();
+    let mut ir = geometry();
+    ir.geometry.curves.push(json::from_value(cadmpeg_core::json!({
+        "id": "creo:visibgeom:curve#9",
+        "geometry": {"kind": "solved", "value": {
+            "kind": "line", "origin": [0.0, 0.0, 0.0], "direction": [1.0, 0.0, 0.0]
+        }}
+    })).expect("line"));
+    ir.geometry.surfaces.push(json::from_value(cadmpeg_core::json!({
+        "id": "creo:visibgeom:surface#7",
+        "geometry": {"kind": "solved", "value": {
+            "kind": "plane", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0]
+        }}
+    })).expect("plane"));
+    let order = [feature(10), feature(11)];
+    let mut names = Names::new(&scan, order.iter());
+    names.retain_witnesses(&ir);
+    let edge = names.pick(NameKind::Edge, 9, &feature(11)).witness.expect("edge carrier");
+    assert_eq!(edge.curves.len(), 1);
+    assert!(edge.point.is_none());
+    assert!(edge.endpoints.is_none());
+    let face = names.pick(NameKind::Face, 7, &feature(11)).witness.expect("face carrier");
+    assert!(face.surface.is_some());
+    assert!(face.point.is_none());
+    assert!(names.pick(NameKind::Edge, 12, &feature(11)).witness.is_none());
+    names.edges.clear();
+    names.witnesses.clear();
+    names.retain_witnesses(&ir);
+    assert!(names.pick(NameKind::Edge, 9, &feature(11)).witness.is_none());
+}

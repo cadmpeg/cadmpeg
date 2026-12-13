@@ -16,7 +16,7 @@ use cadmpeg_ir::design::names::{
     NameEntry, NameKind, NameTable, NativeName, NativeNameValue, TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{PickTarget, Picked};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
 
 use crate::container::ContainerScan;
@@ -39,6 +39,7 @@ pub(in crate::decode) struct Names {
     surfaces: BTreeMap<u32, u32>,
     edges: BTreeMap<u32, u32>,
     order: BTreeMap<FeatureId, usize>,
+    witnesses: BTreeMap<(NameKind, u32), Witness>,
 }
 
 fn unique(rows: impl Iterator<Item = (u32, u32)>) -> BTreeMap<u32, u32> {
@@ -60,6 +61,7 @@ impl Names {
         order: impl IntoIterator<Item = &'a FeatureId>,
     ) -> Self {
         Self {
+            witnesses: BTreeMap::new(),
             surfaces: unique(
                 scan.surfaces
                     .rows
@@ -77,6 +79,34 @@ impl Names {
                 .enumerate()
                 .map(|(index, feature)| (feature.clone(), index))
                 .collect(),
+        }
+    }
+
+    /// Retains carrier geometry for picks without asserting input-state trims.
+    pub(super) fn retain_witnesses(&mut self, ir: &CadIr) {
+        for curve in &ir.geometry.curves {
+            let Some(id) = crate::identity::numbered_identity(
+                curve.id.as_str(), "creo:visibgeom:curve#",
+            ) else { continue };
+            if !self.edges.contains_key(&id) { continue; }
+            if let Some(carrier) = curve.geometry.solved().and_then(witnesses::curve) {
+                self.witnesses.insert((NameKind::Edge, id), Witness {
+                    curves: vec![carrier],
+                    ..Witness::default()
+                });
+            }
+        }
+        for face in &ir.geometry.faces {
+            let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE)
+                else { continue };
+            let Some(surface) = ir.geometry.surfaces.iter().find(|s| s.id == face.surface)
+                else { continue };
+            if let Some(carrier) = surface.geometry.solved().and_then(witnesses::surface) {
+                self.witnesses.insert((NameKind::Face, id), Witness {
+                    surface: Some(carrier),
+                    ..Witness::default()
+                });
+            }
         }
     }
 
@@ -139,7 +169,7 @@ impl Names {
             context: None,
             native: Some(native(id)),
             domain: None,
-            witness: None,
+            witness: self.witnesses.get(&(kind, id)).cloned(),
             resolved: None,
         }
     }
@@ -186,3 +216,5 @@ impl Names {
 
 #[cfg(test)]
 mod tests;
+
+mod witnesses;
