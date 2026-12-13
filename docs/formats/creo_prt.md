@@ -4601,7 +4601,7 @@ precedes the selecting feature, whether or not the body holds the edge, and
 leaves each other member as a native pick of its identifier. A roster that has a
 repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
-A picked edge with a decoded carrier and a unique topology identifier holds
+A picked edge with a decoded carrier holds
 that carrier in `Picked.witness.curves`. A picked face of the transferred body
 holds its decoded carrier in `Picked.witness.surface`. Carrier geometry alone
 does not establish input-state trim limits, points, or endpoints.

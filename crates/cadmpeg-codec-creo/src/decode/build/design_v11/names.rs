@@ -85,27 +85,36 @@ impl Names {
     /// Retains carrier geometry for picks without asserting input-state trims.
     pub(super) fn retain_witnesses(&mut self, ir: &CadIr) {
         for curve in &ir.geometry.curves {
-            let Some(id) = crate::identity::numbered_identity(
-                curve.id.as_str(), "creo:visibgeom:curve#",
-            ) else { continue };
-            if !self.edges.contains_key(&id) { continue; }
+            let Some(id) =
+                crate::identity::numbered_identity(curve.id.as_str(), "creo:visibgeom:curve#")
+            else {
+                continue;
+            };
             if let Some(carrier) = curve.geometry.solved().and_then(witnesses::curve) {
-                self.witnesses.insert((NameKind::Edge, id), Witness {
-                    curves: vec![carrier],
-                    ..Witness::default()
-                });
+                self.witnesses.insert(
+                    (NameKind::Edge, id),
+                    Witness {
+                        curves: vec![carrier],
+                        ..Witness::default()
+                    },
+                );
             }
         }
         for face in &ir.geometry.faces {
-            let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE)
-                else { continue };
-            let Some(surface) = ir.geometry.surfaces.iter().find(|s| s.id == face.surface)
-                else { continue };
+            let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE) else {
+                continue;
+            };
+            let Some(surface) = ir.geometry.surfaces.iter().find(|s| s.id == face.surface) else {
+                continue;
+            };
             if let Some(carrier) = surface.geometry.solved().and_then(witnesses::surface) {
-                self.witnesses.insert((NameKind::Face, id), Witness {
-                    surface: Some(carrier),
-                    ..Witness::default()
-                });
+                self.witnesses.insert(
+                    (NameKind::Face, id),
+                    Witness {
+                        surface: Some(carrier),
+                        ..Witness::default()
+                    },
+                );
             }
         }
     }

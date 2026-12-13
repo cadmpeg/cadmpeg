@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inline pick carriers.
 
-use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 
 /// Copies a stored carrier into a pick witness.
 pub(super) fn curve(value: &SolvedCurveGeometry) -> Option<InlineCurve> {
@@ -38,4 +40,3 @@ pub(super) fn surface(value: &SolvedSurfaceGeometry) -> Option<InlineSurface> {
         _ => return None,
     })
 }
-
