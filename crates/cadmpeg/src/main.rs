@@ -403,6 +403,16 @@ enum Command {
         view: query::QueryView,
     },
     /// Cut a private-text-stripped fragment for a report finding.
+    ///
+    /// `--shrink` reduces that fragment while its check still reproduces the
+    /// finding signature. It stops when the time budget ends. The result is
+    /// not guaranteed to be minimal. Shrinking does not make the fragment
+    /// anonymous.
+    #[command(after_help = "Examples:\n  \
+            cadmpeg check model.cadir.json --report report.json\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30")]
     Repro(repro::ReproArgs),
     /// Check a CAD file for errors.
     ///

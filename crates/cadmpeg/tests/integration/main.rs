@@ -31,6 +31,7 @@ mod refusals;
 #[cfg(feature = "rhino")]
 mod registry;
 mod reports;
+mod repro;
 mod resource_refusals;
 #[cfg(all(feature = "f3d", feature = "sldprt"))]
 mod sldprt_design_synthesis;
