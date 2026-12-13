@@ -8,7 +8,10 @@
 //! allowance states its `tolerance` as its largest distance from the
 //! positions compared with it. Only records the decoder read are measured: a
 //! record whose annotations mark it computed (any exactness but byte-exact,
-//! other than its `tolerance`) is not. A vertex is left as stored where a
+//! other than its `tolerance`) is not. A derived unit direction of a solved
+//! carrier's frame or a derived edge parameter range states a kernel
+//! convention the decoder converted on a record it read, and leaves the
+//! record measured. A vertex is left as stored where a
 //! missing position lies more than twice as far from it as the carrier
 //! itself does, or where that carrier distance cannot be measured: there a
 //! range is off, not the vertex.
@@ -800,14 +803,38 @@ fn write_into_delta(ir: &mut CadIr, holder: &str, vertex: Vertex) -> Option<(Ann
 /// The annotated field of a vertex's tolerance.
 const TOLERANCE: FieldName = FieldName::from_static("tolerance");
 
-/// Whether the annotations mark the record computed rather than read.
+/// The fields whose `derived` mark states a kernel convention the decoder
+/// converted on a record it read: a unit direction of a solved carrier's
+/// frame, which a decoder normalizes from the vector it reads, and an edge's
+/// parameter range, which a decoder maps onto the carrier's parameterization.
+/// Neither moves a position the carrier evaluates, and a range that is off
+/// is the carrier-distance case, which leaves the vertex as stored.
+const CONVERTED: [&str; 7] = [
+    "geometry.value.direction",
+    "geometry.value.axis",
+    "geometry.value.ref_direction",
+    "geometry.value.major_direction",
+    "geometry.value.normal",
+    "geometry.value.u_axis",
+    "carrier.param_range",
+];
+
+/// Whether the annotations mark the record computed rather than read: the
+/// record is not byte-exact, or a field other than its `tolerance` is not,
+/// other than a [`CONVERTED`] field that is derived.
 fn computed(annotations: &Annotations, id: &str) -> bool {
     annotations.exactness().get(id).is_some_and(|note| {
         note.entity() != Exactness::ByteExact
             || note
                 .fields()
                 .iter()
-                .any(|(field, exactness)| *field != TOLERANCE && *exactness != Exactness::ByteExact)
+                .any(|(field, exactness)| match exactness {
+                    Exactness::ByteExact => false,
+                    Exactness::Derived => {
+                        *field != TOLERANCE && !CONVERTED.contains(&field.as_str())
+                    }
+                    Exactness::Inferred | Exactness::Unknown => *field != TOLERANCE,
+                })
     })
 }
 
