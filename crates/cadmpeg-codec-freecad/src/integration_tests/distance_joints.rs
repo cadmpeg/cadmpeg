@@ -403,13 +403,15 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
     <Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
     <Property name="PointColor" type="App::PropertyColor"><PropertyColor value="65535"/></Property>
     <Property name="LineColorArray" type="App::PropertyColorList"><ColorList file="style.bin"/></Property>
-    <Property name="DiffuseColor" type="App::PropertyColorList"><ColorList file="style.bin"/></Property>
+    <Property name="DiffuseColor" type="App::PropertyColorList"><ColorList file="faces.bin"/></Property>
     </Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#.to_vec()
     });
     let styled = rewrite_entry(&styled, "style.bin", |_| vec![1, 0, 0, 0, 0, 255, 0, 0]);
-    let indexed = rewrite_entry(&styled, "style.bin", |_| {
-        let mut colors = 5_u32.to_le_bytes().to_vec();
-        colors.extend((0_u32..5).flat_map(u32::to_le_bytes));
+    let styled = rewrite_entry(&styled, "faces.bin", |_| vec![1, 0, 0, 0, 0, 0, 255, 0]);
+    // A face reused at another placement has its own color index.
+    let indexed = rewrite_entry(&styled, "faces.bin", |_| {
+        let mut colors = 6_u32.to_le_bytes().to_vec();
+        colors.extend((0_u32..6).flat_map(u32::to_le_bytes));
         colors
     });
     let assembly = driven_distance();
@@ -468,7 +470,7 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
                 .model
                 .appearances
                 .iter()
-                .any(|appearance| appearance.id.as_str() == "fcstd:appearance:face#Pad:5"));
+                .any(|appearance| appearance.id.as_str() == "fcstd:appearance:face#Pad:6"));
         }
         if bytes == styled {
             assert!(original
