@@ -390,11 +390,12 @@ enum Command {
     /// `summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`,
     /// `features`, `history`, `assembly`, and `dependents` decode a native
     /// CAD file at design depth. `coverage`, `findings`, `losses`, and
-    /// `fidelity` read a command report or a decode sidecar.
+    /// `fidelity` read a command report or a decode sidecar. `lowering`
+    /// reads `export.lowering` from a `convert` or `edit` report.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",
-        after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
+        after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query lowering report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
     )]
     Query {
         /// Table to print.

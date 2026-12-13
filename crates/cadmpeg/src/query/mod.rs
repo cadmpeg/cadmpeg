@@ -21,6 +21,7 @@ mod history;
 mod item;
 mod join;
 mod load;
+mod lowering;
 mod output;
 mod params;
 mod schema;
@@ -202,6 +203,15 @@ pub(crate) enum AggregateView {
     ///
     /// Accepts a command report or a decode sidecar.
     Losses(QueryArgs),
+    /// Feature lowering rows of an export.
+    ///
+    /// Reads `export.lowering` from a command report written by `convert` or
+    /// `edit`, including a dry-run report. `-` reads standard input.
+    /// A report with no export section exits 2. An export that omits lowering
+    /// exits 2 and names the target writer when the report states one.
+    /// The table is one row per source feature. Freeze boundaries follow as a
+    /// second table when the report has any.
+    Lowering(QueryArgs),
     /// Entity counts.
     ///
     /// Accepts a CADIR document or a native CAD file (arena lengths, including
@@ -742,6 +752,7 @@ fn run_aggregate(
             "a command report or a .fidelity.json decode sidecar",
             losses,
         ),
+        AggregateView::Lowering(args) => lowering::run(inputs, args),
     }
 }
 
@@ -893,7 +904,7 @@ fn json_payload_start(reader: &mut (impl Read + Seek)) -> Result<u64> {
 
 /// Artifact kind decided from top-level keys alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ArtifactKind {
+pub(super) enum ArtifactKind {
     Report,
     Cadir,
     Sidecar,
@@ -904,7 +915,7 @@ enum ArtifactKind {
 ///
 /// The sniff skips every value it does not name, so a view that goes on to
 /// materialize the document pays for one body parse, not two.
-fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
+pub(super) fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
     let sniff: KindProbe = json::from_slice(bytes).with_context(|| {
         format!(
             "{} is not a JSON object; query reads a command report (--report/-o), \
@@ -930,6 +941,11 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
             path.display()
         )
     };
+    gate_ir_version(sniff, path)?;
+    Ok(kind)
+}
+
+fn gate_ir_version(sniff: &KindProbe, path: &Path) -> Result<()> {
     let found = sniff.ir_version.as_ref().and_then(Value::as_str);
     if found != Some(cadmpeg_ir::IR_VERSION) {
         bail!(
@@ -939,7 +955,7 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
             cadmpeg_ir::IR_VERSION
         );
     }
-    Ok(kind)
+    Ok(())
 }
 
 fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
