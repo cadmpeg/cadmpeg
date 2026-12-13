@@ -825,7 +825,12 @@ fn datum_without_an_owned_nonvisible_plane_row_stays_unplaced() {
 #[test]
 fn datum_with_two_owned_nonvisible_plane_rows_stays_unplaced() {
     let mut scan = nonvisible_plane_scan();
-    let mut second = scan.surfaces.nonvisible_rows.first().expect("plane row").clone();
+    let mut second = scan
+        .surfaces
+        .nonvisible_rows
+        .first()
+        .expect("plane row")
+        .clone();
     second.id = 8;
     second.offset += 1;
     scan.surfaces.nonvisible_rows.push(second);
@@ -847,7 +852,8 @@ fn datum_whose_counted_surface_frame_is_incomplete_stays_unplaced() {
     payload.extend_from_slice(&[0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0xe6]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
-        "c", &[("ND:0:NovisGeom:0", payload)],
+        "c",
+        &[("ND:0:NovisGeom:0", payload)],
     ));
     assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
 }
@@ -855,7 +861,12 @@ fn datum_whose_counted_surface_frame_is_incomplete_stays_unplaced() {
 #[test]
 fn datum_with_duplicate_nonvisible_plane_identifiers_stays_unplaced() {
     let mut scan = nonvisible_plane_scan();
-    let second = scan.surfaces.nonvisible_rows.first().expect("plane row").clone();
+    let second = scan
+        .surfaces
+        .nonvisible_rows
+        .first()
+        .expect("plane row")
+        .clone();
     scan.surfaces.nonvisible_rows.push(second);
     assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
 }
@@ -870,7 +881,8 @@ fn datum_with_duplicate_nonvisible_plane_prototypes_stays_unplaced() {
 fn datum_with_incomplete_nonvisible_local_system_stays_unplaced() {
     let payload = b"srf_array\0\xf8\x01\x07\x22\x04\x01\0\0srf_prim_ptr(plane)\0\xe0\x02local_sys\0\xf9\x04\x03\x0fcrv_array\0\xf3\xf8\0".to_vec();
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
-        "c", &[("ND:0:NovisGeom:0", payload)],
+        "c",
+        &[("ND:0:NovisGeom:0", payload)],
     ));
     assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
 }

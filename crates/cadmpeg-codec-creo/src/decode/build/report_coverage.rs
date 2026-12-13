@@ -456,10 +456,8 @@ pub(super) fn push_coverage_drop_losses(
             ),
         );
     }
-    let unplaced_datum_planes = coverage_count(
-        coverage,
-        "transferred_unresolved_datum_plane_feature_count",
-    );
+    let unplaced_datum_planes =
+        coverage_count(coverage, "transferred_unresolved_datum_plane_feature_count");
     if unplaced_datum_planes != 0 {
         push_report_loss(
             losses,
@@ -714,11 +712,14 @@ mod tests {
     #[test]
     fn unresolved_datum_plane_emits_named_loss() {
         let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT, 1);
+        coverage.record(
+            crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
+            1,
+        );
         let mut losses = Vec::new();
-        super::push_coverage_drop_losses(&mut losses, &coverage, &[])
-            .expect("valid coverage");
-        assert!(losses.iter().any(|loss| loss.code == "feature.datum-plane-unplaced"));
+        super::push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
+        let unplaced = crate::loss::CreoLossCode::FeatureDatumPlaneUnplaced.kind();
+        assert!(losses.iter().any(|loss| loss.code == unplaced));
     }
 
     use super::{give_up_unread_section_rows, push_coverage_drop_losses};

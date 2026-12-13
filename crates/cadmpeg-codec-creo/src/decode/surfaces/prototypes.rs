@@ -510,7 +510,8 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
             continue;
         };
         let mut owners = complete.iter().enumerate().filter(|(index, (row, end))| {
-            let next = complete.get(index + 1)
+            let next = complete
+                .get(index + 1)
                 .filter(|(_, next_end)| next_end == end)
                 .map_or(*end, |(next, _)| next.offset);
             row.offset < relative && relative < next
