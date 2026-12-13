@@ -61,6 +61,12 @@ cadmpeg convert bracket.f3d --to step > bracket.step
 
 Binary outputs (`fcstd`, `f3d`, `sldprt`, `rhino`) require `-o FILE` by default to prevent accidental terminal output; pass `--binary-stdout` for a binary pipe.
 
+`--dry-run` runs that same plan and the same strictness refusals, then writes no CAD file, temporary file, or decode sidecar. `-o FILE` names the planned output paths. Without `-o`, pass `--to FORMAT`.
+
+```sh
+cadmpeg convert bracket.f3d -o bracket.step --dry-run --report -
+```
+
 ### Strictness and decode depth
 
 By default, `convert` writes output even when validation finds errors, leaves model data untouched, and records each written error as `export:record.invalid` in the export report. Errors in domains the target format omits (such as feature history during STEP export) stay in the check report. If a resource cap halts validation, a note prints to stderr and the write proceeds.
@@ -206,14 +212,17 @@ Each output file is written atomically. Multi-file writers (such as SolidWorks) 
 
 ## Reports and contract
 
-Pass `--report FILE` to `dump` or `convert` to save a versioned JSON report covering decode, check, and export stages:
+Pass `--report FILE` to `dump` or `convert` to save a versioned JSON report covering decode, check, and export stages. `--report -` writes that report to standard output when the CAD output does not go there. Pass `-o FILE`, or `--dry-run` on `convert`. When the CAD output goes to standard output, `--report -` exits `2`.
 
 ```sh
 cadmpeg convert bracket.f3d -o bracket.step \
   --report bracket.conversion.json
+cadmpeg dump bracket.f3d -o bracket.cadir.json --report -
 ```
 
-`inspect`, `check`, `diff`, and `measure` produce no separate artifact and accept `--json` (stdout) or `-o`/`--output` (file).
+A convert dry-run report sets `dry_run` to `true` and lists `planned_outputs`. `export` is the planned export report. No CAD file or decode sidecar is written.
+
+`inspect`, `check`, `diff`, and `measure` produce no separate artifact and accept `--json` (stdout) or `-o`/`--output` (file). `--report -` is refused on those commands because standard output already receives their result.
 
 When loading CADIR JSON with a matching decode sidecar, `read_report` holds the current read's losses and `decode_report` holds the original decode report; stale sidecars populate `sidecar_stale`. In `diff` reports, per-input reports appear in `inputs` in argument order.
 

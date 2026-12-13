@@ -27,7 +27,7 @@ use serde::Serialize;
 
 pub(crate) use args::SelectionArgs;
 
-use crate::application::artifact_store::FileDestination;
+use crate::application::artifact_store::ReportDestination;
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
 use crate::commands::report_failure;
@@ -51,7 +51,7 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) path: &'a Path,
     pub(crate) selection: &'a SelectionArgs,
     pub(crate) output: Output,
-    pub(crate) report: Option<&'a FileDestination>,
+    pub(crate) report: Option<&'a ReportDestination>,
     pub(crate) forced: Option<ForcedInput>,
     pub(crate) options: DecodeOptions,
     pub(crate) profile: WorkProfile,
@@ -102,7 +102,8 @@ pub(crate) fn measure(
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
     let result = (|| {
-        if let Some(report) = command.report {
+        crate::commands::admit_report_destination(command.report, true)?;
+        if let Some(report) = command.report.and_then(ReportDestination::file) {
             report.check(command.path)?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
@@ -165,7 +166,7 @@ pub(crate) fn measure(
         }
         Ok(ExitCode::SUCCESS)
     })();
-    report_failure(result, command.path, command.report, "measure", json)
+    report_failure(result, command.path, command.report, "measure", json, false)
 }
 
 /// The decode policy and work profile one measurement session runs under.
