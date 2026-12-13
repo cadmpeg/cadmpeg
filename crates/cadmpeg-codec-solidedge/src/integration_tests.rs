@@ -497,7 +497,7 @@ fn body_that_names_an_instance_keeps_its_coordinates_with_a_loss() {
 fn construction_role_string_on_a_body_charges_a_construction_loss() {
     use crate::loss::SolidEdgeLossCode::BodyConstruction;
     let role = |definition: &str, text: &str| {
-        decode_partition(test_support::body_roles::role_partition(definition, text))
+        decode_partition(test_support::role_partition(definition, text))
     };
     let key = "MONIKER/BODY_ID_ATTRIB";
     let construction = role(key, "SE 7.0.0.1 Type96");
@@ -521,13 +521,13 @@ fn construction_role_string_on_a_body_charges_a_construction_loss() {
 #[test]
 fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
     let entries = [
-        test_support::body_roles::body_entry(0x0030_0803, 2, 7, "Body_A"),
-        test_support::body_roles::body_entry(0x0030_0003, 2, 8, "Body_B"),
-        test_support::body_roles::body_entry(0x0030_0003, 1, 1, "Block_1"),
+        test_support::body_entry(0x0030_0803, 2, 7, "Body_A"),
+        test_support::body_entry(0x0030_0003, 2, 8, "Body_B"),
+        test_support::body_entry(0x0030_0003, 1, 1, "Block_1"),
     ]
     .concat();
     let visible = |identifier: Option<f64>, entries: &[u8]| {
-        let partition = test_support::body_roles::role_partition_with_identifier(
+        let partition = test_support::role_partition_with_identifier(
             "MONIKER/BODY_ID_ATTRIB",
             "SE 7.0.0.1 Type96",
             identifier,
@@ -1794,7 +1794,7 @@ fn only_folder_navigator_reports_no_feature() {
 #[test]
 fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
     for number in [5, 87, 106] {
-        let result = decode_partition(test_support::body_roles::role_partition(
+        let result = decode_partition(test_support::role_partition(
             "MONIKER/BODY_ID_ATTRIB",
             &format!("SE 7.0.0.1 Type{number}"),
         ));
@@ -1834,7 +1834,7 @@ fn geometry_depth_decode_states_no_design_records() {
         Feature::Part("JMRevolvedProtrusionFunction"),
     ]);
     let options = DecodeOptions {
-        depth: DecodeDepth::Geometry,
+        demand: DecodeDepth::Geometry.into(),
         ..DecodeOptions::default()
     };
     let result = SolidEdgeCodec

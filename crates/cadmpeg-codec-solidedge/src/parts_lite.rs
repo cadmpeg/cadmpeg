@@ -111,7 +111,7 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{display_states, entries};
-    use crate::test_support::body_roles::body_entry;
+    use crate::test_support::body_entry;
 
     #[test]
     fn flag_bit_states_the_display_of_a_design_and_a_construction_body() {
