@@ -65,9 +65,6 @@ pub(crate) enum SolidEdgeLossCode {
     BodyPlacementUnread,
     BodyConstruction,
 
-    FeatureDressupUnread,
-    FeatureThreadUnread,
-    FeatureSelectionUnread,
     BodyRoleAssumed,
     BodyDisplayUnread,
     BodyNameAssumed,
