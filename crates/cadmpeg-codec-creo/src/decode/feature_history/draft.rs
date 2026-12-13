@@ -794,6 +794,9 @@ pub(in super::super) fn schema_operation(
         );
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
+    if let Some(flange) = super::flange::flange_operation(scan, feature_id) {
+        return Ok(flange);
+    }
     if schema_class == Some(SchemaClass::Surface) {
         if let Some(wall) = super::wall::wall_operation(scan, source_carriers, feature_id) {
             return Ok(wall);
