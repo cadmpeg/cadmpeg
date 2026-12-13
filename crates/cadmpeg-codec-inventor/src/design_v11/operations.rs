@@ -478,7 +478,9 @@ fn bind_operands(
             }
         }
         (
-            Operation::Wall { .. } | Operation::AttachedPlate { .. },
+            Operation::Wall { .. }
+            | Operation::AttachedPlate { .. }
+            | Operation::WallWithUnreadAttachment { .. },
             FeatureOperation::SheetMetal(sheet),
         ) => match &mut sheet.kind {
             SheetMetalKind::Wall { thickness, .. } => set(thickness, binding(3)),
@@ -489,6 +491,14 @@ fn bind_operands(
             }
             _ => {}
         },
+        (
+            Operation::Bend(_) | Operation::BendWithUnreadLine { .. },
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
+            if let SheetMetalKind::Bend { radius, .. } = &mut sheet.kind {
+                set(radius, binding(1));
+            }
+        }
         _ => {}
     }
 }

@@ -19,7 +19,7 @@ use clap::ValueEnum;
 use cadmpeg_registry::{ForcedInput, Format, InputCatalog};
 
 use crate::application::artifact_store::{
-    self, FileDestination, PayloadSpool, SidecarPersistOutcome,
+    self, FileDestination, PayloadSpool, ReportDestination, SidecarPersistOutcome,
 };
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
@@ -290,6 +290,11 @@ pub(crate) enum DestinationPolicy {
     },
     /// Write to a file.
     File(FileDestination),
+    /// Resolve names as a file destination and write no file.
+    DryRun {
+        /// Named output path. None when the caller named no file.
+        target_path: Option<PathBuf>,
+    },
 }
 
 /// Conversion output and report destinations admitted from command arguments.
@@ -297,8 +302,8 @@ pub(crate) enum DestinationPolicy {
 pub(crate) struct ConversionDestinations {
     /// Primary output destination.
     pub(crate) destination: DestinationPolicy,
-    /// Optional command report output.
-    pub(crate) report: Option<FileDestination>,
+    /// Optional command report destination.
+    pub(crate) report: Option<ReportDestination>,
 }
 
 impl clap::Args for ConversionDestinations {
@@ -344,6 +349,7 @@ impl DestinationPolicy {
         match self {
             Self::Stdout { .. } => None,
             Self::File(destination) => Some(&destination.path),
+            Self::DryRun { target_path } => target_path.as_deref(),
         }
     }
 
@@ -361,7 +367,7 @@ impl DestinationPolicy {
                 ),
             }
             .into()),
-            Self::Stdout { .. } | Self::File(..) => Ok(()),
+            Self::Stdout { .. } | Self::File(..) | Self::DryRun { .. } => Ok(()),
         }
     }
 
@@ -375,6 +381,9 @@ impl DestinationPolicy {
                 destination.check(source)?;
                 Ok(ResolvedDestination::File(destination.path.clone()))
             }
+            Self::DryRun { target_path } => Ok(ResolvedDestination::DryRun {
+                target_path: target_path.clone(),
+            }),
         }
     }
 }
@@ -395,6 +404,11 @@ pub(crate) struct ConversionPolicy {
 pub(crate) enum ResolvedDestination {
     Stdout,
     File(PathBuf),
+    /// The planned file path. Nothing is written.
+    DryRun {
+        /// Named output path. None when the caller named no file.
+        target_path: Option<PathBuf>,
+    },
 }
 
 impl ResolvedDestination {
@@ -402,6 +416,7 @@ impl ResolvedDestination {
         match self {
             Self::Stdout => None,
             Self::File(path) => Some(path),
+            Self::DryRun { target_path } => target_path.as_deref(),
         }
     }
 }
@@ -466,14 +481,18 @@ pub(crate) fn prepare(
         .resolve(source.path)
         .map_err(ApplicationError::from)?;
 
-    let spool = destination
-        .path()
-        .filter(|_| format == Format::Cadir)
-        .and_then(PayloadSpool::beside);
+    let spool = match &destination {
+        ResolvedDestination::File(path) if format == Format::Cadir => PayloadSpool::beside(path),
+        ResolvedDestination::File(_)
+        | ResolvedDestination::Stdout
+        | ResolvedDestination::DryRun { .. } => None,
+    };
     let readers = if format == Format::Cadir {
         loader::DigestReaders::Any
-    } else {
+    } else if target.encoder.compares_unedited() {
         loader::DigestReaders::Writer(target.encoder.id())
+    } else {
+        loader::DigestReaders::None
     };
     let loaded = loader::load_artifact_spooled(
         inputs,
@@ -576,13 +595,27 @@ impl PreparedConversion {
         if definitions.len() < 2 {
             return Ok(None);
         }
-        let ResolvedDestination::File(path) = &self.destination else {
-            return Err(ApplicationError::from(anyhow!(
-                "the {} encode writes {} files, and standard output takes one; name an output file",
-                self.selection.format.name(),
-                definitions.len()
-            ))
-            .at_stage(RefusalStage::Plan));
+        let path = match &self.destination {
+            ResolvedDestination::DryRun { target_path: None } => {
+                return Err(ApplicationError::from(anyhow!(
+                    "the {} encode writes {} files; pass -o FILE to name the planned outputs",
+                    self.selection.format.name(),
+                    definitions.len()
+                ))
+                .at_stage(RefusalStage::Plan));
+            }
+            ResolvedDestination::Stdout => {
+                return Err(ApplicationError::from(anyhow!(
+                    "the {} encode writes {} files, and standard output takes one; name an output file",
+                    self.selection.format.name(),
+                    definitions.len()
+                ))
+                .at_stage(RefusalStage::Plan));
+            }
+            ResolvedDestination::File(path)
+            | ResolvedDestination::DryRun {
+                target_path: Some(path),
+            } => path,
         };
         let text =
             |part: Option<&std::ffi::OsStr>| part.map(|part| part.to_string_lossy().into_owned());
@@ -631,15 +664,18 @@ impl PlannedConversion {
         &self.prepared
     }
 
-    /// The path each output of the plan is written to; none for standard
-    /// output.
+    /// The export report produced by planning, before any write.
+    #[must_use]
+    pub(crate) fn report(&self) -> &ExportReport {
+        self.plan.report()
+    }
+
+    /// The path of each planned output. Empty when the destination is
+    /// standard output or a dry-run that names no file.
     pub(crate) fn output_paths(&self) -> Vec<PathBuf> {
-        match &self.prepared.destination {
-            ResolvedDestination::File(path) => {
-                artifact_store::output_paths(path, self.plan.outputs())
-            }
-            ResolvedDestination::Stdout => Vec::new(),
-        }
+        self.prepared.destination.path().map_or(Vec::new(), |path| {
+            artifact_store::output_paths(path, self.plan.outputs())
+        })
     }
 
     /// Writes the destination artifact and optional CADIR sidecar.
@@ -725,40 +761,44 @@ pub(crate) fn emit_export_plan(
             origin,
             LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
         );
-    if let ResolvedDestination::File(path) = destination {
-        let annotations = plan.take_annotations();
-        let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
-        let sidecar = match written.iter().find(|file| &file.path == path) {
-            Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
-                path,
-                &file.sha256,
-                origin,
-                annotations.as_ref(),
-            )?,
-            Some(_) | None => SidecarPersistOutcome::Absent,
-        };
-        Ok(ExportEmission {
-            report,
-            artifact: EmittedArtifact::File { written, sidecar },
-        })
-    } else {
-        if plan.spooled().is_some() {
-            return Err(anyhow!(
-                "the plan wrote its payload to a spool, which standard output does not take"
-            ));
+    match destination {
+        ResolvedDestination::File(path) => {
+            let annotations = plan.take_annotations();
+            let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
+            let sidecar = match written.iter().find(|file| &file.path == path) {
+                Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
+                    path,
+                    &file.sha256,
+                    origin,
+                    annotations.as_ref(),
+                )?,
+                Some(_) | None => SidecarPersistOutcome::Absent,
+            };
+            Ok(ExportEmission {
+                report,
+                artifact: EmittedArtifact::File { written, sidecar },
+            })
         }
-        let stdout = io::stdout().lock();
-        let mut writer = BufWriter::with_capacity(64 * 1024, stdout);
-        let report = plan.write_to(&mut writer)?;
-        writer.flush()?;
-        Ok(ExportEmission {
-            report,
-            artifact: if needs_sidecar {
-                EmittedArtifact::StdoutWithoutSidecar
-            } else {
-                EmittedArtifact::Stdout
-            },
-        })
+        ResolvedDestination::Stdout => {
+            if plan.spooled().is_some() {
+                return Err(anyhow!(
+                    "the plan wrote its payload to a spool, which standard output does not take"
+                ));
+            }
+            let stdout = io::stdout().lock();
+            let mut writer = BufWriter::with_capacity(64 * 1024, stdout);
+            let report = plan.write_to(&mut writer)?;
+            writer.flush()?;
+            Ok(ExportEmission {
+                report,
+                artifact: if needs_sidecar {
+                    EmittedArtifact::StdoutWithoutSidecar
+                } else {
+                    EmittedArtifact::Stdout
+                },
+            })
+        }
+        ResolvedDestination::DryRun { .. } => Err(anyhow!("a dry-run destination is not written")),
     }
 }
 

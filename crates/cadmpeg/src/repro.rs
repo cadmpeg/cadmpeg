@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Command wrappers for the reproduction library.
 use crate::application::{
-    artifact_store::FileDestination,
+    artifact_store::ReportDestination,
     refusal::{ApplicationError, ConversionRefusal},
 };
 use crate::commands::reporting::{payload_report_json, write_payload_report, Payload, ReportBody};
@@ -82,8 +82,9 @@ impl ReportBody for FragmentCheck<'_> {}
 pub(crate) fn check_fragment(
     path: &Path,
     json: bool,
-    output: Option<&FileDestination>,
+    output: Option<&ReportDestination>,
 ) -> Result<(), ApplicationError> {
+    crate::commands::admit_report_destination(output, true)?;
     let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)?;
     let bundle: Bundle = serde_json::from_str(&text).map_err(anyhow::Error::from)?;
     if !bundle.document.fragment {

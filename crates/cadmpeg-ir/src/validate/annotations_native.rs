@@ -71,43 +71,38 @@ macro_rules! define_entity_projection {
 crate::document::classified_arena_registry!(define_entity_projection);
 
 /// The records that annotation keys name outside `all_ids`: the records of
-/// the design and process arenas, and the records of the deltas of the
-/// evaluations and process states that have content, with the structural
-/// JSON value of each delta record that an exactness key with field
-/// overrides names, or `None` where it could not be serialized.
+/// the design and process arenas, built when a key first names an entity
+/// outside `all_ids`, and the records of the deltas of the evaluations and
+/// process states that have content, with the structural JSON value of each
+/// delta record that an exactness key with field overrides names, or `None`
+/// where it could not be serialized.
 struct Unindexed<'ir> {
-    records: BTreeSet<&'ir str>,
+    ir: &'ir CadIr,
+    records: std::cell::OnceCell<BTreeSet<&'ir str>>,
     ids: BTreeSet<(&'ir str, &'ir str)>,
     projected: BTreeMap<(&'ir str, &'ir str), Option<serde_json::Value>>,
 }
 
 impl<'ir> Unindexed<'ir> {
-    /// Indexes the design and process records of `ir` where a key of
-    /// `annotations` names an entity outside `all_ids`, and the deltas of
-    /// `ir` where a key names a delta record.
+    /// Indexes the deltas of `ir` where a key of `annotations` names a
+    /// delta record.
     fn of(
         ctx: &DecodeContext<'_>,
         ir: &'ir CadIr,
         annotations: &crate::Annotations,
-        all_ids: &dyn IdentitySet,
     ) -> Result<Self, CodecError> {
         let mut unindexed = Self {
-            records: BTreeSet::new(),
+            ir,
+            records: std::cell::OnceCell::new(),
             ids: BTreeSet::new(),
             projected: BTreeMap::new(),
         };
-        let keys = || {
-            annotations
-                .provenance
-                .keys()
-                .chain(annotations.exactness().keys())
-        };
-        if keys().any(
-            |key| matches!(key.target(), AnnotationTarget::Entity(id) if !all_ids.contains(id)),
-        ) {
-            unindexed.records = crate::annotations::design_and_process_records(ir);
-        }
-        if !keys().any(|key| matches!(key.target(), AnnotationTarget::Delta { .. })) {
+        if !annotations
+            .provenance
+            .keys()
+            .chain(annotations.exactness().keys())
+            .any(|key| matches!(key.target(), AnnotationTarget::Delta { .. }))
+        {
             return Ok(unindexed);
         }
         unindexed.ids = crate::annotations::delta_records(ir);
@@ -143,7 +138,13 @@ impl<'ir> Unindexed<'ir> {
     /// process record, or a record of a delta.
     fn resolves(&self, key: &AnnotationKey, all_ids: &dyn IdentitySet) -> bool {
         match key.target() {
-            AnnotationTarget::Entity(id) => all_ids.contains(id) || self.records.contains(id),
+            AnnotationTarget::Entity(id) => {
+                all_ids.contains(id)
+                    || self
+                        .records
+                        .get_or_init(|| crate::annotations::design_and_process_records(self.ir))
+                        .contains(id)
+            }
             AnnotationTarget::Delta { qualifier, record } => {
                 self.ids.contains(&(qualifier, record))
             }
@@ -180,7 +181,7 @@ pub(super) fn check_annotations(
         }
     });
     entity_projection(ctx, view.ir, &mut wanted)?;
-    let mut unindexed = Unindexed::of(ctx, view.ir, annotations, all_ids)?;
+    let mut unindexed = Unindexed::of(ctx, view.ir, annotations)?;
     for key in annotations.provenance.keys() {
         if !unindexed.resolves(key, all_ids) {
             super::record_finding(

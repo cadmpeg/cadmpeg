@@ -83,20 +83,17 @@ fn record_spline_segment<'a>(
 }
 
 pub(crate) fn retain_construction(
-    points: &[SketchPoint],
     curves: &mut [SketchCurveIdentity],
     relations: &[SketchRelation],
     texts: &[SketchText],
 ) {
-    let spatial = spatial_geometry_owners(points, curves);
     let text = text_frame_curve_records(relations, curves, texts);
     let eligible = curves
         .iter()
         .filter_map(|curve| {
-            let owner = curve.owner_reference?;
+            curve.owner_reference?;
             let scope = native_stream(&curve.id)?;
-            (!spatial.contains(&(scope, owner)) && !text.contains(&(scope, curve.record_index)))
-                .then_some(curve.id.clone())
+            (!text.contains(&(scope, curve.record_index))).then_some(curve.id.clone())
         })
         .collect::<HashSet<_>>();
     for curve in curves {

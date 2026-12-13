@@ -200,9 +200,11 @@ enum Command {
     ///
     /// Convert writes the file and reports its losses. Each `--reject-*` flag
     /// and `--no-salvage` names report entries that refuse the conversion.
+    /// `--dry-run` runs the same plan and the same refusals, and writes no
+    /// CAD file, temporary file, or decode sidecar.
     #[command(
         display_order = 1,
-        after_help = "Examples:\n  cadmpeg convert part.sldprt -o part.step\n  cadmpeg convert part.sldprt -o out.3dm --to rhino:archive-80\n  cadmpeg convert part.f3d -o out.igs --to 5.1\n  cadmpeg convert part.f3d --to step"
+        after_help = "Examples:\n  cadmpeg convert part.sldprt -o part.step\n  cadmpeg convert part.sldprt -o out.3dm --to rhino:archive-80\n  cadmpeg convert part.f3d -o out.igs --to 5.1\n  cadmpeg convert part.f3d --to step\n  cadmpeg convert part.f3d -o out.step --dry-run --report -"
     )]
     Convert {
         #[command(flatten)]
@@ -216,6 +218,10 @@ enum Command {
         format: Option<String>,
         #[command(flatten)]
         destinations: ConversionDestinations,
+        /// Plan the export and write the report. Write no CAD file, temporary
+        /// file, or decode sidecar.
+        #[arg(long)]
+        dry_run: bool,
         /// Do not write if the check finds an error in what the output writes
         /// (`export:record.invalid`), or cannot run to its end.
         #[arg(long)]
@@ -499,15 +505,18 @@ fn main() -> ExitCode {
         Command::Inspect(inspect::InspectArgs::Bytes(byte_command)) => {
             inspect::run(byte_command).map_err(application::refusal::ApplicationError::from)
         }
-        Command::Inspect(inspect::InspectArgs::Summary(args)) => commands::inspect(
-            &inputs,
-            args.file.path(),
-            args.input_format,
-            args.json,
-            args.report.0.as_ref(),
-            args.limits.limits(args.max_input_bytes),
-        )
-        .map(|()| ExitCode::SUCCESS),
+        Command::Inspect(inspect::InspectArgs::Summary(args)) => {
+            let report = args.report.into_report();
+            commands::inspect(
+                &inputs,
+                args.file.path(),
+                args.input_format,
+                args.json,
+                report.as_ref(),
+                args.limits.limits(args.max_input_bytes),
+            )
+            .map(|()| ExitCode::SUCCESS)
+        }
         Command::Dump {
             file,
             _reject_json: _,
@@ -541,19 +550,22 @@ fn main() -> ExitCode {
             report,
             input_args,
             decode,
-        } => if fragment {
-            repro::check_fragment(file.path(), json, report.0.as_ref())
-        } else {
-            commands::check_cmd(
-                &inputs,
-                file.path(),
-                input_args.input_format,
-                &decode,
-                json,
-                report.0.as_ref(),
-            )
+        } => {
+            let report = report.into_report();
+            if fragment {
+                repro::check_fragment(file.path(), json, report.as_ref())
+            } else {
+                commands::check_cmd(
+                    &inputs,
+                    file.path(),
+                    input_args.input_format,
+                    &decode,
+                    json,
+                    report.as_ref(),
+                )
+            }
+            .map(|()| ExitCode::SUCCESS)
         }
-        .map(|()| ExitCode::SUCCESS),
         Command::Diff {
             a,
             b,
@@ -565,34 +577,38 @@ fn main() -> ExitCode {
             tsv,
             report,
             decode,
-        } => commands::diff(
-            &inputs,
-            commands::DiffInput {
-                path: &a,
-                forced: input_format_a,
-            },
-            commands::DiffInput {
-                path: &b,
-                forced: input_format_b,
-            },
-            &decode,
-            commands::DiffOutput {
-                json,
-                geometry: geometry.then(|| measure::geometry_diff::GeometryArgs {
-                    compare: geometry_tolerance
-                        .and_then(cadmpeg_measure::compare::CompareOptions::new)
-                        .unwrap_or_default(),
-                    profile: decode.policy.limits.work_profile(),
-                    tsv,
-                }),
-            },
-            report.0.as_ref(),
-        ),
+        } => {
+            let report = report.into_report();
+            commands::diff(
+                &inputs,
+                commands::DiffInput {
+                    path: &a,
+                    forced: input_format_a,
+                },
+                commands::DiffInput {
+                    path: &b,
+                    forced: input_format_b,
+                },
+                &decode,
+                commands::DiffOutput {
+                    json,
+                    geometry: geometry.then(|| measure::geometry_diff::GeometryArgs {
+                        compare: geometry_tolerance
+                            .and_then(cadmpeg_measure::compare::CompareOptions::new)
+                            .unwrap_or_default(),
+                        profile: decode.policy.limits.work_profile(),
+                        tsv,
+                    }),
+                },
+                report.as_ref(),
+            )
+        }
         Command::Convert {
             file,
             _reject_json: _,
             format,
             destinations,
+            dry_run,
             reject_errors,
             reject_empty,
             full_decode,
@@ -617,6 +633,7 @@ fn main() -> ExitCode {
                 destination: destinations.destination,
                 report: destinations.report,
                 forced_input: input_args.input_format,
+                dry_run,
             };
             commands::convert(
                 &inputs,
@@ -637,28 +654,31 @@ fn main() -> ExitCode {
             reject_empty,
             input_args,
             decode,
-        } => measure::measure(
-            &inputs,
-            &measure::MeasureCommand {
-                density,
-                path: file.path(),
-                selection: &selection,
-                output: if json {
-                    measure::Output::Json
-                } else if tsv {
-                    measure::Output::Tsv
-                } else {
-                    measure::Output::Text
+        } => {
+            let report = report.into_report();
+            measure::measure(
+                &inputs,
+                &measure::MeasureCommand {
+                    density,
+                    path: file.path(),
+                    selection: &selection,
+                    output: if json {
+                        measure::Output::Json
+                    } else if tsv {
+                        measure::Output::Tsv
+                    } else {
+                        measure::Output::Text
+                    },
+                    report: report.as_ref(),
+                    forced: input_args.input_format,
+                    options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
+                        cadmpeg_core::decode::DecodeDepth::Geometry,
+                    )),
+                    profile: decode.limits.work_profile(),
+                    reject_empty,
                 },
-                report: report.0.as_ref(),
-                forced: input_args.input_format,
-                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
-                    cadmpeg_core::decode::DecodeDepth::Geometry,
-                )),
-                profile: decode.limits.work_profile(),
-                reject_empty,
-            },
-        ),
+            )
+        }
         Command::Formats => print_formats(&inputs)
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),

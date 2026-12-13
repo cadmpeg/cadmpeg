@@ -64,6 +64,7 @@ pub(crate) fn bind_source_outputs(
     active_bodies: &[cadmpeg_ir::topology::Body],
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
+    body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let placements = feature_placements(producers, histories, scope_histories);
     let feature_sources = producers
@@ -266,16 +267,57 @@ pub(crate) fn bind_source_outputs(
         let chain = output_chains[index]
             .as_ref()
             .and_then(|chain| Some((chain.history, chain.outputs(&state_outputs)?)));
-        let bound = match placements[index] {
-            Some(placement) if !holds_snapshot(producer) => producer_outputs(
-                producer,
-                placement,
-                (feature_sources[index].is_some(), chain),
-                &state_outputs,
-                (&*histories, &stored_active),
-                &mut losses,
-            )?,
-            _ => None,
+        let bound = if let Some(bindings) = &producer.history_bindings {
+            let resolved = bindings
+                .iter()
+                .map(|binding| {
+                    if let Some(body) = &binding.body {
+                        return Some(body.clone());
+                    }
+                    if !binding.history_only {
+                        return None;
+                    }
+                    let selected = crate::brep::resolve_body_selector(
+                        body_keys.iter().filter(|key| {
+                            crate::ids::same_native_occurrence(
+                                key.source_namespace.as_str(),
+                                binding.id(),
+                            ) && key.source_brep.as_deref() == Some(binding.blob_name())
+                        }),
+                        binding.asm_body_key,
+                    )
+                    .ok()??;
+                    let slot = super::body_closures::stable_ref(selected.as_str())?;
+                    let source = binding.blob_name().strip_prefix("BREP.")?;
+                    let bodies = stored_active.resolve(&[slot], Some(source))?;
+                    bodies
+                        .as_slice()
+                        .first()
+                        .filter(|body| *body == selected)
+                        .cloned()
+                })
+                .collect::<Option<Vec<_>>>()
+                .and_then(|bodies| cadmpeg_ir::members::DistinctMembers::try_from(bodies).ok());
+            if let Some(bodies) = resolved {
+                Some(ProducerOutputs { bodies })
+            } else {
+                losses.push(crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
+                    "{} has a Base Feature body binding without a unique active body in its BREP namespace.", producer.id
+                )));
+                None
+            }
+        } else {
+            match placements[index] {
+                Some(placement) if !holds_snapshot(producer) => producer_outputs(
+                    producer,
+                    placement,
+                    (feature_sources[index].is_some(), chain),
+                    &state_outputs,
+                    (&*histories, &stored_active),
+                    &mut losses,
+                )?,
+                _ => None,
+            }
         };
         if let Some(bound) = bound {
             bodies.insert(producer.scope.id.clone(), bound.bodies.as_slice().to_vec());
