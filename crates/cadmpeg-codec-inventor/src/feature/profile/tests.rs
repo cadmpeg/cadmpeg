@@ -488,6 +488,52 @@ fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
 }
 
 #[test]
+fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
+    let square = |half: f64| {
+        let points = [
+            Point2::new(-half, -half),
+            Point2::new(half, -half),
+            Point2::new(half, half),
+            Point2::new(-half, half),
+        ];
+        (0..4)
+            .map(|i| LoopCurve::Line {
+                start: points[i],
+                end: points[(i + 1) % 4],
+            })
+            .collect::<Vec<_>>()
+    };
+    let rings = [
+        square(10.0),
+        vec![LoopCurve::Circle {
+            center: Point2::new(0.0, 0.0),
+            radius: 1.0,
+        }],
+        square(5.0),
+    ];
+    assert_eq!(
+        super::nest_marked(&rings, &[false, true, false]),
+        Some(vec![(0, vec![2]), (2, vec![1])])
+    );
+}
+
+#[test]
+fn a_disjoint_inner_loop_requires_unmarked_containment() {
+    let rings = [
+        vec![LoopCurve::Circle {
+            center: Point2::new(0.0, 0.0),
+            radius: 1.0,
+        }],
+        vec![LoopCurve::Circle {
+            center: Point2::new(4.0, 0.0),
+            radius: 1.0,
+        }],
+    ];
+    assert_eq!(super::nest_marked(&rings, &[false, true]), None);
+    assert_eq!(super::nest(&rings), Some(vec![(0, vec![]), (1, vec![])]));
+}
+
+#[test]
 fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let (sketch, entities) = square_with_hole();
     let bodies = [profile_body((0.0, 0.0))];
