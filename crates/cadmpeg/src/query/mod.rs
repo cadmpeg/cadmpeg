@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Named projections over cadmpeg JSON artifacts.
+//! Named projections over cadmpeg artifacts.
 //!
-//! `cadmpeg query` reads one of the three JSON artifact kinds the CLI
-//! produces — a decoded CADIR document, a CLI command report, or a
-//! `<stem>.fidelity.json` decode sidecar — detects which one it was given, and prints one
-//! named view. Aggregate views print tab-separated rows; `item`, `graph`, and
-//! `join` print pretty-printed JSON records (or a TSV projection with `--fields`). It
-//! replaces ad-hoc `jq` path exploration: the view names are stable and each
-//! view's help states which artifact kinds it accepts.
+//! `cadmpeg query` reads a decoded CADIR document, a CLI command report, a
+//! `<stem>.fidelity.json` decode sidecar, or, for the CADIR views, a native
+//! CAD file. It detects which one it was given and prints one named view.
+//! Aggregate views print tab-separated rows; `item`, `graph`, and `join`
+//! print pretty-printed JSON records (or a TSV projection with `--fields`).
+//! It replaces ad-hoc `jq` path exploration: the view names are stable and
+//! each view's help states which artifact kinds it accepts.
 
 mod document;
 mod fidelity;
 mod graph;
 mod item;
 mod join;
+mod load;
 mod output;
 mod schema;
 mod schema_infer;
@@ -27,6 +28,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::dialect::{Admission, DialectLayers, DialectMatch};
 use cadmpeg_ir::SourceMeta;
+use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::ser::SerializeStruct;
@@ -76,7 +78,7 @@ pub(crate) enum QueryView {
     Schema(SchemaArgs),
     /// Walk identity references from start records.
     ///
-    /// Accepts a CADIR document. Arena names and ID selection match
+    /// Accepts a CADIR document or a native CAD file. Arena names and ID selection match
     /// `query item` (`<home>.<arena>` or `native.<codec>.<arena>`; suffix
     /// IDs; `--head` when IDs are omitted). `--hops N` (default 1) is the
     /// maximum edge length from a start; `0` emits only the starts.
@@ -96,7 +98,7 @@ pub(crate) enum QueryView {
     Graph(GraphArgs),
     /// Join two arenas on named key paths.
     ///
-    /// Accepts a CADIR document. `--left-key` and `--right-key` are
+    /// Accepts one or two CADIR documents or native CAD files. `--left-key` and `--right-key` are
     /// required dotted paths (no default). `--mode matched` (default) is
     /// an inner join (one row per pair). `--mode unmatched` is a left
     /// anti-join. `--mode all` keeps every left record with matching
@@ -120,17 +122,18 @@ pub(crate) enum QueryView {
     Fidelity(FidelityArgs),
 }
 
-/// Aggregate query views that share [`QueryArgs`].
+/// Aggregate query views.
 #[derive(Debug, Subcommand)]
 pub(crate) enum AggregateView {
-    /// What this JSON file is.
+    /// What this file is.
     ///
-    /// Accepts every artifact kind. Each source, decode, inspect, or refusal
-    /// identity is one `*_dialects` JSON value; export identity is
-    /// `export_target`. Sidecar summaries state whether fidelity validation ran.
-    /// A `measure` report adds its rows per level and its unavailable values
-    /// per category.
-    Summary(QueryArgs),
+    /// Accepts every JSON artifact kind, and a native CAD file. A native file
+    /// is decoded at design depth and summarized from that document. Each
+    /// source, decode, inspect, or refusal identity is one `*_dialects` JSON
+    /// value; export identity is `export_target`. Sidecar summaries state
+    /// whether fidelity validation ran. A `measure` report adds its rows per
+    /// level and its unavailable values per category.
+    Summary(CadirQueryArgs),
     /// Decode coverage counts.
     ///
     /// Accepts a command report or a decode sidecar. Empty coverage is not an error.
@@ -145,13 +148,13 @@ pub(crate) enum AggregateView {
     Losses(QueryArgs),
     /// Entity counts.
     ///
-    /// Accepts a CADIR document (arena lengths, including `native.<codec>`
-    /// arenas) or a command report (`entity_counts`).
+    /// Accepts a CADIR document or a native CAD file (arena lengths, including
+    /// `native.<codec>` arenas) or a command report (`entity_counts`).
     #[command(visible_alias = "arenas")]
-    Counts(QueryArgs),
+    Counts(CadirQueryArgs),
 }
 
-/// Input selection and output format for one query view.
+/// Input selection and output format for one report or sidecar view.
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
     /// JSON file, or `-` for standard input.
@@ -161,16 +164,17 @@ pub(crate) struct QueryArgs {
     json: bool,
 }
 
-impl AggregateView {
-    fn args(&self) -> &QueryArgs {
-        match self {
-            Self::Summary(args)
-            | Self::Coverage(args)
-            | Self::Findings(args)
-            | Self::Losses(args)
-            | Self::Counts(args) => args,
-        }
-    }
+/// Input selection for `summary` and `counts`, which also decode a native CAD file.
+#[derive(Debug, Args)]
+pub(crate) struct CadirQueryArgs {
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
+    file: PathBuf,
+    /// Print the projected subtree as JSON instead of the table.
+    #[arg(long)]
+    json: bool,
+    /// Native decode selection.
+    #[command(flatten)]
+    decode: load::QueryDecodeArgs,
 }
 
 /// Which artifact kind a JSON file turned out to be.
@@ -513,6 +517,23 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn json_payload_start_skips_a_leading_utf8_bom() {
+        use std::io::Cursor;
+
+        let mut bom = Cursor::new([0xEF, 0xBB, 0xBF, b'{', b'}']);
+        assert_eq!(super::json_payload_start(&mut bom).unwrap(), 3);
+        assert_eq!(bom.position(), 3);
+
+        let mut plain = Cursor::new(*b"{\"a\":1}");
+        assert_eq!(super::json_payload_start(&mut plain).unwrap(), 0);
+        assert_eq!(plain.position(), 0);
+
+        let mut partial = Cursor::new([0xEF, 0xBB]);
+        assert_eq!(super::json_payload_start(&mut partial).unwrap(), 0);
+        assert_eq!(partial.position(), 0);
+    }
 }
 
 /// Lenient CADIR document probe: arena contents are counted, never
@@ -617,34 +638,106 @@ impl<'de> Deserialize<'de> for ArenaLen {
 }
 
 /// Runs one query view against one artifact file.
-pub(crate) fn run(view: &QueryView) -> Result<()> {
+pub(crate) fn run(
+    inputs: &InputCatalog,
+    view: &QueryView,
+) -> Result<(), crate::application::refusal::ApplicationError> {
     match view {
-        QueryView::Aggregate(view) => run_aggregate(view),
-        QueryView::Item(args) => item::run(args),
-        QueryView::Schema(args) => schema::run(args),
-        QueryView::Graph(args) => graph::run(args),
-        QueryView::Join(args) => join::run(args),
-        QueryView::Fidelity(args) => fidelity::run(&args.file, args.mode()?),
+        QueryView::Aggregate(view) => run_aggregate(inputs, view),
+        QueryView::Item(args) => item::run(inputs, args),
+        QueryView::Schema(args) => schema::run(inputs, args),
+        QueryView::Graph(args) => graph::run(inputs, args),
+        QueryView::Join(args) => join::run(inputs, args),
+        QueryView::Fidelity(args) => fidelity::run(inputs, &args.file, args.mode()?)
+            .map_err(crate::application::refusal::ApplicationError::from),
     }
 }
 
-fn run_aggregate(view: &AggregateView) -> Result<()> {
-    let args = view.args();
-    if let AggregateView::Counts(args) = view {
-        if args.file != Path::new("-")
-            && std::fs::metadata(&args.file)?.len() > MAX_QUERY_INPUT_BYTES
-        {
-            return counts_large_file(args);
+fn run_aggregate(
+    inputs: &InputCatalog,
+    view: &AggregateView,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    match view {
+        AggregateView::Summary(args) => run_summary(inputs, args),
+        AggregateView::Counts(args) => run_counts(inputs, args),
+        AggregateView::Coverage(args) => run_report(
+            inputs,
+            args,
+            "coverage",
+            "a command report or a .fidelity.json decode sidecar",
+            coverage,
+        ),
+        AggregateView::Findings(args) => run_report(
+            inputs,
+            args,
+            "findings",
+            "a command report written by `check` or `convert`",
+            findings,
+        ),
+        AggregateView::Losses(args) => run_report(
+            inputs,
+            args,
+            "losses",
+            "a command report or a .fidelity.json decode sidecar",
+            losses,
+        ),
+    }
+}
+
+fn run_report(
+    inputs: &InputCatalog,
+    args: &QueryArgs,
+    view: &str,
+    accepts: &str,
+    project: fn(&Artifact, bool) -> Result<()>,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    use crate::application::refusal::ApplicationError;
+    load::refuse_native(inputs, &args.file, view, accepts).map_err(ApplicationError::from)?;
+    let bytes = read_input(&args.file).map_err(ApplicationError::from)?;
+    let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
+    project(&artifact, args.json).map_err(ApplicationError::from)
+}
+
+fn run_summary(
+    inputs: &InputCatalog,
+    args: &CadirQueryArgs,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    use crate::application::refusal::ApplicationError;
+    match load::load_query_input(inputs, &args.file, &args.decode)? {
+        load::QueryInput::Json(bytes) => {
+            let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
+            summary(&artifact, args.json).map_err(ApplicationError::from)
+        }
+        load::QueryInput::Native(document) => {
+            summary_document(&document, args.json).map_err(ApplicationError::from)
         }
     }
-    let bytes = read_input(&args.file)?;
-    let artifact = detect(&bytes, &args.file)?;
-    match view {
-        AggregateView::Summary(args) => summary(&artifact, args),
-        AggregateView::Coverage(args) => coverage(&artifact, args),
-        AggregateView::Findings(args) => findings(&artifact, args),
-        AggregateView::Losses(args) => losses(&artifact, args),
-        AggregateView::Counts(args) => counts(&artifact, args),
+}
+
+fn run_counts(
+    inputs: &InputCatalog,
+    args: &CadirQueryArgs,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    use crate::application::refusal::ApplicationError;
+    if args.file != Path::new("-") && args.decode.input_format.is_none() {
+        let len = std::fs::metadata(&args.file)
+            .with_context(|| format!("reading {}", args.file.display()))
+            .map_err(ApplicationError::from)?
+            .len();
+        if len > MAX_QUERY_INPUT_BYTES && load::is_json_artifact(inputs, &args.file, &args.decode)?
+        {
+            return counts_large_file(args).map_err(ApplicationError::from);
+        }
+    }
+    match load::load_query_input(inputs, &args.file, &args.decode)? {
+        load::QueryInput::Json(bytes) => {
+            let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
+            counts(&artifact, args.json).map_err(ApplicationError::from)
+        }
+        load::QueryInput::Native(document) => {
+            print_count_rows(&load::arena_counts(&document.ir), args.json)
+                .map_err(ApplicationError::from)
+        }
     }
 }
 
@@ -653,7 +746,7 @@ const MAX_QUERY_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 // resource-cap: MAX_COUNTS_INPUT_BYTES = N
 const MAX_COUNTS_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 
-fn counts_large_file(args: &QueryArgs) -> Result<()> {
+fn counts_large_file(args: &CadirQueryArgs) -> Result<()> {
     let file = std::fs::File::open(&args.file)
         .with_context(|| format!("reading {}", args.file.display()))?;
     if file.metadata()?.len() > MAX_COUNTS_INPUT_BYTES {
@@ -663,16 +756,17 @@ fn counts_large_file(args: &QueryArgs) -> Result<()> {
         );
     }
     let mut reader = BufReader::new(file);
+    let start = json_payload_start(&mut reader)?;
     let sniff: KindProbe = serde_json::from_reader(&mut reader)
         .with_context(|| format!("parsing {}", args.file.display()))?;
     let kind = classify_kind(&sniff, &args.file)?;
-    reader.seek(SeekFrom::Start(0))?;
+    reader.seek(SeekFrom::Start(start))?;
     let artifact = match kind {
         ArtifactKind::Report => Artifact::Report(Box::new(serde_json::from_reader(&mut reader)?)),
         ArtifactKind::Cadir => Artifact::Cadir(serde_json::from_reader(&mut reader)?),
         ArtifactKind::Sidecar => Artifact::Sidecar(serde_json::from_reader(&mut reader)?),
     };
-    counts(&artifact, args)
+    counts(&artifact, args.json)
 }
 
 fn read_input(path: &Path) -> Result<Vec<u8>> {
@@ -701,7 +795,39 @@ fn read_input(path: &Path) -> Result<Vec<u8>> {
             path.display()
         );
     }
+    strip_leading_utf8_bom(&mut bytes);
     Ok(bytes)
+}
+
+/// Length of a leading UTF-8 BOM, or zero when `bytes` has none.
+fn leading_utf8_bom_len(bytes: &[u8]) -> usize {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        3
+    } else {
+        0
+    }
+}
+
+fn strip_leading_utf8_bom(bytes: &mut Vec<u8>) {
+    let bom = leading_utf8_bom_len(bytes);
+    if bom != 0 {
+        bytes.drain(..bom);
+    }
+}
+
+/// Byte offset of the JSON text, after a leading UTF-8 BOM.
+fn json_payload_start(reader: &mut (impl Read + Seek)) -> Result<u64> {
+    let mut prefix = [0u8; 3];
+    let mut filled = 0;
+    while filled < prefix.len() {
+        match reader.read(&mut prefix[filled..])? {
+            0 => break,
+            n => filled += n,
+        }
+    }
+    let start = u64::try_from(leading_utf8_bom_len(&prefix[..filled]))?;
+    reader.seek(SeekFrom::Start(start))?;
+    Ok(start)
 }
 
 /// Artifact kind decided from top-level keys alone.
@@ -838,7 +964,7 @@ fn counts_json(map: &BTreeMap<String, u64>) -> serde_json::Value {
     cadmpeg_core::json!(map)
 }
 
-fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
+fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
     let mut rows: Vec<(String, SummaryCell)> =
         vec![("kind".to_owned(), artifact.kind_name().to_owned().into())];
     match artifact {
@@ -1029,7 +1155,66 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
             }
         }
     }
-    if args.json {
+    emit_summary(rows, json_output)
+}
+
+fn summary_document(
+    document: &crate::application::document::LoadedDocument,
+    json_output: bool,
+) -> Result<()> {
+    let ir = &document.ir;
+    let mut rows: Vec<(String, SummaryCell)> = vec![
+        ("kind".to_owned(), "CADIR document".to_owned().into()),
+        ("ir_version".to_owned(), cell(ir.ir_version()).into()),
+    ];
+    match ir.source.as_ref() {
+        Some(source) => {
+            rows.push(("source_format".to_owned(), cell(source.format()).into()));
+            push_dialect_layers_summary(&mut rows, "source", source.dialects())?;
+        }
+        None => rows.push(("source".to_owned(), "null".to_owned().into())),
+    }
+    if let Some(report) = document.decode_report() {
+        rows.push(("decode_format".to_owned(), cell(report.format()).into()));
+        rows.push((
+            "decode_transfer".to_owned(),
+            report.depth().as_str().to_owned().into(),
+        ));
+        rows.push((
+            "geometry_transferred".to_owned(),
+            report.geometry_transferred().to_string().into(),
+        ));
+        push_dialect_layers_summary(&mut rows, "decode", report.dialects())?;
+    }
+    let counts = load::arena_counts(ir);
+    for home in cadmpeg_ir::ArenaHome::ALL {
+        let name = home.as_str();
+        let matched: Vec<_> = counts.iter().filter(|row| row.0 == name).collect();
+        let entities = matched.iter().map(|row| row.2).sum::<u64>();
+        rows.push((format!("{name}_arenas"), matched.len().to_string().into()));
+        rows.push((format!("{name}_entities"), entities.to_string().into()));
+    }
+    for (codec, namespace) in &ir.native.0 {
+        let arenas = namespace.arenas();
+        let entities = arenas
+            .values()
+            .map(|records| cadmpeg_core::decode::u64_from_index(records.len()))
+            .sum::<u64>();
+        let codec = codec.as_str();
+        rows.push((
+            format!("native.{codec}.arenas"),
+            arenas.len().to_string().into(),
+        ));
+        rows.push((
+            format!("native.{codec}.entities"),
+            entities.to_string().into(),
+        ));
+    }
+    emit_summary(rows, json_output)
+}
+
+fn emit_summary(rows: Vec<(String, SummaryCell)>, json_output: bool) -> Result<()> {
+    if json_output {
         let map = rows.into_iter().collect::<BTreeMap<_, _>>();
         print_json("summary", map)?;
     } else {
@@ -1229,7 +1414,7 @@ fn count_severity(findings: &[FindingProbe], severities: &[&str]) -> usize {
         .count()
 }
 
-fn coverage(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
+fn coverage(artifact: &Artifact, json_output: bool) -> Result<()> {
     note_unvalidated_sidecar_fidelity(artifact);
     let decode = match artifact {
         Artifact::Report(report) => report.decode_report.as_ref(),
@@ -1252,7 +1437,7 @@ fn coverage(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
             )
         }
     };
-    if args.json {
+    if json_output {
         print_json("coverage", counts_json(coverage))?;
     } else {
         println!("measure\tcount");
@@ -1266,7 +1451,7 @@ fn coverage(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     Ok(())
 }
 
-fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
+fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
     let report = match artifact {
         Artifact::Report(report) => report,
         Artifact::Cadir(_) => bail!(
@@ -1283,7 +1468,7 @@ fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         Some(validation) => (&validation.findings, None),
         None => (&[], Some("(no check report; this command did not check)")),
     };
-    if args.json {
+    if json_output {
         let payload = rows
             .iter()
             .map(|finding| {
@@ -1316,7 +1501,7 @@ fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     Ok(())
 }
 
-fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
+fn losses(artifact: &Artifact, json_output: bool) -> Result<()> {
     note_unvalidated_sidecar_fidelity(artifact);
     let mut rows: Vec<&LossProbe> = Vec::new();
     let note = match artifact {
@@ -1377,7 +1562,7 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
              by `--report` or in the `.fidelity.json` sidecar"
         ),
     };
-    if args.json {
+    if json_output {
         let payload = rows
             .iter()
             .map(|loss| {
@@ -1423,37 +1608,43 @@ fn note_unvalidated_sidecar_fidelity(artifact: &Artifact) {
     }
 }
 
-fn counts(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
-    match artifact {
-        Artifact::Cadir(cadir) => {
-            let mut rows: Vec<(String, String, u64)> = cadir
-                .homes()
-                .into_iter()
-                .flat_map(|(home, arenas)| {
-                    arenas
-                        .iter()
-                        .map(move |(arena, len)| (home.to_owned(), arena.clone(), len.0))
-                })
-                .collect();
-            for (namespace, arenas) in &cadir.native {
-                for (arena, len) in arenas {
-                    rows.push((format!("native.{namespace}"), arena.clone(), len.0));
-                }
-            }
-            if args.json {
-                let mut map = serde_json::Map::new();
-                for (namespace, arena, entries) in &rows {
-                    map.insert(format!("{namespace}.{arena}"), cadmpeg_core::json!(entries));
-                }
-                print_json("counts", serde_json::Value::Object(map))?;
-            } else {
-                println!("namespace\tarena\tentries");
-                for (namespace, arena, entries) in rows {
-                    println!("{}\t{}\t{entries}", cell(&namespace), cell(&arena));
-                }
-            }
-            Ok(())
+fn probe_rows(cadir: &CadirProbe) -> Vec<(String, String, u64)> {
+    let mut rows: Vec<(String, String, u64)> = cadir
+        .homes()
+        .into_iter()
+        .flat_map(|(home, arenas)| {
+            arenas
+                .iter()
+                .map(move |(arena, len)| (home.to_owned(), arena.clone(), len.0))
+        })
+        .collect();
+    for (namespace, arenas) in &cadir.native {
+        for (arena, len) in arenas {
+            rows.push((format!("native.{namespace}"), arena.clone(), len.0));
         }
+    }
+    rows
+}
+
+fn print_count_rows(rows: &[(String, String, u64)], json_output: bool) -> Result<()> {
+    if json_output {
+        let mut map = serde_json::Map::new();
+        for (namespace, arena, entries) in rows {
+            map.insert(format!("{namespace}.{arena}"), cadmpeg_core::json!(entries));
+        }
+        print_json("counts", serde_json::Value::Object(map))?;
+    } else {
+        println!("namespace\tarena\tentries");
+        for (namespace, arena, entries) in rows {
+            println!("{}\t{}\t{entries}", cell(namespace), cell(arena));
+        }
+    }
+    Ok(())
+}
+
+fn counts(artifact: &Artifact, json_output: bool) -> Result<()> {
+    match artifact {
+        Artifact::Cadir(cadir) => print_count_rows(&probe_rows(cadir), json_output),
         Artifact::Report(report) => {
             let (entity_counts, note): (&BTreeMap<String, u64>, Option<&str>) =
                 match &report.check_report {
@@ -1466,7 +1657,7 @@ fn counts(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         )
                     }
                 };
-            if args.json {
+            if json_output {
                 print_json("counts", counts_json(entity_counts))?;
             } else {
                 println!("namespace\tarena\tentries");

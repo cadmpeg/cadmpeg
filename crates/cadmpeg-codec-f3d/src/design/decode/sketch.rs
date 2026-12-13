@@ -4755,12 +4755,7 @@ fn decode_sketch_curve_identities_with_frames(
         };
         let construction = elliptical_construction
             .or(conic_construction)
-            .unwrap_or_else(|| {
-                analytic
-                    .then_some(planar_tail)
-                    .flatten()
-                    .and_then(|tail| tail.construction)
-            });
+            .unwrap_or_else(|| planar_tail.and_then(|tail| tail.construction));
         let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
         let fixed = planar_tail.and_then(|tail| tail.fixed);
         if !unit_line && fixed == Some(true) {

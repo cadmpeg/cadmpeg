@@ -90,13 +90,16 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         .preceding_candidate_faces
                         .iter()
                         .filter_map(|face| stable_ref(face.as_str()))
-                        .collect::<BTreeSet<_>>()
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>();
             let mut body_slots = if face_slots.is_empty() {
                 None
             } else {
-                bodies_touching(&topology, &face_slots.iter().collect::<Vec<_>>())
+                bodies_touching(
+                    &topology,
+                    &face_slots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                )
             }
             .map(Vec::into_iter);
             let closures_read = body_slots.is_some();
