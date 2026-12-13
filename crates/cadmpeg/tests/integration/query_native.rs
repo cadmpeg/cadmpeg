@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native CAD input for the CADIR-accepting `cadmpeg query` views.
 
-use std::path::Path;
 use std::process::Output;
 
 use assert_cmd::assert::Assert;
@@ -171,7 +170,7 @@ fn step_point() -> String {
 }
 
 #[cfg(feature = "step")]
-fn write_step(directory: &Path, name: &str) -> std::path::PathBuf {
+fn write_step(directory: &std::path::Path, name: &str) -> std::path::PathBuf {
     write(directory, name, &step_point())
 }
 
