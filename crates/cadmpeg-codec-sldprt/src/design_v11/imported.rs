@@ -43,9 +43,9 @@ pub(super) fn project(
     if matching.next().is_some() {
         return;
     }
-    if state(&mut feature.definition.operation, bodies) {
+    if state(&mut feature.definition.operation) {
         losses.push(SldprtLossCode::FeatureImportedOptionsUnread.note(format!(
-            "feature {}: import options remain unread; stored bodies and native values are retained.",
+            "feature {}: import options remain unread; current bodies and native values are retained without a feature body binding.",
             feature.id
         )));
     }
@@ -58,7 +58,7 @@ fn owns_current(bodies: &[BodyId], sites: &[String]) -> bool {
             .all(|body| sites.iter().any(|site| body.as_str().ends_with(site)))
 }
 
-fn state(operation: &mut FeatureOperation, bodies: &[BodyId]) -> bool {
+fn state(operation: &mut FeatureOperation) -> bool {
     let FeatureOperation::Native {
         native_options,
         source_settings,
@@ -68,7 +68,7 @@ fn state(operation: &mut FeatureOperation, bodies: &[BodyId]) -> bool {
         return false;
     };
     *operation = FeatureOperation::Stored {
-        bodies: Some(bodies.to_vec()),
+        bodies: None,
         tessellations: Vec::new(),
         origin: StoredOrigin::Imported {},
         native_options: std::mem::take(native_options),
@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn stored_import_binds_bodies_and_preserves_options() {
+    fn stored_import_has_no_body_binding_and_preserves_options() {
         let options = [(
             cadmpeg_ir::codec_name!("sldprt:synthetic-option"),
             cadmpeg_ir::design::options::NativeOption::Bool(
@@ -106,12 +106,11 @@ mod tests {
             native_options: options.clone(),
             source_settings: options.clone(),
         };
-        let bodies = vec![BodyId::mint("sldprt:model:body#1").unwrap()];
-        assert!(state(&mut operation, &bodies));
+        assert!(state(&mut operation));
         assert!(matches!(operation, FeatureOperation::Stored {
-            bodies: Some(ref bound), origin: StoredOrigin::Imported {},
+            bodies: None, origin: StoredOrigin::Imported {},
             ref native_options, ref source_settings, ..
-        } if bound == &bodies && native_options == &options && source_settings == &options));
-        assert!(!state(&mut operation, &bodies));
+        } if native_options == &options && source_settings == &options));
+        assert!(!state(&mut operation));
     }
 }

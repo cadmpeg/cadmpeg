@@ -1318,7 +1318,7 @@ Some features are defined by stored geometry: Inventor Base features, Fusion Bas
 
 A writer copies the geometry; a rebuild never replaces it. The geometry has one home, the state after the feature, which is an ordinary evaluation or current state (§5.4, §5.5) and shares records with the states around it; later features select from it, and their picks are checked against it (D32). The feature names what it contributes there:
 - `bodies` names the bodies the feature contributes, whose records are in the state after the feature. A Fusion Base Feature in the middle of a timeline adds its bodies to the state before it, so the state after it holds both, and an evaluation states it as a delta that shares every earlier record.
-- `bodies: None` states that the source stores no separate geometry for the feature: a SolidWorks imported feature, whose bodies arrive in the next feature's delta and whose own state is not stored (§3.1, §5.4).
+- `bodies: None` states that the source stores no separate geometry for the feature: a SolidWorks imported feature, whose bodies arrive in the next feature's delta and whose own state is not stored (§3.1, §5.4). Current configuration bodies do not establish a body binding for that feature in other configurations.
 - `tessellations` names the tessellations a mesh import contributes (a Fusion mesh Base Feature), each a tessellation whose `of` is `Definition` (§8); its `bodies` is `Some` and empty, since the source stores the mesh and no body.
 
 `native_options` and `source_settings` are an operation's two maps (§6). They hold the facts that the source stores of the feature itself and that no field of it or of its `Link` holds, each filed by its Rule N case.
