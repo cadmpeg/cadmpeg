@@ -12,7 +12,7 @@ mod tests;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -32,7 +32,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
+use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{
     admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
@@ -526,9 +526,18 @@ impl Reader<'_, '_> {
             end
         };
         let (names, solves) = (self.names, self.solves);
+        let baseline = Arc::new(StateBaseline::new(line.deltas()));
         let read =
             |ctx: &DecodeContext<'_>, transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
-                read_state(ctx, names, solves, site, transmit, mark, prefix)
+                read_state(
+                    ctx,
+                    names,
+                    &solves.at_mark(&baseline, mark),
+                    site,
+                    transmit,
+                    mark,
+                    prefix,
+                )
             };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)

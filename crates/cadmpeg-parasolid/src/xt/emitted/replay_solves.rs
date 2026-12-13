@@ -52,17 +52,23 @@ const KEY_WORDS: usize = 32 * 1024;
 ///
 /// Each memo keys a solve by its exact inputs, including the sign of zero on
 /// every floating lane, and holds its result with the resource operations it
-/// recorded. Two budgets of `CACHE_ENTRIES` entries and `CACHE_BYTES`
+/// recorded. Budgets of `CACHE_ENTRIES` entries and `CACHE_BYTES`
 /// accounted bytes each bound the memos; a full budget evicts the entries of
 /// the state that used them least recently.
 #[derive(Default)]
 pub struct ReplaySolves {
+    shared: Arc<SharedSolves>,
+    state: Option<StateVersion>,
+}
+
+#[derive(Default)]
+struct SharedSolves {
     blend_workers: AtomicUsize,
     /// Only one state at a time starts workers for its blend rail orders.
     rail_workers: Mutex<()>,
     projections: Arc<Projections>,
     feet: Arc<SupportFeet>,
-    pub(super) spines: SolvedSpines,
+    spines: SolvedSpines,
     sections: Mutex<Memo<Option<SolvedBlend>>>,
     rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
     charts: Mutex<Memo<Option<RefinedChart>>>,
@@ -84,6 +90,98 @@ pub struct ReplaySolves {
     curve_parameters: Mutex<Memo<InverseResolution<f64>>>,
     surface_residuals: Mutex<Memo<Option<f64>>>,
     edges: Budget,
+}
+
+type FaceFit = (
+    Option<BlendCache>,
+    Option<super::project::site::BlendCacheIssue>,
+);
+
+/// The changes along one main line and the solves scoped to its XMT namespace.
+#[derive(Default)]
+pub struct StateBaseline {
+    marks: HashMap<u32, usize, FastBuildHasher>,
+    changes: HashMap<u32, Vec<usize>, FastBuildHasher>,
+    faces: Mutex<Memo<FaceFit>>,
+    charts: Mutex<Memo<Option<RefinedChart>>>,
+    budget: Budget,
+}
+
+impl StateBaseline {
+    /// Index all steps, including intervening marks that the host never projects.
+    #[must_use]
+    pub fn new(deltas: &[crate::deltas::replay::Delta<'_>]) -> Self {
+        let mut baseline = Self::default();
+        for (step, delta) in deltas.iter().enumerate() {
+            baseline.marks.insert(delta.target().identifier(), step);
+            for xmt in delta.touched_xmt() {
+                baseline.changes.entry(xmt).or_default().push(step);
+            }
+        }
+        baseline
+    }
+}
+
+pub(super) struct StateVersion {
+    baseline: Arc<StateBaseline>,
+    step: usize,
+}
+
+impl StateVersion {
+    pub(super) fn stamp(&self, key: &mut InputKey, id: &str) -> Option<()> {
+        let xmt = id.split_once('#')?.1.parse::<u32>().ok()?;
+        let generation = self
+            .baseline
+            .changes
+            .get(&xmt)
+            .map_or(0, |steps| steps.partition_point(|&step| step <= self.step));
+        key.add([u64::from(xmt), u64_from_index(generation)].into_iter())
+    }
+
+    pub(super) fn face(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<FaceFit, CodecError>,
+    ) -> Result<FaceFit, CodecError> {
+        use super::project::site::{BlendCacheIssue, BlendUnsolved};
+        let baseline = &self.baseline;
+        baseline.budget.solve(
+            ctx,
+            &[&baseline.faces, &baseline.charts],
+            &baseline.faces,
+            key,
+            run,
+            |(fit, issue)| {
+                let extra = match issue {
+                    Some(BlendCacheIssue::Unsolved {
+                        why: BlendUnsolved::RollingFit { rolling, .. },
+                        ..
+                    }) => rolling.len() + std::mem::size_of::<BlendUnsolved>(),
+                    _ => 0,
+                };
+                surface_bytes(fit.as_ref().map(|fit| &fit.surface))?
+                    .checked_add(u64_from_index(extra + std::mem::size_of::<FaceFit>()))
+            },
+        )
+    }
+
+    pub(super) fn chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<Option<RefinedChart>, CodecError>,
+    ) -> Result<Option<RefinedChart>, CodecError> {
+        let baseline = &self.baseline;
+        baseline.budget.solve(
+            ctx,
+            &[&baseline.faces, &baseline.charts],
+            &baseline.charts,
+            key,
+            run,
+            |chart| chart_bytes(chart.as_ref()),
+        )
+    }
 }
 
 /// The entries and accounted bytes that a group of memos holds.
@@ -250,6 +348,26 @@ impl Drop for BlendWorkers<'_> {
 }
 
 impl ReplaySolves {
+    /// Bind a worker to its own mark while retaining the site's exact solves.
+    #[must_use]
+    pub fn at_mark(&self, baseline: &Arc<StateBaseline>, mark: u32) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            state: baseline.marks.get(&mark).map(|&step| StateVersion {
+                baseline: Arc::clone(baseline),
+                step,
+            }),
+        }
+    }
+
+    pub(super) fn version(&self) -> Option<&StateVersion> {
+        self.state.as_ref()
+    }
+
+    pub(super) fn spines(&self) -> &SolvedSpines {
+        &self.shared.spines
+    }
+
     pub(super) fn blend_workers(&self, requested: usize) -> BlendWorkers<'_> {
         let limit = cadmpeg_core::parallelism();
         let available = |active: usize| {
@@ -261,20 +379,23 @@ impl ReplaySolves {
             }
         };
         let previous = self
+            .shared
             .blend_workers
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
                 Some(active + available(active))
             })
             .unwrap_or_else(|active| active);
         BlendWorkers {
-            active: &self.blend_workers,
+            active: &self.shared.blend_workers,
             count: available(previous),
         }
     }
 
     /// Share the carrier projections of the current state and its replay.
     pub fn with_projections<T>(&self, run: impl FnOnce() -> T) -> T {
-        self.projections.scope(|| self.feet.scope(run))
+        self.shared
+            .projections
+            .scope(|| self.shared.feet.scope(run))
     }
 
     /// The rail orders `read` gives for `items`, in order. One state at a
@@ -292,7 +413,8 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        let permit = solves.and_then(|solves| Some((solves, solves.rail_workers.try_lock().ok()?)));
+        let permit =
+            solves.and_then(|solves| Some((solves, solves.shared.rail_workers.try_lock().ok()?)));
         let mut starts = match &permit {
             Some((solves, _)) => ctx.fork_prefix(workers, items, |ctx, item| {
                 solves.with_projections(|| read(ctx, item)).ok()
@@ -309,8 +431,19 @@ impl ReplaySolves {
     /// Start the next state. The entries the earlier states used stay until
     /// a full budget evicts them, least recent state first.
     pub fn next_state(&self) {
-        self.projections.next_state();
-        for budget in [&self.fits, &self.stretch_fits, &self.edges] {
+        self.shared.projections.next_state();
+        if let Some(version) = self.version() {
+            version
+                .baseline
+                .budget
+                .state
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        for budget in [
+            &self.shared.fits,
+            &self.shared.stretch_fits,
+            &self.shared.edges,
+        ] {
             budget.state.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -323,8 +456,14 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let group: [&dyn Generations; 3] = [&self.sections, &self.rolling, &self.charts];
-        self.fits.solve(ctx, &group, memo, key, run, heap_bytes)
+        let group: [&dyn Generations; 3] = [
+            &self.shared.sections,
+            &self.shared.rolling,
+            &self.shared.charts,
+        ];
+        self.shared
+            .fits
+            .solve(ctx, &group, memo, key, run, heap_bytes)
     }
 
     fn edge<T: Clone>(
@@ -336,15 +475,17 @@ impl ReplaySolves {
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
         let group: [&dyn Generations; 7] = [
-            &self.curve_parameters,
-            &self.surface_residuals,
-            &self.covers,
-            &self.vertex_misses,
-            &self.chart_ranges,
-            &self.edge_pcurves,
-            &self.surface_curves,
+            &self.shared.curve_parameters,
+            &self.shared.surface_residuals,
+            &self.shared.covers,
+            &self.shared.vertex_misses,
+            &self.shared.chart_ranges,
+            &self.shared.edge_pcurves,
+            &self.shared.surface_curves,
         ];
-        self.edges.solve(ctx, &group, memo, key, run, heap_bytes)
+        self.shared
+            .edges
+            .solve(ctx, &group, memo, key, run, heap_bytes)
     }
 
     /// The parameter of `point` on `curve`, reused where `solves` holds the
@@ -369,7 +510,7 @@ impl ReplaySolves {
             key.points(&[point])?;
             Some(key)
         })();
-        solves.edge(ctx, &solves.curve_parameters, key, run, |_| Some(0))
+        solves.edge(ctx, &solves.shared.curve_parameters, key, run, |_| Some(0))
     }
 
     /// The residual that `run` measures from `point` to `surface` within
@@ -393,7 +534,7 @@ impl ReplaySolves {
             key.numbers(&[tolerance])?;
             Some(key)
         })();
-        self.edge(ctx, &self.surface_residuals, key, run, |_| Some(0))
+        self.edge(ctx, &self.shared.surface_residuals, key, run, |_| Some(0))
     }
 
     /// The cache [`blend_surface::solve`] gives for `inputs`, reused from an
@@ -415,9 +556,13 @@ impl ReplaySolves {
         let Some(solves) = solves else {
             return run();
         };
-        solves.fit(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
-            surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
-        })
+        solves.fit(
+            ctx,
+            &solves.shared.sections,
+            InputKey::new(inputs),
+            run,
+            |fit| surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface)),
+        )
     }
 
     fn fit_stretch(
@@ -441,10 +586,10 @@ impl ReplaySolves {
             key.numbers(&[f64::from(u8::from(stretch.full_period))])?;
             Some(key)
         })();
-        solves.stretch_fits.solve(
+        solves.shared.stretch_fits.solve(
             ctx,
-            &[&solves.stretches],
-            &solves.stretches,
+            &[&solves.shared.stretches],
+            &solves.shared.stretches,
             key,
             fit,
             |cache| surface_bytes(cache.as_ref().map(|cache| &cache.surface)),
@@ -482,7 +627,7 @@ impl ReplaySolves {
         })();
         solves.fit(
             ctx,
-            &solves.rolling,
+            &solves.shared.rolling,
             key,
             || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
@@ -512,7 +657,7 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.fit(ctx, &solves.charts, key, run, |chart| {
+        solves.fit(ctx, &solves.shared.charts, key, run, |chart| {
             chart_bytes(chart.as_ref())
         })
     }
@@ -544,7 +689,7 @@ impl ReplaySolves {
             key.points(points)?;
             Some(key)
         })();
-        solves.edge(ctx, &solves.covers, key, run, |_| Some(0))
+        solves.edge(ctx, &solves.shared.covers, key, run, |_| Some(0))
     }
 
     /// The largest distance of a vertex from `cache`, or `None` when one does
@@ -572,7 +717,7 @@ impl ReplaySolves {
             key.points(vertices)?;
             Some(key)
         })();
-        solves.edge(ctx, &solves.vertex_misses, key, run, |_| Some(0))
+        solves.edge(ctx, &solves.shared.vertex_misses, key, run, |_| Some(0))
     }
 
     /// The pcurve of an edge on a NURBS face, or the carrier error that
@@ -601,7 +746,7 @@ impl ReplaySolves {
         })();
         solves.edge(
             ctx,
-            &solves.edge_pcurves,
+            &solves.shared.edge_pcurves,
             key,
             run,
             |resolution| match resolution {
@@ -676,7 +821,7 @@ impl ReplaySolves {
             key.list(breaks)?;
             Some(key)
         })();
-        solves.edge(ctx, &solves.surface_curves, key, run, |curve| {
+        solves.edge(ctx, &solves.shared.surface_curves, key, run, |curve| {
             curve_bytes(curve.as_ref())
         })
     }
@@ -932,6 +1077,10 @@ impl InputKey {
         let CurveGeometry::Solved(curve) = curve else {
             return None;
         };
+        self.solved_curve(curve)
+    }
+
+    pub(super) fn solved_curve(&mut self, curve: &SolvedCurveGeometry) -> Option<()> {
         match curve {
             SolvedCurveGeometry::Nurbs(curve) => {
                 self.add([0].into_iter())?;
@@ -1001,7 +1150,7 @@ impl InputKey {
         }
     }
 
-    fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
+    pub(super) fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
         self.add([u64::from(curve.degree()), u64::from(curve.periodic())].into_iter())?;
         self.list(curve.knots().as_slice())?;
         match curve.pole_rows() {

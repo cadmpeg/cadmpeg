@@ -190,6 +190,14 @@ fn both_section_orders_assign_each_delta_to_its_mark() {
             assert_eq!(line.deltas().len(), 2);
             assert_eq!(line.deltas()[0].mark().identifier(), 9);
             assert_eq!(line.deltas()[0].target().identifier(), 6);
+            assert_eq!(
+                line.deltas()[0].touched_xmt().collect::<Vec<_>>(),
+                [13, 11, 10]
+            );
+            assert_eq!(
+                line.deltas()[1].touched_xmt().collect::<Vec<_>>(),
+                [10, 12, 13]
+            );
             assert_eq!(line.deltas()[0].restored().len(), 1);
             assert_eq!(line.deltas()[0].older().len(), 1);
             assert_eq!(line.deltas()[1].created().len(), 3);
