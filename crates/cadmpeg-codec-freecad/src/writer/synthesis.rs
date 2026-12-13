@@ -140,14 +140,21 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
-        let (bytes, ids) = match super::topology::body(ir, body) {
+        let written = match super::topology::body(ir, body) {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());
                 continue;
             }
         };
-        held.extend(ids);
+        held.extend(written.held);
+        losses.extend(
+            written
+                .assumed
+                .into_iter()
+                .map(|message| FreecadLossCode::WriterIntervalAssumed.note(message)),
+        );
+        let bytes = written.bytes;
         let name = format!("Body{index}");
         builder.add_object(&name, "Part::Feature")?;
         label(&mut builder, &name, body.name.as_deref().unwrap_or(&name))?;
@@ -273,14 +280,6 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     topology_coverage!(
         bodies, regions, shells, faces, loops, coedges, edges, vertices, points, curves, surfaces
     );
-    for edge in &ir.geometry.edges {
-        if held.contains(edge.id.as_str()) && edge.carrier.param_range().is_none() {
-            losses.push(FreecadLossCode::WriterIntervalAssumed.note(format!(
-                "FCStd export uses a full turn for closed conic edge {} without a stated interval",
-                edge.id
-            )));
-        }
-    }
     for curve in &ir.geometry.curves {
         if curve.parameter_range.is_some() || curve.source_object.is_some() {
             dropped(

@@ -30,7 +30,8 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     /// A synthesized document omits a record or a record field.
     WriterRecordOmitted,
-    /// A closed conic edge has no stated parameter interval.
+    /// An edge has no stated parameter interval; the written interval comes
+    /// from its end vertices or is one full turn of a closed conic.
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
     WriterPlaneAssumed,

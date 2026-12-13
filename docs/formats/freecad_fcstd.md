@@ -2774,15 +2774,21 @@ percentage.
 
 Topology synthesis supports face shells with analytic surfaces, circular cones, and
 non-periodic NURBS surfaces with forward normals. Edge carriers support lines, conics,
-and non-periodic NURBS curves. Lines and open curves need a stated edge parameter
-interval. Closed circles and ellipses use a full turn when the interval is absent;
-`fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face
-shell members, and unsupported carriers omit the affected body with
-`fcstd/writer.record-omitted`. The same code names unwritten topology and geometry,
-product fields, face display fields, and reduced color precision. The export arena
-vocabulary reports omitted features, PMI, materials, drawings, pcurves, and other
-unrepresented arenas. Native records from other formats are reported through native
-dispositions.
+and non-periodic NURBS curves. When the edge parameter interval is absent and the edge
+has end vertices, the writer derives the interval from the vertex positions. The edge
+runs from its start vertex to its end vertex in the parameter direction of the carrier.
+A line parameter is the projection on the line direction. A circle or ellipse parameter
+is the angle in the conic frame; the end angle is the first angle after the start angle,
+and equal ends give one full turn. A non-periodic NURBS curve uses its knot domain when
+its first and last control points are the end vertices. Each vertex must lie on the
+carrier within the larger of the edge and vertex tolerances. Closed circles and ellipses
+without vertices use a full turn. `fcstd/writer.interval-assumed` names each derived or
+assumed interval. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names unwritten
+topology and geometry, product fields, face display fields, and reduced color precision.
+The export arena vocabulary reports omitted features, PMI, materials, drawings, pcurves,
+and other unrepresented arenas. Native records from other formats are reported through
+native dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and

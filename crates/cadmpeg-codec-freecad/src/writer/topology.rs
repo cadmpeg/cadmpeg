@@ -9,7 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 
@@ -20,6 +20,7 @@ struct Shapes {
     held: BTreeSet<String>,
     curves: Vec<String>,
     surfaces: Vec<String>,
+    assumed: Vec<String>,
 }
 
 fn unsupported(message: &str) -> CodecError {
@@ -56,7 +57,7 @@ impl Shapes {
         let tolerance = vertex.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok(self.add(
             id,
-            format!("Ve\n{tolerance} {} {} {}\n0 0\n", p.x, p.y, p.z),
+            format!("Ve\n{tolerance}\n{} {} {}\n0 0\n\n", p.x, p.y, p.z),
             vec![],
         ))
     }
@@ -151,20 +152,36 @@ impl Shapes {
             }
             _ => return Err(unsupported("edge curve family")),
         };
-        if edge.carrier.param_range().is_none()
-            && edge
-                .ends
-                .as_ref()
-                .is_some_and(|ends| ends.start != ends.end)
-        {
-            return Err(unsupported("open edge parameter interval is absent"));
-        }
-        let range = edge
-            .carrier
-            .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get)
-            .or(default_range)
-            .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+        let range = match (edge.carrier.param_range(), &edge.ends) {
+            (Some(range), _) => range.get(),
+            (None, Some(ends)) => {
+                let (start, start_tolerance) = vertex_position(ir, ends.start.as_str())?;
+                let (end, end_tolerance) = vertex_position(ir, ends.end.as_str())?;
+                let tolerance = edge
+                    .tolerance
+                    .unwrap_or(ir.tolerances.linear)
+                    .get()
+                    .max(start_tolerance)
+                    .max(end_tolerance);
+                let range =
+                    interval_from_ends(geometry, start, end, tolerance).ok_or_else(|| {
+                        unsupported("edge ends do not bound an interval of the carrier")
+                    })?;
+                self.assumed.push(format!(
+                    "FCStd export derives the interval [{}, {}] of edge {id} from its end vertices",
+                    range[0], range[1]
+                ));
+                range
+            }
+            (None, None) => {
+                let range = default_range
+                    .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+                self.assumed.push(format!(
+                    "FCStd export uses a full turn for closed conic edge {id} without a stated interval"
+                ));
+                range
+            }
+        };
         self.curves.push(text);
         self.held.insert(curve.id.to_string());
         let mut children = Vec::new();
@@ -179,7 +196,7 @@ impl Shapes {
         Ok(self.add(
             id,
             format!(
-                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n0\n",
+                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n0\n\n",
                 self.curves.len(),
                 range[0],
                 range[1]
@@ -309,7 +326,7 @@ impl Shapes {
                     self.held.insert(coedge.id.to_string());
                 }
                 wires.push((
-                    self.add(loop_id.as_str(), "Wi\n".to_owned(), edges),
+                    self.add(loop_id.as_str(), "Wi\n\n".to_owned(), edges),
                     face.sense,
                 ));
             }
@@ -317,7 +334,7 @@ impl Shapes {
             faces.push((
                 self.add(
                     face.id.as_str(),
-                    format!("Fa\n0 {tolerance} {surface_index} 0\n"),
+                    format!("Fa\n0 {tolerance} {surface_index} 0\n\n"),
                     wires,
                 ),
                 if reversed {
@@ -327,7 +344,7 @@ impl Shapes {
                 },
             ));
         }
-        Ok(self.add(id, "Sh\n".to_owned(), faces))
+        Ok(self.add(id, "Sh\n\n".to_owned(), faces))
     }
 }
 
@@ -335,6 +352,101 @@ fn opposite(sense: Sense) -> Sense {
     match sense {
         Sense::Forward => Sense::Reversed,
         Sense::Reversed => Sense::Forward,
+    }
+}
+
+fn vertex_position(ir: &CadIr, id: &str) -> Result<(Point3, f64), CodecError> {
+    let vertex = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id.as_str() == id)
+        .ok_or_else(|| unsupported("missing vertex"))?;
+    let point = ir
+        .geometry
+        .points
+        .iter()
+        .find(|p| p.id == vertex.point)
+        .ok_or_else(|| unsupported("missing point"))?;
+    Ok((
+        point.position().get(),
+        vertex.tolerance.unwrap_or(ir.tolerances.linear).get(),
+    ))
+}
+
+/// The angle of `point` on the conic of `frame` and radii `major`, `minor`,
+/// when the point lies on the conic within `tolerance`.
+fn conic_angle(
+    center: Point3,
+    frame: &OrthonormalFrame3,
+    major: f64,
+    minor: f64,
+    point: Point3,
+    tolerance: f64,
+) -> Option<f64> {
+    let offset = point.vector_from(center);
+    let reference = *frame.reference().as_raw();
+    let second = *frame.binormal().as_raw();
+    let axial = offset.dot(*frame.axis().as_raw());
+    let angle = (offset.dot(second) / minor).atan2(offset.dot(reference) / major);
+    let on_conic = center
+        .translated(reference, major * angle.cos())
+        .translated(second, minor * angle.sin());
+    (axial.abs() <= tolerance && on_conic.distance(point) <= tolerance).then_some(angle)
+}
+
+/// The parameter interval of an edge that runs from `start` to `end` in the
+/// parameter direction of its carrier, when both ends lie on the carrier
+/// within `tolerance`. Equal ends on a closed conic give one full turn.
+fn interval_from_ends(
+    geometry: &SolvedCurveGeometry,
+    start: Point3,
+    end: Point3,
+    tolerance: f64,
+) -> Option<[f64; 2]> {
+    let conic = |center: Point3, frame: &OrthonormalFrame3, major: f64, minor: f64| {
+        let first = conic_angle(center, frame, major, minor, start, tolerance)?;
+        let mut last = conic_angle(center, frame, major, minor, end, tolerance)?;
+        if start.distance(end) <= tolerance {
+            last = first + std::f64::consts::TAU;
+        }
+        while last <= first {
+            last += std::f64::consts::TAU;
+        }
+        Some([first, last])
+    };
+    match geometry {
+        SolvedCurveGeometry::Line(line) => {
+            let origin = line.origin().get();
+            let direction = Vector3::from(line.direction());
+            let parameter = |point: Point3| {
+                let t = point.vector_from(origin).dot(direction);
+                (origin.translated(direction, t).distance(point) <= tolerance).then_some(t)
+            };
+            let [first, last] = [parameter(start)?, parameter(end)?];
+            (last - first > tolerance).then_some([first, last])
+        }
+        SolvedCurveGeometry::Circle(circle) => {
+            let radius = circle.radius().get();
+            conic(circle.center().get(), circle.frame(), radius, radius)
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => conic(
+            ellipse.center().get(),
+            ellipse.frame(),
+            ellipse.major_radius().get(),
+            ellipse.minor_radius().get(),
+        ),
+        SolvedCurveGeometry::Nurbs(curve) if !curve.periodic() => {
+            let knots = curve.knots().as_slice();
+            let points = curve.control_points();
+            let (first, last) = (knots.first()?, knots.last()?);
+            let clamped_at = |point: Option<&cadmpeg_ir::units::FinitePoint3>, end: Point3| {
+                point.is_some_and(|p| p.get().distance(end) <= tolerance)
+            };
+            (first < last && clamped_at(points.first(), start) && clamped_at(points.last(), end))
+                .then_some([*first, *last])
+        }
+        _ => None,
     }
 }
 
@@ -357,7 +469,7 @@ fn knots(values: &[f64]) -> (String, usize) {
     (text, count)
 }
 
-fn frame(point: cadmpeg_ir::math::Point3, frame: &OrthonormalFrame3) -> String {
+fn frame(point: Point3, frame: &OrthonormalFrame3) -> String {
     let normal = frame.axis().as_raw();
     let reference = frame.reference().as_raw();
     let second = Vector3::new(
@@ -382,7 +494,16 @@ fn frame(point: cadmpeg_ir::math::Point3, frame: &OrthonormalFrame3) -> String {
     )
 }
 
-pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>), CodecError> {
+/// A body written as OCCT text B-rep.
+pub(super) struct WrittenBody {
+    pub(super) bytes: Vec<u8>,
+    /// Ids of the neutral records the text holds.
+    pub(super) held: BTreeSet<String>,
+    /// One message for each edge interval that the text assumes.
+    pub(super) assumed: Vec<String>,
+}
+
+pub(super) fn body(ir: &CadIr, body: &Body) -> Result<WrittenBody, CodecError> {
     if body.unstated.is_some() {
         return Err(unsupported("partial body"));
     }
@@ -404,9 +525,9 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
             ));
         }
         let index = if body.kind == BodyKind::Solid {
-            shapes.add(region.id.as_str(), "So\n".to_owned(), shells)
+            shapes.add(region.id.as_str(), "So\n\n".to_owned(), shells)
         } else {
-            shapes.add(region.id.as_str(), "Co\n".to_owned(), shells)
+            shapes.add(region.id.as_str(), "Co\n\n".to_owned(), shells)
         };
         regions.push((index, Sense::Forward));
     }
@@ -416,7 +537,7 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
     let root = if regions.len() == 1 {
         regions[0].0
     } else {
-        shapes.add(body.id.as_str(), "Co\n".to_owned(), regions)
+        shapes.add(body.id.as_str(), "Co\n\n".to_owned(), regions)
     };
     shapes.held.insert(body.id.to_string());
     let count = shapes.records.len();
@@ -449,5 +570,103 @@ pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>
     text.push(' ');
     text.push_str(&root_location.to_string());
     text.push('\n');
-    Ok((text.into_bytes(), shapes.held))
+    Ok(WrittenBody {
+        bytes: text.into_bytes(),
+        held: shapes.held,
+        assumed: shapes.assumed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn curve(value: serde_json::Value) -> SolvedCurveGeometry {
+        cadmpeg_core::serde_erase::json::from_value(value).expect("curve wire reads")
+    }
+
+    fn close(actual: [f64; 2], expected: [f64; 2]) -> bool {
+        (actual[0] - expected[0]).abs() < 1e-9 && (actual[1] - expected[1]).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_line_edge_interval_is_the_projection_of_its_ends() {
+        let line = curve(cadmpeg_core::json!({
+            "kind": "line",
+            "origin": {"x": 0.0, "y": 10.0, "z": 0.0},
+            "direction": {"x": -1.0, "y": 0.0, "z": 0.0}
+        }));
+        let range = interval_from_ends(
+            &line,
+            Point3::new(2.0, 10.0, 0.0),
+            Point3::new(-3.0, 10.0, 0.0),
+            1e-5,
+        )
+        .expect("ends on the line");
+        assert!(close(range, [-2.0, 3.0]), "{range:?}");
+        assert!(interval_from_ends(
+            &line,
+            Point3::new(-3.0, 10.0, 0.0),
+            Point3::new(2.0, 10.0, 0.0),
+            1e-5
+        )
+        .is_none());
+        assert!(interval_from_ends(
+            &line,
+            Point3::new(2.0, 10.1, 0.0),
+            Point3::new(-3.0, 10.0, 0.0),
+            1e-5
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_circle_edge_interval_runs_forward_from_the_start_angle() {
+        let circle = curve(cadmpeg_core::json!({
+            "kind": "circle",
+            "center": {"x": 1.0, "y": 0.0, "z": 0.0},
+            "axis": {"x": 0.0, "y": 0.0, "z": 1.0},
+            "ref_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
+            "radius": 2.0
+        }));
+        let at = |angle: f64| Point3::new(1.0 + 2.0 * angle.cos(), 2.0 * angle.sin(), 0.0);
+        let half = std::f64::consts::FRAC_PI_2;
+        let pi = std::f64::consts::PI;
+        let range = interval_from_ends(&circle, at(half), at(pi), 1e-5).expect("arc");
+        assert!(close(range, [half, pi]), "{range:?}");
+        let range = interval_from_ends(&circle, at(pi), at(half), 1e-5).expect("wrapped arc");
+        assert!(
+            close(range, [pi, half + std::f64::consts::TAU]),
+            "{range:?}"
+        );
+        let range = interval_from_ends(&circle, at(-half), at(-half), 1e-5).expect("full turn");
+        assert!(
+            close(range, [-half, -half + std::f64::consts::TAU]),
+            "{range:?}"
+        );
+        assert!(interval_from_ends(&circle, Point3::new(1.0, 0.0, 0.0), at(pi), 1e-5).is_none());
+    }
+
+    #[test]
+    fn an_ellipse_edge_interval_uses_the_eccentric_angle() {
+        let ellipse = curve(cadmpeg_core::json!({
+            "kind": "ellipse",
+            "center": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "axis": {"x": 0.0, "y": 0.0, "z": 1.0},
+            "major_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
+            "major_radius": 4.0,
+            "minor_radius": 1.0
+        }));
+        let range = interval_from_ends(
+            &ellipse,
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            1e-5,
+        )
+        .expect("quarter ellipse");
+        assert!(
+            close(range, [0.0, std::f64::consts::FRAC_PI_2]),
+            "{range:?}"
+        );
+    }
 }
