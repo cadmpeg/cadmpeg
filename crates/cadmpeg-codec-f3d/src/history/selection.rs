@@ -565,6 +565,26 @@ pub(super) struct HistoricalIdentityIndex {
     revisions: HashMap<i64, HistoricalRevisionMembership>,
 }
 
+fn revision_entities(history: &AsmHistory) -> impl Iterator<Item = (i64, i64)> + '_ {
+    use cadmpeg_asm::history::EntityChange;
+    let compact = history
+        .changes
+        .iter()
+        .flat_map(|state| &state.changes)
+        .copied();
+    let explicit = history
+        .states()
+        .iter()
+        .flat_map(|state| &state.bulletin_boards)
+        .flat_map(|board| &board.changes)
+        .map(|change| super::entity_change(change.kind));
+    compact.chain(explicit).filter_map(|change| match change {
+        EntityChange::Insert { .. } => None,
+        EntityChange::Delete { old } => Some((old, old)),
+        EntityChange::Update { old, new } => Some((old, new)),
+    })
+}
+
 impl HistoricalIdentityIndex {
     pub(super) fn build<'a>(
         histories: impl IntoIterator<Item = &'a AsmHistory>,
@@ -607,17 +627,11 @@ impl HistoricalIdentityIndex {
                         .map(|version| version.entity_ref),
                 );
             }
+        }
+        for history in &histories {
             queried_entities.extend(
-                state
-                    .bulletin_boards
-                    .iter()
-                    .flat_map(|board| &board.changes)
-                    .filter(|change| {
-                        change
-                            .old_ref()
-                            .is_some_and(|old| record_refs.contains(&old))
-                    })
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
+                revision_entities(history)
+                    .filter_map(|(old, entity)| record_refs.contains(&old).then_some(entity)),
             );
         }
         let memberships: Vec<_> = histories
@@ -657,17 +671,10 @@ impl HistoricalIdentityIndex {
                     }
             })
         {
-            for change in history
-                .states()
-                .iter()
-                .flat_map(|state| &state.bulletin_boards)
-                .flat_map(|board| &board.changes)
-            {
-                let Some(record_ref) = change.old_ref().filter(|old| record_refs.contains(old))
-                else {
+            for (record_ref, entity_ref) in revision_entities(history) {
+                if !record_refs.contains(&record_ref) {
                     continue;
-                };
-                let entity_ref = change.new_ref().unwrap_or(record_ref);
+                }
                 let revision = revisions.entry(record_ref).or_default();
                 revision.entity_refs.insert(entity_ref);
                 if !versioned_revisions.contains(&record_ref) {
@@ -1153,23 +1160,10 @@ pub(super) fn historical_pattern_identity_axes(
 
 pub(super) fn snapshot_edge_identity_revision(identity: u64, history: &AsmHistory) -> Option<u64> {
     let mut matches = history
-        .states()
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter(|record| match &record.framing {
-            crate::history_records::AsmHistoryRecordFraming::Framed { index, .. } => {
-                *index == identity
-            }
-            crate::history_records::AsmHistoryRecordFraming::Opaque { .. } => identity == 0,
-        });
-    let record = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    (record.name() == "edge")
-        .then_some(record.revision_id?)
-        .filter(|revision| *revision > 0)
-        .and_then(|revision| u64::try_from(revision).ok())
+        .snapshot_records()
+        .filter(|(index, _)| *index == identity);
+    let (_, revision) = matches.next()?;
+    (revision > 0 && matches.next().is_none()).then_some(revision)
 }
 
 pub(super) fn historical_pattern_identity_axes_for_selection(

@@ -20,21 +20,29 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-01. Skinning surface construction
 
-**Question.** What are the fields of the `skinsur` construction of a lofted solid?
+**Question.** What do the leading integer, flags, four doubles, and vector after the curve bounds of `skinsur` state, and how do they select section matching and end conditions?
 
-**Known.** The subtype stores an integer, two flags, an integer 2, four doubles of `-1`, and a double 0. The two section curves follow; each stores a curve, a support surface, a double 0, a law name, and a pcurve slot, and four doubles of `-1` with a section parameter precede the second curve. The solved `nubs` block and its fit tolerance close the subtype, followed by six zero counts. The decoder reads the solved block and its fit tolerance as the face carrier and keeps the construction as an unknown procedural surface with that tolerance (`alibre/geometry.procedural-surface-untyped`). The edges between a loft face and a planar cap have `intcurve` curves with `exppc` pcurves, and the decoder emits no pcurve for any of the loft's coedges (`alibre/geometry.pcurve-undecoded`).
+**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`). The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
 
-**Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the construction fields compared against the controls.
+**Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the leading integer, section flags, four doubles, vector, and law name compared against the controls.
 
 ## 2. Feature history
 
 ### ALB-02. Feature families without a decoded record
 
-**Question.** Which entities and attributes store a pattern, mirror, chamfer, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
+**Question.** Which entities and attributes store a pattern, mirror, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
 
-**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
 
 **Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
+
+### ALB-14. Chamfer side and controls
+
+**Question.** What do the chamfer side and control fields select?
+
+**Known.** `CHAMFERDDOPERATION` stores the first distance at attribute 2, an optional second distance at 3, and an optional angle at 4. Attributes 5 and 6 are logicals and attribute 7 is an integer. The decoder keeps these fields as native options with `history.chamfer-settings-unmapped`.
+
+**Need.** Save a two-distance chamfer with its reference side reversed, then change each propagation control separately. Compare attributes 5 to 7 and the selected faces.
 
 ### ALB-06. Logicals and integers of the operation entities
 

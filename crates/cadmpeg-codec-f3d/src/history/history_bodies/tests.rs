@@ -224,7 +224,7 @@ fn run(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
     let mut allowance = u64::MAX;
-    let history = super::super::decode(
+    let mut history = super::super::decode(
         &ctx,
         bytes,
         "test",
@@ -234,6 +234,7 @@ fn run(
     )
     .unwrap()
     .unwrap();
+    history.retain_state_headers();
     let feature = FeatureId::mint("f3d:model:feature#base").unwrap();
     let wants = (0..count)
         .map(|_| Want {

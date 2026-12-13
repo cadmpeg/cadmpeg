@@ -3,6 +3,13 @@
 use super::*;
 use crate::test_support::{indexed_header, lp_utf16};
 
+fn placed(bound: Option<Bound>) -> DesignCoilPlacement {
+    match bound {
+        Some(Bound::Placement(placement)) => *placement,
+        other => panic!("expected a placement with its selection, found {other:?}"),
+    }
+}
+
 fn fixture() -> (
     Vec<u8>,
     DesignParameterScope,
@@ -63,9 +70,12 @@ fn compact_coil_binds_registered_version_eight_frame() {
             placement.fields.matrix = None;
             placement.fields.identity.as_mut().unwrap().value = true;
         }
-        let resolved =
-            resolved_placement(&bytes, &scope, std::slice::from_ref(&header), &[placement])
-                .unwrap();
+        let resolved = placed(resolved_placement(
+            &bytes,
+            &scope,
+            std::slice::from_ref(&header),
+            &[placement],
+        ));
         assert_eq!(resolved.explicit_transform.is_none(), identity);
         assert_eq!(resolved.selection_record_index, 100);
         assert_eq!(resolved.transform_record_index, 41);
@@ -164,13 +174,12 @@ fn short_compact_coil_binds_version_nine_at_its_ordered_references() {
             });
     }
     let placement = crate::test_support::placement_construction::grammar_placement(9, 0);
-    let resolved = resolved_placement(
+    let resolved = placed(resolved_placement(
         &bytes,
         &scope,
         std::slice::from_ref(&header),
         std::slice::from_ref(&placement),
-    )
-    .unwrap();
+    ));
     assert_eq!(resolved.selection_record_index, 100);
     assert_eq!(resolved.transform_record_index, 41);
     assert_eq!(
@@ -207,4 +216,100 @@ fn short_compact_coil_binds_version_nine_at_its_ordered_references() {
         }
     }
     assert!(resolved_placement(&bytes, &scope, &[header.clone(), header], &[placement]).is_none());
+}
+
+fn version_twelve_placement() -> DesignPlacementConstruction {
+    let mut placement = crate::test_support::placement_construction::grammar_placement(9, 0);
+    placement.type_version = 12;
+    placement
+}
+
+/// `scope` reshaped to a version-12 form of `frame_length` bytes with
+/// `references`.
+fn version_twelve(
+    mut scope: DesignParameterScope,
+    frame_length: u64,
+    references: Vec<u32>,
+) -> DesignParameterScope {
+    let ten = references.len() == 10;
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = frame_length;
+            draft.paired_byte_offset = draft.byte_offset + frame_length;
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    if ten {
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+            slot.get_or_insert_with(Default::default).operation =
+                Some(crate::records::identity::RecordedValue {
+                    value: crate::records::feature::extrude::DesignExtrudeOperation::Join,
+                    offset: 26,
+                });
+        }
+    }
+    scope
+}
+
+#[test]
+fn version_twelve_coils_bind_the_placement_after_their_support_selection() {
+    let (bytes, scope, header, _) = fixture();
+    let placement = version_twelve_placement();
+    for (frame_length, references) in [
+        (444, vec![100, 41, 300, 301, 302, 303, 304, 305]),
+        (466, vec![100, 41, 300, 301, 302, 303, 304, 305, 306, 307]),
+        (466, vec![300, 301, 100, 41, 302, 303, 304, 305, 306, 307]),
+    ] {
+        let scope = version_twelve(scope.clone(), frame_length, references);
+        let resolved = placed(resolved_placement(
+            &bytes,
+            &scope,
+            std::slice::from_ref(&header),
+            std::slice::from_ref(&placement),
+        ));
+        assert_eq!(resolved.selection_record_index, 100);
+        assert_eq!(resolved.transform_record_index, 41);
+        assert_eq!(
+            resolved.transform().rows(),
+            crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
+        );
+    }
+    let mut second = placement.clone();
+    second.record_index = 101;
+    let both = version_twelve(
+        scope.clone(),
+        466,
+        vec![100, 41, 300, 101, 302, 303, 304, 305, 306, 307],
+    );
+    assert!(resolved_placement(
+        &bytes,
+        &both,
+        std::slice::from_ref(&header),
+        &[placement.clone(), second]
+    )
+    .is_none());
+    let eight = crate::test_support::placement_construction::grammar_placement(8, 0);
+    let scope = version_twelve(scope, 444, vec![100, 41, 300, 301, 302, 303, 304, 305]);
+    assert!(resolved_placement(&bytes, &scope, std::slice::from_ref(&header), &[eight]).is_none());
+}
+
+#[test]
+fn a_version_twelve_coil_without_a_persistent_selection_binds_its_frame_alone() {
+    let (_, scope, header, _) = fixture();
+    let placement = version_twelve_placement();
+    let scope = version_twelve(scope, 444, vec![100, 41, 300, 301, 302, 303, 304, 305]);
+    let Some(Bound::Frame(frame)) = resolved_placement(
+        &[],
+        &scope,
+        std::slice::from_ref(&header),
+        std::slice::from_ref(&placement),
+    ) else {
+        panic!("expected the frame alone")
+    };
+    assert_eq!(
+        frame.transform.rows(),
+        crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
+    );
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::eval::{decode::Scratch, nurbs_surface_local};
+use crate::eval::decode::Scratch;
+use crate::eval::surface_local::nurbs_surface_local;
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::math::Point3;
 

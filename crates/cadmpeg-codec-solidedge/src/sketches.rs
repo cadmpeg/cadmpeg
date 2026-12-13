@@ -12,10 +12,13 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -23,6 +26,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::construction;
+use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{arc_2d, circle_2d, line_2d, profile, profile_2d};
 use crate::loss::SolidEdgeLossCode;
@@ -378,6 +382,71 @@ pub(crate) fn project(
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
     Ok(())
+}
+
+/// Name the sketches of each feature that no reader typed. A design sketch
+/// is owned by a feature that holds or names it, so a feature that stays
+/// `Unresolved` or `Native` states its sketches as whole-sketch selections in
+/// the native options `profile`, `profile_2`, and so on. An `Unresolved`
+/// feature keeps its family; a `Native` feature states its function as the
+/// native kind. A feature that already names its sketch is left.
+pub(crate) fn name_untyped_profiles(listed: &[Listed], ir: &mut CadIr) {
+    let design = &mut ir.design;
+    for entry in listed {
+        let Kind::Function(Some(function)) = &entry.kind else {
+            continue;
+        };
+        let id = feature_id(entry.object);
+        let sketches: Vec<SketchId> = design
+            .sketches
+            .iter()
+            .filter(|sketch| sketch.owner == id)
+            .map(|sketch| sketch.id.clone())
+            .collect();
+        if sketches.is_empty() {
+            continue;
+        }
+        let Some(feature) = design.features.iter_mut().find(|f| f.id == id) else {
+            continue;
+        };
+        let mut profiles = NativeOptions::new();
+        for (index, sketch) in sketches.iter().enumerate() {
+            let name = if index == 0 {
+                "profile".to_owned()
+            } else {
+                format!("profile_{}", index + 1)
+            };
+            let (Some(key), Ok(selection)) = (
+                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), &name),
+                profile_selection(sketch),
+            ) else {
+                continue;
+            };
+            profiles.insert(key, NativeOption::OrderedSelection(selection));
+        }
+        match &mut feature.definition.operation {
+            FeatureOperation::Unresolved { native_options, .. } if !has_profile(native_options) => {
+                native_options.extend(profiles);
+            }
+            FeatureOperation::Native {
+                kind,
+                native_options,
+                ..
+            } if !has_profile(native_options) => {
+                let Some(function) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), function)
+                else {
+                    continue;
+                };
+                *kind = function;
+                native_options.extend(profiles);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_profile(options: &NativeOptions) -> bool {
+    options.keys().any(|key| key.as_str().ends_with(":profile"))
 }
 
 #[cfg(test)]

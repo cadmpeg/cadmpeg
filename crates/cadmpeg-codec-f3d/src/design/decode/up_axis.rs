@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the document up axis from the Design `AssetSettings` record.
 //!
-//! Record 0 (`base_feature_asset_settings`) stores a direction pair, the front
+//! The record (`base_feature_asset_settings`) stores a direction pair, the front
 //! direction and the up direction, and stores the same pair a second time
 //! later in the record. A Z-up document stores `(0, 1, 0)` and `(0, 0, 1)`; a
 //! Y-up document stores `(0, 0, -1)` and `(0, 1, 0)`. The second vector of the
@@ -15,12 +15,14 @@ use cadmpeg_ir::up_axis::UpAxis;
 
 use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
+use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::asset_settings_v18 as long_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 
-/// The record index of `AssetSettings`.
+/// The record index of `AssetSettings` where the type table names no single
+/// record.
 const RECORD_INDEX: u32 = 0;
 /// Byte width of a plain local reference.
 const PLAIN_REFERENCE_LEN: usize = 11;
@@ -53,12 +55,22 @@ pub(crate) fn stored_pair(axis: Option<UpAxis>) -> ([f64; 3], [f64; 3]) {
 /// What the `AssetSettings` record states about the up axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UpAxisRead {
-    /// No design stream holds a record 0.
+    /// No design stream holds a settings record: neither the record that
+    /// the type table registers as `AssetSettings` nor, without a registered
+    /// record other than 0, a record 0.
     Absent,
     /// A design stream holds a record 0 that closes no `AssetSettings` form
     /// and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or that holds another key.
     RecordUnreadable,
+    /// The type table registers `AssetSettings` as `record`, the stream
+    /// holds no readable `AssetSettings` record at that index, and record 0
+    /// states no form either.
+    RegisteredRecordUnreadable { record: u32 },
+    /// The type table registers `AssetSettings` as `record`, the stream holds
+    /// no readable `AssetSettings` record at that index, and record 0 states
+    /// `axis`.
+    RecordZeroAssumed { axis: UpAxis, record: u32 },
     /// Both stored pairs agree and are one of the two stored forms.
     Stated(UpAxis),
     /// A recognised pair supplies the axis when the stored pairs differ.
@@ -226,27 +238,59 @@ fn holds_settings_key(bytes: &[u8], at: usize) -> bool {
     bytes.get(key_at..key_end) == Some(settings::KEY_VALUE.as_slice())
 }
 
-/// What one stream states: `None` where no record-0 candidate is the settings
-/// record, and `RecordUnreadable` where one is and `pairs` cannot read it. A
-/// record-0 candidate is the settings record when it is the stream's first
-/// indexed record or holds the `AssetSettings` key; a zero word that the
-/// index scan reads inside another record's payload is neither.
+/// What one stream states for `registration`. A registered record other
+/// than 0 is read at its own index. Where that record is missing or
+/// unreadable, the record-0 rule of `read_stream` still supplies a stated
+/// axis as `RecordZeroAssumed` or a pair that is neither form; otherwise the
+/// stream states `RegisteredRecordUnreadable`. Record 0 and an unregistered
+/// stream take the record-0 rule.
+fn read_registered_stream(
+    bytes: &[u8],
+    registration: AssetSettingsRegistration,
+) -> Option<UpAxisRead> {
+    match registration {
+        AssetSettingsRegistration::Record(record) if record != RECORD_INDEX => {
+            Some(match read_stream_record(bytes, record) {
+                None | Some(UpAxisRead::RecordUnreadable) => match read_stream(bytes) {
+                    Some(UpAxisRead::Stated(axis)) => {
+                        UpAxisRead::RecordZeroAssumed { axis, record }
+                    }
+                    Some(read @ UpAxisRead::Unrecognized { .. }) => read,
+                    _ => UpAxisRead::RegisteredRecordUnreadable { record },
+                },
+                Some(read) => read,
+            })
+        }
+        _ => read_stream(bytes),
+    }
+}
+
+/// What one stream states under the record-0 rule.
 fn read_stream(bytes: &[u8]) -> Option<UpAxisRead> {
+    read_stream_record(bytes, RECORD_INDEX)
+}
+
+/// What one stream states at `record`: `None` where no candidate of that
+/// index is the settings record, and `RecordUnreadable` where one is and
+/// `pairs` cannot read it. A candidate is the settings record when it is the
+/// stream's first indexed record or holds the `AssetSettings` key; a word that
+/// the index scan reads inside another record's payload is neither.
+fn read_stream_record(bytes: &[u8], record: u32) -> Option<UpAxisRead> {
     let offsets = IndexedRecordOffsets::build(bytes);
     let first = offsets
         .records()
         .flat_map(|(_, at)| at.iter().copied())
         .min();
-    let record_zero = offsets
-        .offsets(RECORD_INDEX)
+    let candidates = offsets
+        .offsets(record)
         .iter()
         .copied()
         .filter(|at| Some(*at) == first || holds_settings_key(bytes, *at))
         .collect::<Vec<_>>();
-    if record_zero.is_empty() {
+    if candidates.is_empty() {
         return None;
     }
-    Some(record_zero.iter().find_map(|at| pairs(bytes, *at)).map_or(
+    Some(candidates.iter().find_map(|at| pairs(bytes, *at)).map_or(
         UpAxisRead::RecordUnreadable,
         |(first, second)| {
             if let Some(axis) = stated((first, second)) {
@@ -269,32 +313,34 @@ fn read_stream(bytes: &[u8]) -> Option<UpAxisRead> {
 
 /// The document up axis, read from the first design `BulkStream` that holds
 /// a readable `AssetSettings` record. An entry whose bytes cannot be read is
-/// skipped. Where a stream holds a record 0 and none is readable, the result
-/// is `RecordUnreadable`.
+/// skipped. Where streams hold settings records and none is readable, the
+/// result is the first unreadable read.
 pub(crate) fn decode_document_up_axis(scan: &ContainerScan) -> UpAxisRead {
-    let mut unreadable = false;
+    let mut unreadable = None;
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         if let Ok(bytes) = scan.entry_bytes(&entry.name) {
-            match read_stream(bytes) {
-                Some(UpAxisRead::RecordUnreadable) => unreadable = true,
+            match read_registered_stream(bytes, asset_settings_registration(scan, &entry.name)) {
+                Some(
+                    read @ (UpAxisRead::RecordUnreadable
+                    | UpAxisRead::RegisteredRecordUnreadable { .. }),
+                ) => {
+                    unreadable.get_or_insert(read);
+                }
                 Some(read) => return read,
                 None => {}
             }
         }
     }
-    if unreadable {
-        UpAxisRead::RecordUnreadable
-    } else {
-        UpAxisRead::Absent
-    }
+    unreadable.unwrap_or(UpAxisRead::Absent)
 }
 
 /// Record the read: the stated axis on `up_axis`, or a loss for a pair that is
-/// not one of the two stored forms or for an unreadable record 0, leaving `up_axis` unstated.
+/// not one of the two stored forms or for an unreadable settings record,
+/// leaving `up_axis` unstated.
 pub(crate) fn apply(read: UpAxisRead, up_axis: &mut Option<UpAxis>, losses: &mut Vec<LossNote>) {
     match read {
         UpAxisRead::Absent => {}
@@ -311,6 +357,21 @@ pub(crate) fn apply(read: UpAxisRead, up_axis: &mut Option<UpAxis>, losses: &mut
                 "record 0 holds no readable AssetSettings direction pairs, so the document \
                  states no up axis",
             ));
+        }
+        UpAxisRead::RegisteredRecordUnreadable { record } => {
+            *up_axis = None;
+            losses.push(F3dLossCode::SettingsUpAxisRecordUnreadable.note(format!(
+                "record {record}, which the type table registers as AssetSettings, is missing or \
+                 holds no readable direction pairs, and record 0 states no form, so the \
+                 document states no up axis"
+            )));
+        }
+        UpAxisRead::RecordZeroAssumed { axis, record } => {
+            *up_axis = Some(axis);
+            losses.push(F3dLossCode::SettingsUpAxisRecordZeroAssumed.note(format!(
+                "record {record}, which the type table registers as AssetSettings, is missing or \
+                 holds no readable direction pairs; assume record 0 states the document up axis"
+            )));
         }
         UpAxisRead::Unrecognized {
             front,

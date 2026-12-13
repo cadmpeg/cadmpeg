@@ -211,6 +211,7 @@ fn support_uv_completion_skips_at_local_geometry_work_limit() {
                 raises: &super::CompletionLedger::default(),
                 endpoint_witnesses: &mut endpoint_witnesses,
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("an exhausted local geometry slice skips completion");
@@ -589,6 +590,7 @@ fn empty_support_uv_completion_does_not_index_unrelated_model_records() {
                 raises: &super::CompletionLedger::default(),
                 endpoint_witnesses: &mut endpoint_witnesses,
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("an empty candidate list needs no model index"));
@@ -892,6 +894,7 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
                 &geometry_budget,
                 super::SupportUvLaneWork::default(),
             ),
+            cadmpeg_core::parallelism(),
             &mut BTreeMap::new(),
             (&mut BTreeMap::new(), &ledger),
         )
@@ -982,6 +985,7 @@ fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
                 raises: &ledger,
                 endpoint_witnesses: &mut BTreeMap::new(),
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("completion stays within session limits");
@@ -1160,3 +1164,4 @@ fn support_uv_lane_count_overflow_caps_at_the_lane_ceiling() {
 mod completed_departure;
 mod equivalence;
 mod lane_work;
+mod ordered_attempts;

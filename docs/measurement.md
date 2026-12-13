@@ -299,9 +299,11 @@ Writer round-trip tests compare measured geometry via `cadmpeg_measure::test_sup
 | `pcurve_order` | coedge | face | Coedge pcurve uses chain end-to-start (`boundary.pcurve-order`). |
 | `orientation` | face | owned pole edge (if any) | Face sense disagrees with loop winding, loops disagree, or declared sphere region excludes an owned pole. |
 | `orientation` | body | conflicting faces/shell | Closed body fails volume with `volume.orientation-conflict` or `volume.closure-flux`. |
-| `measurement_incomplete` | none | none | `info`: findings allowance exhausted before checking all items (message gives unchecked counts). |
+| `measurement_incomplete` | none | none | `info`: counts faces and bodies with checks skipped because the pass allowance or an item slice ran out. |
 
 The findings pass resolves face boundaries/regions/witnesses, integrates areas and volume/closure fluxes on closed shells (using closed-form `h A / 3` and `n A` on planes), and uses the measurement pass allowance (`MAX_FACE_MEASURE_WORK` per face, `MAX_EDGE_MEASURE_WORK` per edge). Session resource refusals fail at stage `check`.
+
+Unsupported geometry alone does not count toward `measurement_incomplete`. For example, a ring on a NURBS surface periodic only in `v` has no supported region rule. The pass can check ring and pcurve order, but the loop normal and the face flux remain indeterminate. A lower count does not imply that more orientations or volumes were determined.
 
 ### Declared geometry quantities
 
@@ -321,6 +323,12 @@ unavailable reason. A session resource refusal ends the measurement. A
 curve-bounded construction whose own boundary is the outer boundary is not
 sampled: its stored pcurves bound only its holes, so they do not give the
 patch domain, and the carrier keeps `carrier.procedural-unevaluated`.
+The fit of a constant-radius circular blend with no native construction
+takes the normal of its canal chart: it points away from the ball centre.
+At the middle of the fit's `u` domain the section is an arc shorter than a
+half circle, so its middle point lies away from the centre beyond the chord
+between its `v` ends; where `S_u x S_v` points the other way, the fit states
+a reversed normal.
 
 Sampling has the IR sampler's shared evaluation, sample and pole limits.
 The reported measurement work covers chart integration and boundary work;

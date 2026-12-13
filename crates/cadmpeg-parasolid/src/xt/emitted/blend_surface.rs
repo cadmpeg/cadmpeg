@@ -53,6 +53,9 @@ const TANGENT_STEP: f64 = 1.0e-6;
 const RING_GAP_SHARE: f64 = 0.125;
 /// Share of the projected stretch by which each end of it is widened.
 const EXTENT_MARGIN: f64 = 0.05;
+/// Share of the stretch within which a spine knot merges with a patch break
+/// beside it, so that no patch spans a stretch whose end sections coincide.
+const BREAK_MERGE_SHARE: f64 = 1.0e-6;
 /// Spine-parameter fractions at which a patch interpolates its sections.
 const NODE_FRACTIONS: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 /// Spine-parameter fractions at which a patch is measured between its nodes.
@@ -96,41 +99,47 @@ pub(crate) struct BlendCache {
     pub(crate) fit_tolerance: f64,
 }
 
-/// Points along one boundary edge: its parameter range, the whole period of
-/// a closed conic edge that states no range, or the span between the edge's
-/// `ends` on a line edge that states no range.
-pub(crate) fn edge_samples(
+/// Sample each boundary edge once. Only points on an edge with its own
+/// span take part in the coverage check. A line bounded by its vertices
+/// alone still contributes to the stretch of spine to fit.
+pub(crate) fn sample_edge(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
     range: Option<[f64; 2]>,
     ends: Option<[Point3; 2]>,
-) -> Result<Vec<Point3>, CodecError> {
-    let range = match (range, curve, ends) {
-        (Some(range), _, _) => range,
+    boundary: &mut Vec<Point3>,
+    covered: &mut Vec<Point3>,
+) -> Result<(), CodecError> {
+    let (range, stated) = match (range, curve, ends) {
+        (Some(range), _, _) => (range, true),
         (
             None,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
             _,
-        ) => [0.0, TAU],
+        ) => ([0.0, TAU], true),
         (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(ends)) => {
             let origin = line.origin().get();
             let direction = *line.direction().as_raw();
-            ends.map(|end| {
+            let span = ends.map(|end| {
                 (end.x - origin.x) * direction.x
                     + (end.y - origin.y) * direction.y
                     + (end.z - origin.z) * direction.z
-            })
+            });
+            (span, false)
         }
-        (None, _, _) => return Ok(Vec::new()),
+        (None, _, _) => return Ok(()),
     };
-    let mut points = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let start = boundary.len();
     for index in 0..=EDGE_SAMPLES {
         let fraction = fraction_of(index, EDGE_SAMPLES);
         if let Some(point) = evaluate::curve_point(ctx, curve, lerp(range, fraction))? {
-            points.push(point.get());
+            boundary.push(point.get());
         }
     }
-    Ok(points)
+    if stated {
+        covered.extend_from_slice(&boundary[start..]);
+    }
+    Ok(())
 }
 
 /// A cache solved from the blend's own data.
@@ -236,10 +245,10 @@ pub(crate) fn vertex_miss(
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };
-    let Some((_, extent)) = projections(ctx, &spine, vertices)? else {
+    let Some((parameters, extent)) = projections(ctx, &spine, vertices)? else {
         return Ok(None);
     };
-    largest_miss(ctx, cache, &spine, extent, vertices).map(Some)
+    largest_miss(ctx, cache, &spine, extent, vertices, Some(&parameters)).map(Some)
 }
 
 /// Whether every point lies within `allowed` of `cache`, or `None` when one
@@ -303,7 +312,7 @@ fn passes_through(
     extent: [f64; 2],
     vertices: &[Point3],
 ) -> Result<bool, CodecError> {
-    let miss = largest_miss(ctx, cache, spine, extent, vertices)?;
+    let miss = largest_miss(ctx, cache, spine, extent, vertices, None)?;
     Ok(miss <= cache.fit_tolerance + VERTEX_ALLOWANCE)
 }
 
@@ -314,15 +323,15 @@ fn largest_miss(
     spine: &Spine<'_>,
     extent: [f64; 2],
     vertices: &[Point3],
+    projected: Option<&[f64]>,
 ) -> Result<f64, CodecError> {
     let mut largest: f64 = 0.0;
-    for vertex in vertices {
-        let point = to3(*vertex);
-        let along = spine
-            .project(ctx, point)?
-            .map_or(lerp(extent, 0.5), |parameter| {
-                spine.within(parameter, extent)
-            });
+    for (index, vertex) in vertices.iter().enumerate() {
+        let parameter = match projected {
+            Some(parameters) => Some(parameters[index]),
+            None => spine.project(ctx, to3(*vertex))?,
+        };
+        let along = parameter.map_or(lerp(extent, 0.5), |value| spine.within(value, extent));
         largest = largest.max(point_miss(ctx, cache, *vertex, along, f64::NEG_INFINITY)?);
     }
     Ok(largest)
@@ -558,17 +567,29 @@ impl<'a> Spine<'a> {
             high = high.min(last);
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+        // One probe survives each golden-section step. Recompute both
+        // parameters as before, since rounding can move the surviving one.
+        let mut kept = None;
         for _ in 0..PROJECTION_STEPS {
             let left = high - ratio * (high - low);
             let right = low + ratio * (high - low);
-            let (Some(at_left), Some(at_right)) = (self.point(ctx, left)?, self.point(ctx, right)?)
-            else {
+            let distance = |parameter: f64| {
+                if let Some((bits, distance)) = kept {
+                    if parameter.to_bits() == bits {
+                        return Ok(Some(distance));
+                    }
+                }
+                Ok::<_, CodecError>(self.point(ctx, parameter)?.map(|at| norm(sub(at, point))))
+            };
+            let (Some(at_left), Some(at_right)) = (distance(left)?, distance(right)?) else {
                 return Ok(None);
             };
-            if norm(sub(at_left, point)) <= norm(sub(at_right, point)) {
+            if at_left <= at_right {
                 high = right;
+                kept = Some((left.to_bits(), at_left));
             } else {
                 low = left;
+                kept = Some((right.to_bits(), at_right));
             }
         }
         let parameter = 0.5 * (low + high);
@@ -836,7 +857,20 @@ impl Solver<'_, '_> {
             }
         }
         breaks.sort_by(f64::total_cmp);
-        breaks.dedup();
+        let merge = (extent[1] - extent[0]) * BREAK_MERGE_SHARE;
+        let mut kept: Vec<f64> = Vec::with_capacity(breaks.len());
+        for parameter in breaks {
+            let apart = kept.last().is_none_or(|last| parameter - last > merge);
+            if parameter == extent[1] {
+                if !apart {
+                    kept.pop();
+                }
+                kept.push(parameter);
+            } else if apart {
+                kept.push(parameter);
+            }
+        }
+        let breaks = kept;
         let pieces = SEED_PATCHES.div_ceil(breaks.len() - 1).max(1);
         let mut ranges = Vec::new();
         for pair in breaks.windows(2) {
@@ -911,16 +945,20 @@ fn foot(
     center: Vec3,
     seed: Option<Point2>,
 ) -> Result<Option<(Vec3, Option<Point2>)>, CodecError> {
+    if distance == 0.0 {
+        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = support {
+            let point = Point3::new(center[0], center[1], center[2]);
+            return Ok(evaluate::nurbs_surface_parameter_and_point_near_point(
+                ctx, nurbs, point, seed,
+            )?
+            .map(|(parameters, contact)| (to3(contact.get()), Some(parameters.get()))));
+        }
+    }
     let Some((parameters, seed)) = foot_parameters(ctx, support, center, seed)? else {
         return Ok(None);
     };
     if distance == 0.0 {
-        let contact = match support {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                evaluate::nurbs_surface_point(ctx, nurbs, parameters.u, parameters.v)?
-            }
-            _ => evaluate::surface_point(ctx, support, parameters.u, parameters.v)?,
-        };
+        let contact = evaluate::surface_point(ctx, support, parameters.u, parameters.v)?;
         return Ok(contact.map(|contact| (to3(contact.get()), seed)));
     }
     let Some(partials) = evaluate::surface_partials(ctx, support, parameters.u, parameters.v)?

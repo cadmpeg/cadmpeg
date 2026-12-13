@@ -7,6 +7,8 @@ use crate::plane::{cross, dot, sub};
 use crate::{FaceMesh, Options, Tessellator};
 
 mod degenerate_edges;
+mod derived_pcurves;
+mod placed_carriers;
 
 /// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;

@@ -1132,7 +1132,7 @@ fn an_uncovered_loop_outweighs_a_refused_edge() {
 /// give each circle's height, radius and the angle of its vertex. The low
 /// ring runs counterclockwise about the axis and the high ring clockwise,
 /// or counterclockwise too where `same_way`.
-fn band_between(
+pub(super) fn band_between(
     surface: SolvedSurfaceGeometry,
     low: [f64; 3],
     high: [f64; 3],
@@ -1244,10 +1244,10 @@ fn renamed(band: &CadIr, kind: &str, ring: &str, key: &str) -> CadIr {
     ir
 }
 
-/// The test band with another face of its body whose one loop is the
-/// coedge keyed `coedge`, along the low ring's edge, with the pcurve keyed
+/// The test face with another face of its body whose one loop is the
+/// coedge keyed `coedge`, along the edge keyed `edge`, with the pcurve keyed
 /// `pcurve` where one is given.
-fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
+fn with_other_face(band: &CadIr, edge: &str, coedge: &str, pcurve: Option<&str>) -> CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
     use cadmpeg_ir::topology::PcurveUse;
 
@@ -1282,7 +1282,7 @@ fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
     ir.geometry.coedges.push(Coedge {
         id: id("coedge", coedge),
         owner_loop: id("loop", "other"),
-        edge: id::<EdgeId>("edge", "low"),
+        edge: id::<EdgeId>("edge", edge),
         radial_next: id::<CoedgeId>("coedge", coedge),
         sense: Sense::Reversed,
         pcurves,
@@ -1301,7 +1301,7 @@ fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
 
 /// The test band as a reversed face: its rings run the other way about the
 /// axis, so the material lies on the other side of the surface.
-fn reversed(mut ir: CadIr) -> CadIr {
+pub(super) fn reversed(mut ir: CadIr) -> CadIr {
     ir.geometry.faces[0].sense = Sense::Reversed;
     for coedge in &mut ir.geometry.coedges {
         coedge.sense = match coedge.sense {
@@ -1450,13 +1450,16 @@ fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
         ),
     ];
     for key in ["band.seam-forward", "band.seam-reversed"] {
-        cases.push((format!("coedge {key}"), with_other_face(&band, key, None)));
+        cases.push((
+            format!("coedge {key}"),
+            with_other_face(&band, "low", key, None),
+        ));
     }
     for key in ["band.seam-forward", "band.seam-reversed", "low", "high"] {
         let pcurve = format!("{key}.analytic");
         cases.push((
             format!("pcurve {pcurve}"),
-            with_other_face(&band, "other", Some(&pcurve)),
+            with_other_face(&band, "low", "other", Some(&pcurve)),
         ));
     }
     for (label, ir) in cases {
@@ -1540,3 +1543,5 @@ fn a_band_whose_ring_is_a_nurbs_curve_keeps_its_loss() {
     curve.geometry = CurveGeometry::Solved(tilted_cut(1.0, HEIGHT, 0.0, 3, [0.0, TAU]));
     assert_unseamed("NURBS ring", &ir, UNCOVERED);
 }
+
+mod apex;

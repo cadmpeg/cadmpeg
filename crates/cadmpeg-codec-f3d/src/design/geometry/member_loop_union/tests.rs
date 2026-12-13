@@ -1161,3 +1161,52 @@ fn an_arc_piece_word_that_names_the_other_quarter_stays_native() {
     assert!(half_disk_quarter([(false, [1, 2]), (false, [1, 2]), (false, [1, 1])]).is_none());
     assert!(half_disk_quarter([(false, [2, 2]), (false, [2, 2]), (true, [1, 1])]).is_none());
 }
+
+#[test]
+fn holes_outside_the_selected_exterior_do_not_reject_its_subdivisions() {
+    let (sketch, mut entities, members) = divided_rectangle();
+    let outer = [
+        Point2::new(-1.0, -1.0),
+        Point2::new(8.0, -1.0),
+        Point2::new(8.0, 6.0),
+        Point2::new(-1.0, 6.0),
+    ];
+    for i in 0..4 {
+        entities.push(SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#enclosure-{i}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::line(outer[i], outer[(i + 1) % 4]).unwrap(),
+        ));
+    }
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#outside-circle").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::circle(
+            Point2::new(6.0, 4.0),
+            cadmpeg_ir::scalar::Length::new(0.5).unwrap(),
+        )
+        .unwrap(),
+    ));
+    let regions = selected(&sketch, &entities, &members).unwrap();
+    assert_eq!(regions.len(), 2);
+    for region in regions {
+        let SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } = region
+        else {
+            panic!("trimmed subdivision");
+        };
+        assert_eq!(outer_boundary.len(), 4);
+        assert!(hole_boundaries.is_empty());
+        assert!(outer_boundary.iter().all(|use_| entities[..5]
+            .iter()
+            .any(|entity| entity.id() == &use_.entity)));
+    }
+    entities.last_mut().unwrap().geometry = SketchGeometry::circle(
+        Point2::new(1.0, 1.0),
+        cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
+    )
+    .unwrap();
+    assert!(selected(&sketch, &entities, &members).is_none());
+}

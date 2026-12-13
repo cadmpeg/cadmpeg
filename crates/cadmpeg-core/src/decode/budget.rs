@@ -9,6 +9,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use crate::CodecError;
 
@@ -584,11 +586,98 @@ pub struct WorkBudget {
     recursion_depth: Cell<usize>,
 }
 
-/// Remaining units of one counter, and the counter that pays for its work.
+/// Remaining units of one counter, and the counter or the shared pool that
+/// pays for its work.
 #[derive(Debug)]
 struct WorkAccount {
     remaining: Cell<Option<usize>>,
     parent: Option<Rc<WorkAccount>>,
+    pool: Option<PoolDraw>,
+}
+
+/// Work units that counters on several threads share, so that their work
+/// together stays within one limit. Each thread charges a counter of its
+/// own drawn from the pool ([`WorkBudget::drawing_from`]).
+#[derive(Debug)]
+pub struct AtomicWorkPool {
+    remaining: AtomicUsize,
+    workers: usize,
+}
+
+/// Most units that one counter holds in reserve from its pool.
+const WORK_CHUNK: usize = 1 << 12;
+
+impl AtomicWorkPool {
+    /// A pool of `limit` units for counters on up to `workers` threads.
+    #[must_use]
+    pub fn new(limit: usize, workers: usize) -> Self {
+        Self {
+            remaining: AtomicUsize::new(limit),
+            workers: workers.max(1),
+        }
+    }
+
+    /// The units that no counter has drawn.
+    pub fn remaining(&self) -> usize {
+        self.remaining.load(Ordering::Relaxed)
+    }
+
+    /// Takes `need` units and a reserve, and returns the reserve; `None`,
+    /// taking nothing, where the pool has less than `need`.
+    fn take(&self, need: usize) -> Option<usize> {
+        let mut current = self.remaining.load(Ordering::Relaxed);
+        loop {
+            let spare = current.checked_sub(need)?;
+            let reserve = (spare / (2 * self.workers)).min(WORK_CHUNK);
+            match self.remaining.compare_exchange_weak(
+                current,
+                spare - reserve,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(reserve),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+/// The draws of one counter on its pool: the pool and the units the counter
+/// holds in reserve, which return to the pool when the counter drops.
+#[derive(Debug)]
+struct PoolDraw {
+    pool: Arc<AtomicWorkPool>,
+    reserved: Cell<usize>,
+}
+
+impl PoolDraw {
+    fn draw(&self, work: usize) -> bool {
+        let held = self.reserved.get();
+        if let Some(left) = held.checked_sub(work) {
+            self.reserved.set(left);
+            return true;
+        }
+        match self.pool.take(work - held) {
+            Some(reserve) => {
+                self.reserved.set(reserve);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn available(&self) -> usize {
+        self.reserved.get() + self.pool.remaining()
+    }
+}
+
+impl Drop for PoolDraw {
+    fn drop(&mut self) {
+        let held = self.reserved.take();
+        if held > 0 {
+            self.pool.remaining.fetch_add(held, Ordering::Relaxed);
+        }
+    }
 }
 
 /// RAII guard for one recursive frame of a [`WorkBudget`].
@@ -616,20 +705,46 @@ impl WorkBudget {
     }
 
     fn with_parent(limit: usize, parent: Option<Rc<WorkAccount>>) -> Self {
+        Self::account(limit, parent, None)
+    }
+
+    fn account(limit: usize, parent: Option<Rc<WorkAccount>>, pool: Option<PoolDraw>) -> Self {
         Self {
             limit,
             account: Rc::new(WorkAccount {
                 remaining: Cell::new(Some(limit)),
                 parent,
+                pool,
             }),
             recursion_depth: Cell::new(0),
         }
+    }
+
+    /// Creates a work counter of `limit` units whose every charge also
+    /// draws from `pool`. A charge that the pool cannot pay exhausts this
+    /// counter only. Work of counters on several threads drawn from one pool
+    /// never exceeds the pool's limit in all.
+    #[must_use]
+    pub fn drawing_from(pool: &Arc<AtomicWorkPool>, limit: usize) -> Self {
+        Self::account(
+            limit,
+            None,
+            Some(PoolDraw {
+                pool: Arc::clone(pool),
+                reserved: Cell::new(0),
+            }),
+        )
     }
 
     fn ancestors(&self) -> impl Iterator<Item = &WorkAccount> {
         std::iter::successors(self.account.parent.as_deref(), |account| {
             account.parent.as_deref()
         })
+    }
+
+    /// This counter and every counter it was drawn from.
+    fn chain(&self) -> impl Iterator<Item = &WorkAccount> {
+        std::iter::once(&*self.account).chain(self.ancestors())
     }
 
     /// Charges one work unit, returning false after exhaustion.
@@ -660,7 +775,12 @@ impl WorkBudget {
                 .get()
                 .is_some_and(|remaining| work <= remaining)
         };
-        if work > remaining || !self.ancestors().all(affordable) {
+        let drawn = || {
+            self.chain()
+                .find_map(|account| account.pool.as_ref())
+                .is_none_or(|pool| pool.draw(work))
+        };
+        if work > remaining || !self.ancestors().all(affordable) || !drawn() {
             self.exhaust();
             return false;
         }
@@ -684,11 +804,17 @@ impl WorkBudget {
     }
 
     /// Returns the work units a charge can still use: the smallest remainder
-    /// of this counter and every counter it was drawn from.
+    /// of this counter, every counter it was drawn from, and the pool they
+    /// draw on.
     pub fn remaining(&self) -> usize {
-        std::iter::once(&*self.account)
-            .chain(self.ancestors())
-            .map(|account| account.remaining.get().unwrap_or(0))
+        self.chain()
+            .map(|account| {
+                let own = account.remaining.get().unwrap_or(0);
+                account
+                    .pool
+                    .as_ref()
+                    .map_or(own, |pool| own.min(pool.available()))
+            })
             .min()
             .unwrap_or(0)
     }
@@ -769,7 +895,12 @@ pub const fn work_units(items: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{work_units, DecodeBudget, WorkBudget, RETAINED_BASE, RETAINED_PER_INPUT_BYTE};
+    use std::sync::Arc;
+
+    use super::{
+        work_units, AtomicWorkPool, DecodeBudget, WorkBudget, RETAINED_BASE,
+        RETAINED_PER_INPUT_BYTE,
+    };
     use crate::decode::{DecodePolicy, ResourceDimension, ResourceFailure};
 
     fn descend(budget: &WorkBudget, depth: usize) -> usize {
@@ -840,6 +971,105 @@ mod tests {
         assert!(!child.charge());
         assert!(child.exhausted());
         assert_eq!(root.consumed(), 10);
+    }
+
+    #[test]
+    fn counters_on_several_threads_use_exactly_the_pool_in_all() {
+        let pool = Arc::new(AtomicWorkPool::new(100_003, 8));
+        let charged: usize = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let pool = &pool;
+                    scope.spawn(move || {
+                        let budget = WorkBudget::drawing_from(pool, usize::MAX);
+                        let mut charged = 0;
+                        while budget.charge() {
+                            charged += 1;
+                        }
+                        charged
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .sum()
+        });
+        assert_eq!(charged, 100_003);
+        assert_eq!(pool.remaining(), 0);
+    }
+
+    #[test]
+    fn a_pool_counter_keeps_its_own_limit_and_returns_its_reserve() {
+        let pool = Arc::new(AtomicWorkPool::new(100, 1));
+        {
+            let budget = WorkBudget::drawing_from(&pool, 5);
+            assert!(budget.charge_by(5));
+            assert!(!budget.charge());
+            assert!(budget.exhausted());
+            assert_eq!(budget.consumed(), 5);
+        }
+        assert_eq!(pool.remaining(), 95);
+        let budget = WorkBudget::drawing_from(&pool, usize::MAX);
+        let slice = budget.charging_slice(1000);
+        assert_eq!(slice.remaining(), 95);
+        assert!(slice.charge_by(95));
+        assert!(!slice.charge());
+        assert!(!budget.exhausted());
+        assert!(!budget.charge());
+        assert_eq!(pool.remaining(), 0);
+    }
+
+    /// Items charge counters drawn from one pool on worker threads, then
+    /// commit their consumption to the session's counter in item order;
+    /// from the first item that ran out, the items run again on the
+    /// session's counter. The outcome is that of running them in order.
+    #[test]
+    fn pooled_work_committed_in_order_matches_the_items_run_in_order() {
+        let costs: Vec<usize> = (0..40).map(|item| item * 7 % 13 + 1).collect();
+        let run = |budget: &WorkBudget, cost: usize| (0..cost).all(|_| budget.charge());
+        for limit in [0, 1, 50, 150, 260, 1000] {
+            let serial = WorkBudget::new(limit);
+            let expected: Vec<bool> = costs.iter().map(|&cost| run(&serial, cost)).collect();
+            let pool = Arc::new(AtomicWorkPool::new(limit, 4));
+            let forked: Vec<Option<usize>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = costs
+                    .chunks(10)
+                    .map(|chunk| {
+                        let pool = &pool;
+                        scope.spawn(move || {
+                            chunk
+                                .iter()
+                                .map(|&cost| {
+                                    let budget = WorkBudget::drawing_from(pool, limit);
+                                    run(&budget, cost).then(|| budget.consumed())
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|handle| handle.join().unwrap())
+                    .collect()
+            });
+            let session = WorkBudget::new(limit);
+            let mut results = Vec::new();
+            for consumed in forked {
+                match consumed {
+                    Some(consumed) if session.remaining() >= consumed => {
+                        assert!(session.charge_by(consumed));
+                        results.push(true);
+                    }
+                    _ => break,
+                }
+            }
+            while let Some(&cost) = costs.get(results.len()) {
+                results.push(run(&session, cost));
+            }
+            assert_eq!(results, expected, "limit {limit}");
+            assert_eq!(session.remaining(), serial.remaining(), "limit {limit}");
+        }
     }
 
     #[test]

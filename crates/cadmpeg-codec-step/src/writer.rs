@@ -176,7 +176,17 @@ impl Emitter {
     /// keyword as the key.
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
         let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(type_, format!("#{id} = {type_}({params});"))
+        let mut integer = itoa::Buffer::new();
+        let id = integer.format(id);
+        let mut line = String::with_capacity(id.len() + type_.len() + params.len() + 7);
+        line.push('#');
+        line.push_str(id);
+        line.push_str(" = ");
+        line.push_str(type_);
+        line.push('(');
+        line.push_str(params);
+        line.push_str(");");
+        self.push(type_, line)
     }
 
     /// Append a preformatted entity or complex-instance body.
@@ -184,7 +194,15 @@ impl Emitter {
     /// `tally` supplies its entity-count key.
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {
         let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(tally, format!("#{id} = {body};"))
+        let mut integer = itoa::Buffer::new();
+        let id = integer.format(id);
+        let mut line = String::with_capacity(id.len() + body.len() + 5);
+        line.push('#');
+        line.push_str(id);
+        line.push_str(" = ");
+        line.push_str(body);
+        line.push(';');
+        self.push(tally, line)
     }
 
     /// Emit a value-like leaf or reuse an identical encoded instance. A leaf

@@ -1379,6 +1379,15 @@ half-angle magnitude is `pi/2`, have no STEP surface: each face on the cone is
 left out with `geometry.unknown-surface-face-omitted`, the cone with
 `geometry.carrier-not-written`, and the rest of the file is written.
 
+A carrier that only constructs other geometry is not a shape loss when the
+file holds that geometry. The writer charges `geometry.construction-carrier-not-written`
+at Info, in place of `geometry.carrier-not-written`, for a carrier that is
+not written and that is named only by procedural curves whose own solved
+carriers are written, or only as the local curve of coedges whose edges are
+written on their own curves. A carrier that a face, an edge, a vertex, a
+procedural surface, a pcurve or a composite curve names keeps
+`geometry.carrier-not-written`.
+
 A NURBS `closed` or `periodic` field uses the STEP LOGICAL domain.
 TRUE and FALSE encode the property state. UNKNOWN is a valid LOGICAL value.
 A `POLYLINE` with `n` points is the degree-one NURBS with those points as

@@ -303,6 +303,15 @@ impl<'ir> Measurer<'ir> {
                 } else {
                     approximator.residual_limit()
                 };
+                let geometry = match self.owners.surface(id) {
+                    Some(surface) => crate::canonical::domain::sampled_blend_facing_away(
+                        ctx,
+                        &self.owners,
+                        surface,
+                        geometry,
+                    )?,
+                    None => geometry,
+                };
                 sampled.insert(id.to_owned(), (geometry, fit));
             }
         }
@@ -725,7 +734,7 @@ impl<'ir> Measurer<'ir> {
             .iter()
             .filter_map(|id| faces.get(id))
             .filter(|result| filter_matches(selection, result))
-            .map(|result| result.row.clone())
+            .map(|result| result.row.as_ref().clone())
             .collect();
         let mut edge_out: Vec<EdgeMeasures> = edge_rows
             .iter()

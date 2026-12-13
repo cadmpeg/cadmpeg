@@ -28,6 +28,7 @@ use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use super::exact::{self, ParameterMap, Spline};
 use super::EPS_WRITE_DEGENERATE;
+use ring_band::RingBand;
 
 /// A Brep scope with its carriers in 3DM form.
 pub(super) struct ConvertedScope {
@@ -38,13 +39,24 @@ pub(super) struct ConvertedScope {
 /// Each face the writer leaves out of a Brep scope with the reason, each edge
 /// it writes as one edge for each use, each edge whose curve pieces it
 /// joins across a gap, with the widest gap, each edge it writes as
-/// several edges, and each seam edge it adds to a band face.
+/// several edges, each seam edge it adds to a band face, each singular trim
+/// it adds at the apex of a cone face, and each torus face it writes on the
+/// band between the stated values of its rings.
 pub(super) struct ScopeFindings {
     pub(super) dropped: Vec<(String, String)>,
     pub(super) unjoined: Vec<(Unjoin, String)>,
     pub(super) rejoined: Vec<(String, f64)>,
     pub(super) split: Vec<EdgeSplit>,
     pub(super) seams: Vec<analytic_pcurves::band::Seam>,
+    pub(super) apexes: Vec<analytic_pcurves::apex::ApexTrim>,
+    pub(super) assumed_bands: Vec<AssumedBand>,
+}
+
+/// A torus face of two rings written on the band between the stated `v`
+/// values of its rings, as the directions of its `rings` are not decided.
+pub(super) struct AssumedBand {
+    pub(super) face: String,
+    pub(super) rings: [String; 2],
 }
 
 /// The solved form of `geometry`: its solved carrier, or the cache of its
@@ -2219,6 +2231,7 @@ pub(super) fn convert_scope(
     let mut plans = BTreeMap::<&str, FacePlan>::new();
     let vertex_points = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(geometry);
     let mut limit = None;
+    let mut assumed_bands = Vec::new();
     for face in &geometry.faces {
         let plan = (|| -> Result<FacePlan, String> {
             if let Some(reason) = refused.get(face.id.as_str()) {
@@ -2384,6 +2397,52 @@ pub(super) fn convert_scope(
                                 return Err(String::new());
                             }
                         }
+                    }
+                }
+            }
+            if rule == PcurveRule::Rebuilt && !projected.hulls.contains_key(face.id.as_str()) {
+                let band = {
+                    let trims = LoopTrims {
+                        coedges: &face_coedges,
+                        pcurves: &face_pcurves,
+                        surface: origin,
+                        records: &pcurves,
+                        edges: &edges,
+                        vertices: &vertex_points,
+                        curves: &curves,
+                    };
+                    ring_band::ring_band(ctx, &surface.geometry, face.sense, &trims, &loop_ranges)
+                };
+                match band {
+                    Ok(RingBand::NotRings) => {}
+                    Ok(RingBand::Assumed { rings }) => {
+                        assumed_bands.push(AssumedBand {
+                            face: face.id.as_str().to_owned(),
+                            rings,
+                        });
+                    }
+                    Ok(RingBand::SameSide) => {
+                        return Err("both of its rings put it on the same side of them, so no \
+                             band of the torus is the face"
+                            .to_owned())
+                    }
+                    Ok(RingBand::Upper { index, turns }) => {
+                        if let Some((
+                            _,
+                            Some(CoedgePcurve {
+                                form: PcurveForm::Stated(spline),
+                                ..
+                            }),
+                        )) = face_pcurves.get_mut(index)
+                        {
+                            if turns != 0.0 {
+                                *spline = spline.shifted([0.0, turns * std::f64::consts::TAU]);
+                            }
+                        }
+                    }
+                    Err(refusal) => {
+                        limit = Some(refusal);
+                        return Err(String::new());
                     }
                 }
             }
@@ -2622,11 +2681,14 @@ pub(super) fn convert_scope(
             rejoined,
             split,
             seams: projected.seams,
+            apexes: projected.apexes,
+            assumed_bands,
         },
     })
 }
 
 mod analytic_pcurves;
+mod ring_band;
 
 #[cfg(test)]
 mod tests;

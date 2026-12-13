@@ -68,7 +68,7 @@ pub(super) struct Source<'a> {
     pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
-    unstated: Vec<&'static str>,
+    unstated: Vec<std::borrow::Cow<'static, str>>,
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
     pub(super) bound_move_faces: bool,
@@ -82,8 +82,8 @@ impl<'a> Source<'a> {
     }
 
     /// The source holds `operand` and the operation does not state it.
-    pub(super) fn unstated(&mut self, operand: &'static str) {
-        self.unstated.push(operand);
+    pub(super) fn unstated(&mut self, operand: impl Into<std::borrow::Cow<'static, str>>) {
+        self.unstated.push(operand.into());
     }
 
     /// The operation states what the record does not settle.
@@ -170,20 +170,79 @@ impl<'a> Source<'a> {
 
     /// The form of the bodies that the feature makes or changes.
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
+        self.inferred_form(operation, None)
+    }
+
+    /// The form that the solid flag of the scope states, when it stores `0` or
+    /// `1`, a new body makes or a `1` names it, and every body that the
+    /// feature makes resolves and has that form; otherwise the inferred form,
+    /// with the disagreement named.
+    pub(super) fn stored_form(
+        &mut self,
+        operation: DesignExtrudeOperation,
+        flag: Option<crate::records::feature::path_features::DesignStoredFlag>,
+    ) -> Option<BodyForm> {
+        let Some(flag) = flag else {
+            return self.form(operation);
+        };
+        let offset = flag.offset;
+        let disagreement = match flag.set() {
+            None => format!("its solid flag at offset {offset} stores {}", flag.value),
+            Some(true) => {
+                if self
+                    .read
+                    .outputs_are(self.scope, cadmpeg_ir::topology::BodyKind::Solid)
+                {
+                    return Some(BodyForm::Solid);
+                }
+                format!("its solid flag at offset {offset} names a solid body, and a body that the feature makes is not a resolved solid")
+            }
+            Some(false) if operation != DesignExtrudeOperation::NewBody => format!(
+                "its solid flag at offset {offset} names a surface body, which the result operation contradicts"
+            ),
+            Some(false) => {
+                if self
+                    .read
+                    .outputs_are(self.scope, cadmpeg_ir::topology::BodyKind::Sheet)
+                {
+                    return Some(BodyForm::Sheet);
+                }
+                format!("its solid flag at offset {offset} names a surface body, and a body that the feature makes is not a resolved sheet")
+            }
+        };
+        self.inferred_form(operation, Some(disagreement))
+    }
+
+    /// The form that the bodies the feature makes, or else its result
+    /// operation, imply, charged as an inference with `disagreement` named.
+    fn inferred_form(
+        &mut self,
+        operation: DesignExtrudeOperation,
+        disagreement: Option<String>,
+    ) -> Option<BodyForm> {
         let (form, source) = match self.read.form(self.scope) {
             Some(form) => (form, "the bodies that the feature makes"),
             None if operation != DesignExtrudeOperation::NewBody => {
                 (BodyForm::Solid, "the result operation")
             }
             None => {
-                self.unstated("the body form");
+                self.unstated(match disagreement {
+                    Some(disagreement) => format!("the body form ({disagreement})").into(),
+                    None => std::borrow::Cow::Borrowed("the body form"),
+                });
                 return None;
             }
         };
-        self.assume(
-            F3dLossCode::FeatureSweepResultModeInferred,
-            format_args!("the body form follows {source}"),
-        );
+        match disagreement {
+            Some(disagreement) => self.assume(
+                F3dLossCode::FeatureSweepResultModeInferred,
+                format_args!("the body form follows {source}; {disagreement}"),
+            ),
+            None => self.assume(
+                F3dLossCode::FeatureSweepResultModeInferred,
+                format_args!("the body form follows {source}"),
+            ),
+        }
         Some(form)
     }
 
@@ -500,7 +559,11 @@ pub(super) fn project(
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
-                if source.unstated.contains(&"the wall thickness") {
+                if source
+                    .unstated
+                    .iter()
+                    .any(|operand| operand == "the wall thickness")
+                {
                     selected.native.remove("f3d:Side1WallThickness");
                     selected.native.remove("f3d:Side2WallThickness");
                     if matches!(
@@ -547,7 +610,11 @@ pub(super) fn project(
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
-                [unread, unstated].concat().join(", ")
+                unread
+                    .into_iter()
+                    .chain(unstated.iter().map(AsRef::as_ref))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
         let Some(mut operation) = operation else {

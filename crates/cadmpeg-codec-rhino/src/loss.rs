@@ -242,10 +242,17 @@ pub(crate) enum RhinoLossCode {
     /// A band face on a cylinder or a cone gets a seam edge on the generator
     /// between its two ring vertices, and its two loops are written as one.
     WriterSeamEdgeAdded,
+    /// A cone face whose loop meets at the apex at two angles gets a
+    /// singular trim at the apex vertex that closes the loop in the
+    /// parameters of its surface.
+    WriterApexTrimAdded,
     /// An open edge that states no parameter range, on a curve that passes a
     /// vertex of the edge on two arcs, is written over the shortest arc that
     /// the writer can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
+    /// A torus face of two rings whose side of a ring is not decided is
+    /// written on the band between the stated `v` values of its rings.
+    WriterTorusBandAssumed,
     /// A vertex is written with its tolerance raised to its distance from
     /// the end of the range the writer states for an open edge.
     VertexToleranceWidened,
@@ -348,7 +355,9 @@ impl RhinoLossCode {
             Self::WriterEdgeGapJoined => "writer.edge-gap-joined",
             Self::WriterEdgeSplit => "writer.edge-split",
             Self::WriterSeamEdgeAdded => "writer.seam-edge-added",
+            Self::WriterApexTrimAdded => "writer.apex-trim-added",
             Self::WriterEdgeRangeAssumed => "writer.edge-range-assumed",
+            Self::WriterTorusBandAssumed => "writer.torus-band-assumed",
             Self::VertexToleranceWidened => "geometry.vertex-tolerance-widened",
             Self::WriterSubdControlMesh => "writer.subd-control-mesh",
             Self::WriterTsplineReduced => "writer.tspline-reduced",
@@ -437,13 +446,14 @@ impl RhinoLossCode {
             | Self::WriterEdgeUnjoined
             | Self::WriterCurveSplit
             | Self::WriterEdgeSplit
-            | Self::WriterSeamEdgeAdded => LossTaxonomy::TopologyNotTransferred,
+            | Self::WriterSeamEdgeAdded
+            | Self::WriterApexTrimAdded => LossTaxonomy::TopologyNotTransferred,
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::TopologyBodyKindGaugeSubstituted | Self::WriterEdgeRangeAssumed => {
-                LossTaxonomy::TopologyGaugeSubstituted
-            }
+            Self::TopologyBodyKindGaugeSubstituted
+            | Self::WriterEdgeRangeAssumed
+            | Self::WriterTorusBandAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened => LossTaxonomy::DecodeDiagnostic,
         }
     }
@@ -564,7 +574,9 @@ mod tests {
                 "writer.edge-gap-joined",
                 "writer.edge-split",
                 "writer.seam-edge-added",
+                "writer.apex-trim-added",
                 "writer.edge-range-assumed",
+                "writer.torus-band-assumed",
                 "geometry.vertex-tolerance-widened",
                 "writer.subd-control-mesh",
                 "writer.tspline-reduced",
@@ -621,6 +633,7 @@ mod tests {
             RhinoLossCode::WriterEdgeGapJoined,
             RhinoLossCode::WriterEdgeSplit,
             RhinoLossCode::WriterSeamEdgeAdded,
+            RhinoLossCode::WriterApexTrimAdded,
             RhinoLossCode::WriterSubdControlMesh,
             RhinoLossCode::WriterTsplineReduced,
             RhinoLossCode::WriterSubdContentOmitted,
