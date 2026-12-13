@@ -22,8 +22,8 @@ pub(crate) enum Note {
     /// relation is unresolved.
     SpringPcurve { curve: String },
     /// The vertex at end `end` of the edge `edge` lies off the edge's line.
-    /// Its parameter is the vertex's projection onto the line, or the stored
-    /// parameter where the projection would leave the edge's range unordered.
+    /// `retained` states that the end keeps its stored parameter rather than
+    /// the vertex's projection onto the line.
     LineEndpointOffCarrier {
         edge: String,
         end: usize,
@@ -45,7 +45,7 @@ impl Note {
         match self {
             Self::LineEndpointOffCarrier { end, retained, .. } => {
                 let parameter = if *retained {
-                    "its stored parameter is retained, since its projection would leave the edge's range unordered"
+                    "its stored parameter is retained"
                 } else {
                     "its parameter is its vertex's projection onto the line"
                 };
@@ -306,13 +306,21 @@ pub(crate) type End<'a> = Option<(
     Option<&'a cadmpeg_ir::topology::Point>,
 )>;
 
+/// A stored line point farther from its vertex than this many times the
+/// vertex's distance from the line is off along the line: the stored range,
+/// not the vertex, misses (CADIR §2.3).
+const OFF_RANGE_FACTOR: f64 = 2.0;
+
 /// Projects the endpoints of `edge` onto `line`, the line of its curve,
 /// where `ends` holds its start and end and `linear` is the linear
 /// tolerance of the model. A stored parameter whose line point misses the
 /// end's vertex beyond the tolerance in force gives way to the vertex's
-/// orthogonal projection onto the line, unless the projections would leave
-/// the range unordered or not finite; then every stored parameter is kept. Each end whose
-/// vertex lies off the line beyond that tolerance is noted.
+/// orthogonal projection onto the line where the vertex lies on the line
+/// within that tolerance, or where the stored point misses the vertex by more
+/// than [`OFF_RANGE_FACTOR`] times the vertex's distance from the line. Where
+/// the projections would leave the range unordered, every stored parameter is
+/// kept. Each end whose vertex lies off the line beyond the tolerance is
+/// noted.
 pub(crate) fn project_edge(
     edge: &mut cadmpeg_ir::topology::Edge,
     linear: f64,
@@ -331,6 +339,7 @@ pub(crate) fn project_edge(
     let stored = range.get();
     let mut parameters = stored;
     let mut projected = 0;
+    // Each end off the line, and whether its projection supersedes it.
     let mut off = Vec::new();
     for (end, found) in ends.into_iter().enumerate() {
         let Some((vertex, point)) = found else {
@@ -343,30 +352,37 @@ pub(crate) fn project_edge(
             .tolerance
             .map_or(linear, PositiveLength::get)
             .max(vertex.tolerance.map_or(linear, PositiveLength::get));
-        if point.distance(at(parameters[end])) <= tolerance {
+        let miss = point.distance(at(parameters[end]));
+        if miss <= tolerance {
             continue;
         }
         let t =
             (point.x - origin.x) * d.x + (point.y - origin.y) * d.y + (point.z - origin.z) * d.z;
-        if point.distance(at(t)) > tolerance {
-            off.push(end);
+        let from_line = point.distance(at(t));
+        if from_line > tolerance {
+            let supersedes = miss > OFF_RANGE_FACTOR * from_line;
+            off.push((end, supersedes));
+            if !supersedes {
+                continue;
+            }
         }
         parameters[end] = t;
         projected += 1;
     }
     let ordered = parameters.iter().all(|t| t.is_finite()) && parameters[0] <= parameters[1];
-    let retained = !ordered;
-    if retained {
-        parameters = stored;
-    } else {
+    if ordered {
         out.projected = projected;
+    } else {
+        parameters = stored;
     }
-    out.notes
-        .extend(off.into_iter().map(|end| Note::LineEndpointOffCarrier {
-            edge: edge.id.as_str().to_owned(),
-            end,
-            retained,
-        }));
+    out.notes.extend(
+        off.into_iter()
+            .map(|(end, supersedes)| Note::LineEndpointOffCarrier {
+                edge: edge.id.as_str().to_owned(),
+                end,
+                retained: !(supersedes && ordered),
+            }),
+    );
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
         .map_err(CodecError::malformed)?;
     Ok(out)
