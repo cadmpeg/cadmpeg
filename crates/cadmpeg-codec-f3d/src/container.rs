@@ -859,8 +859,9 @@ pub(crate) fn scan_for_write<'a>(
     scan_in(ctx, root, None, ScanScope::Write, None, 1)
 }
 
-/// During standalone decode the context owns the binary BREP views.
-/// The shorter design arena owns all other retained entry buffers.
+/// Stored entries borrow the source image. Expanded history streams live
+/// through state projection, while the other expanded entries can drop
+/// with the design scan.
 pub(crate) struct ProjectionBuffers<'design, 'history> {
     pub(crate) design: &'design DecodeArena,
     pub(crate) history: &'history DecodeArena,
@@ -893,6 +894,13 @@ struct InspectedBrep {
 }
 
 impl InspectedBrep {
+    fn has_history(&self) -> bool {
+        self.kernel
+            .as_ref()
+            .and_then(KernelFraming::asm_header)
+            .is_some_and(|header| header.metadata.has_history_partition())
+    }
+
     fn solved<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
         self.kernel
             .as_ref()
@@ -1078,7 +1086,9 @@ fn scan_in<'a, 'h: 'a>(
                         solved = Some(bytes);
                         None
                     }
-                    Payload::Expanded(bytes) if is_brep => {
+                    Payload::Expanded(bytes)
+                        if framing.as_ref().is_some_and(InspectedBrep::has_history) =>
+                    {
                         let stored = buffers.history.alloc(bytes);
                         buffers.breps.insert(name.clone(), stored);
                         Some(stored)
@@ -1118,9 +1128,26 @@ fn scan_in<'a, 'h: 'a>(
                         })
                     } else if let Some(buffers) = buffers.as_deref_mut() {
                         if is_brep {
-                            let view = archive.open(ctx, &file.name)?;
-                            buffers.breps.insert(name.clone(), view.window());
-                            Ok(Some(view))
+                            if role == ContainerRole::BrepSmbh
+                                || file.compression == cadmpeg_container::ZipCompression::Stored
+                            {
+                                let view = archive.open(ctx, &file.name)?;
+                                buffers.breps.insert(name.clone(), view.window());
+                                Ok(Some(view))
+                            } else {
+                                let view = ctx.with_arena(buffers.design, |local| {
+                                    archive.open(local, &file.name)
+                                })?;
+                                let facts = inspect_brep(view.window());
+                                if facts.has_history() {
+                                    buffers.breps.insert(
+                                        name.clone(),
+                                        buffers.history.alloc(view.window().into()),
+                                    );
+                                }
+                                framing = Some(facts);
+                                Ok(Some(view))
+                            }
                         } else {
                             ctx.with_arena(buffers.design, |local| {
                                 archive.open(local, &file.name).map(Some)

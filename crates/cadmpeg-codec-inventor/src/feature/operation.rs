@@ -214,6 +214,12 @@ pub(crate) enum Operation {
         op: BodyBoolean,
         solid: bool,
     },
+    Coil {
+        profile: ProfileRead,
+        helix: Box<cadmpeg_ir::design::ops::swept::Helix>,
+        op: BodyBoolean,
+        options: cadmpeg_ir::design::options::NativeOptions,
+    },
     Revolve {
         profile: ProfileRead,
         origin: FinitePoint3,
@@ -258,10 +264,12 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
     },
     Thicken {
+        controls: Option<(u16, u16)>,
         faces: FaceRead,
         thickness: PositiveLength,
     },
     OffsetFaces {
+        unread_controls: bool,
         faces: FaceRead,
         distance: Length,
     },
@@ -466,6 +474,7 @@ impl Operation {
             Self::Stitch { .. }
             | Self::SplitFace { .. }
             | Self::Extrude { .. }
+            | Self::Coil { .. }
             | Self::Revolve { .. }
             | Self::Sweep { .. }
             | Self::Loft { .. }
@@ -504,6 +513,7 @@ impl Operation {
             Self::Pattern { .. } => OperationFamily::Pattern,
             Self::Stitch { .. } => OperationFamily::Knit,
             Self::Extrude { .. } => OperationFamily::Extrude,
+            Self::Coil { .. } => OperationFamily::HelicalSweep,
             Self::Revolve { .. } => OperationFamily::Revolve,
             Self::Sweep { .. } => OperationFamily::Sweep,
             Self::Loft { .. } => OperationFamily::Loft,
@@ -542,6 +552,10 @@ impl Operation {
                 | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
                 | Self::Thicken { .. }
+                | Self::OffsetFaces {
+                    unread_controls: true,
+                    ..
+                }
                 | Self::Thread { .. }
                 | Self::Unfold { .. }
                 | Self::Refold
@@ -623,6 +637,7 @@ impl Operation {
             | Self::MirrorBodies { .. } => "mirror",
             Self::Stitch { .. } => super::stitch::TAG,
             Self::Extrude { .. } => "extrude",
+            Self::Coil { .. } => "helical_sweep",
             Self::Revolve { .. } => "revolve",
             Self::Sweep { .. } => "sweep",
             Self::Loft { .. } => LOFT_TAG,

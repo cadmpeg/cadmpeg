@@ -2759,7 +2759,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let decoded = standalone(std::mem::take(&mut buffers.solved), ctx, &scan)?;
     let body_tails = projection_tails(ctx, &scan, &decoded);
     let histories = if ctx.wants(cadmpeg_core::decode::Product::StoredStates) {
-        crate::design_v11::states::HistoryBreps::from_scan(&scan, &buffers.breps)
+        crate::design_v11::states::HistoryBreps::from_scan(&scan, &buffers.breps, &decoded.records)
     } else {
         Ok(crate::design_v11::states::HistoryBreps::default())
     };

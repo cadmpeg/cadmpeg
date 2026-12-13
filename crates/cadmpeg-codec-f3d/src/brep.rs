@@ -247,7 +247,7 @@ pub(crate) fn decode(
 /// [`Brep::from_asm`] fails on the graph.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
@@ -270,7 +270,7 @@ pub(crate) fn decode_state(
 #[cfg(test)]
 pub(crate) fn decode_state_as_model(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
@@ -319,6 +319,7 @@ pub(crate) fn decode_text(
 /// Decode the topology, bounded curve caches, analytic measurements, and exact
 /// cacheless helix constructions used to bind ASM history. Free-form surface
 /// shapes remain unmaterialized.
+#[cfg(test)]
 pub(crate) fn decode_history_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -338,7 +339,7 @@ pub(crate) fn decode_history_topology(
 /// Decode a History subset against the complete state's subtype table.
 pub(crate) fn decode_history_with_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[&Record],
     bytes: &[u8],
     header: Option<&cadmpeg_asm::kernel_header::KernelHeader>,
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,

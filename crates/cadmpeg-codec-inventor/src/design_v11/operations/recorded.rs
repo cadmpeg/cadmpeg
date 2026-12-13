@@ -264,6 +264,21 @@ fn project(
             op,
             solid,
         } => return extrude(profile, *direction, origin, extent, *op, *solid, sketches),
+        Operation::Coil {
+            profile,
+            helix,
+            op,
+            options,
+        } => FeatureOperation::HelicalSweep(Box::new(new::HelicalSweep {
+            section: new::HelicalSection::Profile(selections::state_profile(
+                Some(profile),
+                sketches,
+            )?),
+            helix: (**helix).clone(),
+            output: swept::output(*op, Some(true)),
+            native_options: options.clone(),
+            source_settings: BTreeMap::default(),
+        })),
         Operation::Revolve {
             profile,
             origin,
@@ -370,8 +385,16 @@ fn project(
             direction,
             overrides,
         } => dressup::shell(removed, *thickness, *direction, overrides)?,
-        Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
-        Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
+        Operation::Thicken {
+            faces,
+            thickness,
+            controls,
+        } => dressup::thicken(faces, *thickness, *controls)?,
+        Operation::OffsetFaces {
+            faces,
+            distance,
+            unread_controls,
+        } => dressup::offset(faces, *distance, *unread_controls)?,
         Operation::MoveFaces {
             faces,
             direction,

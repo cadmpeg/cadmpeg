@@ -1070,6 +1070,7 @@ fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventor
     let feature = Feature {
         node: Node::feature(&source.identity, source.id(), 0, None).expect("node"),
         operation: Operation::Thicken {
+            controls: None,
             faces: FaceRead::Native(properties[0].id()),
             thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
         },
@@ -1145,6 +1146,7 @@ fn offset_thicken_fixture(ctx: &DecodeContext<'_>) -> (crate::feature::FeatureIn
         &mut feature,
         "thicken",
         Operation::OffsetFaces {
+            unread_controls: false,
             faces: FaceRead::Native(inventory.properties[0].id()),
             distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
         },

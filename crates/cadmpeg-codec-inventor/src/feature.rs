@@ -1180,6 +1180,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
         BOOLEAN_TYPE => Some(parse_boolean),
+        coil::EXTENT_TYPE => Some(coil::parse_extent),
         BOUNDARY_PATCH_TYPE => Some(parse_boundary_patch),
         SELECTION_LIST_TYPE => Some(parse_selection_list),
         hole::CENTERS_TYPE => Some(parse_hole_centers),
@@ -1909,6 +1910,9 @@ pub(crate) const THREAD_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 pub(crate) const THICKEN_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xec, 0xf4, 0x81, 0x72, 0x9c, 0x4d, 0x5f, 0x92, 0x5f, 0x21, 0x92, 0xb4, 0xa8, 0x30, 0x96, 0xac,
 ]));
+const THICKEN_SURFACE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
+    0x9e, 0xf0, 0x2c, 0xa8, 0xe0, 0x47, 0x86, 0x9b, 0xaa, 0x22, 0x23, 0x82, 0x3f, 0x55, 0x06, 0xd2,
+]));
 const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x12, 0x96, 0x3c, 0xb8, 0xd1, 0x11, 0x8a, 0x28, 0x60, 0x00, 0x8b, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ]));
@@ -2095,6 +2099,7 @@ pub(crate) enum FeatureFamily {
     Sweep,
     Loft,
     SurfaceLoft,
+    Coil,
     Revolve,
     Motion,
     Combine,
@@ -2114,11 +2119,12 @@ impl FeatureFamily {
             Self::Hole => &[HOLE_CLASS_ID],
             Self::Plate => &[PLATE_CLASS_ID],
             Self::Bend => &[sheet_metal::BEND_CLASS],
-            Self::Thicken => &[THICKEN_CLASS_ID],
+            Self::Thicken => &[THICKEN_CLASS_ID, THICKEN_SURFACE_CLASS_ID],
             Self::Shell => &[SHELL_CLASS_ID],
             Self::Sweep => &[loft_sweep::slots::SWEEP_CLASS],
             Self::Loft => &[loft_sweep::slots::LOFT_CLASS],
             Self::SurfaceLoft => &[loft_sweep::slots::SURFACE_LOFT_CLASS],
+            Self::Coil => &[coil::CLASS_ID],
             Self::Revolve => &[REVOLVE_CLASS_ID],
             Self::Motion => &[
                 motion::MOVE_CLASS_ID,
@@ -2159,6 +2165,7 @@ impl FeatureFamily {
             Self::Sweep => 15,
             Self::Loft => 13,
             Self::SurfaceLoft => 6,
+            Self::Coil => 19,
             Self::Revolve => 17,
             Self::Motion if source.properties.references().len() == 13 => 8,
             Self::Motion => 0,
@@ -2183,6 +2190,7 @@ impl FeatureFamily {
             Self::Sweep,
             Self::Loft,
             Self::SurfaceLoft,
+            Self::Coil,
             Self::Revolve,
             Self::Motion,
             Self::Combine,
@@ -2657,6 +2665,9 @@ pub(crate) fn project(
                                 )
                             }
                         }
+                        FeatureFamily::Coil => {
+                            coil::project(ctx, feature, label, &index, &mut revolve_losses)
+                        }
                         FeatureFamily::Revolve => {
                             project_revolve(ctx, feature, label, &index, &mut revolve_losses)
                         }
@@ -2724,7 +2735,9 @@ pub(crate) fn project(
                             .note(),
                     );
                 }
-                if label.is_some_and(|label| label.class_id() == THICKEN_CLASS_ID) {
+                if label.is_some_and(|label| {
+                    [THICKEN_CLASS_ID, THICKEN_SURFACE_CLASS_ID].contains(&label.class_id())
+                }) {
                     let reason = indexed_thicken_operation(feature, &index, inventory)
                         .err()
                         .unwrap_or(thicken::NativeReason::Result);
@@ -3231,6 +3244,7 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
             FeatureFamily::Sweep => "Sweep".into(),
             FeatureFamily::Loft => "Loft".into(),
             FeatureFamily::SurfaceLoft => "LoftSurface".into(),
+            FeatureFamily::Coil => "Coil".into(),
             FeatureFamily::Revolve => "Revolve".into(),
             FeatureFamily::Motion => NATIVE_CLASSES
                 .iter()
@@ -4521,9 +4535,11 @@ pub(crate) fn thicken_operand_losses(
         .iter()
         .filter(|node| match node.operation(nodes.operations) {
             Some(Operation::Thicken { .. }) => true,
-            Some(Operation::OffsetFaces { faces, .. }) => {
-                !matches!(faces, FaceRead::Historical { .. })
-            }
+            Some(Operation::OffsetFaces {
+                faces,
+                unread_controls,
+                ..
+            }) => *unread_controls || !matches!(faces, FaceRead::Historical { .. }),
             Some(_) => false,
             None => node.native(nodes.operations) == Some("Thicken"),
         })
@@ -4531,9 +4547,38 @@ pub(crate) fn thicken_operand_losses(
     if count == 0 {
         return Vec::new();
     }
-    vec![crate::loss::InventorLossCode::FeatureThickenOperandsNative.note(format!(
+    let mut losses = vec![crate::loss::InventorLossCode::FeatureThickenOperandsNative.note(format!(
         "{count} Inventor Thicken operation(s) retain native face selections or construction operands."
-    ))]
+    ))];
+    if nodes.nodes.iter().any(|node| {
+        matches!(
+            node.operation(nodes.operations),
+            Some(
+                Operation::Thicken {
+                    controls: Some(_),
+                    ..
+                } | Operation::OffsetFaces {
+                    unread_controls: true,
+                    ..
+                }
+            )
+        )
+    }) {
+        losses.push(crate::loss::InventorLossCode::FeatureThickenControlsNative.note("Thicken slots 4, 7, 10, 17 and numeric slot 12 and enumeration slots 13, 14 retain native values; their construction meanings are unresolved. Join and cut target-body selections remain unread.".to_owned()));
+        losses.push(crate::loss::InventorLossCode::FeatureThickenAutomaticBlendingNative.note("Thicken slot 16 retains automatic blending in native options; the neutral operation has no blending field.".to_owned()));
+    }
+    if nodes.nodes.iter().any(|node| {
+        matches!(
+            node.operation(nodes.operations),
+            Some(Operation::OffsetFaces {
+                unread_controls: true,
+                ..
+            })
+        )
+    }) {
+        losses.push(crate::loss::InventorLossCode::FeatureThickenSurfaceOutputNative.note("Thicken surface output retains the slot-1 operation value in native options on the neutral face offset.".to_owned()));
+    }
+    losses
 }
 
 fn indexed_thicken_operation(
@@ -4589,7 +4634,18 @@ fn project_thicken(
     inventory: &FeatureInventory,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let operation = indexed_thicken_operation(source, index, inventory).ok()?;
-    let result = match feature_result(ctx, source, 15, index)? {
+    let projected = if source.properties.references()[15].index() == 0 {
+        let body = slot_property(source, 11, index)?;
+        charged_result(
+            ctx,
+            &source.identity,
+            vec![cadmpeg_core::text::NonBlankString::new(body.id())?],
+            body.id(),
+        )
+    } else {
+        feature_result(ctx, source, 15, index)
+    };
+    let result = match projected? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };

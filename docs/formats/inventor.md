@@ -1037,7 +1037,11 @@ Feature-label class identifier `ecf481729c4d5f925f2192b4a83096ac` identifies Thi
 
 A selection-list member of type `68888bbfd11105af000847b00524dc09` contains the versioned content header, a face-collection reference, and a parameter reference, then ends. The two references form the eight-byte Thicken selection tail. Control records in slots 13 and 14 use the feature-enumeration grammar.
 
-Slot 6 supplies the thickness length in internal centimetres. Slot 12 supplies a dimensionless value. Both parameters use the ownership rules of section 11. Part-operation value 3 selects a solid join, and value 2 selects a cut. Slot 0 supplies the selected support geometry through a selection list. Each non-null selection reference resolves in the same PmDc segment and identifies a native selection-property record.
+In segment major version 20, slot 6 is null. Slot 0 contains one selection wrapper whose face collection supplies all selected faces. The wrapper parameter equals the parameter of the sole feature dimension in slot 9. This length parameter supplies the distance and its expression binding. Slot 2 selects the negative direction when true and the positive direction when false. Slot 3 selects symmetric thickness when true; the distance is the total thickness, split equally on both sides. Slot 16 selects automatic blending. Part-operation values 1, 2, and 3 select new body, cut, and join respectively. The result collection is in slot 15.
+
+Feature-label class identifier `9ef02ca8e047869baa2223823f5506d2` identifies the surface-output form of Thicken. Part-operation value 5 selects surface output as a new sheet body. Slot 11 supplies the result surface-body wrapper and slot 15 is null. The wrapper parameter supplies the signed face offset, with direction from slot 2.
+
+In the other admitted forms, slot 6 supplies the thickness length in internal centimetres. Slot 12 supplies a dimensionless value. Both parameters use the ownership rules of section 11. Part-operation value 3 selects a solid join, and value 2 selects a cut. Slot 0 supplies the selected support geometry through a selection list. Each non-null selection reference resolves in the same PmDc segment and identifies a native selection-property record.
 
 In segment major versions 19 and 25, the following control tuple defines an in-place forward face offset:
 
@@ -1123,17 +1127,27 @@ The generated body node has label class `5bb87e87ac4a0f14d314ef89ad8b5a7f`. It h
 
 Feature-label class `da1419b4d211dad0600012a99dccefb0` identifies Coil. Its owner uses the generic feature record grammar of this section. In segment major version 19, its type-2 property vector has 20 slots. The slots select these property records:
 
-| Slot | Property record |
+| Slot | Property record and role |
 | --- | --- |
-| 0 | Part-operation enumeration |
-| 1 | Boundary patch |
-| 2 | Work axis |
-| 3, 4, 10, 13 | Boolean |
-| 5 | Property reference |
-| 6, 7, 8, 9, 11, 12, 14, 15 | Numeric parameter |
+| 0 | Part-operation enumeration: 1 new body, 2 cut, 3 join, 4 intersect |
+| 1 | Boundary patch; its profile selection resolves through the entity link |
+| 2 | Work axis; origin and span define the axis line in centimetres |
+| 3 | Boolean axis-direction control |
+| 4 | Rotation Boolean of type `9f8f2a40d21120e66000aaabc8433cb0`: true counterclockwise, false clockwise |
+| 5 | Coil extent selector |
+| 6 | Pitch parameter in centimetres |
+| 7 | Height parameter in centimetres |
+| 8 | Revolution parameter, dimensionless |
+| 9 | Taper-angle parameter in radians |
+| 10 | Flat-start Boolean |
+| 11, 12 | Start angular-span parameters in radians |
+| 13 | Flat-end Boolean |
+| 14, 15 | End angular-span parameters in radians |
 | 16, 17 | Null |
 | 18 | Feature dimensions |
-| 19 | Object collection |
+| 19 | Object collection of result-body wrappers |
+
+The rotation Boolean uses the Boolean grammar. The Coil extent selector has type `b80cb14fd21158d6600013a99dccefb0`. After the content header it stores `type_value:i16 = 3`, `value:u16`, and `terminal:u32 = 0`. The selector values are 0 for pitch and revolutions, 1 for revolutions and height, 2 for pitch and height, and 3 for spiral. The active parameters are slots 6 and 8, 7 and 8, 6 and 7, and 6 and 8 respectively. Inactive parameters remain stored. A numeric parameter retains its unit and formula references through section 11.
 
 ### 13.1 Feature history
 

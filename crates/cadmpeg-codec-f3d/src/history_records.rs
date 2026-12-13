@@ -28,11 +28,10 @@ pub(crate) struct AsmHistory {
     states: Vec<AsmDeltaState>,
     pub(crate) topology_scope: AsmTopologyScope,
     pub(crate) materialized: MaterializedTopologies,
-    /// Framing errors of the history records that
-    /// [`Self::retain_state_headers`] dropped, in record order.
-    framing_errors: Vec<String>,
+    /// Framing errors of the source records, in record order.
+    pub(crate) framing_errors: Vec<String>,
     pub(crate) changes: Vec<cadmpeg_asm::history::DeltaStateView<'static>>,
-    snapshot_edges: Vec<(u64, u64)>,
+    pub(crate) snapshot_edges: Vec<(u64, u64)>,
 }
 
 impl AsmHistory {
@@ -88,6 +87,7 @@ impl AsmHistory {
     /// Drops the bulletin boards and history records of every state and
     /// keeps the framing errors of the records. The source image holds the
     /// bytes of both verbatim.
+    #[cfg(test)]
     pub(crate) fn retain_state_headers(&mut self) {
         self.snapshot_edges = self.snapshot_records().collect();
         self.changes = self
@@ -117,6 +117,16 @@ impl AsmHistory {
             );
             state.bulletin_boards = Vec::new();
             state.records = Vec::new();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore_children(&mut self, children: Vec<AsmDeltaState>) {
+        self.framing_errors.clear();
+        self.release_selection_inputs();
+        for (state, child) in self.states.iter_mut().zip(children) {
+            state.records = child.records;
+            state.bulletin_boards = child.bulletin_boards;
         }
     }
 

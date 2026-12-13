@@ -39,7 +39,7 @@ pub(crate) struct CachedRecordArchive {
 }
 
 type TailRecords =
-    std::collections::HashMap<i64, crate::history::body_history_tail::records::TailRecord>;
+    crate::history::binding::FastMap<i64, crate::history::body_history_tail::records::TailRecord>;
 
 /// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
