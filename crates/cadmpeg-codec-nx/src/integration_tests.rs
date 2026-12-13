@@ -75,6 +75,7 @@ mod extract_face;
 mod intersection;
 mod nurbs;
 mod part_tolerances;
+mod skin_classes;
 mod swp104;
 mod symbolic_thread;
 mod topology;

@@ -14,7 +14,7 @@ use cadmpeg_ir::ArenaHome;
 use serde_json::Value;
 
 use super::item::{unknown_arena_message, ArenaTarget};
-use super::{read_input, sniff_kind, ArtifactKind};
+use super::{sniff_kind, ArtifactKind};
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
 /// One addressable JSON-array arena and its records.
@@ -66,11 +66,16 @@ impl RecordArgs {
 }
 
 impl CadirDocument {
-    /// Reads `path`, rejects reports and sidecars, and indexes every array arena.
-    pub(super) fn load(path: &Path, view: &str) -> Result<Self> {
-        let bytes = read_input(path)?;
-        reject_non_cadir(&bytes, path, view)?;
-        Self::from_bytes(&bytes, path)
+    /// Loads `path` as CADIR JSON, or decodes a native CAD file at design depth,
+    /// then indexes every array arena.
+    pub(super) fn open(
+        inputs: &cadmpeg_registry::InputCatalog,
+        path: &Path,
+        decode: &super::load::QueryDecodeArgs,
+        view: &str,
+    ) -> Result<Self, crate::application::refusal::ApplicationError> {
+        let bytes = super::load::load_cadir_bytes(inputs, path, decode, view)?;
+        Self::from_bytes(&bytes, path).map_err(crate::application::refusal::ApplicationError::from)
     }
 
     pub(super) fn from_bytes(bytes: &[u8], path: &Path) -> Result<Self> {

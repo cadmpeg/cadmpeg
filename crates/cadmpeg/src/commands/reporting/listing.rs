@@ -13,7 +13,7 @@ use std::path::Path;
 
 use cadmpeg_ir::report::Severity;
 
-use crate::application::artifact_store::FileDestination;
+use crate::application::artifact_store::ReportDestination;
 
 /// The kinds of note one section lists before it counts the rest.
 const KINDS_LISTED: usize = 12;
@@ -33,8 +33,11 @@ const MESSAGE_BYTES: usize = 960;
 pub(crate) struct FullReport<'a>(Option<&'a Path>);
 
 impl<'a> FullReport<'a> {
-    pub(crate) fn of(report: Option<&'a FileDestination>) -> Self {
-        Self(report.map(|report| report.path.as_path()))
+    pub(crate) fn of(report: Option<&'a ReportDestination>) -> Self {
+        Self(report.map(|report| match report {
+            ReportDestination::File(file) => file.path.as_path(),
+            ReportDestination::Stdout => Path::new("-"),
+        }))
     }
 }
 

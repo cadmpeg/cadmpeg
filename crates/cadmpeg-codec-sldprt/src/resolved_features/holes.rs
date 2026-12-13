@@ -9,6 +9,7 @@ use super::hole_profile::{
 use super::reference_geometry::{explicit_reference_plane_frame, reference_plane_frame_key};
 use super::scalars::{feature_object_name, FeatureObjectNames};
 use super::transforms::{component_sketch_marker_transform, MarkerTransform};
+use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::Sketch;
@@ -1381,10 +1382,10 @@ pub(super) fn feature_block_in<'h>(
 fn resolved_support_component_frame(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
+    source: Option<u32>,
     [context_start, start, end]: [usize; 3],
 ) -> Option<(Point3, Vector3, Vector3)> {
-    let source = plane_index.profile_source(context_start, start, end)?;
-    let reference = plane_frames.get(&source)?;
+    let reference = plane_frames.get(&source?)?;
     if reference.u_axis_source != SketchPlaneUAxisSource::ResolvedSupportPlane {
         return None;
     }
@@ -1404,7 +1405,9 @@ pub(super) fn feature_input_sketch_marker_transform(
     quantum: f64,
     principal: bool,
 ) -> Option<MarkerTransform> {
-    if resolved_support_component_frame(plane_frames, plane_index, interval).is_some() {
+    let [context_start, start, end] = interval;
+    let source = plane_index.profile_source(context_start, start, end);
+    if resolved_support_component_frame(plane_frames, plane_index, source, interval).is_some() {
         Some(MarkerTransform::identity())
     } else {
         component_sketch_marker_transform(sketch, quantum, principal)
@@ -1488,9 +1491,8 @@ fn feature_input_sketch_frame_with_cache(
         payload,
         plane_frames,
         plane_index,
-        context_start,
-        start,
-        end,
+        &[],
+        [context_start, start, end],
     )
     .map(|support| support.frame)
 }
@@ -1510,16 +1512,69 @@ impl SupportFrame {
             binding: PlaneBinding::Stored,
         }
     }
+
+    /// Whether a record of the interval read gave the frame, rather than an
+    /// assumption of open item DI-73.
+    fn settled(self) -> bool {
+        matches!(
+            self.binding,
+            PlaneBinding::Stored | PlaneBinding::Principal(_)
+        )
+    }
 }
 
+/// The support frame of the profile `[start, end)`. A frame that its own
+/// records do not settle (open item DI-73) gives way to the frame of the
+/// `moCompRefPlane_c` object that the profile's `sgSketch` plane pointer names
+/// (`pointers`, §2.3), where that object's own records settle one.
 pub(super) fn feature_input_support_frame_with_cache(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
+    pointers: &[SketchPlanePointer],
+    [context_start, start, end]: [usize; 3],
+) -> Option<SupportFrame> {
+    let support = own_support_frame(
+        cached_lane,
+        payload,
+        plane_frames,
+        plane_index,
+        [context_start, start, end],
+        Inheritance::Inherited,
+    );
+    if support.is_some_and(SupportFrame::settled) {
+        return support;
+    }
+    pointed_plane(pointers, start, end)
+        .and_then(|plane| {
+            own_support_frame(
+                cached_lane,
+                payload,
+                plane_frames,
+                plane_index,
+                [plane.start, plane.start, plane.end],
+                Inheritance::Own {
+                    feature: plane.feature,
+                },
+            )
+        })
+        .filter(|pointed| pointed.settled())
+        .or(support)
+}
+
+/// The support frame that the plane records of `[start, end)` give: its
+/// principal-plane component records, then its plane reference, component
+/// frame records or explicit frame. `inheritance` says whether a reference of
+/// the preceding object from `context_start`, or the lane default, stands in
+/// for a reference the interval lacks.
+fn own_support_frame(
+    cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
+    payload: &[u8],
+    plane_frames: &HashMap<u32, SketchPlaneFrame>,
+    plane_index: &CompactReferencePlaneIndex,
+    [context_start, start, end]: [usize; 3],
+    inheritance: Inheritance,
 ) -> Option<SupportFrame> {
     if let Some((frame, plane)) =
         principal_profile_frame(plane_frames, plane_index, context_start, start, end)
@@ -1529,15 +1584,44 @@ pub(super) fn feature_input_support_frame_with_cache(
             binding: PlaneBinding::Principal(plane),
         });
     }
-    reference_support_frame_with_cache(
+    scoped_reference_support_frame(
         cached_lane,
         payload,
         plane_frames,
         plane_index,
-        context_start,
-        start,
-        end,
+        [context_start, start, end],
+        inheritance,
     )
+}
+
+/// Where a profile's plane reference may come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inheritance {
+    /// The reference of the preceding object, then the lane default, stand in
+    /// for a reference the profile's own object lacks.
+    Inherited,
+    /// Only the records of the `moCompRefPlane_c` object that the interval
+    /// is; `feature` is the plane's feature number that the object stores,
+    /// which names the plane where no record of the object is read.
+    Own { feature: Option<u32> },
+}
+
+/// The one `moCompRefPlane_c` object that every `sgSketch` plane pointer
+/// read inside the profile `[start, end)` names (§2.3). A pointer that names
+/// no object the walk read to its end gives none.
+fn pointed_plane(pointers: &[SketchPlanePointer], start: usize, end: usize) -> Option<PlaneObject> {
+    let mut unique = None;
+    for pointer in pointers
+        .iter()
+        .filter(|pointer| (start..end).contains(&pointer.site))
+    {
+        let plane = pointer.plane?;
+        if unique.is_some_and(|named| named != plane) {
+            return None;
+        }
+        unique = Some(plane);
+    }
+    unique
 }
 
 /// The support frame that a profile's plane reference, component frame
@@ -1572,9 +1656,37 @@ pub(super) fn reference_support_frame_with_cache(
     start: usize,
     end: usize,
 ) -> Option<SupportFrame> {
-    if let Some(frame) =
-        resolved_support_component_frame(plane_frames, plane_index, [context_start, start, end])
-    {
+    scoped_reference_support_frame(
+        cached_lane,
+        payload,
+        plane_frames,
+        plane_index,
+        [context_start, start, end],
+        Inheritance::Inherited,
+    )
+}
+
+fn scoped_reference_support_frame(
+    cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
+    payload: &[u8],
+    plane_frames: &HashMap<u32, SketchPlaneFrame>,
+    plane_index: &CompactReferencePlaneIndex,
+    [context_start, start, end]: [usize; 3],
+    inheritance: Inheritance,
+) -> Option<SupportFrame> {
+    let source_route = match inheritance {
+        Inheritance::Inherited => plane_index.profile_source_route(context_start, start, end),
+        Inheritance::Own { feature } => plane_index
+            .reference_source(start, end)
+            .or(feature)
+            .map(|source| (source, SourceRoute::Profile)),
+    };
+    if let Some(frame) = resolved_support_component_frame(
+        plane_frames,
+        plane_index,
+        source_route.map(|(source, _)| source),
+        [context_start, start, end],
+    ) {
         return Some(SupportFrame::stored(frame));
     }
     if !plane_index.holds_plane_record(start, end) {
@@ -1585,37 +1697,35 @@ pub(super) fn reference_support_frame_with_cache(
             return Some(SupportFrame::stored(frame));
         }
     }
-    let reference = plane_index
-        .profile_source_route(context_start, start, end)
-        .and_then(|(source, route)| {
-            plane_frames.get(&source).copied().map(|reference| {
-                if source == 2
-                    && reference.u_axis_source == SketchPlaneUAxisSource::Native
-                    && reference.as_tuple()
-                        == super::compact_reference_planes::principal_sketch_frame(
-                            crate::classification::PrincipalPlane::Front,
-                        )
-                {
-                    if let Some(frame) = plane_index.preserved_principal_fallback(start, end) {
-                        return (
-                            SketchPlaneFrame::from_frame(frame, reference.u_axis_source),
-                            PlaneBinding::FrontFallback,
-                        );
-                    }
+    let reference = source_route.and_then(|(source, route)| {
+        plane_frames.get(&source).copied().map(|reference| {
+            if source == 2
+                && reference.u_axis_source == SketchPlaneUAxisSource::Native
+                && reference.as_tuple()
+                    == super::compact_reference_planes::principal_sketch_frame(
+                        crate::classification::PrincipalPlane::Front,
+                    )
+            {
+                if let Some(frame) = plane_index.preserved_principal_fallback(start, end) {
+                    return (
+                        SketchPlaneFrame::from_frame(frame, reference.u_axis_source),
+                        PlaneBinding::FrontFallback,
+                    );
                 }
-                let binding =
-                    if reference.principal == Some(crate::classification::PrincipalPlane::Top) {
-                        PlaneBinding::TopReference
-                    } else if route == SourceRoute::Profile {
-                        PlaneBinding::Stored
-                    } else {
-                        PlaneBinding::Borrowed {
-                            own_records: plane_index.holds_plane_record(start, end),
-                        }
-                    };
-                (reference, binding)
-            })
-        });
+            }
+            let binding = if reference.principal == Some(crate::classification::PrincipalPlane::Top)
+            {
+                PlaneBinding::TopReference
+            } else if route == SourceRoute::Profile {
+                PlaneBinding::Stored
+            } else {
+                PlaneBinding::Borrowed {
+                    own_records: plane_index.holds_plane_record(start, end),
+                }
+            };
+            (reference, binding)
+        })
+    });
     let component = plane_index.profile_component_frame(context_start, start, end);
     let explicit = || -> Option<(Point3, Vector3, Vector3)> {
         let (origin, normal, u_axis) = if let Some(cached) = cached_lane {
@@ -1720,12 +1830,13 @@ pub(crate) fn coplanar_plane_frames(
 }
 
 pub(super) fn sketch_feature_frames_with_cache(
-    cache: Option<&super::lane_cache::LaneScanCache<'_>>,
-    shared_plane_frames: Option<&HashMap<usize, HashMap<u32, SketchPlaneFrame>>>,
+    context: super::lane_cache::CachedLaneContext<'_, '_>,
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> HashMap<String, SupportFrame> {
+    let cache = context.cache;
+    let shared_plane_frames = context.plane_frames;
     let mut candidates = HashMap::<String, Option<SupportFrame>>::new();
     for lane in lanes {
         let cached = cache.and_then(|cache| cache.get(lane));
@@ -1765,9 +1876,8 @@ pub(super) fn sketch_feature_frames_with_cache(
                 &lane.native_payload,
                 plane_frames,
                 plane_index,
-                context_start,
-                start,
-                end,
+                context.sketch_planes(lane),
+                [context_start, start, end],
             ) else {
                 continue;
             };

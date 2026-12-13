@@ -574,6 +574,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         let cached_context = crate::resolved_features::lane_cache::CachedLaneContext {
             cache,
             plane_frames: Some(&shared_plane_frames),
+            exact: Some(exact),
         };
         let scoped_cached_lanes = crate::resolved_features::lane_cache::CachedLanes {
             lanes: scoped_lanes,

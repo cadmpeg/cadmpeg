@@ -389,16 +389,22 @@ impl ReplaySolves {
                 0
             }
         };
-        let previous = self
-            .shared
-            .blend_workers
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
-                Some(active + available(active))
-            })
-            .unwrap_or_else(|active| active);
+        let mut active = self.shared.blend_workers.load(Ordering::Relaxed);
+        let count = loop {
+            let count = available(active);
+            match self.shared.blend_workers.compare_exchange_weak(
+                active,
+                active + count,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break count,
+                Err(actual) => active = actual,
+            }
+        };
         BlendWorkers {
             active: &self.shared.blend_workers,
-            count: available(previous),
+            count,
         }
     }
 

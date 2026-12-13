@@ -561,6 +561,184 @@ fn unheld(report: &crate::report::export::ExportReport) -> Vec<&str> {
         .collect()
 }
 
+/// Each named output reports the feature it holds. `only` limits which
+/// definition keys report; an empty list reports every output.
+struct LoweringPerFile {
+    only: &'static [&'static str],
+}
+
+impl EncoderBackend for LoweringPerFile {
+    const FORMAT: FormatId = FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const DEFINITION_PER_FILE: bool = true;
+    type Target = DialectFree;
+    const TARGET: DialectFree = DialectFree;
+
+    fn plan_resolved(
+        &self,
+        _: &DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
+        use crate::report::export::{
+            FeatureLowering, FeatureOperationKind, FreezeBoundary, LoweringOutcome, LoweringReport,
+        };
+        let source = input.ir.design.features[0].id.clone();
+        let key = source.as_str().rsplit('#').next().unwrap_or("");
+        if !self.only.is_empty() && !self.only.contains(&key) {
+            return Ok(ExportBody::synthesized(
+                Vec::new(),
+                input.ir,
+                ArenaCoverage::Complete,
+                crate::codec::write::NativeDispositions::written(),
+            ));
+        }
+        let mut lowering = LoweringReport {
+            features: vec![FeatureLowering {
+                source_feature: source.clone(),
+                source_name: None,
+                source_operation: FeatureOperationKind::Unresolved(OperationFamily::Extrude),
+                outcome: LoweringOutcome::Frozen,
+                target_features: Vec::new(),
+            }],
+            freeze_boundaries: Vec::new(),
+        };
+        if source.as_str().ends_with("#part") {
+            lowering.freeze_boundaries.push(FreezeBoundary {
+                boundary_targets: vec![cadmpeg_core::text::NonBlankString::new("Part").unwrap()],
+                trigger_feature: source,
+                frozen_features: Vec::new(),
+                severed_parameters: Vec::new(),
+                severed_features: Vec::new(),
+                live_downstream_features: Vec::new(),
+            });
+        }
+        Ok(ExportBody::synthesized(
+            Vec::new(),
+            input.ir,
+            ArenaCoverage::Complete,
+            crate::codec::write::NativeDispositions::written(),
+        )
+        .with_lowering(lowering))
+    }
+}
+
+#[test]
+fn an_encode_set_keeps_every_outputs_lowering() {
+    let ir = two_file_document_with_records();
+    let names = two_names();
+    let plan = LoweringPerFile { only: &[] }
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap();
+    let lowering = plan.report().lowering().expect("merged lowering");
+    let features = lowering
+        .features
+        .iter()
+        .map(|row| row.source_feature.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        features,
+        ["test:design:feature#root", "test:design:feature#part"]
+    );
+    assert_eq!(lowering.freeze_boundaries.len(), 1);
+    assert_eq!(
+        lowering.freeze_boundaries[0].trigger_feature.as_str(),
+        "test:design:feature#part"
+    );
+    assert_eq!(
+        lowering.freeze_boundaries[0]
+            .boundary_targets
+            .iter()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+            .collect::<Vec<_>>(),
+        ["Part"]
+    );
+    assert_eq!(unreported_lowering(plan.report()), Vec::<&str>::new());
+}
+
+#[test]
+fn an_encode_set_keeps_a_lowering_that_only_a_later_output_reports() {
+    let ir = two_file_document_with_records();
+    let names = two_names();
+    let plan = LoweringPerFile { only: &["part"] }
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap();
+    let lowering = plan.report().lowering().expect("part lowering");
+    assert_eq!(
+        lowering
+            .features
+            .iter()
+            .map(|row| row.source_feature.as_str())
+            .collect::<Vec<_>>(),
+        ["test:design:feature#part"]
+    );
+    assert_eq!(
+        lowering.freeze_boundaries[0].trigger_feature.as_str(),
+        "test:design:feature#part"
+    );
+    assert_eq!(
+        unreported_lowering(plan.report()),
+        [
+            "the output \"assembly.out\" reports no lowering, and the lowering states the rows of \
+          the outputs that report one"
+        ]
+    );
+}
+
+/// The root output reports a lowering and the part output reports none.
+/// The merged lowering keeps the root rows, and the report names the part
+/// output as unreported.
+#[test]
+fn an_encode_set_keeps_a_lowering_that_only_an_earlier_output_reports() {
+    let ir = two_file_document_with_records();
+    let names = two_names();
+    let plan = LoweringPerFile { only: &["root"] }
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap();
+    let lowering = plan.report().lowering().expect("root lowering");
+    assert_eq!(
+        lowering
+            .features
+            .iter()
+            .map(|row| row.source_feature.as_str())
+            .collect::<Vec<_>>(),
+        ["test:design:feature#root"]
+    );
+    assert!(lowering.freeze_boundaries.is_empty());
+    assert_eq!(
+        unreported_lowering(plan.report()),
+        [
+            "the output \"part.out\" reports no lowering, and the lowering states the rows of the \
+          outputs that report one"
+        ]
+    );
+}
+
+/// No output reports a lowering. The report adds no note about an
+/// unreported lowering.
+#[test]
+fn an_encode_set_adds_no_unreported_lowering_note_when_no_output_reports_one() {
+    let ir = two_file_document_with_records();
+    let names = two_names();
+    let plan = LoweringPerFile { only: &["absent"] }
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap();
+    assert!(plan.report().lowering().is_none());
+    assert_eq!(unreported_lowering(plan.report()), Vec::<&str>::new());
+}
+
+/// The notes that name a written output which reported no lowering.
+fn unreported_lowering(report: &crate::report::export::ExportReport) -> Vec<&str> {
+    report
+        .notes
+        .iter()
+        .filter(|note| note.contains("reports no lowering"))
+        .map(String::as_str)
+        .collect()
+}
+
 /// The names of `assembly.out` and `part.out` for [`two_file_document`].
 fn two_names() -> OutputNames {
     OutputNames::from([

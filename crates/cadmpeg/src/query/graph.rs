@@ -24,7 +24,7 @@ const DEFAULT_MAX_PATHS: usize = 10_000;
 /// Input selection for `query graph`.
 #[derive(Debug, Args)]
 pub(crate) struct GraphArgs {
-    /// JSON file, or `-` for standard input.
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
     /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
     /// `design`, or `process`, `native.<codec>.<arena>`, or bare `<arena>` as
@@ -56,6 +56,9 @@ pub(crate) struct GraphArgs {
     /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection.
+    #[command(flatten)]
+    decode: super::load::QueryDecodeArgs,
 }
 
 #[derive(Clone, Debug)]
@@ -74,11 +77,18 @@ struct WalkOutcome {
     truncated: bool,
 }
 
-/// Runs `query graph` against one CADIR document.
-pub(super) fn run(args: &GraphArgs) -> Result<()> {
+/// Runs `query graph` against one CADIR document or native CAD file.
+pub(super) fn run(
+    inputs: &cadmpeg_registry::InputCatalog,
+    args: &GraphArgs,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    let mut doc = CadirDocument::open(inputs, &args.file, &args.decode, "graph")?;
+    project(args, &mut doc).map_err(crate::application::refusal::ApplicationError::from)
+}
+
+fn project(args: &GraphArgs, doc: &mut CadirDocument) -> Result<()> {
     let output = args.output.mode();
     let target = ArenaTarget::parse(&args.arena)?;
-    let mut doc = CadirDocument::load(&args.file, "graph")?;
     let (start_nodes, errors) = doc.select_records(&target, args.records.selection())?;
     if !args.reverse && args.hops > 0 && args.max_paths > 0 && !start_nodes.is_empty() {
         doc.index_ids();
@@ -86,7 +96,7 @@ pub(super) fn run(args: &GraphArgs) -> Result<()> {
 
     let follow = args.follow.as_deref();
     let outcome = walk(
-        &doc,
+        doc,
         &start_nodes,
         args.hops,
         follow,

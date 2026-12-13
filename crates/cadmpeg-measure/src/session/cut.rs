@@ -98,10 +98,15 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
                 return None;
             }
             let item_used = local_pass.used();
-            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                total.checked_add(item_used).filter(|total| *total <= spare)
-            })
-            .ok()?;
+            let mut total = used.load(Ordering::Relaxed);
+            loop {
+                let next = total.checked_add(item_used).filter(|next| *next <= spare)?;
+                match used.compare_exchange_weak(total, next, Ordering::Relaxed, Ordering::Relaxed)
+                {
+                    Ok(_) => break,
+                    Err(actual) => total = actual,
+                }
+            }
             ahead.finish(position, marker.mark(item, &result));
             Some((result, slice_exhausted, item_used))
         });

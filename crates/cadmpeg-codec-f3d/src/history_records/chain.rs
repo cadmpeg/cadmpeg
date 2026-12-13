@@ -46,6 +46,7 @@ type TailRecords =
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
+    unique_state_ids: OnceLock<bool>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
     tail_records: Option<TailRecords>,
@@ -307,10 +308,7 @@ fn replace_key_runs<'a, R: Clone + 'a>(
     set: impl IntoIterator<Item = (i64, &'a [R])>,
     removed: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    let run = |family: &[R], target: i64| {
-        let start = family.partition_point(|row| key(row) < target);
-        start..start + family[start..].partition_point(|row| key(row) <= target)
-    };
+    let mut cursor = 0;
     let mut set = set.into_iter().peekable();
     let mut removed = removed.iter().copied().peekable();
     let mut resized = Vec::new();
@@ -329,7 +327,12 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         if remove {
             removed.next();
         }
-        let run = run(family, target);
+        let start = cursor + family[cursor..].partition_point(|row| key(row) < target);
+        cursor = start;
+        while cursor < family.len() && key(&family[cursor]) == target {
+            cursor += 1;
+        }
+        let run = start..cursor;
         if remove && run.is_empty() {
             return Err(AsmTransitionError::RemovedRowAbsent);
         }
@@ -1452,16 +1455,30 @@ impl AsmHistory {
         &self.validity_and_retained(order).0
     }
 
-    /// State indexes of the bound chain, oldest first.
-    pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
-        let order = self
-            .materialized
+    fn bound_chain_newest_first(&self) -> Option<&[usize]> {
+        self.materialized
             .order
             .get_or_init(|| self.bound_chain())
             .as_ref()
             .ok()?
-            .as_ref()?;
-        Some(order.iter().rev().copied().collect())
+            .as_deref()
+    }
+
+    /// State indexes of the bound chain, newest first, if the chain is valid
+    /// and every state holds a distinct `state_id`.
+    pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
+        let order = self.bound_chain_newest_first()?;
+        let unique = *self.materialized.unique_state_ids.get_or_init(|| {
+            let mut seen = HashSet::with_capacity(self.states.len());
+            self.states.iter().all(|state| seen.insert(state.state_id))
+        });
+        unique.then_some(order)
+    }
+
+    /// State indexes of the bound chain, oldest first.
+    pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
+        self.bound_chain_newest_first()
+            .map(|order| order.iter().rev().copied().collect())
     }
 
     /// Drop cached materializations except the state at `index`.
@@ -1476,6 +1493,20 @@ impl AsmHistory {
                 cache.forget(ordinal);
             }
         }
+    }
+
+    pub(crate) fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {
+        let cache = self
+            .materialized
+            .states
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if position.is_multiple_of(CHECKPOINT_SPACING) {
+            if let Some(topology) = cache.get(index) {
+                cache.checkpoint(index, &topology);
+            }
+        }
+        cache.recent.retain(|&(ordinal, _)| ordinal == index);
     }
 
     /// Materialize the member state at `index` by applying its transitions to
@@ -1508,7 +1539,9 @@ impl AsmHistory {
         else {
             return;
         };
-        cache.forget(order[older]);
+        if !cache.checkpoints.contains_key(&order[older]) {
+            cache.forget(order[older]);
+        }
         let mut materialized = Arc::try_unwrap(base).unwrap_or_else(|shared| (*shared).clone());
         let slice = &order[position..older];
         reserve_topology_prefix(&self.states, slice, &mut materialized);
@@ -1656,6 +1689,8 @@ impl AsmHistory {
         requested: &std::collections::HashSet<i64>,
         entities: &std::collections::HashSet<i64>,
     ) -> AsmIdentityMemberships {
+        use crate::history::binding::{FastBuildHasher, FastMap};
+        type Slots = HashSet<i64, FastBuildHasher>;
         const KINDS: [AsmHistoricalEntityKind; 12] = [
             AsmHistoricalEntityKind::Body,
             AsmHistoricalEntityKind::Region,
@@ -1681,7 +1716,7 @@ impl AsmHistory {
             return AsmIdentityMemberships::default();
         };
         let (validity, retained) = self.validity_and_retained(order);
-        let mut tracked = entities.clone();
+        let mut tracked: Slots = entities.iter().copied().collect();
         if !requested.is_empty() {
             for &index in order.iter().rev() {
                 if !validity[index] {
@@ -1696,8 +1731,8 @@ impl AsmHistory {
                 }
             }
         }
-        let mut active: [HashSet<i64>; 12] = std::array::from_fn(|_| HashSet::new());
-        let mut selected: HashMap<i64, i64> = HashMap::new();
+        let mut active: [Slots; 12] = std::array::from_fn(|_| Slots::default());
+        let mut selected = FastMap::default();
         let mut result = AsmIdentityMemberships::default();
         let mut available = 0;
         for &index in order.iter().rev() {

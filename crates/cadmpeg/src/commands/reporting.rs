@@ -12,7 +12,7 @@ use cadmpeg_ir::SourceFidelity;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::application::artifact_store::{FileDestination, SidecarPersistOutcome};
+use crate::application::artifact_store::{ReportDestination, SidecarPersistOutcome};
 use crate::application::refusal::ConversionRefusal;
 use crate::application::transcoder::{EmittedArtifact, ExportEmission};
 
@@ -209,10 +209,15 @@ pub(super) enum CommandReportBody<'a> {
         load: crate::application::document::LoadReports<'a>,
         check_report: Option<&'a ValidationReport>,
         export: Option<&'a ExportReport>,
+        /// Set on a convert dry-run. Absent on every other report.
+        dry_run: Option<bool>,
+        /// Paths the dry-run would write. Empty when the dry-run names no file.
+        planned_outputs: Option<&'a [String]>,
     },
     Refused(
         &'a ConversionRefusal,
         Option<crate::application::document::LoadReports<'a>>,
+        bool,
     ),
 }
 
@@ -223,6 +228,10 @@ pub(super) struct Reports<'a> {
     load: crate::application::document::LoadReports<'a>,
     check_report: Option<&'a ValidationReport>,
     export: Option<&'a ExportReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dry_run: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    planned_outputs: Option<&'a [String]>,
 }
 
 impl CommandReportBody<'_> {
@@ -233,12 +242,16 @@ impl CommandReportBody<'_> {
                 load,
                 check_report,
                 export,
+                dry_run,
+                planned_outputs,
             } => Payload::Ok(Reports {
                 load: *load,
                 check_report: *check_report,
                 export: *export,
+                dry_run: *dry_run,
+                planned_outputs: *planned_outputs,
             }),
-            Self::Refused(refusal, load) => {
+            Self::Refused(refusal, load, dry_run) => {
                 let reports = refusal.evidence().reports;
                 Payload::Refused(
                     Reports {
@@ -249,6 +262,8 @@ impl CommandReportBody<'_> {
                         }),
                         check_report: reports.check,
                         export: reports.export,
+                        dry_run: dry_run.then_some(true),
+                        planned_outputs: None,
                     },
                     refusal,
                 )
@@ -259,7 +274,7 @@ impl CommandReportBody<'_> {
 
 pub(super) fn write_command_report(
     input: &Path,
-    output: Option<&FileDestination>,
+    output: Option<&ReportDestination>,
     command: &'static str,
     body: CommandReportBody<'_>,
 ) -> Result<()> {
@@ -310,20 +325,48 @@ pub(super) fn print_export_emission(
         }
         EmittedArtifact::Stdout => {}
     }
-    if let Some(cause) = emission.report.synthesis_cause() {
+    write_export_notes(&mut writer, &emission.report, full)?;
+    writer.flush()
+}
+
+/// Planned output paths and export losses for a convert dry-run.
+pub(super) fn print_dry_run(
+    writer: &mut impl Write,
+    report: &ExportReport,
+    outputs: &[std::path::PathBuf],
+    full: FullReport<'_>,
+) -> io::Result<()> {
+    let mut writer = io::BufWriter::new(writer);
+    if outputs.is_empty() {
+        writeln!(writer, "planned output: none")?;
+    } else {
+        for output in outputs {
+            writeln!(writer, "planned output {}", output.display())?;
+        }
+    }
+    write_export_notes(&mut writer, report, full)?;
+    writer.flush()
+}
+
+fn write_export_notes(
+    writer: &mut impl Write,
+    report: &ExportReport,
+    full: FullReport<'_>,
+) -> io::Result<()> {
+    if let Some(cause) = report.synthesis_cause() {
         writeln!(
             writer,
             "note: {} file synthesized from the document; {cause}",
-            emission.report.format()
+            report.format()
         )?;
     }
-    if !emission.report.losses.is_empty() {
-        writeln!(writer, "{} export losses:", emission.report.format())?;
-        if write_losses(&mut writer, &emission.report.losses)? {
-            listing::write_full_report(&mut writer, full)?;
+    if !report.losses.is_empty() {
+        writeln!(writer, "{} export losses:", report.format())?;
+        if write_losses(writer, &report.losses)? {
+            listing::write_full_report(writer, full)?;
         }
     }
-    writer.flush()
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -418,7 +461,7 @@ pub(crate) fn payload_report_json<P: ReportBody>(
 
 pub(crate) fn write_json_report<P: ReportBody>(
     input: &Path,
-    output: Option<&FileDestination>,
+    output: Option<&ReportDestination>,
     command: &'static str,
     payload: &P,
 ) -> Result<()> {
@@ -427,7 +470,7 @@ pub(crate) fn write_json_report<P: ReportBody>(
 
 pub(crate) fn write_payload_report<P: ReportBody>(
     input: &Path,
-    output: Option<&FileDestination>,
+    output: Option<&ReportDestination>,
     command: &'static str,
     payload: &Payload<'_, P>,
 ) -> Result<()> {
@@ -443,18 +486,38 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     {
         report.input_path = Some(std::fs::canonicalize(input)?);
     }
-    output.write_with(input, |writer| {
-        cadmpeg_core::finite_json::write_pretty_json_erased(
-            None,
-            cadmpeg_core::finite_json::JsonFloats::Canonical,
-            None,
-            &mut *writer,
-            &|serializer| report.serialize(serializer),
-        )
-        .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
-        Ok(writer.write_all(b"\n")?)
-    })?;
-    eprintln!("wrote report {}", output.path.display());
+    write_report_text(input, output, &report)
+}
+
+/// Writes the JSON report and a trailing newline.
+fn write_report_text<P: ReportBody>(
+    input: &Path,
+    output: &ReportDestination,
+    report: &CommandReport<'_, P>,
+) -> Result<()> {
+    let mut bytes = Vec::new();
+    cadmpeg_core::finite_json::write_pretty_json_erased(
+        None,
+        cadmpeg_core::finite_json::JsonFloats::Canonical,
+        None,
+        &mut bytes,
+        &|serializer| report.serialize(serializer),
+    )
+    .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
+    bytes.push(b'\n');
+    let label = match output {
+        ReportDestination::Stdout => {
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(&bytes)?;
+            stdout.flush()?;
+            Path::new("-")
+        }
+        ReportDestination::File(file) => {
+            file.write_with(input, |writer| Ok(writer.write_all(&bytes)?))?;
+            file.path.as_path()
+        }
+    };
+    eprintln!("wrote report {}", label.display());
     Ok(())
 }
 

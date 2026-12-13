@@ -776,10 +776,14 @@ fn reserve_history_binding(
             let left = remaining_retained_bytes.checked_sub(estimate)?;
             if let Some(pool) = pool {
                 use std::sync::atomic::Ordering::Relaxed;
-                pool.fetch_update(Relaxed, Relaxed, |available| {
-                    available.checked_sub(estimate)
-                })
-                .ok()?;
+                let mut available = pool.load(Relaxed);
+                loop {
+                    let next = available.checked_sub(estimate)?;
+                    match pool.compare_exchange_weak(available, next, Relaxed, Relaxed) {
+                        Ok(_) => break,
+                        Err(actual) => available = actual,
+                    }
+                }
             }
             Some(left)
         })
