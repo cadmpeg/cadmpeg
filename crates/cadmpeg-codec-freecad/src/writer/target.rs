@@ -32,7 +32,7 @@ use crate::persistence::Vocabulary;
 ///
 /// The retained-document path patches the retained `Document.xml` and
 /// constructs no other; schema-4 construction ([`plan`]) applies only to an
-/// input with no retained archive entry and at least one body. So the only
+/// input without a retained document. The only
 /// dialect this path can deliver is the one the retained document declares, and a request for another row is
 /// written as that dialect (§3.4, Refusals). Only [`resolve`] and
 /// [`retained_baseline`] build one: its fields are private, so a `Resolution`
@@ -102,27 +102,44 @@ impl<'a> Resolution<'a> {
 
 const BASELINE_UNAVAILABLE: &str =
     "the retained FCStd archive entries hold no readable Document.xml, and schema-4 \
-     construction needs an input with no retained archive entry and at least one body, so \
+     construction needs a neutral model or design, so \
      the target cannot be written";
 const PATCH_ONLY: &str =
     "a document with a retained FCStd archive entry is written by patching its Document.xml, \
      not by schema-4 construction, so it is written as the dialect the retained document \
      declares";
 
-/// Patch an available `FCStd` graph, or construct schema 4 from neutral topology
-/// when the input has no retained `FCStd` graph or is a geometry-depth decode
-/// with bodies.
+/// Choose the retained graph, the design history, or neutral topology once.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
-    if input.ir.native.namespace("fcstd").is_none_or(|namespace| {
-        !input.ir.geometry.bodies.is_empty()
-            && (input.ir.scope() == DecodeDepth::Geometry.scope()
-                || namespace.arenas().get("entries").is_none_or(Vec::is_empty))
-    }) {
-        return super::synthesis::plan(input, resolved);
+    let ir = input.ir;
+    let namespace = ir.native.namespace("fcstd");
+    let geometry_only =
+        ir.scope() == DecodeDepth::Geometry.scope() && !ir.geometry.bodies.is_empty();
+    let retained = namespace.is_some_and(|ns| {
+        ns.arenas()
+            .get("entries")
+            .is_some_and(|entries| !entries.is_empty())
+    });
+    if geometry_only || !retained {
+        if ir.scope() == DecodeDepth::Container.scope() {
+            return Err(resolved.unavailable(BASELINE_UNAVAILABLE));
+        }
+        if *resolved.target_id() != FcstdDialect::Schema4.id() {
+            return Err(resolved.unavailable(
+                "FCStd construction writes schema 4. Other rows require a retained document.",
+            ));
+        }
+        if super::parametric::has_history(ir) {
+            return super::parametric::plan(ir);
+        }
+        if namespace.is_some() && ir.geometry.bodies.is_empty() {
+            return Err(resolved.unavailable(BASELINE_UNAVAILABLE));
+        }
+        return super::synthesis::plan(input);
     }
     let (resolution, written_row) = resolve(ctx, input.ir, resolved)?;
     let baseline = admit_unedited(ctx, input.ir, input.fidelity)?;
