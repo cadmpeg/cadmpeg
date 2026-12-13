@@ -3,7 +3,7 @@
 
 mod schema;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -3587,44 +3587,58 @@ fn unbound_topology(
         return Ok(counts);
     }
     let payload = crate::brep::parse_reference_payload(&name, view)?;
-    if !indexed {
-        if let Some(tables) = crate::brep::Tables::from_shape(&payload) {
-            for shape in tables.tshapes.iter() {
-                let kind = match shape.kind() {
-                    crate::brep::TextShapeKind::Vertex => "Vertex",
-                    crate::brep::TextShapeKind::Edge => "Edge",
-                    crate::brep::TextShapeKind::Face => "Face",
-                    _ => continue,
-                };
-                counts.insert(kind, 1);
-            }
-        }
+    let Some(tables) = crate::brep::Tables::from_shape(&payload) else {
         return Ok(counts);
-    }
-    let payload = ShapePayloadRecord {
-        id: crate::native::native_child_id("shape-payload", &property.id, &name),
-        property: property.id.clone(),
-        entry: crate::native::native_id("entry", &name),
-        payload,
     };
-    let occurrences = crate::topology_transfer::transfer(
-        ctx,
-        &mut CadIr::empty(),
-        &[payload],
-        std::slice::from_ref(property),
-        &mut Vec::new(),
-    )?;
-    let mut indices = HashMap::<_, BTreeSet<_>>::new();
-    for occurrence in occurrences {
-        indices
-            .entry(occurrence.indexed_name)
-            .or_default()
-            .insert(occurrence.source_index);
+    match placed_counts(ctx, tables) {
+        Ok(counts) => Ok(counts),
+        Err(crate::brep::location_identity::LocationIdentityError::Decode(error)) => Err(error),
+        // The full topology transfer also withholds a shape whose placements
+        // exceed the location identity bound.
+        Err(crate::brep::location_identity::LocationIdentityError::Bounded) => Ok(counts),
     }
-    for (kind, indices) in indices {
-        if indices.iter().copied().eq(1..=indices.len()) {
-            counts.insert(kind, indices.len());
+}
+
+/// A color index names a shape at a location. Walk those pairs directly
+/// without emitting intermediate bodies, surfaces or appearance bindings.
+fn placed_counts(
+    ctx: &DecodeContext<'_>,
+    tables: crate::brep::Tables<'_>,
+) -> Result<HashMap<&'static str, usize>, crate::brep::location_identity::LocationIdentityError> {
+    use crate::brep::location_identity::LocationIdentity;
+    use crate::brep::TextShapeKind;
+    use std::rc::Rc;
+
+    let locations = tables.location_identities(ctx)?;
+    let mut counts = HashMap::new();
+    let mut visited = HashSet::new();
+    let mut stack = vec![(tables.roots.iter(), Rc::new(LocationIdentity::identity()))];
+    while let Some((uses, parent)) = stack.last_mut() {
+        let Some(child) = uses.next() else {
+            stack.pop();
+            continue;
+        };
+        let local = locations
+            .get(usize::from(child.location))
+            .ok_or_else(|| CodecError::malformed("missing display location"))?;
+        let placement = if local.term_count() == 0 {
+            Rc::clone(parent)
+        } else {
+            Rc::new(parent.compose(ctx, local)?)
+        };
+        if !visited.insert((child.shape, Rc::clone(&placement))) {
+            continue;
         }
+        ctx.charge_entities(1, "read FreeCAD display occurrence")?;
+        let shape = tables.tshapes.resolve(child.shape)?;
+        stack.push((shape.children.iter(), placement));
+        let kind = match shape.kind() {
+            TextShapeKind::Vertex => "Vertex",
+            TextShapeKind::Edge => "Edge",
+            TextShapeKind::Face => "Face",
+            _ => continue,
+        };
+        *counts.entry(kind).or_default() += 1;
     }
     Ok(counts)
 }
