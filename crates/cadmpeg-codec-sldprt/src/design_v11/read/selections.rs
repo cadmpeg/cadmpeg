@@ -19,6 +19,7 @@ use crate::resolved_features::names::payload_classes;
 use crate::resolved_features::projections::{
     operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
+use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -32,6 +33,7 @@ pub(in crate::design_v11) struct Hops {
     /// The slot of the active configuration.
     active: Option<usize>,
     by_vector: HashMap<String, Vec<Vec<u32>>>,
+    tag_classes: LaneTagClasses,
 }
 
 impl Hops {
@@ -45,6 +47,7 @@ impl Hops {
         losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut by_vector = HashMap::new();
+        let mut tag_classes = LaneTagClasses::new();
         for lane in lanes {
             if lane.edge_selections.is_empty() && lane.surface_selections.is_empty() {
                 continue;
@@ -65,7 +68,15 @@ impl Hops {
                 .faces
                 .iter()
                 .map(|identity| identity.values.as_slice());
-            let (mut hops, contradicted) = selection_hops(lane, declared, faces);
+            let read = selection_hops(lane, declared, faces);
+            let (mut hops, contradicted) = (read.hops, read.contradicted);
+            tag_classes.insert(
+                lane.id.clone(),
+                read.classes
+                    .into_iter()
+                    .map(|(tag, class)| (tag, class.to_owned()))
+                    .collect(),
+            );
             if !contradicted.is_empty() {
                 losses.push(SldprtLossCode::DesignHopClassJoinContradicted.note(format!(
                     "Lane {} uses declaration-order classes for tags {contradicted:?} that contradict the face-list join.", lane.id
@@ -82,7 +93,16 @@ impl Hops {
                 }
             }
         }
-        Self { active, by_vector }
+        Self {
+            active,
+            by_vector,
+            tag_classes,
+        }
+    }
+
+    /// The class each identity-hop tag of a lane names, by lane id.
+    pub(in crate::design_v11) fn tag_classes(&self) -> &LaneTagClasses {
+        &self.tag_classes
     }
 }
 
