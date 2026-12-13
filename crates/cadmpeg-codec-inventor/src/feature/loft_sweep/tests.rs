@@ -114,11 +114,21 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
-        crate::loss::InventorLossCode::FeatureSweepPathNative.kind()
+        crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.kind()
     );
     assert!(losses[0]
         .message
         .starts_with("Retained 1 Inventor sweep path(s) as stored straight wire edges"));
+    assert!(losses[0].message.contains(
+        "the chain order and travel direction run from the stored first edge, and the tangents are the chord directions"
+    ));
+    let mixed = native_path_losses([&operations[0], &wire[0]]);
+    assert_eq!(mixed.len(), 2);
+    assert_eq!(
+        mixed[0].code,
+        crate::loss::InventorLossCode::FeatureSweepPathNative.kind()
+    );
+    assert_eq!(mixed[1].code, losses[0].code);
 }
 
 fn header(version: u8) -> Vec<u8> {

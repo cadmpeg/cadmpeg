@@ -88,8 +88,8 @@ pub(crate) fn native_path_losses<'a>(
         )));
     }
     if wire_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
-            "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the edges join no sketch curve or model edge (DE-06)."
+        losses.push(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
+            "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
         )));
     }
     losses
