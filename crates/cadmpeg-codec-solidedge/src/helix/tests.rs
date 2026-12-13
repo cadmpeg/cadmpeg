@@ -539,8 +539,8 @@ fn combined_pitch_options_select_constant_pitch() {
     let HelixShape::Helix {
         law:
             Some(HelixLaw::PitchHeight {
-                pitch: Dimension::Literal(pitch),
-                height: Dimension::Literal(height),
+                pitch: Some(Dimension::Literal(pitch)),
+                height: Some(Dimension::Literal(height)),
             }),
         ..
     } = &sweep_of(&result).helix.shape

@@ -342,15 +342,15 @@ fn helix(
         )
     } else {
         HelixLaw::PitchHeight {
-            pitch: positive_length(pitch, "pitch")?,
-            height: positive_length(
+            pitch: Some(positive_length(pitch, "pitch")?),
+            height: Some(positive_length(
                 if combined_pitch {
                     pitch * turns
                 } else {
                     height
                 },
                 "height",
-            )?,
+            )?),
         }
     };
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
