@@ -118,14 +118,6 @@
 
 **Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
 
-### DR-XXXX. Topology proxy selections
-
-**Question.** Which faces does a `CLSID_JMTopologyProxy` object select, how does an edge proxy select a curved edge, where does a thin wall with several open faces store the faces after the first, and how does a proxy name the topology of its creating feature?
-
-**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer or the open faces of a thin wall. A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
-
-**Need.** A thin wall with two open faces whose volume shows both, and a chamfer on an edge that a cut created.
-
 ### DR-1027. Tapped hole with counterbore
 
 **Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
