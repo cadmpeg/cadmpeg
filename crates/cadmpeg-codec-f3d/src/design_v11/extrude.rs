@@ -12,7 +12,8 @@ use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, LimitOffset, NativeOption, NativeOptions, SymmetricMeasure, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{
@@ -29,8 +30,8 @@ use super::read::Read;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
+    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
@@ -234,6 +235,12 @@ pub(super) fn extrude(
     let groups = source.read.groups(source.scope).iter().copied();
     let faces = LimitGroups::read(prologue, groups);
     let mut native_options = NativeOptions::new();
+    if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:through_all_target_option"),
+            NativeOption::Integer(Dimension::Literal(1)),
+        );
+    }
     let profile = profile(source);
     let Extent {
         reversed,
@@ -494,17 +501,13 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
 
 /// The bodies that an extrusion or a revolution acts on.
 pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
-    let bodies = |role| {
+    let bodies = |group: &&Group| {
         matches!(
-            role,
+            group.role(),
             DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-        )
+        ) || participant_group(operation, group, source)
     };
-    let held = source
-        .read
-        .groups(source.scope)
-        .iter()
-        .any(|group| bodies(group.role()));
+    let held = source.read.groups(source.scope).iter().any(bodies);
     if operation == DesignExtrudeOperation::NewBody {
         if held {
             source.unstated("the bodies of a new body");
@@ -518,7 +521,67 @@ pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>
         }
         return Targets::unread(Anchor::Input);
     }
-    Targets::Selected(source.role_members(bodies, "the target bodies"))
+    let records = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| bodies(group))
+        .flat_map(|group| group.members().iter().map(|member| member.value))
+        .collect::<std::collections::BTreeSet<_>>();
+    let unverified = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| participant_group(operation, group, source))
+        .flat_map(|group| {
+            crate::design::feature_project::reverse_normal::unverified_bodies(
+                source.scope,
+                group,
+                source.read.index.design_types,
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureExtrudeParticipantBodyUnverified,
+            format_args!(
+                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+            ),
+        );
+    }
+    Targets::Selected(source.records(records, "the target bodies"))
+}
+
+fn participant_group(
+    operation: DesignExtrudeOperation,
+    group: &Group,
+    source: &Source<'_>,
+) -> bool {
+    operation == DesignExtrudeOperation::Cut
+        && source.scope.extrude_prologue().is_some_and(|prologue| {
+            matches!(
+                prologue.extent(),
+                Some(
+                    DesignExtrudeExtent::OneSidedThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAll
+                        | DesignExtrudeExtent::SymmetricThroughAll
+                        | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAllToFace
+                )
+            )
+        })
+        && LimitGroups::shape(group)
+        && !group.members().is_empty()
+        && group.members().iter().all(|member| {
+            source.read.entity(source.scope, member.value).is_none()
+                && source.read.face(source.scope, member.value).is_none()
+        })
+        && crate::design::feature_project::reverse_normal::foreign_bodies(
+            source.scope,
+            group,
+            source.read.index.design_types,
+        )
+        .is_empty()
 }
 
 pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
@@ -565,6 +628,25 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
             ..
         } => Some(direction_face_extend_values[1]),
         DesignExtrudePrologue::LegacyDistance { .. } => None,
+    }
+}
+
+/// The symmetric reading named by the measurement word, or by the same
+/// legacy reading that [`F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed`]
+/// charges when the word is absent.
+fn symmetric_measure(prologue: DesignExtrudePrologue, source: &Source<'_>) -> SymmetricMeasure {
+    let each_side = match prologue.distance_tail() {
+        Some(tail) => tail.measurement == DesignExtrudeMeasurement::EachSide,
+        None => {
+            let indexed = !source.held("AlongDistance").is_empty();
+            source.scope.assumes_symmetric_distance_each_side(indexed)
+                || prologue.side_extent_discriminators() == Some([1, 1])
+        }
+    };
+    if each_side {
+        SymmetricMeasure::PerSide
+    } else {
+        SymmetricMeasure::Total
     }
 }
 
@@ -665,7 +747,7 @@ fn extent(
                 reversed: distance_reversed,
                 span: Some(Span::Symmetric {
                     amount,
-                    measure: None,
+                    measure: Some(symmetric_measure(prologue, source)),
                 }),
                 sides: Sides::Symmetric,
             };
@@ -896,6 +978,12 @@ fn origin(
 fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mut Vec<LossNote>) {
     use DesignExtrudeExtent as Form;
     let feature = &source.feature;
+    if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
+        losses.push(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed.note(format!(
+            "Extrude {feature} assumes target option 1 preserves both through-all terminations and the independent side taper angles, including the control-word-2 spelling (DR-1197)."
+        )));
+    }
+
     if let Some(edges) = source.read.swept_edges(source.scope) {
         losses.push(
             F3dLossCode::FeatureExtrudeSurfaceProfileAssumed.note(format!(
@@ -904,19 +992,28 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
             )),
         );
     }
-    match prologue.extent() {
+    if matches!(
+        prologue.extent(),
         Some(
             Form::OneSidedDistance
-            | Form::TwoSidedDistanceThroughAll
-            | Form::TwoSidedThroughAllToFace,
-        ) => {
-            let groups = source.read.groups(source.scope);
-            if groups.iter().any(|group| LimitGroups::shape(group)) {
-                losses.push(F3dLossCode::FeatureExtrudeAuxiliarySelectionNative.note(format!(
-                    "Extrude {feature} retains an auxiliary selection in its native scope (DR-328)."
-                )));
-            }
-        }
+                | Form::TwoSidedDistance
+                | Form::SymmetricDistance
+                | Form::OneSidedThroughAll
+                | Form::TwoSidedThroughAll
+                | Form::SymmetricThroughAll
+                | Form::TwoSidedDistanceThroughAll
+                | Form::TwoSidedThroughAllToFace
+        )
+    ) && source.read.groups(source.scope).iter().any(|group| {
+        LimitGroups::shape(group) && !participant_group(prologue.operation(), group, source)
+    }) {
+        losses.push(
+            F3dLossCode::FeatureExtrudeAuxiliarySelectionNative.note(format!(
+                "Extrude {feature} retains an auxiliary selection in its native scope (DR-328)."
+            )),
+        );
+    }
+    match prologue.extent() {
         Some(
             Form::TwoSidedTargetToDistanceOptionZero
             | Form::TwoSidedToTargetsOptionZero

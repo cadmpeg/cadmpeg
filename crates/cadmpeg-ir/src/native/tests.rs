@@ -1204,7 +1204,7 @@ fn field_reads_report_invalid_stored_text_without_panicking() {
     ] {
         let record = NativeRecord {
             id: id.clone(),
-            json: json.into(),
+            text: json.into(),
             depth: 1,
         };
         let NativeConvertError::ReadRecord {
@@ -1222,7 +1222,7 @@ fn field_reads_report_invalid_stored_text_without_panicking() {
     for json in ["null", "[]", "1", r#""text""#] {
         let record = NativeRecord {
             id: id.clone(),
-            json: json.into(),
+            text: json.into(),
             depth: 1,
         };
         assert!(matches!(
@@ -1261,4 +1261,39 @@ fn map_constructor_renders_the_same_canonical_json_as_serde() {
     let copied = record.fields().unwrap();
     assert_eq!(copied, fields);
     assert_eq!(copied["a\"key"][5].as_f64().unwrap().to_bits(), 0);
+}
+
+#[test]
+fn stored_text_drops_only_an_unescaped_leading_id() {
+    let ctx = super::test_ctx();
+    for (id, json, inline) in [
+        (
+            "test:native:record#plain",
+            r#"{"id":"test:native:record#plain","a":[1,{"b":null}]}"#,
+            false,
+        ),
+        (
+            "test:native:record#bare",
+            r#"{"id":"test:native:record#bare"}"#,
+            false,
+        ),
+        (
+            "test:native:re\"cord#quoted",
+            r#"{"id":"test:native:re\"cord#quoted","a":1}"#,
+            true,
+        ),
+    ] {
+        let record = NativeRecord::from_canonical_flat(&ctx, id, json.to_owned(), 3).unwrap();
+        assert_eq!(record.text.starts_with(super::ID_MEMBER), inline, "{id}");
+        assert_eq!(record.id(), id);
+        assert_eq!(record.full_text(), json);
+        assert_eq!(record.text_len(), json.len());
+        assert_eq!(serde_json::to_string(&record).unwrap(), json);
+        assert_eq!(record.field("id"), None);
+        let fields = record.fields().unwrap();
+        assert!(!fields.contains_key("id"));
+        let rebuilt = NativeRecord::new(crate::ids::Identity::new(id).unwrap(), fields).unwrap();
+        assert_eq!(rebuilt.full_text(), json);
+        assert_eq!(rebuilt.text, record.text);
+    }
 }

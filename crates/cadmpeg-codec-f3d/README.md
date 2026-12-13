@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for archive metadata without B-rep decoding, or `DecodeDepth::Geometry` for geometry and products without design intent. `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for archive metadata without B-rep decoding, or `DecodeDemand::at(DecodeDepth::Geometry)` for geometry and products without design intent. `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
 
 ### Parallel `.f3z` decoding
 

@@ -69,7 +69,10 @@ impl ReadFeature {
                 " is retained natively but has no neutral semantics",
             )
         };
-        let message = ["FCStd design operation ", &self.kind, suffix].concat();
+        let message = format!(
+            "FCStd design object {:?} operation {}{suffix}",
+            self.object, self.kind
+        );
         Some(super::document_loss(code, message, Some(&self.object)))
     }
 }

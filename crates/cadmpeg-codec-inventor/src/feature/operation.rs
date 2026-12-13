@@ -219,6 +219,7 @@ pub(crate) enum Operation {
         origin: FinitePoint3,
         direction: NonzeroVector3,
         angle: PositiveAngle,
+        symmetric: bool,
         op: BodyBoolean,
         unread_control: bool,
     },
@@ -250,6 +251,8 @@ pub(crate) enum Operation {
         flip: bool,
     },
     Shell {
+        direction: Option<u16>,
+        overrides: Vec<(FaceRead, PositiveLength, String)>,
         removed: FaceRead,
         thickness: PositiveLength,
     },
@@ -298,6 +301,9 @@ pub(crate) enum Operation {
     },
     Bend(Box<Bend>),
     /// A corner of a bend that changes no body.
+    CornerSeam {
+        edges: EdgeRead,
+    },
     Corner {
         bend: FeatureId,
     },
@@ -359,14 +365,26 @@ impl Operation {
         }
     }
 
-    pub(crate) fn faces_mut(&mut self) -> Option<&mut FaceRead> {
+    pub(crate) fn all_faces(&self) -> Vec<&FaceRead> {
+        let mut faces: Vec<_> = self.faces().into_iter().collect();
+        if let Self::Shell { overrides, .. } = self {
+            faces.extend(overrides.iter().map(|(faces, _, _)| faces));
+        }
+        faces
+    }
+
+    pub(crate) fn faces_mut(&mut self) -> Vec<&mut FaceRead> {
         match self {
-            Self::Shell { removed: faces, .. }
-            | Self::Thicken { faces, .. }
+            Self::Shell {
+                removed, overrides, ..
+            } => std::iter::once(removed)
+                .chain(overrides.iter_mut().map(|(faces, _, _)| faces))
+                .collect(),
+            Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
             | Self::MoveFaces { faces, .. }
-            | Self::Thread { face: faces, .. } => Some(faces),
-            _ => None,
+            | Self::Thread { face: faces, .. } => vec![faces],
+            _ => Vec::new(),
         }
     }
 
@@ -443,6 +461,7 @@ impl Operation {
             | Self::Wall { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
+            | Self::CornerSeam { .. }
             | Self::Corner { .. }
             | Self::Unfold { .. }
             | Self::Refold => {}
@@ -479,6 +498,7 @@ impl Operation {
             Self::Wall { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
+            | Self::CornerSeam { .. }
             | Self::Corner { .. }
             | Self::Unfold { .. }
             | Self::Refold => OperationFamily::SheetMetal,
@@ -590,6 +610,7 @@ impl Operation {
             Self::Wall { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
             Self::Bend(_) => "sheet_metal_bend",
+            Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",
             Self::Refold => "sheet_metal_refold",

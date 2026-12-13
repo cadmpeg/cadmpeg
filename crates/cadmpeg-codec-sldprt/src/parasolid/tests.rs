@@ -262,7 +262,10 @@ fn parasolid_stream_header_is_parsed() {
     let f = synthetic_sldprt();
     let scan = crate::test_support::container::scan(&f);
     let site = container::select_active_parasolid_site(&scan).expect("active parasolid");
-    assert_eq!(site.header.schema.value(), "SCH_SW_33103_11000");
+    assert_eq!(
+        site.header.schema.value(),
+        crate::test_support::parasolid::BODY_SCHEMA
+    );
     assert!(site.header.description.contains("partition"));
     let container::Section::Block(block) = site.section else {
         panic!("synthetic native block selected as compound stream");
@@ -495,10 +498,10 @@ fn parasolid_does_not_split_at_an_unframed_interior_signature() {
 fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     let description = b"boundary_polyline mesh";
     let schema = b"SCH_3201255_32001_13006";
-    let mut stream = b"PS\0\0".to_vec();
-    stream.extend(u16::try_from(description.len()).unwrap().to_be_bytes());
+    let mut stream = b"PS".to_vec();
+    stream.extend(u32::try_from(description.len()).unwrap().to_be_bytes());
     stream.extend(description);
-    stream.push(u8::try_from(schema.len()).unwrap());
+    stream.extend(u32::try_from(schema.len()).unwrap().to_be_bytes());
     stream.extend(schema);
     stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
     stream.extend(6u32.to_be_bytes());
@@ -515,7 +518,7 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     )
     .unwrap();
     assert!(
-        crate::parasolid::control_vertices::control_vertices(&ctx, &stream, &header)
+        crate::parasolid::control_vertices::construction_curve(&ctx, &stream, &header)
             .unwrap()
             .is_none()
     );
@@ -561,7 +564,7 @@ fn stream_header_states_no_stream_for_truncated_framing() {
         );
     }
     let mut overrun = valid.clone();
-    overrun[4..6].copy_from_slice(&u16::MAX.to_be_bytes());
+    overrun[2..6].copy_from_slice(&u32::MAX.to_be_bytes());
     assert!(crate::parasolid::stream_header(&overrun).unwrap().is_none());
     let schema_at = valid
         .windows(4)

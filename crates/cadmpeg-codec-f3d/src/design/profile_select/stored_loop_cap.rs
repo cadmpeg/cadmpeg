@@ -180,8 +180,8 @@ pub(super) fn resolve_stale(
     };
     if initial.regions.len() != 1
         || !initial.identity_unique
-        || initial.coincident
-        || initial.island_absence
+        || initial.assumptions.coincident
+        || initial.assumptions.island_absence
         || work.assumed_flags().into_iter().any(|assumed| assumed)
     {
         return Ok(None);

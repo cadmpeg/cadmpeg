@@ -632,6 +632,7 @@ fn target_profiles_cover_every_emitted_entity_form() {
         parameter_body: Vec::new(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     };
     for version in [IgesVersion::V5_1, IgesVersion::V5_2, IgesVersion::V5_3] {
         let entities = emitted_forms
@@ -684,6 +685,7 @@ fn target_profiles_cover_every_emitted_entity_form() {
         parameter_body: b"1,@R0@;".to_vec(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     };
     assert!(matches!(
         ensure_version_support(std::slice::from_ref(&single_constituent), IgesVersion::V4_0),
@@ -1044,6 +1046,7 @@ fn generated_parameter_layout_uses_its_own_input_allowance() {
         parameter_body,
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     };
     assert!(encode_file(
         &[entity],

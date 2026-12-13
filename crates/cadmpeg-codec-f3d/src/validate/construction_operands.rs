@@ -513,6 +513,24 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 {
                     group.role() == DesignOperandRole::ROLE_0X9 && group.extrude_role().is_none()
                 }
+                None if matches!(
+                    scope.kind(),
+                    crate::records::feature::scope::DesignFeatureKind::Rib
+                        | crate::records::feature::scope::DesignFeatureKind::Web
+                ) =>
+                {
+                    group.extrude_role().is_none()
+                        && scope.rib_operation().is_some_and(|rib| {
+                            let profile = rib
+                                .profile_groups
+                                .iter()
+                                .any(|profile| profile.value == group.record_index);
+                            (group.role() == DesignOperandRole::ROLE_0X21 && profile)
+                                || (group.role() == DesignOperandRole::BODIES_A
+                                    && rib.body_group.value == group.record_index
+                                    && group.members().len() == 1)
+                        })
+                }
                 None => false,
             };
             role_is_valid

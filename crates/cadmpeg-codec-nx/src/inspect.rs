@@ -7,8 +7,9 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::framing::node_kind::NodeKind;
-use crate::{container, decode, parasolid, topology};
+use crate::{container, decode, parasolid};
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::topology;
 
 /// Build the container summary: one entry per catalogued directory stream, plus
 /// one per embedded Parasolid stream, and the shared container notes.
@@ -81,7 +82,10 @@ pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecEr
             );
         }
         if stream.kind().is_parasolid() && stream.kind() != parasolid::StreamKind::Deltas {
-            let graph = topology::Graph::parse_source(&stream.inflated)?;
+            let graph = topology::Graph::parse_source(
+                &stream.inflated,
+                &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+            )?;
             for (kind, name) in [
                 (NodeKind::Body, "body"),
                 (NodeKind::Shell, "shell"),

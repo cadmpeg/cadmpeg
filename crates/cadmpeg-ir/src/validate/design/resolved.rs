@@ -4,7 +4,7 @@
 //! current state. Every check of a state's names, owners, members, instance
 //! bodies, poses, and closure runs against the resolved state.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -20,12 +20,12 @@ use crate::design::refs::{EntityRef, RecordRef};
 use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::index::identities::IdentitySet;
-use crate::index::ModelIndex;
+use crate::index::{FastBuildHasher, ModelIndex};
 use crate::process::state::ProcessState;
 use crate::report::check::{Check, Finding};
 use crate::schema::EntitySchema;
 use crate::topology::ChildLists;
-use state::{Closure, State};
+use state::{Checks, Closure, State};
 use state_topology::StateRules;
 use walk::{Bottom, Forest, Stored};
 
@@ -151,15 +151,18 @@ struct Located<'a> {
     index: usize,
 }
 
+/// Topology records by identity.
+type Records<'a> = HashMap<&'a str, Located<'a>, FastBuildHasher>;
+
 /// The records that a current state's bodies reach, and their name entries.
 struct Extent<'a> {
-    records: BTreeMap<&'a str, Located<'a>>,
+    records: Records<'a>,
     names: BTreeMap<&'a EntityRef, &'a NameEntry>,
 }
 
 /// Each record of `topology`, by identity, keeping the first of a repeated one.
-fn locate(topology: &Topology) -> BTreeMap<&str, Located<'_>> {
-    let mut located = BTreeMap::new();
+fn locate(topology: &Topology) -> Records<'_> {
+    let mut located = Records::default();
     for (arena, id, index) in records(topology) {
         located.entry(id).or_insert(Located {
             arena,
@@ -173,7 +176,7 @@ fn locate(topology: &Topology) -> BTreeMap<&str, Located<'_>> {
 struct Resolver<'a, 'c, 'd> {
     ctx: &'c DecodeContext<'d>,
     index: &'c DesignRecords<'a>,
-    geometry: BTreeMap<&'a str, Located<'a>>,
+    geometry: Records<'a>,
     children: ChildLists<'a>,
 }
 
@@ -241,7 +244,7 @@ impl<'a> Resolver<'a, '_, '_> {
         &self,
         bodies: impl IntoIterator<Item = &'a BodyId>,
     ) -> Result<Extent<'a>, CodecError> {
-        let mut records: BTreeMap<&'a str, Located<'a>> = BTreeMap::new();
+        let mut records = Records::default();
         let mut pending: Vec<&'a str> = bodies
             .into_iter()
             .filter_map(|body| {
@@ -296,7 +299,7 @@ pub(crate) fn leaves_state(
 /// The ids of every `Topology` of the document: the current geometry's and
 /// those of the deltas of `deltas`.
 fn topology_ids<'a>(
-    geometry: &BTreeMap<&'a str, Located<'a>>,
+    geometry: &Records<'a>,
     deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
 ) -> BTreeSet<&'a str> {
     let mut topology: BTreeSet<&str> = geometry.keys().copied().collect();
@@ -310,6 +313,7 @@ pub(super) fn check_resolved_states(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     ids: &ModelIndex<'_>,
+    workers: usize,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir;
@@ -368,53 +372,64 @@ pub(super) fn check_resolved_states(
     );
     let closure = Closure {
         ctx,
-        topology: &topology,
-        ids,
+        checks: Some(Checks {
+            topology: &topology,
+            ids,
+        }),
     };
     let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_evaluations(evaluations);
-    let mut found: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
-    forest.walk(
-        ctx,
-        |bottom| resolver.bottom(&closure, bottom),
-        |at, record, state| {
-            let (Stored::Evaluation(evaluation), Some(delta)) = (record, record.delta()) else {
-                return Ok(());
-            };
-            let id = evaluation.id.as_str();
-            let findings = &mut found[at];
-            let applied = state.apply(&closure, delta, Some((id, &mut *findings)))?;
-            for body in &unproduced {
-                if state.holds(Arena::Body, body.as_str()) {
-                    super::error(
-                        findings,
-                        id,
-                        crate::rule!(
-                            "design.evaluation-states-unproduced-body",
-                            "evaluation states unproduced body {}",
-                            body.as_str()
-                        ),
-                    );
+    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
+    let (found, stored) = rules.run(workers, &mut ruled, |checks| {
+        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
+        let mut stored: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
+        forest.walk(
+            ctx,
+            |bottom| resolver.bottom(&closure, bottom),
+            |at, record, state| {
+                let (Stored::Evaluation(evaluation), Some(delta)) = (record, record.delta()) else {
+                    return Ok(());
+                };
+                let id = evaluation.id.as_str();
+                let findings = &mut found[at];
+                let applied = state.apply(&closure, delta, Some((id, &mut *findings)))?;
+                for body in &unproduced {
+                    if state.holds(Arena::Body, body.as_str()) {
+                        super::error(
+                            findings,
+                            id,
+                            crate::rule!(
+                                "design.evaluation-states-unproduced-body",
+                                "evaluation states unproduced body {}",
+                                body.as_str()
+                            ),
+                        );
+                    }
                 }
-            }
-            let root = Some(evaluation.scope.as_str());
-            check_entries(index, state, root, moved, id, findings);
-            check_closure(state, id, findings);
-            let caches = evaluation.status == EvaluationStatus::Current;
-            rules.check(state, &applied, id, caches, findings)?;
-            check_stored_bodies(index, evaluation, state, findings);
-            Ok(())
-        },
-    )?;
-    findings.extend(found.into_iter().flatten());
+                let root = Some(evaluation.scope.as_str());
+                check_entries(index, state, root, moved, id, findings);
+                check_closure(state, id, findings);
+                let caches = evaluation.status == EvaluationStatus::Current;
+                checks.check(at, state, &applied, id, caches)?;
+                check_stored_bodies(index, evaluation, state, &mut stored[at]);
+                Ok(())
+            },
+        )?;
+        Ok((found, stored))
+    })?;
+    for ((found, ruled), stored) in found.into_iter().zip(ruled).zip(stored) {
+        findings.extend(found);
+        findings.extend(ruled);
+        findings.extend(stored);
+    }
     Ok(())
 }
 
 /// Every name entry of the current geometry names an entity of it.
 fn check_current_names(
     ir: &crate::document::CadIr,
-    geometry: &BTreeMap<&str, Located<'_>>,
+    geometry: &Records<'_>,
     findings: &mut Vec<Finding>,
 ) {
     for entity in ir.design.names.entries().keys() {
@@ -594,6 +609,7 @@ pub(in crate::validate) fn check_process_states<'a>(
     index: &DesignRecords<'a>,
     ids: &ModelIndex<'_>,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,
+    workers: usize,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir;
@@ -621,39 +637,51 @@ pub(in crate::validate) fn check_process_states<'a>(
     );
     let closure = Closure {
         ctx,
-        topology: &topology,
-        ids,
+        checks: Some(Checks {
+            topology: &topology,
+            ids,
+        }),
     };
     let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
-    let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
     let offset = ir.design.evaluations.len();
-    forest.walk(
-        ctx,
-        |bottom| resolver.bottom(&closure, bottom),
-        |at, record, state| {
-            let Some(delta) = record.delta() else {
-                return Ok(());
-            };
-            let Stored::Process(process) = record else {
-                state.apply(&closure, delta, None)?;
-                return Ok(());
-            };
-            let id = process.id.as_str();
-            let findings = &mut found[at - offset];
-            let applied = state.apply(&closure, delta, Some((id, &mut *findings)))?;
-            check_entries(index, state, scope(process), moved, id, findings);
-            check_closure(state, id, findings);
-            let caches = process.status == EvaluationStatus::Current;
-            rules.check(state, &applied, id, caches, findings)?;
-            Ok(())
-        },
-    )?;
-    findings.extend(found.into_iter().flatten().map(|finding| Finding {
-        check: Check::Process,
-        ..finding
-    }));
+    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+    let found = rules.run(workers, &mut ruled, |checks| {
+        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+        forest.walk(
+            ctx,
+            |bottom| resolver.bottom(&closure, bottom),
+            |at, record, state| {
+                let Some(delta) = record.delta() else {
+                    return Ok(());
+                };
+                let Stored::Process(process) = record else {
+                    state.apply(&closure, delta, None)?;
+                    return Ok(());
+                };
+                let id = process.id.as_str();
+                let findings = &mut found[at - offset];
+                let applied = state.apply(&closure, delta, Some((id, &mut *findings)))?;
+                check_entries(index, state, scope(process), moved, id, findings);
+                check_closure(state, id, findings);
+                let caches = process.status == EvaluationStatus::Current;
+                checks.check(at - offset, state, &applied, id, caches)?;
+                Ok(())
+            },
+        )?;
+        Ok(found)
+    })?;
+    findings.extend(
+        found
+            .into_iter()
+            .zip(ruled)
+            .flat_map(|(found, ruled)| found.into_iter().chain(ruled))
+            .map(|finding| Finding {
+                check: Check::Process,
+                ..finding
+            }),
+    );
     Ok(())
 }
 

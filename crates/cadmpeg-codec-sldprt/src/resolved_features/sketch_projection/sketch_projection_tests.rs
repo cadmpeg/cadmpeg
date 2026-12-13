@@ -224,7 +224,7 @@ fn slot_cycle_supplies_the_missing_cap_endpoints_and_center() {
 /// NURBS loop (1) whose poles leave the finite range when projected onto
 /// the face's diagonal sketch axes. The B-rep holds only the topology of
 /// the face's loops.
-fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep {
+fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::{
@@ -255,7 +255,7 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
         std::f64::consts::FRAC_1_SQRT_2,
         0.0,
     );
-    let brep = crate::brep::graph::Brep {
+    let brep = crate::brep::site::Brep {
         surfaces: vec![Surface {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -366,7 +366,7 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
         .iter()
         .map(|vertex| PointId::mint(vertex.as_str().replace("vertex", "point")).unwrap())
         .collect::<Vec<_>>();
-    crate::brep::graph::Brep {
+    crate::brep::site::Brep {
         curves: brep
             .curves
             .into_iter()
@@ -403,7 +403,7 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
 
 /// The sketches the face of `brep` projects to, and the losses.
 fn project(
-    brep: &crate::brep::graph::Brep,
+    brep: &crate::brep::site::Brep,
 ) -> (
     super::ProjectedSketches,
     Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -424,6 +424,7 @@ fn project(
             sketch_name: "profile",
             configuration: None,
             native_ref: "sldprt:feature-input:resolved-features#0",
+            node_indices: &std::collections::HashMap::new(),
         },
         &mut annotations,
         &mut losses,
@@ -549,4 +550,58 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
     assert!(given_up
         .message
         .starts_with("record sldprt:model:sketch-entity#0:0:0:1 given up: "));
+}
+
+#[test]
+fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let entity = |id: &str, definition, refs: [&str; 2]| {
+        crate::design_read::sketches::SketchEntity::new(
+            SketchEntityId::mint(id).unwrap(),
+            sketch.clone(),
+            SketchGeometry::try_from(definition).unwrap(),
+        )
+        .with_endpoint_refs(refs.map(str::to_owned).into())
+    };
+    let ellipse = entity(
+        "synthetic:test:id#ellipse",
+        SketchGeometryDefinition::Ellipse {
+            center: Point2::new(0.0, 0.0),
+            major_angle: Angle::new(0.0).unwrap(),
+            radii: crate::design_read::sketches::EllipseRadii {
+                major_radius: Length::new(1.0).unwrap(),
+                minor_radius: Length::new(0.5).unwrap(),
+            },
+            bounds: Some([
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            ]),
+        },
+        ["v0", "v1"],
+    );
+    let near = entity(
+        "synthetic:test:id#near",
+        SketchGeometryDefinition::Line {
+            start: Point2::new(-2.0, 0.5),
+            end: Point2::new(0.00003, 0.5),
+        },
+        ["v2", "v1"],
+    );
+    let far = entity(
+        "synthetic:test:id#far",
+        SketchGeometryDefinition::Line {
+            start: Point2::new(1.5, 0.0),
+            end: Point2::new(3.0, 0.0),
+        },
+        ["v0", "v3"],
+    );
+    let mut entities = vec![ellipse, near, far];
+    super::join_line_ends_to_curves(&mut entities).unwrap();
+    let ends = |index: usize| match entities[index].geometry.definition() {
+        SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
+        _ => unreachable!(),
+    };
+    let (_, end) = ends(1);
+    assert!(end.u.abs() < 1e-12 && (end.v - 0.5).abs() < 1e-12);
+    assert_eq!(ends(2), (Point2::new(1.5, 0.0), Point2::new(3.0, 0.0)));
 }

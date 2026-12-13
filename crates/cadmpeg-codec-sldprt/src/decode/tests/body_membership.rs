@@ -6,14 +6,15 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::parasolid::append_void_and_faceless_regions;
-use crate::test_support::parasolid::bridge_owned;
-use crate::test_support::parasolid::entity51;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::owned_triangle_with_kind;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::untyped_triangle;
+use crate::test_support::parasolid::triangle_face;
+use crate::test_support::parasolid::triangle_sheet;
+use crate::test_support::parasolid::Triangle;
 use crate::SldprtCodec;
 
 #[test]
@@ -68,50 +69,16 @@ fn decode_builds_valid_topology_and_plane() {
         .geometry
         .edges
         .iter()
-        .all(|edge| edge.curve().is_none()));
-}
-
-#[test]
-fn numeric_entity_chains_do_not_claim_faces() {
-    let mut body = untyped_triangle(0.0);
-    let typed_start = body
-        .windows(3)
-        .position(|window| window == [0x00, 0x0c, 0xff])
-        .expect("typed ownership suffix");
-    body.truncate(typed_start);
-    body.extend(crate::test_support::parasolid::fixture_vertex_owner_class(
-        900,
-    ));
-    body.extend(entity51(2, 500, 0x0017, &[510, 700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(1, 510, 0x001b, &[520, 0, 0, 0, 0, 0]));
-    body.extend(entity51(1, 520, 0x001f, &[530, 0, 0, 0, 0, 0]));
-    body.extend(entity51(1, 530, 0x0021, &[10, 0, 0, 0, 0, 0]));
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        result.ir().geometry.bodies[0].id.as_str(),
-        "sldprt:brep:body#0"
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("No body record names a region")));
+        .all(|edge| edge.curve().is_some()));
 }
 
 #[test]
 fn typed_body_kind_is_preserved() {
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&owned_triangle_with_kind(0, 700, 0.0, 3))),
+            &mut Cursor::new(sldprt_with_body(
+                &triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 3)]).stream_body(),
+            )),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -126,8 +93,8 @@ fn typed_body_kind_is_preserved() {
 
 #[test]
 fn typed_ownership_keeps_distinct_bodies_separate() {
-    let mut body = owned_triangle(0, 500, 0.0);
-    body.extend(owned_triangle(200, 501, 10.0));
+    let body = triangle_sheet(&[owned_triangle(0, 500, 0.0), owned_triangle(200, 501, 10.0)])
+        .stream_body();
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -141,11 +108,11 @@ fn typed_ownership_keeps_distinct_bodies_separate() {
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(
         result.ir().geometry.bodies[0].id.as_str(),
-        "sldprt:brep:body#500"
+        "sldprt:brep:body#900"
     );
     assert_eq!(
         result.ir().geometry.bodies[1].id.as_str(),
-        "sldprt:brep:body#501"
+        "sldprt:brep:body#903"
     );
     assert!(result.ir().geometry.shells.iter().all(|shell| result
         .ir()
@@ -157,12 +124,7 @@ fn typed_ownership_keeps_distinct_bodies_separate() {
 
 #[test]
 fn typed_face_ownership_is_independent_of_attribute_chain_head() {
-    let mut body = triangle_body();
-    let bridge = body
-        .windows(2)
-        .position(|window| window == [0x00, 0x0e])
-        .expect("face bridge");
-    body[bridge + 8..bridge + 10].copy_from_slice(&999u16.to_be_bytes());
+    let body = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_attributes(999)]).stream_body();
 
     let result = SldprtCodec
         .decode(
@@ -185,13 +147,9 @@ fn typed_face_ownership_is_independent_of_attribute_chain_head() {
 
 #[test]
 fn a_shared_metadata_head_does_not_supply_loop_or_body_ownership() {
-    let mut body = triangle_body();
-    let first_bridge = body
-        .windows(2)
-        .position(|w| w == [0x00, 0x0e])
-        .expect("bridge");
-    body[first_bridge + 8..first_bridge + 10].copy_from_slice(&700u16.to_be_bytes());
-    body.extend(bridge_owned(11, 20, 100, 700));
+    let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_attributes(700)]);
+    nodes.face(11, 901, 20, 100, true, (1, 1), 700);
+    let body = nodes.stream_body();
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -211,17 +169,12 @@ fn a_shared_metadata_head_does_not_supply_loop_or_body_ownership() {
 
 #[test]
 fn distinct_faces_with_shared_metadata_head_retain_typed_body_membership() {
-    let mut body = triangle_body();
-    let first_bridge = body
-        .windows(2)
-        .position(|w| w == [0x00, 0x0e])
-        .expect("bridge");
-    body[first_bridge + 8..first_bridge + 10].copy_from_slice(&700u16.to_be_bytes());
-    let mut other_use = bridge_owned(11, 20, 200, 700);
-    other_use[4..8].copy_from_slice(&400_011u32.to_be_bytes());
-    other_use[24..26].copy_from_slice(&901u16.to_be_bytes());
-    body.extend(other_use);
-    body.extend(owned_triangle(200, 700, 2.0));
+    let mut nodes = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3]).with_attributes(700),
+        owned_triangle(200, 700, 2.0),
+    ]);
+    nodes.face(11, 901, 20, 100, true, (1, 1), 700);
+    let body = nodes.stream_body();
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -254,10 +207,15 @@ fn distinct_faces_with_shared_metadata_head_retain_typed_body_membership() {
 
 #[test]
 fn a_void_region_without_faces_transfers_no_region_and_a_faceless_solid_region_stays() {
-    let (owner, region, void, faceless) = (500, 80, 600, 601);
-    let mut body = owned_triangle(0, owner, 0.0);
-    append_void_and_faceless_regions(&mut body, owner, region, void, faceless);
-
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(900, 1, 901, 902)
+        .region(902, 900, 901, (1, 600), b'S')
+        .region(600, 900, 1, (902, 601), b'V')
+        .region(601, 900, 1, (600, 1), b'S')
+        .shell(901, 900, 902, 10);
+    triangle_face(&mut nodes, &Triangle::at(10, [0.0; 3]), 901);
+    let body = nodes.stream_body();
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -274,7 +232,7 @@ fn a_void_region_without_faces_transfers_no_region_and_a_faceless_solid_region_s
         .collect();
     assert_eq!(
         regions,
-        BTreeMap::from([("sldprt:brep:region#80", 1), ("sldprt:brep:region#601", 0)])
+        BTreeMap::from([("sldprt:brep:region#902", 1), ("sldprt:brep:region#601", 0)])
     );
     let body_regions: BTreeSet<_> = result
         .ir()
@@ -284,6 +242,6 @@ fn a_void_region_without_faces_transfers_no_region_and_a_faceless_solid_region_s
         .collect();
     assert_eq!(
         body_regions,
-        BTreeSet::from(["sldprt:brep:region#80", "sldprt:brep:region#601"])
+        BTreeSet::from(["sldprt:brep:region#902", "sldprt:brep:region#601"])
     );
 }

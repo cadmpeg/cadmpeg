@@ -935,7 +935,7 @@ fn property_fields_valid(
     };
     match entry.form {
         2 => exact(3) && (2..=4).all(|index| integer_range(index, 0..=2)),
-        3 => exact(2) && record.integer(2).is_some() && record.string(3).is_some(),
+        3 => exact(2) && record.integer_or(2, 0).is_some() && record.string(3).is_some(),
         4 => {
             exact(2)
                 && integer_range(2, 0..=2)
@@ -2521,14 +2521,8 @@ pub(super) fn project(
         global,
         limits,
     } = inputs;
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let planar_pairs = PlanarPairBudget::new(limits);

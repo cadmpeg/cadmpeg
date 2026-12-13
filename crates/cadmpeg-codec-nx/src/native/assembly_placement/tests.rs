@@ -48,11 +48,38 @@ fn placement_frame_requires_complete_text_terminators_and_proper_rotation() {
         assert!(parse_frame(View::over_retained(&bytes[..length])).is_none());
     }
     let mut reflection = bytes.clone();
-    reflection[6] = 0x81;
+    reflection[4] = 0x81;
     assert!(parse_frame(View::over_retained(&reflection)).is_none());
     let mut malformed = bytes;
     *malformed.last_mut().unwrap() = 1;
     assert!(parse_frame(View::over_retained(&malformed)).is_none());
+}
+
+#[test]
+fn placement_frame_reads_weight_wide_reference_and_identifier_text() {
+    let mut bytes = MAGIC_VALUE.to_vec();
+    bytes.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    bytes.extend([0, 0, 0, 0x30, 0x28, 0, 0, 0, 0, 0, 0]);
+    bytes.extend([0x3f, 0xf1, 1, 2, 0x41, 0xff]);
+    bytes.extend(b"\x03\x03A\0\x03\x0chost.1.0.2\0");
+    let parsed = parse_frame(View::over_retained(&bytes)).unwrap();
+    assert_eq!(parsed.length, bytes.len());
+    assert_eq!(parsed.weight.to_bits(), 3.0_f64.to_bits());
+    assert_eq!(parsed.part_reference, 0x102);
+    assert_eq!(parsed.identity, "host.1.0.2");
+
+    let mut narrow_wide = bytes.clone();
+    narrow_wide[29..31].copy_from_slice(&[0, 0xff]);
+    assert!(parse_frame(View::over_retained(&narrow_wide)).is_none());
+    let mut negative = bytes.clone();
+    negative[19] = 0xb0;
+    assert!(parse_frame(View::over_retained(&negative)).is_none());
+    let mut projective = bytes.clone();
+    projective[18] = 1;
+    assert!(parse_frame(View::over_retained(&projective)).is_none());
+    let mut empty_identity = bytes[..bytes.len() - 13].to_vec();
+    empty_identity.extend([3, 2, 0]);
+    assert!(parse_frame(View::over_retained(&empty_identity)).is_none());
 }
 
 #[test]
@@ -64,7 +91,8 @@ fn placement_wire_reads_the_one_zero_written_for_a_negative_zero_atom() {
     let wire = cadmpeg_core::json!({
         "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(raw.as_slice()),
         "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-        "label":"A", "uuid":"01234567-89ab-cdef-0123-456789abcdef",
+        "weight":1.0, "part_reference":0,
+        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
         "source_entry":ENTRY_NAME, "source_offset":123,
     });
     let record: AssemblyPlacement = json::from_value(wire.clone()).unwrap();
@@ -80,7 +108,8 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
     let wire = cadmpeg_core::json!({
         "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(raw.as_slice()),
         "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-        "label":"A", "uuid":"01234567-89ab-cdef-0123-456789abcdef",
+        "weight":1.0, "part_reference":0,
+        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
         "source_entry":ENTRY_NAME, "source_offset":123,
     });
     let record: AssemblyPlacement = json::from_value(wire.clone()).unwrap();
@@ -96,9 +125,11 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
         ),
         ("label", cadmpeg_core::json!("B")),
         (
-            "uuid",
+            "identity",
             cadmpeg_core::json!("11234567-89ab-cdef-0123-456789abcdef"),
         ),
+        ("weight", cadmpeg_core::json!(2.0)),
+        ("part_reference", cadmpeg_core::json!(1)),
     ] {
         let mut changed = wire.clone();
         changed[field] = value;
@@ -110,13 +141,55 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
 }
 
 #[test]
+fn placement_object_binding_requires_one_nearest_record_that_holds_the_frame() {
+    let raw = frame();
+    let placement = |offset: u64| -> AssemblyPlacement {
+        json::from_value(cadmpeg_core::json!({
+            "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw.as_slice()),
+            "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
+            "weight":1.0, "part_reference":0,
+        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
+            "source_entry":ENTRY_NAME, "source_offset":offset,
+        })).unwrap()
+    };
+    let object = |id: &str, offset: u64, length: usize| -> ObjectRecord {
+        json::from_value(cadmpeg_core::json!({
+            "id":id, "object_id":17, "object_id_source_offset":16,
+            "section_ordinal":0, "record_ordinal":0, "section_offset":0,
+            "byte_len":length, "sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+            "source_entry":ENTRY_NAME, "source_offset":offset,
+        })).unwrap()
+    };
+    let mut placements = vec![placement(100), placement(300), placement(500)];
+    let records = vec![
+        object("second", 300, raw.len()),
+        object("first", 100, raw.len() + 7),
+        object("short", 500, raw.len() - 1),
+    ];
+    bind_object_records(&mut placements, &records);
+    assert_eq!(placements[0].object_record.as_deref(), Some("first"));
+    assert_eq!(placements[1].object_record.as_deref(), Some("second"));
+    assert_eq!(placements[2].object_record, None);
+
+    let mut inner = vec![placement(102), placement(310)];
+    bind_object_records(&mut inner, &records);
+    assert_eq!(inner[0].object_record.as_deref(), Some("first"));
+    assert_eq!(inner[1].object_record, None);
+
+    let mut ambiguous = records;
+    ambiguous.push(object("duplicate", 100, raw.len()));
+    bind_object_records(&mut placements, &ambiguous);
+    assert_eq!(placements[0].object_record, None);
+    assert_eq!(placements[1].object_record.as_deref(), Some("second"));
+}
+#[test]
 fn placement_object_binding_requires_one_complete_record_at_the_frame_start() {
     let raw = frame();
     let placement = |offset: u64| -> AssemblyPlacement {
         json::from_value(cadmpeg_core::json!({
             "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw.as_slice()),
             "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-            "label":"A", "uuid":"01234567-89ab-cdef-0123-456789abcdef",
+            "weight":1.0, "part_reference":0, "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
             "source_entry":ENTRY_NAME, "source_offset":offset,
         })).unwrap()
     };

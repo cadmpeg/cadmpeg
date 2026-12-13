@@ -99,7 +99,7 @@ fn offset_store_control_form(
 
 fn offset_store_control_values(
     bytes: &[u8],
-) -> Option<crate::om::nonempty::NonEmpty<crate::om::control_word::ControlWord24>> {
+) -> Option<cadmpeg_core::nonempty::NonEmpty<crate::om::control_word::ControlWord24>> {
     crate::om::offset_store_control_values(bytes)
 }
 
@@ -1504,7 +1504,7 @@ fn om_offset_store_control_form_requires_one_complete_grammar() {
     assert_eq!(
         offset_store_control_form(&[0, 0x34, 0x12, 0, 0, 0xff, 0xff, 0xff], None),
         Some(OffsetStoreControlForm::ZeroPrefixed {
-            values: crate::om::nonempty::NonEmpty::new(
+            values: cadmpeg_core::nonempty::NonEmpty::new(
                 [0x1234, 0x00ff_ffff]
                     .map(|value| crate::om::control_word::ControlWord24::try_from(value).unwrap())
             )
@@ -1522,7 +1522,7 @@ fn om_offset_store_control_form_requires_one_complete_grammar() {
             leading_value: Some(
                 crate::om::control_leading_value::ControlLeadingValue::from_wire(2, 0).unwrap()
             ),
-            values: crate::om::nonempty::NonEmpty::new([7, 0x1020]).unwrap(),
+            values: cadmpeg_core::nonempty::NonEmpty::new([7, 0x1020]).unwrap(),
         })
     );
 

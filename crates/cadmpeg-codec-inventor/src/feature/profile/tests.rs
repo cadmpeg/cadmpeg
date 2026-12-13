@@ -387,10 +387,10 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("synthetic profile fixture");
-    let wires = super::profile_wires(&ctx, &brep).expect("synthetic profile fixture");
+    let wires = super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
     assert_eq!(wires, vec![profile_body((0.0, 0.0)).wires.remove(0)]);
     brep.coedges.pop();
-    let wires = super::profile_wires(&ctx, &brep).expect("synthetic profile fixture");
+    let wires = super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
     assert_eq!(wires.len(), 1);
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
@@ -1075,3 +1075,35 @@ fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_
 }
 
 mod native_curves;
+
+#[test]
+fn older_profile_edge_names_take_the_naming_type_from_the_carrier() {
+    let mut values = naming_values(38, 7, 2);
+    values.remove(5);
+    for naming_type in [17, 30] {
+        assert_eq!(
+            super::profile_edge_name(super::NAMING_ATTRIBUTE, &values, Some(naming_type)),
+            Some(EdgeName {
+                naming_type,
+                associative_id: 7
+            })
+        );
+    }
+    assert_eq!(
+        super::profile_edge_name(super::NAMING_ATTRIBUTE, &values, None),
+        None
+    );
+    let modern = naming_values(38, 7, 2);
+    assert_eq!(
+        super::profile_edge_name(super::NAMING_ATTRIBUTE, &modern, Some(17)),
+        Some(EdgeName {
+            naming_type: 38,
+            associative_id: 7
+        })
+    );
+    values[8] = Some(AttributeValue::Integer(1));
+    assert_eq!(
+        super::profile_edge_name(super::NAMING_ATTRIBUTE, &values, Some(17)),
+        None
+    );
+}

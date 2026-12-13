@@ -163,6 +163,7 @@ fn name_of(
             feature: Some(feature.clone()),
             from: Box::new(name),
             piece: discriminator(wall),
+            side: None,
         };
     }
     Some(name)

@@ -122,7 +122,7 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
 }
 
 #[test]
-fn extrude_start_requires_one_active_face_before_coincidence() {
+fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:id#start-sketch").unwrap(),
         name: None,
@@ -169,13 +169,20 @@ fn extrude_start_requires_one_active_face_before_coincidence() {
     far.surface = SurfaceId::mint("test:model:surface#far").unwrap();
     surfaces.push(plane(&far.surface, 12.0));
     faces.push(far);
+    assert_eq!(run(&faces, &surfaces), Some(face(10)));
+
+    let mut twin = faces[0].clone();
+    twin.id = face(12);
+    twin.surface = SurfaceId::mint("test:model:surface#twin").unwrap();
+    surfaces.push(plane(&twin.surface, 2.0));
+    faces.push(twin);
     assert_eq!(run(&faces, &surfaces), None);
 }
 
 fn target_plane_operand(candidates: &[i64]) -> DesignFaceOperand {
     let candidate_faces = candidates
         .iter()
-        .map(|slot| face(*slot).into_string())
+        .map(|slot| face(*slot).as_str().to_owned())
         .collect::<Vec<_>>();
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:face-operand#200",

@@ -112,6 +112,10 @@ pub(in crate::reader) enum SolvedGeometry {
         knots: Vec<Value>,
         points: Vec<Point2>,
     },
+    Text {
+        anchor: Point2,
+        content: cadmpeg_ir::design::ops::sketch::TextContent,
+    },
     Native {
         native_kind: NonBlankString,
     },
@@ -126,6 +130,7 @@ impl SolvedGeometry {
             Self::Arc { .. } => "arc",
             Self::Ellipse { .. } => "ellipse",
             Self::Nurbs { .. } => "nurbs",
+            Self::Text { .. } => "text",
             Self::Native { .. } => "native",
         }
     }
@@ -190,6 +195,9 @@ impl SolvedGeometry {
                     "periodic": false,
                 },
             }),
+            Self::Text { anchor, content } => {
+                json!({"kind":"text", "anchor":point_json(*anchor), "content":content})
+            }
             Self::Native { native_kind } => {
                 json!({"kind": "native", "native_kind": native_kind.as_str()})
             }
@@ -246,6 +254,18 @@ impl SolvedGeometry {
                 knots,
                 points,
             } => PlanarCurve::Nurbs(spline(degree, knots, points)?),
+            Self::Text { content, anchor } => {
+                point(*anchor)?;
+                return Ok(EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Text(Box::new(
+                        cadmpeg_ir::design::ops::sketch::SketchText {
+                            text: content.clone(),
+                            layout: None,
+                        },
+                    ))),
+                    solved: None,
+                });
+            }
             Self::Native { native_kind } => {
                 return Ok(EntityDefinition::Defined {
                     form: Box::new(EntityForm::Native(

@@ -171,7 +171,7 @@ pub(super) fn check_references(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let doc_records = std::cell::OnceCell::new();
+    let doc_records = std::sync::OnceLock::new();
     check_references_with(ctx, ir, ids, &doc_records, findings)
 }
 
@@ -179,7 +179,7 @@ pub(super) fn check_references_with<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     ids: &ModelIndex<'_>,
-    doc_records: &std::cell::OnceCell<crate::document::design_records::DesignRecords<'ir>>,
+    doc_records: &std::sync::OnceLock<crate::document::design_records::DesignRecords<'ir>>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     for l in &ir.geometry.regions {
@@ -497,6 +497,9 @@ pub(super) fn check_references_with<'ir>(
                         ref_error(findings, owner, "parameter", id.as_str());
                     }
                 }
+            }
+            if attribute.target.state.is_some() {
+                continue;
             }
             match &attribute.target.entity {
                 AttributeTarget::Document => {}

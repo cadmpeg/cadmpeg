@@ -18,7 +18,9 @@ use super::selections::{
     coordinate_marker_local_links, generated_surface_identities, marker_local_links,
     unique_marker_candidate,
 };
-use super::typed_relations::{legacy_terminal_indexed_profile_line, marker_curve_endpoint_markers};
+use super::typed_relations::{
+    legacy_terminal_indexed_profile_line, marker_curve_endpoint_markers_with, marker_referrers,
+};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
@@ -67,9 +69,22 @@ pub(crate) fn bind_scalar_operands(
             .iter()
             .flat_map(|history| &history.features)
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
             .filter_map(|feature| Some((names.of(feature)?.offset, feature.id.as_str())))
             .collect::<Vec<_>>();
         starts.sort_unstable_by_key(|left| left.0);
+        if histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .any(|feature| {
+                feature.input_class.as_deref() == Some("moSketchBitmap_c")
+                    && names.of(feature).is_some()
+            })
+        {
+            notes.push(crate::loss::SldprtLossCode::SketchBitmapOwnershipAssumed.note(
+                "Sketch geometry after a picture object uses the enclosing feature interval (EV-165).",
+            ));
+        }
         for (index, &(start, feature_id)) in starts.iter().enumerate() {
             let end = starts.get(index + 1).map(|next| next.0);
             for entity in lane.sketch_entities.iter_mut().filter(|entity| {
@@ -641,16 +656,22 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
         let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let referrers = marker_referrers(&markers_by_id);
         let mut selected = HashSet::new();
         for curve in markers.iter().copied().filter(|curve| {
             index_from_u64(curve.offset()).is_some_and(|offset| {
                 marker_is_selected_construction_line(&lane.native_payload, offset)
             })
         }) {
-            for marker in
-                marker_curve_endpoint_markers(&lane.native_payload, curve, &markers_by_id, &markers)
-                    .into_iter()
-                    .filter(|marker| marker.coordinates_m.is_some())
+            for marker in marker_curve_endpoint_markers_with(
+                &lane.native_payload,
+                curve,
+                &markers_by_id,
+                Some(&referrers),
+                &markers,
+            )
+            .into_iter()
+            .filter(|marker| marker.coordinates_m.is_some())
             {
                 selected.insert(marker.id().to_owned());
             }
@@ -669,6 +690,7 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
         let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let referrers = marker_referrers(&markers_by_id);
         let mut resolved_curves = HashSet::new();
         let mut resolved_endpoints = HashSet::new();
         for curve in markers.iter().copied().filter(|marker| {
@@ -677,10 +699,11 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
                 SketchInputKind::LineOrCircle | SketchInputKind::Arc
             )
         }) {
-            let endpoints = marker_curve_endpoint_markers(
+            let endpoints = marker_curve_endpoint_markers_with(
                 &lane.native_payload,
                 curve,
                 &markers_by_id,
+                Some(&referrers),
                 &markers,
             );
             if endpoints.len() == 2 {

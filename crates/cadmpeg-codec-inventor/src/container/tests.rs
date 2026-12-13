@@ -4,7 +4,7 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, Confidence};
 
-use super::{classify, find_summary_entry, insert_attribute};
+use super::{classify, find_summary_entry, insert_attribute, is_band_revision_table};
 use crate::test_support::test_fixtures::{fixture, primary_envelope_fixture_with_broken_metadata};
 use crate::InventorCodec;
 
@@ -15,7 +15,7 @@ fn container_summary_attribute_is_inserted() {
     let (setup, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
         .expect("build the decode context");
     let snapshot = CompoundSnapshot::new(&setup, root).expect("fixture snapshot");
-    let mut entries = snapshot.container_entries(classify);
+    let mut entries = snapshot.container_entries(|entry| classify(entry, &[]));
     let entry = entries.first_mut().expect("fixture entry");
     insert_attribute(entry, "test", "value");
     assert_eq!(entry.attributes["test"], "value");
@@ -28,7 +28,7 @@ fn container_summary_search_finds_the_directory_entry() {
     let (setup, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
         .expect("build the decode context");
     let snapshot = CompoundSnapshot::new(&setup, root).expect("fixture snapshot");
-    let mut entries = snapshot.container_entries(classify);
+    let mut entries = snapshot.container_entries(|entry| classify(entry, &[]));
     assert!(find_summary_entry(&mut entries, snapshot.entries()[0].directory_id()).is_some());
 }
 
@@ -97,4 +97,22 @@ fn a_noncanonical_stream_chain_loss_names_the_stream() {
         panic!("one loss: {losses:#?}");
     };
     assert!(loss.message.starts_with("Payload: "), "{}", loss.message);
+}
+
+#[test]
+fn a_band_revision_table_needs_a_segment_band() {
+    let path = "RSeStorage/V1/RSeDbRevisionInfo";
+    assert!(!is_band_revision_table(path, &[]));
+    assert!(is_band_revision_table(
+        path,
+        &crate::rse::band_storage("RSeStorage/V1")
+            .into_iter()
+            .collect::<Vec<_>>()
+    ));
+    assert!(!is_band_revision_table(
+        "RSeStorage/V1/Other/RSeDbRevisionInfo",
+        &crate::rse::band_storage("RSeStorage/V1")
+            .into_iter()
+            .collect::<Vec<_>>()
+    ));
 }

@@ -26,14 +26,13 @@
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
-use super::{faces_by_inverted_boundary, Measurer};
+use super::{faces_by_inverted_boundary, measured_in_order, Measurer};
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
@@ -41,7 +40,6 @@ use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceResult, Verdict};
 use crate::failure::Outcome;
-use crate::parallel::in_parallel;
 use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
 use crate::traversal::{traverse_counted, TraversalError};
@@ -564,77 +562,6 @@ impl<'ir> CombinedPass<'_, 'ir> {
     }
 }
 
-/// One item measured on a worker thread: its result, whether its slice ran
-/// out, the work the slice used, and the decode operations to apply in item
-/// order.
-struct Measured<T> {
-    result: T,
-    slice_exhausted: bool,
-    used: usize,
-    trace: DecodeTrace,
-}
-
-/// `measure` of every item in order, each under the slice of `kind` it
-/// draws from `pass`, with whether that slice ran out.
-///
-/// While the work committed before an item leaves at least a full slice in
-/// the pass, the item's slice is full and its result does not depend on the
-/// items before it. Up to `workers` threads therefore measure the items
-/// under copies of the pass and stop once their total work leaves less than
-/// a full slice; the results commit in item order until the context refuses
-/// a trace, and the items after the committed ones are measured in order on
-/// this thread.
-fn measured_in_order<'i, I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    pass: &PassAllowance,
-    kind: ItemKind,
-    workers: usize,
-    items: &'i [I],
-    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
-) -> Result<Vec<(T, bool)>, ResourceLimit> {
-    let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
-        let slice = pass.item_slice(kind);
-        let result = measure(ctx, &slice, item)?;
-        Ok((result, slice.exhausted()))
-    };
-    let mut measured = Vec::with_capacity(items.len());
-    let remaining = pass.remaining();
-    if let Some(spare) = remaining.checked_sub(pass.limit(kind)) {
-        let checkpoint = ctx.checkpoint();
-        let used = AtomicUsize::new(0);
-        let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
-        let parallel = in_parallel(workers, items, |item| {
-            let arena = DecodeArena::new();
-            let local_ctx = checkpoint.resume(&arena);
-            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
-            let (result, slice_exhausted) = in_slice(&local_ctx, &local_pass, item).ok()?;
-            let item_used = local_pass.used();
-            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                total.checked_add(item_used).filter(|total| *total <= spare)
-            })
-            .ok()?;
-            Some(Measured {
-                result,
-                slice_exhausted,
-                used: item_used,
-                trace: local_ctx.take_trace(),
-            })
-        });
-        for item in parallel.into_iter().flatten() {
-            if !ctx.accept_trace(&item.trace) {
-                break;
-            }
-            // discarded-value: the workers left at least a full slice of the pass.
-            let _ = pass.charge_committed(item.used);
-            measured.push((item.result, item.slice_exhausted));
-        }
-    }
-    for item in &items[measured.len()..] {
-        measured.push(in_slice(ctx, pass, item)?);
-    }
-    Ok(measured)
-}
-
 impl<'ir> Measurer<'ir> {
     /// Whether a loop of `face` uses an edge in `starved`.
     fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
@@ -1069,6 +996,155 @@ mod tests {
         assert_eq!(finding.severity, Severity::Info);
         assert!(finding.entity.is_none());
         finding
+    }
+
+    /// The split square lies inside the first span of a triangular prism.
+    /// Its other two spans close the seam in v.
+    fn periodic_square(implicit_outer: bool) -> cadmpeg_ir::CadIr {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::{
+            ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::math::Point3;
+
+        let (mut ir, _, _) = crate::test_support::builders::square_with_split_side(true);
+        let rows = [-1.0, 2.0].map(|x| {
+            vec![
+                Point3::new(x, -1.0, 0.0),
+                Point3::new(x, 2.0, 0.0),
+                Point3::new(x, 2.0, 1.0),
+                Point3::new(x, -1.0, 0.0),
+            ]
+        });
+        let prism = NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 2.0, 3.0, 4.0, 4.0], true),
+            NurbsPoleGrid::Polynomial { rows: rows.into() },
+            false,
+        )
+        .expect("prism");
+        let support = SurfaceId::mint("test:model:surface#prism").unwrap();
+        let construction = ProceduralSurfaceId::mint("test:model:construction#bounded").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: support.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(prism)),
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::CurveBounded {
+                support,
+                boundaries: Vec::new(),
+                boundary_pcurves: Vec::new(),
+                implicit_outer,
+            },
+            None,
+        ));
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+        ir.finalize();
+        ir
+    }
+
+    #[test]
+    fn a_v_periodic_ring_needs_only_resolution_to_report_pcurve_order() {
+        use crate::boundary::FaceFrame;
+        use crate::canonical::Carrier;
+
+        for implicit_outer in [false, true] {
+            let ir = periodic_square(implicit_outer);
+            let ctx = service_context();
+            let input = MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            };
+            let measurer = Measurer::new(input, MeasureOptions::default());
+            let owners = &measurer.owners;
+            let face = &ir.geometry.faces[0];
+            let body = Placement::identity();
+            let surface = owners.surface(face.surface.as_str()).unwrap();
+            let carrier = Carrier::resolve_in(owners, surface, body).unwrap();
+            assert_eq!(carrier.implicit_outer, implicit_outer);
+            let pass = PassAllowance::new(1 << 26);
+            let mut edges = fast_map();
+            for edge in &ir.geometry.edges {
+                let slice = pass.edge_slice();
+                let eval = Eval {
+                    ctx: &ctx,
+                    index: &owners.index,
+                    work: &slice,
+                };
+                let geometry =
+                    measure_edge(&eval, owners, edge, &Ok(body), Work::Orientation).unwrap();
+                edges.insert(edge.id.as_str(), geometry);
+            }
+            let slice = pass.face_slice();
+            let frame = FaceFrame {
+                owners,
+                edges: &edges,
+                face,
+                chart: carrier.chart().unwrap(),
+                body,
+                alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
+            };
+            let before = slice.remaining();
+            frame
+                .resolve(&Eval {
+                    ctx: &ctx,
+                    index: &owners.index,
+                    work: &slice,
+                })
+                .unwrap();
+            let resolution = before - slice.remaining();
+            let run = |cap| {
+                let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
+                measurer.findings_under(&ctx, &pass).unwrap()
+            };
+            let found = run(resolution);
+            assert_eq!(checks(&found), [Check::PcurveOrder]);
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert_eq!(
+                found[0].entity.as_deref(),
+                Some(ir.geometry.loops[0].coedges()[0].as_str())
+            );
+            assert_eq!(found[0].related, [face.id.as_str()]);
+            let short = run(resolution - 1);
+            assert_eq!(checks(&short), [Check::MeasurementIncomplete]);
+            incomplete(&short);
+            ctx.finish_session().expect("session");
+        }
+    }
+
+    #[test]
+    fn a_v_periodic_ring_keeps_its_winding_but_has_no_region() {
+        use crate::reason::UnavailableReason;
+        use crate::report::{NormalReading, Winding};
+        use crate::value::Quantity;
+
+        let selection = crate::Selection {
+            all_faces: true,
+            ..Default::default()
+        };
+        for implicit_outer in [false, true] {
+            let ir = periodic_square(implicit_outer);
+            let report = crate::test_support::builders::measure(&ir, &selection);
+            let row = &report.faces()[0];
+            assert_eq!(
+                row.measures.loops[0].winding,
+                Some(Winding::Counterclockwise)
+            );
+            assert_eq!(row.orientation.loop_normal, NormalReading::NotDeterminable);
+            assert_eq!(row.orientation.consistent, None);
+            let Quantity::Unavailable(area) = &row.measures.area else {
+                panic!("unsupported region")
+            };
+            assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
+        }
     }
 
     /// Items whose slices charge different work, some more than a slice

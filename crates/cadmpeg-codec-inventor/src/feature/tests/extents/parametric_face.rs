@@ -243,3 +243,46 @@ fn parses_parametric_surfaces_by_form_and_parameter_length() {
         }
     }
 }
+
+#[test]
+fn from_plane_to_parametric_face_retains_both_targets() {
+    for form in [29, 73] {
+        for face_start in [false, true] {
+            let target = parametric_surface(21, form);
+            let mut properties = vec![
+                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+                target.clone(),
+            ];
+            let mut slots = vec![(13, 20), (18, 21)];
+            if face_start {
+                slots.extend([(10, 22), (17, 23)]);
+                properties.extend([
+                    test_property(22, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+                    plane_surface(23),
+                ]);
+            } else {
+                slots.push((8, 40));
+            }
+            let feature =
+                extent_extrusion(6, false, &slots, properties).expect("from plane to native face");
+            let (extent, origin) = extrude_definition(&feature);
+            let ExtrudeOrigin::Plane(start) = origin else {
+                panic!("stored start plane")
+            };
+            assert_eq!(
+                start.source,
+                if face_start {
+                    PlaneSource::FaceSurface
+                } else {
+                    PlaneSource::WorkPlane
+                }
+            );
+            let Extent::One(side) = extent else {
+                panic!("one-sided extent")
+            };
+            assert!(
+                matches!(&side.termination, Termination::ToFace { native } if *native == target.id())
+            );
+        }
+    }
+}

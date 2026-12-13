@@ -315,3 +315,83 @@ fn expression_rotation_encodes_reverse_once() {
         review::validate(result);
     }
 }
+
+#[test]
+fn feature_mirror_seeds_plane_refusals_and_replay() {
+    for mode in [
+        "typed", "later", "plane", "boolean", "scope", "reapply", "unread",
+    ] {
+        let mut seed_id = Value::Null;
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            seed_id = value["features"][1]["featureId"].clone();
+            let seed = if mode == "later" {
+                let mut later = value["features"][1].clone();
+                later["featureId"] = json!("LaterExtrude");
+                later["name"] = json!("Later extrude");
+                value["features"].as_array_mut().unwrap().push(later);
+                json!("LaterExtrude")
+            } else {
+                seed_id.clone()
+            };
+            let mut parameters = json!([
+                {"parameterId":"patternType","value":"FEATURE"},
+                {"parameterId":"instanceFunction","featureIds":[seed]},
+                {"parameterId":"operationType","value":if mode == "boolean" {"ADD"} else {"NEW"}},
+                {"parameterId":"reapplyFeatures","value":mode == "reapply"},
+                selected("mirrorPlane")
+            ]);
+            if mode == "plane" {
+                parameters[4]["queries"] = json!([]);
+            }
+            if mode == "scope" {
+                parameters
+                    .as_array_mut()
+                    .unwrap()
+                    .push(selected("booleanScope"));
+            }
+            if mode == "unread" {
+                parameters.as_array_mut().unwrap().push(json!({"parameterId":"featurePatternScope","queries":[{"deterministicIds":["selected"]}]}));
+            }
+            value["features"][2]["featureType"] = json!("mirror");
+            value["features"][2]["parameters"] = parameters;
+        });
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
+        if mode == "typed" || mode == "unread" {
+            assert_eq!(op["kind"], "pattern");
+            assert_eq!(op["value"]["seeds"]["kind"], "features");
+            assert!(op["value"]["seeds"]
+                .to_string()
+                .contains(&crate::reader::id("feature", seed_id.as_str().unwrap())));
+            assert_eq!(op["value"]["layout"]["kind"], "mirror");
+            assert!(op["value"]["layout"]["value"]["plane"]["inputs"]
+                .to_string()
+                .contains("selected"));
+            assert!(!result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == "onshape/mirror.form-unsupported"));
+            if mode == "unread" {
+                assert!(result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code.to_string()
+                        == "onshape/history.parameter-not-projected"
+                        && loss.message.contains("featurePatternScope")));
+            }
+        } else {
+            assert_eq!(op["kind"], "unresolved", "{mode}");
+        }
+        review::validate(result);
+    }
+}

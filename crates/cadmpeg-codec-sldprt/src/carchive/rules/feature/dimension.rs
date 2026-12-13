@@ -1,0 +1,601 @@
+//! Dimensions: the display objects, the feature, reference and sketch dimension handles with
+//! their prefix and placement, the reference dimension and the dimension tolerance.
+
+use super::{
+    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, F64_ONE, FFFEFF,
+    LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
+};
+use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
+use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
+use crate::carchive::rules::favhandle::view_block_end;
+use crate::layout::display_object_lead as display_lead;
+use crate::layout::reference_dimension_prefix as ref_dim_prefix;
+use crate::layout::spatial_dim_handle_head as spatial_head;
+/// The bytes a display dimension writes before its identifier count.
+const DISPLAY_HEAD: usize = 151;
+
+/// The first `swVersion` whose display dimension writes [`DISPLAY_GAP`] bytes between its identifiers and its
+/// string.
+const DISPLAY_GAP_VERSION: u32 = 11000;
+
+/// The first `swVersion` whose display dimension writes [`DISPLAY_GAP_LATE`] bytes between its identifiers and
+/// its string.
+const DISPLAY_GAP_LATE_VERSION: u32 = 14000;
+
+/// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
+/// below [`DISPLAY_GAP_VERSION`].
+const DISPLAY_GAP_BEFORE_11000: usize = 105;
+
+/// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
+/// [`DISPLAY_GAP_VERSION`] or above and below [`DISPLAY_GAP_LATE_VERSION`].
+const DISPLAY_GAP: usize = 109;
+
+/// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
+/// [`DISPLAY_GAP_LATE_VERSION`] or above.
+const DISPLAY_GAP_LATE: usize = 261;
+
+/// The first `swVersion` whose dimension handle writes sixteen `ff` bytes after its first 42 bytes.
+const DIM_HANDLE_FF_VERSION: u32 = 11000;
+
+/// The zero bytes that a dimension handle writes after its first 42 bytes in a file whose `swVersion` is below
+/// [`DIM_HANDLE_FF_VERSION`], in place of the sixteen `ff` bytes and the bytes that follow them.
+const DIM_HANDLE_ZEROS_BEFORE_11000: usize = 14;
+
+/// The class of the dimension handle that a spatial sketch writes for its dimensions.
+pub(crate) const SPATIAL_DIM_HANDLE: &str = "moSkDimHandleValG2_c";
+
+/// The u16 that precedes each operand object of a spatial dimension handle.
+const SPATIAL_OPERAND_MARK: u16 = 13;
+
+/// The operand objects of a spatial dimension handle.
+const SPATIAL_OPERANDS: usize = 2;
+
+/// The lengths of the block between the last operand of a spatial dimension handle and its first `CString`.
+const SPATIAL_BLOCK_LENS: [usize; 2] = [16, 18];
+
+/// Whether the bytes after a dimension handle's prefix have a spatial head and operand mark.
+fn spatial_form(r: &Reader<'_>) -> bool {
+    if r.eq(r.p + 12, &FFFEFF)
+        || !matches!(r.pu32(r.p + spatial_head::FLAG), Ok(0 | 1))
+        || !r.zeros(
+            r.p + spatial_head::ZEROS,
+            spatial_head::LEN - spatial_head::ZEROS,
+        )
+    {
+        return false;
+    }
+    let at = r.p + spatial_head::LEN;
+    matches!(r.pu16(at), Ok(SPATIAL_OPERAND_MARK))
+        || (matches!(r.pu32(at), Ok(1)) && matches!(r.pu16(at + 4), Ok(SPATIAL_OPERAND_MARK)))
+}
+
+/// The part of a spatial dimension handle between its prefix and its first `CString`: the identifier, flag, zero bytes, an
+/// optional u32 `1`, and the two operands, each a u16 `13` and an object pointer to a `moCompSketchEntHandle_c`, then a
+/// block of 16 or 18 bytes.
+fn spatial_operands(r: &mut Reader<'_>) -> Res<()> {
+    r.u16()?;
+    if !matches!(r.u32()?, 0 | 1) {
+        return Err(bad("spatial dim handle flag"));
+    }
+    r.expect_zeros(
+        spatial_head::LEN - spatial_head::ZEROS,
+        "spatial dim handle zero",
+    )?;
+    if r.pu16(r.p)? != SPATIAL_OPERAND_MARK {
+        r.expect_bytes(&1_u32.to_le_bytes(), "spatial dim handle 1")?;
+    }
+    for _ in 0..SPATIAL_OPERANDS {
+        r.expect_bytes(
+            &SPATIAL_OPERAND_MARK.to_le_bytes(),
+            "spatial dim handle mark",
+        )?;
+        r.ptr(Some(&["moCompSketchEntHandle_c"]))?;
+    }
+    let lens: Vec<usize> = SPATIAL_BLOCK_LENS
+        .into_iter()
+        .filter(|len| r.eq(r.p + *len, &FFFEFF))
+        .collect();
+    if let [len] = lens.as_slice() {
+        r.skip(*len);
+        Ok(())
+    } else {
+        Err(bad("spatial dim handle block"))
+    }
+}
+
+const REF_DIM_ZEROS: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
+
+/// The first `swVersion` with an extra zero byte before the reference dimension frame flag.
+const REF_DIM_EXTRA_ZERO_VERSION: u32 = 19000;
+
+/// The zero bytes at the end of a `moRefDim2E_c` object.
+const REF_DIM_END_ZEROS: usize = 9;
+
+/// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` object that the handle opens in place.
+pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    dimhandle_prefix(r)?;
+    let dimension = r.ptr(Some(&["moRefDim2E_c"]))?;
+    Ok(V::from(dimension))
+}
+
+pub(crate) fn refdim2e(r: &mut Reader<'_>) -> Res<V> {
+    r.expect_bytes(&2_u32.to_le_bytes(), "reference dimension 2")?;
+    let first = r.u32()?;
+    let second = r.u32()?;
+    let zeros = if ver_or(r, 0) >= REF_DIM_EXTRA_ZERO_VERSION {
+        REF_DIM_ZEROS + 1
+    } else {
+        REF_DIM_ZEROS
+    };
+    r.expect_zeros(zeros, "reference dimension zero")?;
+    let flag = r.u8()?;
+    if flag > 1 {
+        return Err(bad("reference dimension frame flag"));
+    }
+    let frame = f64s(r, if flag == 0 { 3 } else { 12 })?;
+    r.expect_bytes(&F64_ONE, "reference dimension 1.0")?;
+    r.expect_bytes(&[0, 1], "reference dimension flag")?;
+    let direction = f64s(r, 3)?;
+    r.expect_bytes(&[0], "reference dimension direction zero")?;
+    r.expect_bytes(&[1], "reference dimension last flag")?;
+    r.expect_zeros(REF_DIM_END_ZEROS, "reference dimension end zero")?;
+    Ok(V::map([
+        ("a", V::from(first)),
+        ("b", V::from(second)),
+        ("frame_flag", V::from(flag)),
+        ("frame", list(frame)),
+        ("direction", list(direction)),
+    ]))
+}
+
+/// How far after a favourite handle's view flag the next display dimension can start.
+const DISPLAY_VIEW_REACH: usize = 600;
+
+/// The display-dimension classes (`displaydim`).
+pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
+    r.favflag = None;
+    r.skip(DISPLAY_HEAD);
+    let k = r.u32()?;
+    if k > 4096 {
+        return Err(bad("display id count"));
+    }
+    let ids = u32s(r, k)?;
+    let version = ver_or(r, 99999);
+    r.skip(if version < DISPLAY_GAP_VERSION {
+        DISPLAY_GAP_BEFORE_11000
+    } else if version < DISPLAY_GAP_LATE_VERSION {
+        DISPLAY_GAP
+    } else {
+        DISPLAY_GAP_LATE
+    });
+    if r.eq(r.p, &FFFEFF) {
+        r.cstring()?;
+    } else {
+        return Err(bad("display dim: no string (pre-14000 form)"));
+    }
+    r.skip(132);
+    let first = r.ptr(None)?;
+    if first.class() == Some("moRefDimHandle_c") {
+        // A reference dimension's handle is followed by the sketch side's
+        // handle before the favourite.
+        r.ptr(None)?;
+    }
+    r.ptr(None)?;
+    if let Some(fp) = r.favflag.take() {
+        let found = (fp..fp + DISPLAY_VIEW_REACH)
+            .step_by(2)
+            .take_while(|&j| j + 4 < r.len())
+            .find(|&j| {
+                r.tagged_class_at(j)
+                    .is_some_and(|c| DISPLAY.contains(&&**c))
+            });
+        if r.depth == 1 {
+            // A top-level display dimension carries the view block after its handle.
+            if !(r.pu32(fp)? == 0 && r.pu32(fp + 4)? == 8) {
+                return Err(bad("display dim view prefix"));
+            }
+            let Some(j) = found else {
+                return Err(bad("display dim view: no next display"));
+            };
+            r.jump(j)?;
+        } else if let Some(end) = view_block_end(r, fp).filter(|&end| end > r.p) {
+            r.p = end;
+        }
+    } else if r.depth == 1 {
+        // A top-level display dimension's placement data before the next object: an empty CString, u32 values and
+        // zero bytes; the next object is the first class tag with a rule in the 64 bytes that follow. Numeric
+        // placement data (f64 and u32 values, no CString) ends at the next display object within 128 bytes.
+        let end = (r.p + 64).min(r.len());
+        let has_marker = r.b[r.p.min(end)..end]
+            .windows(3)
+            .any(|w| w == [0xff, 0xfe, 0xff]);
+        if has_marker {
+            let mut j = r.p;
+            while j < r.p + 64 && j + 4 < r.len() {
+                if r.pu16(j)? == 0xffff && objat(r, j) {
+                    r.jump(j)?;
+                    break;
+                }
+                if let Some(c) = r.tagged_class_at(j) {
+                    if &**c != "moNodeName_c" && crate::carchive::rules::rule(c).is_some() {
+                        r.jump(j)?;
+                        break;
+                    }
+                }
+                j += 1;
+            }
+        } else {
+            let mut j = r.p;
+            while j < r.p + 128 && j + 4 < r.len() {
+                if r.tagged_class_at(j)
+                    .is_some_and(|c| DISPLAY.contains(&&**c))
+                {
+                    r.jump(j)?;
+                    break;
+                }
+                j += 1;
+            }
+        }
+    }
+    let arc_length = r
+        .open
+        .last()
+        .is_some_and(|(class, _)| &**class == "moDisplayArcLengthDim_c");
+    if arc_length && r.eq(r.p, &ARC_LENGTH_DIM_TAIL) && objat(r, r.p + ARC_LENGTH_DIM_TAIL.len()) {
+        // An arc length dimension's u16 `1` and u32 `1` after its handle.
+        r.skip(ARC_LENGTH_DIM_TAIL.len());
+    }
+    Ok(list(ids))
+}
+
+/// The words an arc length display dimension writes after its handle.
+const ARC_LENGTH_DIM_TAIL: [u8; 6] = [1, 0, 1, 0, 0, 0];
+
+/// `dimhandle_prefix`.
+fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
+    if isclass(r, r.p, &["moUnitComponent_c"])? {
+        r.bump_counter()?;
+    }
+    if r.zeros(r.p, DIM_HANDLE_BARE_ZEROS)
+        && r.eq(r.p + DIM_HANDLE_BARE_ZEROS, &[0x00, 0xff, 0xff, 0xff, 0xff])
+    {
+        r.skip(DIM_HANDLE_BARE_ZEROS);
+        r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
+        r.expect_zeros(6, "dim handle 6 zero")?;
+        return Ok(());
+    }
+    if ver_or(r, 99999) < DIM_HANDLE_FF_VERSION {
+        r.skip(DIM_HANDLE_LEAD);
+        r.expect_zeros(DIM_HANDLE_ZEROS_BEFORE_11000, "dim handle zero")?;
+    } else {
+        let lead = if r.st.part.config || !r.ffs(r.p + DIM_HANDLE_LEAD, 16) {
+            (DIM_HANDLE_LEAD..=DIM_HANDLE_RELATION_LEAD)
+                .find(|&lead| r.ffs(r.p + lead, 16))
+                .unwrap_or(DIM_HANDLE_LEAD)
+        } else {
+            DIM_HANDLE_LEAD
+        };
+        r.skip(lead);
+        r.expect_bytes(&[0xff; 16], "dim handle ff")?;
+        r.skip(20);
+        if isver(r, r.p) {
+            r.skip(4);
+        }
+        r.skip(if ver_or(r, 99999) < 12000 {
+            2
+        } else if ver_or(r, 99999) < 13000 {
+            10
+        } else {
+            14
+        });
+    }
+    r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
+    r.expect_zeros(6, "dim handle 6 zero")?;
+    Ok(())
+}
+
+/// The zero bytes a dimension handle with no component writes before its
+/// i32 `-1`.
+const DIM_HANDLE_BARE_ZEROS: usize = 56;
+
+/// The bytes before a dimension handle's sixteen `ff` bytes.
+const DIM_HANDLE_LEAD: usize = 42;
+
+/// The most bytes before those `ff` bytes in a relation's dimension handle.
+const DIM_HANDLE_RELATION_LEAD: usize = 56;
+
+/// The bytes after a sketch dimension handle's prefix before its strings,
+/// starting with a short reference.
+const SK_DIM_HANDLE_HEAD: usize = 12;
+
+/// The u32 `8` and u32 `16` before a sketch dimension handle's last values.
+const SK_DIM_HANDLE_END_MARK: [u8; 8] = [8, 0, 0, 0, 16, 0, 0, 0];
+
+/// How far after its strings a spline dimension handle's end marker stands.
+const SK_DIM_HANDLE_SPLINE_REACH: usize = 512;
+
+/// The bytes a sketch dimension handle's long tail writes beyond the short
+/// one, before its last `CString`.
+const SK_DIM_HANDLE_LONG_TAIL: usize = 4;
+
+/// The zero bytes before a sketch dimension handle's entity handle list.
+const SK_DIM_UNIT_LEAD: usize = 6;
+
+/// The bytes of the words between that list's three u16 and the strings: a
+/// u32, two small u16 and u16 `0`.
+const SK_DIM_UNIT_WORDS: usize = 10;
+
+/// The largest value admitted for the two u16 in those words, which hold `0`, `1` or `12`.
+const SK_DIM_UNIT_WORD_MAX: u16 = 16;
+
+/// The most zero bytes between that list's words and the strings.
+const SK_DIM_UNIT_TAIL_REACH: usize = 32;
+
+/// The bytes between a sketch dimension handle's entity handle list words
+/// and its strings: a u32, two u16 flags and u16 `0`, as after the reference
+/// of a handle without the list; or zero bytes.
+pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
+    let flag = |at: usize| r.pu16(at).is_ok_and(|w| w <= SK_DIM_UNIT_WORD_MAX);
+    if flag(r.p + 4)
+        && flag(r.p + 6)
+        && r.zeros(r.p + 8, 2)
+        && r.eq(r.p + SK_DIM_UNIT_WORDS, &FFFEFF)
+    {
+        r.skip(SK_DIM_UNIT_WORDS);
+        return Ok(());
+    }
+    let Some(z) = (0..SK_DIM_UNIT_TAIL_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &FFFEFF))
+    else {
+        return Err(bad(format!("dimension handle unit tail at +{}", r.p)));
+    };
+    r.skip(z);
+    Ok(())
+}
+
+/// The sketch dimension handles (`skdimhandle`).
+pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    let c = r.last_class();
+    dimhandle_prefix(r)?;
+    if r.st.part.config && objat(r, r.p) {
+        return Ok(V::None);
+    }
+    if c.as_deref() == Some(SPATIAL_DIM_HANDLE) && spatial_form(r) {
+        spatial_operands(r)?;
+    } else {
+        r.skip(if r.eq(r.p, &LONG_REF_MARK) {
+            SK_DIM_HANDLE_HEAD + LONG_REF_EXTRA
+        } else {
+            SK_DIM_HANDLE_HEAD
+        });
+        let mut units = Vec::new();
+        if r.zeros(r.p, SK_DIM_UNIT_LEAD) && objat(r, r.p + SK_DIM_UNIT_LEAD + 2) {
+            // A list of entity handles, each after a u16, then u16 `0`, three
+            // u16 and zero bytes before the strings.
+            r.skip(SK_DIM_UNIT_LEAD);
+            r.st.sk.set_handle_units(true);
+            let mut read = || -> Res<()> {
+                while objat(r, r.p + 2) {
+                    let word = r.u16()?;
+                    units.push(V::List(vec![V::from(word), V::from(r.ptr(None)?)]));
+                }
+                Ok(())
+            };
+            let read = read();
+            r.st.sk.set_handle_units(false);
+            read?;
+            if r.u16()? > 1 {
+                return Err(bad(format!("dimension handle unit end at +{}", r.p - 2)));
+            }
+            for _ in 0..3 {
+                r.u16()?;
+            }
+            unit_list_tail(r)?;
+        }
+    }
+    if r.eq(r.p, &[1, 0, 0, 0]) && r.eq(r.p + 4, &FFFEFF) {
+        // u32 `1` before the strings.
+        r.skip(4);
+    }
+    let mut strs = Vec::new();
+    for _ in 0..4 {
+        strs.push(V::from(r.cstring()?));
+    }
+    if c.as_deref() == Some("moSkDimHandleSpline_c") {
+        // A spline's handle: a block of its point indices, then the end
+        // marker, u32 `1`, u32 `1`, an f64 and a `CString`.
+        let Some(at) = r.find(
+            &SK_DIM_HANDLE_END_MARK,
+            r.p,
+            r.p + SK_DIM_HANDLE_SPLINE_REACH,
+        ) else {
+            return Err(bad("spline dimension handle: no end marker"));
+        };
+        r.p = at + SK_DIM_HANDLE_END_MARK.len();
+        r.u32()?;
+        r.u32()?;
+        r.f64()?;
+        strs.push(V::from(r.cstring()?));
+        return Ok(list(strs));
+    }
+    let count = c.as_deref().is_some_and(|c| {
+        c == "moSkDimHandleLinearPattCnt_c" || c == "moSkDimHandleCircularPattCnt_c"
+    });
+    let tail = if count { 282 } else { 310 };
+    let long = tail + SK_DIM_HANDLE_LONG_TAIL;
+    if !objat(r, r.p + tail) && r.eq(r.p + long, &FFFEFF) && objat(r, r.p + long + 4) {
+        r.skip(long);
+        strs.push(V::from(r.cstring()?));
+        return Ok(list(strs));
+    }
+    r.skip(tail);
+    Ok(list(strs))
+}
+
+/// The most bytes from the four strings of a placement block to the first string of its short form.
+const PLACEMENT_SHORT_MAX: usize = 200;
+
+/// The placement block a back-referenced dimension carries: four
+/// `CString`s, 234 or 262 bytes, a `CString`, 40, 44 or 48 bytes, a
+/// `CString`.
+pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
+    for _ in 0..4 {
+        r.cstring()?;
+    }
+    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) && ver_or(r, 99999) < 11000 {
+        // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
+        // (EV-53).
+        let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
+            return Err(bad("feature dim placement: no short block"));
+        };
+        r.p = at;
+        r.cstring()?;
+        r.cstring()?;
+        r.skip(12);
+        r.cstring()?;
+        return Ok(());
+    }
+    let short = r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF);
+    r.skip(if short { 234 } else { 262 });
+    r.cstring()?;
+    let gap = PLACEMENT_GAPS
+        .into_iter()
+        .find(|&gap| r.eq(r.p + gap, &FFFEFF))
+        .unwrap_or(PLACEMENT_GAPS[0]);
+    r.skip(gap);
+    r.cstring()?;
+    Ok(())
+}
+
+/// `moFeatureDimHandle_c`.
+pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    dimhandle_prefix(r)?;
+    let d = r.ptr(None)?;
+    if d.is_ref() && r.eq(r.p + 6, &FFFEFF) {
+        r.skip(6);
+        placement(r)?;
+    }
+    Ok(V::from(d))
+}
+
+/// The zero bytes that open a sketch dimension handle written among a placement's values.
+pub(crate) const PLACEMENT_HANDLE_ZEROS: usize = 16;
+
+/// `moDimTolerance_c`.
+pub(crate) fn dimtol(r: &mut Reader<'_>) -> Res<V> {
+    let kind = r.u32()?;
+    r.u32()?;
+    let lo = r.f64()?;
+    let hi = r.f64()?;
+    r.u8()?;
+    f64s(r, 3)?;
+    r.cstring()?;
+    r.cstring()?;
+    r.u8()?;
+    r.u32()?;
+    r.u8()?;
+    f64s(r, 3)?;
+    let zeros = if before_named_string(r) {
+        TOLERANCE_ZEROS_BEFORE_10000
+    } else {
+        TOLERANCE_ZEROS
+    };
+    r.expect_zeros(zeros, "tolerance zero bytes")?;
+    if r.eq(r.p, &FFFEFF) {
+        for _ in 0..3 {
+            r.cstring()?;
+        }
+        r.expect_zeros(4, "tolerance u32 0")?;
+    }
+    Ok(V::map([
+        ("kind", V::from(kind)),
+        ("limits", list(vec![V::from(lo), V::from(hi)])),
+    ]))
+}
+
+/// The display dimensions that follow a sketch's tail object: each is a display object, and a favourite handle can
+/// follow it. Returns how many display objects were read.
+pub(crate) fn tail_displays(r: &mut Reader<'_>) -> Res<usize> {
+    let mut count = 0;
+    while isclass(r, r.p, DISPLAY)? {
+        r.ptr(None)?;
+        if isclass(r, r.p, &["moFavoriteHandle_c"])? {
+            r.ptr(None)?;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// The position of the first display object within `window` bytes of the reader's position.
+pub(crate) fn display_within(r: &Reader<'_>, window: usize) -> Res<Option<usize>> {
+    for q in r.p..r.p + window {
+        if isclass(r, q, DISPLAY)? {
+            return Ok(Some(q));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a display object's class (a class tag or a class declaration) starts at `at` and its lead follows the class:
+/// sixteen zero bytes and the marks of [`DISPLAY_LEAD_MARKS`].
+pub(crate) fn display_object_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    if !isclass(reader, at, DISPLAY)? {
+        return Ok(false);
+    }
+    let lead = if reader.pu16(at)? == 0xffff {
+        at + 6 + usize::from(reader.pu16(at + 4)?)
+    } else {
+        at + 2
+    };
+    Ok(reader.zeros(
+        lead + display_lead::ZEROS,
+        display_lead::MARKS - display_lead::ZEROS,
+    ) && reader.eq(lead + display_lead::MARKS, &DISPLAY_LEAD_MARKS))
+}
+
+/// The start of the first display object within the `window` bytes from `from`.
+pub(crate) fn next_display_object(
+    reader: &Reader<'_>,
+    from: usize,
+    window: usize,
+) -> Res<Option<usize>> {
+    let mut cursor = from;
+    while cursor < from + window && cursor + 8 < reader.len() {
+        if display_object_at(reader, cursor)? {
+            return Ok(Some(cursor));
+        }
+        cursor += 1;
+    }
+    Ok(None)
+}
+
+/// Whether a display object starts at `at`, where `at` can lie at the end of the stream.
+pub(crate) fn display_object_within(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    if at + DISPLAY_PROBE >= reader.len() {
+        return Ok(false);
+    }
+    display_object_at(reader, at)
+}
+
+/// The display-dimension classes.
+pub(crate) const DISPLAY: &[&str] = &[
+    "moDisplayDistanceDim_c",
+    "moDisplayRadialDim_c",
+    "moDisplayArcLengthDim_c",
+    "moDisplayGearDim_c",
+    "moDisplayAngularDim_c",
+    "moDisplayDiameterDim_c",
+    "moDisplayRevolveDim_c",
+    "moDisplayCircularPattCntDim_c",
+    "moDisplayLinearPattCntDim_c",
+    "moDisplayScalarDim_c",
+    "moDisplayDim_c",
+];
+
+/// The display objects at the read position (`while isclass(r,r.p,DISPLAY)`).
+pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
+    while isclass(r, r.p, DISPLAY)? {
+        dims.push(r.ptr(None)?);
+    }
+    Ok(())
+}
