@@ -22,9 +22,10 @@ use crate::surface::Carrier;
 const SMALLEST_AREA_RATIO: f64 = 1e-14;
 /// Passes of the edge-flip sweep.
 const FLIP_PASSES: usize = 32;
-/// Angle, in radians, by which two opposite angles must pass a half turn
-/// before their edge flips.
-const FLIP_SLACK: f64 = 1e-9;
+/// Sine of the angle by which two opposite angles must pass a half turn
+/// before their edge flips. The angle is `1e-9` radians, whose sine rounds
+/// to the same `f64`.
+const FLIP_SLACK_SINE: f64 = 1e-9;
 /// Triangles one point-location walk crosses before it scans the mesh.
 const WALK_STEPS: usize = 4096;
 /// Flips one inserted vertex may cause.
@@ -64,40 +65,84 @@ fn key(a: usize, b: usize) -> (usize, usize) {
 
 /// The triangles on each edge of a mesh. Each vertex lists its higher
 /// neighbours in ascending order, each with the triangles on that edge, so
-/// lookups scan a vertex's few neighbours and iteration runs in edge order.
+/// lookups and iteration use the same edge order.
 #[derive(Default)]
 struct Edges {
     by_low: Vec<Vec<Edge>>,
 }
 
+#[derive(Clone, Copy)]
+enum FlipPass {
+    Legalize,
+    Sweep,
+}
+
 struct Edge {
     high: usize,
-    triangles: Vec<usize>,
+    triangles: Incident,
     changed: bool,
+}
+
+/// Triangle indices in insertion order. Only non-manifold edges need a list.
+#[derive(Clone, Default)]
+enum Incident {
+    #[default]
+    Empty,
+    One(usize),
+    Two([usize; 2]),
+    Many(Vec<usize>),
+}
+
+impl Incident {
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Empty => &[],
+            Self::One(at) => std::slice::from_ref(at),
+            Self::Two(pair) => pair,
+            Self::Many(indices) => indices,
+        }
+    }
+
+    fn push(&mut self, at: usize) {
+        match self {
+            Self::Empty => *self = Self::One(at),
+            Self::One(first) => *self = Self::Two([*first, at]),
+            Self::Two([first, second]) => *self = Self::Many(vec![*first, *second, at]),
+            Self::Many(indices) => indices.push(at),
+        }
+    }
+
+    fn remove(&mut self, at: usize) {
+        match self {
+            Self::One(only) if *only == at => *self = Self::Empty,
+            Self::Two([first, second]) if *first == at && *second == at => *self = Self::Empty,
+            Self::Two([first, second]) if *first == at => *self = Self::One(*second),
+            Self::Two([first, second]) if *second == at => *self = Self::One(*first),
+            Self::Many(indices) => indices.retain(|other| *other != at),
+            _ => {}
+        }
+    }
 }
 
 impl Edges {
     fn find_mut(&mut self, (low, high): (usize, usize)) -> Option<&mut Edge> {
-        self.by_low
-            .get_mut(low)?
-            .iter_mut()
-            .find(|edge| edge.high == high)
+        let neighbours = self.by_low.get_mut(low)?;
+        let at = neighbours
+            .binary_search_by_key(&high, |edge| edge.high)
+            .ok()?;
+        Some(&mut neighbours[at])
     }
 
-    fn get(&self, (low, high): (usize, usize)) -> Option<&Vec<usize>> {
-        self.by_low
-            .get(low)?
-            .iter()
-            .find(|edge| edge.high == high)
-            .map(|edge| &edge.triangles)
+    fn get(&self, (low, high): (usize, usize)) -> Option<&Incident> {
+        let neighbours = self.by_low.get(low)?;
+        let at = neighbours
+            .binary_search_by_key(&high, |edge| edge.high)
+            .ok()?;
+        Some(&neighbours[at].triangles)
     }
 
-    fn get_mut(&mut self, edge: (usize, usize)) -> Option<&mut Vec<usize>> {
-        self.find_mut(edge).map(|edge| &mut edge.triangles)
-    }
-
-    /// The triangles of edge `(low, high)`, listed empty when it is new.
-    fn entry(&mut self, (low, high): (usize, usize)) -> &mut Vec<usize> {
+    /// Mark an edge for the next sweep and return its incident triangles.
+    fn entry(&mut self, (low, high): (usize, usize)) -> &mut Incident {
         if self.by_low.len() <= low {
             self.by_low.resize_with(low + 1, Vec::new);
         }
@@ -108,23 +153,24 @@ impl Edges {
                 at,
                 Edge {
                     high,
-                    triangles: Vec::new(),
+                    triangles: Incident::Empty,
                     changed: false,
                 },
             );
         }
+        neighbours[at].changed = true;
         &mut neighbours[at].triangles
     }
 
     /// Every edge with its triangles, in ascending edge order.
-    fn iter(&self) -> impl Iterator<Item = ((usize, usize), &Vec<usize>)> {
+    fn iter(&self) -> impl Iterator<Item = ((usize, usize), &[usize])> {
         self.by_low
             .iter()
             .enumerate()
             .flat_map(|(low, neighbours)| {
                 neighbours
                     .iter()
-                    .map(move |edge| ((low, edge.high), &edge.triangles))
+                    .map(move |edge| ((low, edge.high), edge.triangles.as_slice()))
             })
     }
 
@@ -132,22 +178,46 @@ impl Edges {
         self.iter().map(|(edge, _)| edge)
     }
 
-    fn mark_all_changed(&mut self) {
-        for edge in self.by_low.iter_mut().flatten() {
-            edge.changed = true;
+    /// Start the next phase with only the edges of the current triangles.
+    fn discard_unused(&mut self) {
+        for neighbours in &mut self.by_low {
+            neighbours.retain(|edge| !edge.triangles.as_slice().is_empty());
         }
     }
+}
 
-    fn take_changed(&mut self, edge: (usize, usize)) -> bool {
-        self.find_mut(edge)
-            .is_some_and(|edge| std::mem::take(&mut edge.changed))
-    }
+/// The cosine and the absolute sine of the angle at `at` between the rays
+/// toward `from` and `to`, each times the product of the ray lengths.
+fn corner([at, from, to]: [Uv; 3]) -> (f64, f64) {
+    let first = [from[0] - at[0], from[1] - at[1]];
+    let second = [to[0] - at[0], to[1] - at[1]];
+    (
+        first[0] * second[0] + first[1] * second[1],
+        (first[0] * second[1] - first[1] * second[0]).abs(),
+    )
+}
 
-    fn mark_changed(&mut self, edge: (usize, usize)) {
-        if let Some(edge) = self.find_mut(edge) {
-            edge.changed = true;
-        }
+/// Whether the angles at the first corners of `first` and `second`, each
+/// in `[0, π]`, sum past `π + FLIP_SLACK`. With `c` and `s` the scaled
+/// cosines and sines of the two angles, the scaled sine of the sum is
+/// `n = c₁s₂ + s₁c₂` and its scaled cosine is `c₁c₂ - s₁s₂`, both against
+/// the squared scale `(c₁² + s₁²)(c₂² + s₂²)`. A sum in `(π + slack, 3π/2]`
+/// has `n < 0` and `n²` past the squared sine of the slack times that
+/// scale; a sum in `(3π/2, 2π)` has `n < 0` and a positive cosine; a sum of
+/// `2π` is two straight angles.
+fn opposite_angles_pass_half_turn(first: [Uv; 3], second: [Uv; 3]) -> bool {
+    let (c1, s1) = corner(first);
+    let (c2, s2) = corner(second);
+    let sine = c1 * s2 + s1 * c2;
+    if sine == 0.0 {
+        return s1 == 0.0 && s2 == 0.0 && c1 < 0.0 && c2 < 0.0;
     }
+    if sine > 0.0 {
+        return false;
+    }
+    c1 * c2 - s1 * s2 > 0.0
+        || sine * sine
+            > FLIP_SLACK_SINE * FLIP_SLACK_SINE * (c1 * c1 + s1 * s1) * (c2 * c2 + s2 * s2)
 }
 
 /// Which of two interior edges is longer. Lengths that agree within
@@ -212,12 +282,20 @@ impl Mesh {
         map
     }
 
-    /// Refines every triangle to `limits`.
+    /// Seeds the interior, refines every triangle to `limits` and flips the
+    /// resulting mesh. Each replacement appends its triangles to each edge
+    /// in the same order as a fresh traversal of the mesh.
     pub(crate) fn refine(
         &mut self,
         carrier: &Carrier<'_, '_>,
         limits: &Limits,
+        stretch: bool,
     ) -> Result<bool, Refusal> {
+        let mut edges = self.edges();
+        if !carrier.planar() {
+            self.seed(carrier, limits, stretch, &mut edges)?;
+            edges.discard_unused();
+        }
         let mut exhausted = false;
         let total: f64 = self
             .triangles
@@ -226,7 +304,6 @@ impl Mesh {
             .map(|[a, b, c]| cross2(self.uv[*a], self.uv[*b], self.uv[*c]).abs())
             .sum();
         let smallest = total * SMALLEST_AREA_RATIO;
-        let mut edges = self.edges();
         let mut queue: Vec<usize> = (0..self.triangles.len()).collect();
         while let Some(at) = queue.pop() {
             if self.uv.len() >= limits.max_vertices {
@@ -246,27 +323,29 @@ impl Mesh {
                 continue;
             }
             let mut worst_edge: Option<f64> = None;
-            let mut missing = Vec::new();
-            for (from, to) in [(a, b), (b, c), (c, a)] {
-                let uv = midpoint(self.uv[from], self.uv[to]);
-                let Some(on) = carrier.point(uv)? else {
-                    continue;
-                };
-                let error = distance(on, mid3(self.points[from], self.points[to]));
+            let sides = [(a, b), (b, c), (c, a)];
+            let mut interior = [false; 3];
+            let mut missing = [false; 3];
+            let mut turned = false;
+            for (i, (from, to)) in sides.into_iter().enumerate() {
                 if self.fixed.contains(&key(from, to)) {
                     continue;
                 }
-                if worst_edge.is_none_or(|worst| error > worst) {
-                    worst_edge = Some(error);
-                }
+                let on = carrier.point(midpoint(self.uv[from], self.uv[to]))?;
+                interior[i] = true;
                 let edge_turned = match (self.normals[from], self.normals[to]) {
                     (Some(first), Some(second)) => {
                         exceeds_limit(angle(first, second), limits.angle)
                     }
                     _ => false,
                 };
-                if exceeds_limit(error, limits.chord) || edge_turned {
-                    missing.push((from, to));
+                turned |= edge_turned;
+                if let Some(on) = on {
+                    let error = distance(on, mid3(self.points[from], self.points[to]));
+                    if worst_edge.is_none_or(|worst| error > worst) {
+                        worst_edge = Some(error);
+                    }
+                    missing[i] = exceeds_limit(error, limits.chord) || edge_turned;
                 }
             }
             let centre = [
@@ -278,18 +357,6 @@ impl Mesh {
                     on,
                     centroid3(self.points[a], self.points[b], self.points[c]),
                 )
-            });
-            // Boundary sampling already bounds the turn along a fixed edge.
-            let turned = [(a, b), (b, c), (c, a)].into_iter().any(|(from, to)| {
-                if self.fixed.contains(&key(from, to)) {
-                    return false;
-                }
-                match (self.normals[from], self.normals[to]) {
-                    (Some(first), Some(second)) => {
-                        exceeds_limit(angle(first, second), limits.angle)
-                    }
-                    _ => false,
-                }
             });
             let edge_error = worst_edge.unwrap_or(0.0);
             if !exceeds_limit(edge_error, limits.chord)
@@ -308,49 +375,46 @@ impl Mesh {
             // interior edge splits, which keeps triangles from thinning, and
             // a triangle bounded only by fixed edges gains a vertex at its
             // centroid.
-            let candidates = if missing.is_empty() || !self.stretched() {
-                [(a, b), (b, c), (c, a)]
-                    .into_iter()
-                    .filter(|(from, to)| !self.fixed.contains(&key(*from, *to)))
-                    .collect()
-            } else {
+            let candidates = if self.stretched() && missing.contains(&true) {
                 missing
+            } else {
+                interior
             };
-            let longest = candidates
+            let longest = sides
                 .into_iter()
+                .zip(candidates)
+                .filter_map(|(side, eligible)| eligible.then_some(side))
                 .max_by(|first, second| longer_edge(&self.points, *first, *second));
+            let start = self.triangles.len();
             match longest {
                 Some(edge) => {
                     let uv = midpoint(self.uv[edge.0], self.uv[edge.1]);
-                    self.split_edge(carrier, &mut edges, &mut queue, edge, uv)?;
+                    self.split_edge(carrier, &mut edges, edge, uv)?;
                 }
-                None => self.split_centre(carrier, &mut edges, &mut queue, at, centre)?,
+                None => self.split_centre(carrier, &mut edges, at, centre)?,
             }
+            queue.extend(start..self.triangles.len());
         }
+        edges.discard_unused();
+        self.flip_edges(edges);
         Ok(exhausted)
     }
 
     /// Flips interior edges toward a Delaunay triangulation of the model
     /// points.
     pub(crate) fn flip(&mut self) {
-        let mut edges = self.edges();
-        let mut ignored = Vec::new();
+        self.flip_edges(self.edges());
+    }
+
+    fn flip_edges(&mut self, mut edges: Edges) {
         // An edge whose two triangles are unchanged since it last held keeps
         // holding, so only an edge of a flipped quadrilateral is judged again.
-        edges.mark_all_changed();
         for _ in 0..FLIP_PASSES {
             let mut flipped = false;
             let candidates: Vec<(usize, usize)> = edges.keys().collect();
             for edge in candidates {
-                if !edges.take_changed(edge) {
-                    continue;
-                }
-                if let Some((c, d)) = self.try_flip(&mut edges, &mut ignored, edge) {
+                if self.try_flip(&mut edges, edge, FlipPass::Sweep).is_some() {
                     flipped = true;
-                    let (a, b) = edge;
-                    for edge in [key(a, c), key(c, b), key(b, d), key(d, a), key(c, d)] {
-                        edges.mark_changed(edge);
-                    }
                 }
             }
             if !flipped {
@@ -366,13 +430,17 @@ impl Mesh {
     fn try_flip(
         &mut self,
         edges: &mut Edges,
-        queue: &mut Vec<usize>,
         edge: (usize, usize),
+        pass: FlipPass,
     ) -> Option<(usize, usize)> {
+        let diagonal = edges.find_mut(edge)?;
+        if matches!(pass, FlipPass::Sweep) && !std::mem::take(&mut diagonal.changed) {
+            return None;
+        }
         if self.fixed.contains(&edge) {
             return None;
         }
-        let &[first, second] = edges.get(edge).map(Vec::as_slice)? else {
+        let &[first, second] = diagonal.triangles.as_slice() else {
             return None;
         };
         let (t1, t2) = (self.triangles[first]?, self.triangles[second]?);
@@ -390,20 +458,14 @@ impl Mesh {
                 *value += self.scales[vertex][axis] * self.anisotropy[axis] / 4.0;
             }
         }
-        let corner = |at: usize, from: usize, to: usize| {
-            let lift = |vertex: usize| {
-                cadmpeg_ir::math::Point3::new(
-                    self.uv[vertex][0] * metric[0],
-                    self.uv[vertex][1] * metric[1],
-                    0.0,
-                )
-            };
-            angle(
-                crate::plane::sub(lift(from), lift(at)),
-                crate::plane::sub(lift(to), lift(at)),
-            )
+        let lift = |vertex: usize| {
+            [
+                self.uv[vertex][0] * metric[0],
+                self.uv[vertex][1] * metric[1],
+            ]
         };
-        if corner(c, a, b) + corner(d, b, a) <= std::f64::consts::PI + FLIP_SLACK {
+        if !opposite_angles_pass_half_turn([lift(c), lift(a), lift(b)], [lift(d), lift(b), lift(a)])
+        {
             return None;
         }
         let new = [[c, a, d], [c, d, b]];
@@ -413,20 +475,35 @@ impl Mesh {
         {
             return None;
         }
-        self.replace(edges, queue, first, &new[..1]);
-        self.replace(edges, queue, second, &new[1..]);
+        if a == b || c == d || [a, b].contains(&c) || [a, b].contains(&d) {
+            self.replace(edges, first, &new[..1]);
+            self.replace(edges, second, &new[1..]);
+        } else {
+            let next = self.triangles.len();
+            self.triangles[first] = None;
+            self.triangles[second] = None;
+            self.triangles.extend(new.map(Some));
+            diagonal.triangles = Incident::Empty;
+            for (side, old, fresh) in [
+                (key(a, c), first, next),
+                (key(b, c), first, next + 1),
+                (key(a, d), second, next),
+                (key(b, d), second, next + 1),
+            ] {
+                let sharing = edges.entry(side);
+                sharing.remove(old);
+                sharing.push(fresh);
+            }
+            let sharing = edges.entry(key(c, d));
+            sharing.push(next);
+            sharing.push(next + 1);
+        }
         Some((c, d))
     }
 
     /// Restores the Delaunay property around a new vertex `vertex`, whose
     /// triangles have the edges `opposite` across from it.
-    fn legalize(
-        &mut self,
-        edges: &mut Edges,
-        queue: &mut Vec<usize>,
-        vertex: usize,
-        opposite: Vec<(usize, usize)>,
-    ) {
+    fn legalize(&mut self, edges: &mut Edges, vertex: usize, opposite: Vec<(usize, usize)>) {
         let mut stack = opposite;
         let mut steps = 0_usize;
         while let Some((p, q)) = stack.pop() {
@@ -434,7 +511,7 @@ impl Mesh {
             if steps > LEGALIZE_STEPS {
                 break;
             }
-            if let Some((c, d)) = self.try_flip(edges, queue, key(p, q)) {
+            if let Some((c, d)) = self.try_flip(edges, key(p, q), FlipPass::Legalize) {
                 let other = if c == vertex { d } else { c };
                 stack.push((p, other));
                 stack.push((other, q));
@@ -442,17 +519,11 @@ impl Mesh {
         }
     }
 
-    fn replace(
-        &mut self,
-        edges: &mut Edges,
-        queue: &mut Vec<usize>,
-        at: usize,
-        triangles: &[[usize; 3]],
-    ) {
+    fn replace(&mut self, edges: &mut Edges, at: usize, triangles: &[[usize; 3]]) {
         if let Some([a, b, c]) = self.triangles[at].take() {
             for (from, to) in [(a, b), (b, c), (c, a)] {
-                if let Some(list) = edges.get_mut(key(from, to)) {
-                    list.retain(|other| *other != at);
+                if let Some(edge) = edges.find_mut(key(from, to)) {
+                    edge.triangles.remove(at);
                 }
             }
         }
@@ -463,7 +534,6 @@ impl Mesh {
             for (from, to) in [(a, b), (b, c), (c, a)] {
                 edges.entry(key(from, to)).push(index);
             }
-            queue.push(index);
         }
     }
 
@@ -471,7 +541,6 @@ impl Mesh {
         &mut self,
         carrier: &Carrier<'_, '_>,
         edges: &mut Edges,
-        queue: &mut Vec<usize>,
         (from, to): (usize, usize),
         uv: Uv,
     ) -> Result<(), Refusal> {
@@ -481,7 +550,7 @@ impl Mesh {
         };
         // A vertex that folds a triangle over its fixed boundary segment,
         // where the surface bows past the segment's chord, stays out.
-        for at in &sharing {
+        for at in sharing.as_slice() {
             let Some(corners) = self.triangles[*at] else {
                 continue;
             };
@@ -511,7 +580,7 @@ impl Mesh {
             return Ok(());
         };
         let mut opposite = Vec::new();
-        for at in sharing {
+        for &at in sharing.as_slice() {
             let Some(corners) = self.triangles[at] else {
                 continue;
             };
@@ -526,16 +595,11 @@ impl Mesh {
                 corners[(start + 1) % 3],
                 corners[(start + 2) % 3],
             );
-            self.replace(
-                edges,
-                queue,
-                at,
-                &[[first, middle, apex], [middle, second, apex]],
-            );
+            self.replace(edges, at, &[[first, middle, apex], [middle, second, apex]]);
             opposite.push((first, apex));
             opposite.push((second, apex));
         }
-        self.legalize(edges, queue, middle, opposite);
+        self.legalize(edges, middle, opposite);
         Ok(())
     }
 
@@ -543,11 +607,12 @@ impl Mesh {
     /// parameter is what the chord and angle limits allow for the surface's
     /// curvature in that direction, and never less than the median boundary
     /// segment, so that refinement starts from well-shaped triangles.
-    pub(crate) fn seed(
+    fn seed(
         &mut self,
         carrier: &Carrier<'_, '_>,
         limits: &Limits,
         stretch: bool,
+        edges: &mut Edges,
     ) -> Result<(), Refusal> {
         let mut lengths: Vec<f64> = self
             .fixed
@@ -595,8 +660,16 @@ impl Mesh {
         let mut bending = [0.0_f64; 2];
         let mut extent = [0.0_f64; 2];
         let mut speed = [[f64::INFINITY, 0.0_f64]; 2];
-        for i in 0..=ANISOTROPY_SAMPLES {
+        // Bending only grows and extent only widens with more samples, so
+        // once neither direction may span the face, none will.
+        let bent = |bending: [f64; 2], extent: [f64; 2]| {
+            (0..2).all(|axis| span_within(bending[axis], extent[axis]) < extent[axis])
+        };
+        'samples: for i in 0..=ANISOTROPY_SAMPLES {
             for j in 0..=ANISOTROPY_SAMPLES {
+                if bent(bending, extent) {
+                    break 'samples;
+                }
                 let fraction = |k: u8| f64::from(k) / f64::from(ANISOTROPY_SAMPLES);
                 let uv = [
                     low[0] + (high[0] - low[0]) * fraction(i),
@@ -639,14 +712,12 @@ impl Mesh {
         {
             return Ok(());
         }
-        let mut edges = self.edges();
         // Seeding splits interior triangles only, so the mesh boundary stays.
         let boundary: Vec<(usize, usize)> = edges
             .iter()
             .filter(|(_, sharing)| sharing.len() == 1)
             .map(|(edge, _)| edge)
             .collect();
-        let mut queue = Vec::new();
         for column in 1..=columns {
             for row in 1..=rows {
                 let (Some(column), Some(row)) = (
@@ -659,7 +730,7 @@ impl Mesh {
                     low[0] + step[0] * (column - 0.5),
                     low[1] + step[1] * (row - 0.5),
                 ];
-                let Some(at) = self.locate(&edges, &boundary, uv) else {
+                let Some(at) = self.locate(edges, &boundary, uv) else {
                     continue;
                 };
                 let Some([a, b, c]) = self.triangles[at] else {
@@ -672,7 +743,7 @@ impl Mesh {
                     du.portable_hypot(dv) < 0.5
                 });
                 if !near {
-                    self.split_centre(carrier, &mut edges, &mut queue, at, uv)?;
+                    self.split_centre(carrier, edges, at, uv)?;
                 }
             }
         }
@@ -703,9 +774,13 @@ impl Mesh {
             let Some((edge, _)) = exit else {
                 return Some(at);
             };
-            let next = edges
-                .get(key(edge.0, edge.1))
-                .and_then(|sharing| sharing.iter().copied().find(|other| *other != at));
+            let next = edges.get(key(edge.0, edge.1)).and_then(|sharing| {
+                sharing
+                    .as_slice()
+                    .iter()
+                    .copied()
+                    .find(|other| *other != at)
+            });
             match next {
                 Some(other) => at = other,
                 None if !self.encloses(boundary, uv) => return None,
@@ -789,7 +864,6 @@ impl Mesh {
         &mut self,
         carrier: &Carrier<'_, '_>,
         edges: &mut Edges,
-        queue: &mut Vec<usize>,
         at: usize,
         uv: Uv,
     ) -> Result<(), Refusal> {
@@ -799,13 +873,8 @@ impl Mesh {
         let Some(centre) = self.add_vertex(carrier, uv)? else {
             return Ok(());
         };
-        self.replace(
-            edges,
-            queue,
-            at,
-            &[[a, b, centre], [b, c, centre], [c, a, centre]],
-        );
-        self.legalize(edges, queue, centre, vec![(a, b), (b, c), (c, a)]);
+        self.replace(edges, at, &[[a, b, centre], [b, c, centre], [c, a, centre]]);
+        self.legalize(edges, centre, vec![(a, b), (b, c), (c, a)]);
         Ok(())
     }
 }

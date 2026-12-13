@@ -106,7 +106,8 @@
             "namespace": "export"
           }
         },
-        "message": "the usd write does not represent model arena `subds`: 1 record(s) omitted: synthetic:v2:subd#directed; 1 body record(s) that hold only these cages are not written: synthetic:v2:body#directed",
+        "count": 1,
+        "message": "the usd write does not represent model arena `subds`: 1 record(s) omitted; 1 body record(s) that hold only these cages are not written: synthetic:v2:body#directed",
         "severity": "warning"
       },
       {
@@ -118,7 +119,8 @@
             "namespace": "export"
           }
         },
-        "message": "the usd write does not represent model arena `procedural_surfaces`: 1 record(s) omitted: synthetic:v2:procedural-surface#sum",
+        "count": 1,
+        "message": "the usd write does not represent model arena `procedural_surfaces`: 1 record(s) omitted",
         "severity": "warning"
       }
     ],

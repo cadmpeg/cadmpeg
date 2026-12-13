@@ -26,6 +26,7 @@ mod open_edge_ranges;
 mod partial;
 mod planar;
 mod reported_writes;
+mod ring_bands;
 mod schedule;
 mod seam_periods;
 mod targets;

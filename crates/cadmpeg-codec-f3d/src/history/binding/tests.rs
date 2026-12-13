@@ -868,6 +868,86 @@ fn definition_reference_dependencies_propagate_between_records() {
 }
 
 #[test]
+fn face_attribute_change_keeps_container_membership_and_reads_current_records() {
+    let a = fixture();
+    let mut b = a.clone();
+    set_ref(&mut b, 10, 0, 40);
+    b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
+    std::sync::Arc::make_mut(&mut b.get_mut(&40).unwrap().tokens)[1] = Token::Long(0);
+    let changed = Slots::from([10, 40]);
+    let stats = compare_step(&a, &b, &changed, None);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+
+    let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
+    archive.insert(110, b[&10].clone());
+    archive.insert(40, b[&40].clone());
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let mut versions = a.keys().map(|&slot| (slot, slot)).collect();
+    binder
+        .update(&a.keys().copied().collect(), &versions)
+        .unwrap();
+    binder.rebuild_units();
+    versions.extend([(10, 110), (40, 40)]);
+    assert!(binder.keeps_container_links(&changed, &versions));
+    let plan = binder
+        .plan_incremental(
+            1,
+            0,
+            changed,
+            &versions,
+            vec![(10, Some(110)), (40, Some(40))],
+        )
+        .unwrap();
+    let super::ParallelStepPlan::Incremental {
+        container: super::ParallelContainerPlan::Fast { records, .. },
+        ordered_container_keys,
+        ..
+    } = plan
+    else {
+        panic!("expected a face edit with container rows")
+    };
+    assert_eq!(
+        ordered_container_keys,
+        super::sorted_slots(&super::container_unit(&binder.live, 1))
+    );
+    assert_eq!(
+        records
+            .iter()
+            .find(|record| record.index == 10)
+            .unwrap()
+            .ref_at(0),
+        Some(40)
+    );
+}
+
+#[test]
+fn container_membership_depends_on_face_links_and_incoming_owners() {
+    let a = fixture();
+    let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
+    for field in [3, 5, 7] {
+        let mut b = a.clone();
+        set_ref(&mut b, 10, field, -1);
+        archive.insert(100 + i64::try_from(field).unwrap(), b[&10].clone());
+    }
+    archive.insert(40, refs(40, "lump", &[(5, 1)]));
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let mut versions = a.keys().map(|&slot| (slot, slot)).collect();
+    binder
+        .update(&a.keys().copied().collect(), &versions)
+        .unwrap();
+    binder.rebuild_units();
+    for revision in [103, 105, 107] {
+        versions.insert(10, revision);
+        assert!(!binder.keeps_container_links(&Slots::from([10]), &versions));
+    }
+    versions.insert(10, 10);
+    versions.insert(40, 40);
+    assert!(!binder.keeps_container_links(&Slots::from([40]), &versions));
+}
+
+#[test]
 fn container_owner_insertion_updates_closure_without_a_forward_link() {
     let a = fixture();
     let mut b = a.clone();
