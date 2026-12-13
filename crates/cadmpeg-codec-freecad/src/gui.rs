@@ -3,7 +3,7 @@
 
 mod schema;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -167,6 +167,8 @@ pub(crate) struct GuiSources<'a, 'b> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) payloads: &'a [ShapePayloadRecord],
+    /// Shape properties skipped with their stored states.
+    pub(crate) discarded: &'a [&'a PropertyRecord],
     pub(crate) topology_occurrences: &'a [TopologyOccurrence],
     pub(crate) requires_alpha_conversion: bool,
 }
@@ -243,7 +245,7 @@ fn transfer_xml(
         "schemaVersion",
     )?;
     let admission = schema::classify(schema_declaration.as_deref());
-    let transferred = transfer_schema_one(ir, &xml, schema_declaration.as_deref(), sources);
+    let transferred = transfer_schema_one(ctx, ir, &xml, schema_declaration.as_deref(), sources);
     let mut graph = match transferred {
         Ok((graph, plan)) => {
             plan.apply(ir);
@@ -276,6 +278,7 @@ fn transfer_xml(
 }
 
 fn transfer_schema_one(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     xml: &XmlDocument<'_>,
     schema_declaration: Option<&str>,
@@ -329,7 +332,14 @@ fn transfer_schema_one(
                 .push((property.name.as_str(), payload.id.as_str()));
         }
     }
-    let lookups = GuiLookups {
+    let discarded = sources
+        .discarded
+        .iter()
+        .filter(|p| p.name == "Shape")
+        .map(|p| (p.owner.as_str(), *p))
+        .collect::<HashMap<_, _>>();
+    let mut lookups = GuiLookups {
+        unbound: HashMap::new(),
         shapes: ShapeIndex::new(properties, payloads, sources.topology_occurrences),
         topology: TopologyIndex::new(ir),
     };
@@ -416,6 +426,27 @@ fn transfer_schema_one(
                 values.insert(name, value);
             }
         }
+        if let Some(shape) = discarded.get(object_id) {
+            let lists = [
+                "DiffuseColor",
+                "LineColorArray",
+                "PointColorArray",
+                "ShapeAppearance",
+            ];
+            let side = |name: &str| entries.get(values.get(name)?.attribute("file")?).copied();
+            let indexed = lists.iter().filter_map(|name| side(name)).any(|mut view| {
+                // A legacy material list can prefix the count with a negative version.
+                matches!(view.i32_le(), Some(n) if n > 1 || (n < 0 && view.u32_le().is_some_and(|count| count > 1)))
+            });
+            if indexed
+                || values.contains_key("LineColor")
+                || values.contains_key("PointColor")
+                || lists[..3].iter().any(|name| values.contains_key(name))
+            {
+                let counts = unbound_topology(ctx, sources, shape, indexed)?;
+                lookups.unbound.insert(object_id, counts);
+            }
+        }
         let property_provenance = |property_name: &str, type_name: &str| {
             let offset = property_nodes
                 .iter()
@@ -495,7 +526,7 @@ fn transfer_schema_one(
                 .and_then(|value| value.attribute("value"));
             transfer_primitive_appearance(
                 ir,
-                &lookups.topology,
+                &lookups,
                 &mut plan,
                 &mut losses,
                 PrimitiveAppearanceSource {
@@ -540,7 +571,7 @@ fn transfer_schema_one(
                 .and_then(|value| value.attribute("value"));
             transfer_primitive_appearance(
                 ir,
-                &lookups.topology,
+                &lookups,
                 &mut plan,
                 &mut losses,
                 PrimitiveAppearanceSource {
@@ -718,7 +749,7 @@ struct PrimitiveAppearanceSource<'a> {
 
 fn transfer_primitive_appearance(
     ir: &CadIr,
-    topology: &TopologyIndex<'_>,
+    lookups: &GuiLookups<'_, '_>,
     plan: &mut AppearancePlan,
     losses: &mut Vec<LossNote>,
     source: PrimitiveAppearanceSource<'_>,
@@ -731,6 +762,7 @@ fn transfer_primitive_appearance(
         payload_ids,
         provenance,
     } = source;
+    let topology = &lookups.topology;
     let mut targets = Vec::new();
     match style {
         PrimitiveStyle::Line(_) => {
@@ -746,7 +778,11 @@ fn transfer_primitive_appearance(
             }
         }
     }
-    if targets.is_empty() {
+    let kind = match style {
+        PrimitiveStyle::Line(_) => "Edge",
+        PrimitiveStyle::Point(_) => "Vertex",
+    };
+    if targets.is_empty() && lookups.unbound_count(object_id, kind) == 0 {
         return Ok(());
     }
     let provider_key = provider_identity_key(provider_name);
@@ -3445,7 +3481,7 @@ fn transfer_shape_appearances(
             None => Vec::new(),
         };
         let group = displayed_shape_topology(object_id, &lookups.shapes, "Face")?;
-        let mapped_count = group.len();
+        let mapped_count = group.len().max(lookups.unbound_count(object_id, "Face"));
         if materials.len() == 1 {
             let legacy_id = object_appearance_id(&provider_key)?;
             plan.bindings
@@ -3499,12 +3535,12 @@ fn transfer_shape_appearances(
                         native_ref: None,
                     });
                 }
-            } else {
+            } else if let Some(faces) = group.get(index) {
                 bind_material_faces(
                     ir,
                     &lookups.topology,
                     plan,
-                    &group[index],
+                    faces,
                     &appearance_id,
                     (&provider_key, object_id),
                 )?;
@@ -3514,7 +3550,97 @@ fn transfer_shape_appearances(
     Ok(())
 }
 
+/// Retiring a shape removes its bindings but leaves the appearance
+/// definitions in the model. Uniform styles only need to know which
+/// subshape kinds the text shape table holds. Indexed styles also need
+/// the placement-aware source indices, since one shape can occur more
+/// than once. Read those locally without retaining geometry or states.
+fn unbound_topology(
+    ctx: &DecodeContext<'_>,
+    sources: &GuiSources<'_, '_>,
+    property: &PropertyRecord,
+    indexed: bool,
+) -> Result<HashMap<&'static str, usize>, CodecError> {
+    let mut counts = HashMap::new();
+    let Some(name) = crate::brep::direct_shape_entry(ctx, property)? else {
+        return Ok(counts);
+    };
+    let Some(&view) = sources.entries.get(&name) else {
+        return Ok(counts);
+    };
+    if !indexed && !name.to_ascii_lowercase().ends_with(".bin") {
+        let bytes = view.window();
+        if let Some(start) = cadmpeg_core::bytes::find(bytes, b"TShapes") {
+            for token in bytes[start..].split(u8::is_ascii_whitespace) {
+                let kind = match token {
+                    b"Fa" => "Face",
+                    b"Ed" => "Edge",
+                    b"Ve" => "Vertex",
+                    _ => continue,
+                };
+                counts.insert(kind, 1);
+                if counts.len() == 3 {
+                    break;
+                }
+            }
+        }
+        return Ok(counts);
+    }
+    let payload = crate::brep::parse_reference_payload(&name, view)?;
+    if !indexed {
+        if let Some(tables) = crate::brep::Tables::from_shape(&payload) {
+            for shape in tables.tshapes.iter() {
+                let kind = match shape.kind() {
+                    crate::brep::TextShapeKind::Vertex => "Vertex",
+                    crate::brep::TextShapeKind::Edge => "Edge",
+                    crate::brep::TextShapeKind::Face => "Face",
+                    _ => continue,
+                };
+                counts.insert(kind, 1);
+            }
+        }
+        return Ok(counts);
+    }
+    let payload = ShapePayloadRecord {
+        id: crate::native::native_child_id("shape-payload", &property.id, &name),
+        property: property.id.clone(),
+        entry: crate::native::native_id("entry", &name),
+        payload,
+    };
+    let occurrences = crate::topology_transfer::transfer(
+        ctx,
+        &mut CadIr::empty(),
+        &[payload],
+        std::slice::from_ref(property),
+        &mut Vec::new(),
+    )?;
+    let mut indices = HashMap::<_, BTreeSet<_>>::new();
+    for occurrence in occurrences {
+        indices
+            .entry(occurrence.indexed_name)
+            .or_default()
+            .insert(occurrence.source_index);
+    }
+    for (kind, indices) in indices {
+        if indices.iter().copied().eq(1..=indices.len()) {
+            counts.insert(kind, indices.len());
+        }
+    }
+    Ok(counts)
+}
+
+impl GuiLookups<'_, '_> {
+    fn unbound_count(&self, owner: &str, kind: &str) -> usize {
+        self.unbound
+            .get(owner)
+            .and_then(|counts| counts.get(kind))
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
 struct GuiLookups<'s, 'i> {
+    unbound: HashMap<&'s str, HashMap<&'static str, usize>>,
     shapes: ShapeIndex<'s>,
     topology: TopologyIndex<'i>,
 }
@@ -3862,7 +3988,8 @@ fn transfer_topology_colors(
         return Ok(());
     }
     let group = displayed_shape_topology(object_id, &lookups.shapes, kind.name())?;
-    let mapped_count = group.len();
+    let unbound = lookups.unbound_count(object_id, kind.name());
+    let mapped_count = group.len().max(unbound);
     if mapped_count == 0 {
         return Ok(());
     }
@@ -3909,11 +4036,12 @@ fn transfer_topology_colors(
             .then_some(&group)
             .into_iter()
             .flat_map(|groups| groups.iter().flatten());
-        let indexed_names = (count != 1)
-            .then_some(&group[index])
+        let indexed_names = group
+            .get(index)
+            .filter(|_| count != 1)
             .into_iter()
-            .flat_map(|names| names.iter());
-        let mut emitted_appearance = false;
+            .flatten();
+        let mut emit_appearance = unbound > 0;
         let mut bound_topology = HashSet::new();
         for &topology_id in uniform_names.chain(indexed_names) {
             if !bound_topology.insert(topology_id) {
@@ -3939,39 +4067,7 @@ fn transfer_topology_colors(
             let Some(target) = target else {
                 continue;
             };
-            if !emitted_appearance {
-                plan.appearances.push(Appearance {
-                    id: appearance_id.clone(),
-                    name: Some(format!(
-                        "{provider_name} {}{} appearance",
-                        kind.name(),
-                        index + 1
-                    )),
-                    asset_guid: None,
-                    library_id: None,
-                    visual_guid: None,
-                    physical_token: None,
-                    schema: Some(kind.schema().into()),
-                    category: None,
-                    base_color: Some(Color::from_rgba8(
-                        u8::try_from((packed >> 24) & 0xff).map_err(|_| {
-                            CodecError::Malformed("GUI color channel exceeds byte range".into())
-                        })?,
-                        u8::try_from((packed >> 16) & 0xff).map_err(|_| {
-                            CodecError::Malformed("GUI color channel exceeds byte range".into())
-                        })?,
-                        u8::try_from((packed >> 8) & 0xff).map_err(|_| {
-                            CodecError::Malformed("GUI color channel exceeds byte range".into())
-                        })?,
-                        u8::try_from(packed & 0xff).map_err(|_| {
-                            CodecError::Malformed("GUI color channel exceeds byte range".into())
-                        })?,
-                    )),
-                    textures: Vec::new(),
-                    properties: inherited_properties.clone(),
-                });
-                emitted_appearance = true;
-            }
+            emit_appearance = true;
             let topology_key = crate::native::id_key(topology_id);
             let kind_key = topology_binding_kind(kind);
             plan.bindings.push(AppearanceBinding {
@@ -3986,6 +4082,38 @@ fn transfer_topology_colors(
                 visible: None,
                 channels: BTreeMap::new(),
                 native_ref: None,
+            });
+        }
+        if emit_appearance {
+            plan.appearances.push(Appearance {
+                id: appearance_id,
+                name: Some(format!(
+                    "{provider_name} {}{} appearance",
+                    kind.name(),
+                    index + 1
+                )),
+                asset_guid: None,
+                library_id: None,
+                visual_guid: None,
+                physical_token: None,
+                schema: Some(kind.schema().into()),
+                category: None,
+                base_color: Some(Color::from_rgba8(
+                    u8::try_from((packed >> 24) & 0xff).map_err(|_| {
+                        CodecError::Malformed("GUI color channel exceeds byte range".into())
+                    })?,
+                    u8::try_from((packed >> 16) & 0xff).map_err(|_| {
+                        CodecError::Malformed("GUI color channel exceeds byte range".into())
+                    })?,
+                    u8::try_from((packed >> 8) & 0xff).map_err(|_| {
+                        CodecError::Malformed("GUI color channel exceeds byte range".into())
+                    })?,
+                    u8::try_from(packed & 0xff).map_err(|_| {
+                        CodecError::Malformed("GUI color channel exceeds byte range".into())
+                    })?,
+                )),
+                textures: Vec::new(),
+                properties: inherited_properties.clone(),
             });
         }
     }

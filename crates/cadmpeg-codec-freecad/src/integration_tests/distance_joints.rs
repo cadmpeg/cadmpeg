@@ -407,6 +407,11 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
     </Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#.to_vec()
     });
     let styled = rewrite_entry(&styled, "style.bin", |_| vec![1, 0, 0, 0, 0, 255, 0, 0]);
+    let indexed = rewrite_entry(&styled, "style.bin", |_| {
+        let mut colors = 5_u32.to_le_bytes().to_vec();
+        colors.extend((0_u32..5).flat_map(u32::to_le_bytes));
+        colors
+    });
     let assembly = driven_distance();
     let usd = |ir: &CadIr| {
         let plan = cadmpeg_codec_usd::UsdCodec
@@ -439,6 +444,7 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
     for (bytes, states) in [
         (history.as_slice(), true),
         (styled.as_slice(), true),
+        (indexed.as_slice(), true),
         (assembly.as_slice(), false),
     ] {
         let decode = |demand| {
@@ -457,6 +463,13 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
         let original = full.ir();
         assert!(original.omitted().is_empty());
         assert_eq!(!original.design.evaluations.is_empty(), states);
+        if bytes == indexed {
+            assert!(original
+                .model
+                .appearances
+                .iter()
+                .any(|appearance| appearance.id.as_str() == "fcstd:appearance:face#Pad:5"));
+        }
         if bytes == styled {
             assert!(original
                 .model

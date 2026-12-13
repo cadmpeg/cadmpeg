@@ -959,7 +959,7 @@ impl CodecBackend for FcstdCodec {
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
                 joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
-            let (shape_payloads, discarded_owners) = if ctx.wants(Product::StoredStates) {
+            let (shape_payloads, discarded_shapes) = if ctx.wants(Product::StoredStates) {
                 (
                     brep::parse_payloads(ctx, &graph.properties, &entry_records)?,
                     Vec::new(),
@@ -973,7 +973,7 @@ impl CodecBackend for FcstdCodec {
                     &joint_records,
                 )?
             };
-            omitted_states = ctx.depth() == DecodeDepth::Design && !discarded_owners.is_empty();
+            omitted_states = ctx.depth() == DecodeDepth::Design && !discarded_shapes.is_empty();
             omitted_history = ctx.depth() == DecodeDepth::Design
                 && !ctx.wants(Product::ModelingHistory)
                 && graph
@@ -1203,24 +1203,17 @@ impl CodecBackend for FcstdCodec {
                     objects: &graph.objects,
                     properties: &graph.properties,
                     payloads: &shape_payloads,
+                    discarded: if ctx.depth() == DecodeDepth::Design {
+                        &discarded_shapes
+                    } else {
+                        &[]
+                    },
                     topology_occurrences: &topology_occurrences,
                     requires_alpha_conversion: gui::requires_alpha_conversion(
                         document.program_version.as_deref(),
                     ),
                 };
-                let gui = gui::transfer(ctx, &mut ir, gui_view.window(), &sources)?;
-                if ctx.depth() == DecodeDepth::Design && !discarded_owners.is_empty() {
-                    unbound_styles(
-                        ctx,
-                        &mut ir,
-                        &gui,
-                        &sources,
-                        &discarded_owners,
-                        &entry_records,
-                        gui_view.window(),
-                    )?;
-                }
-                gui
+                gui::transfer(ctx, &mut ir, gui_view.window(), &sources)?
             } else {
                 gui::Graph::default()
             };
@@ -1241,15 +1234,15 @@ impl CodecBackend for FcstdCodec {
                 &mut transfer_losses,
             )?;
             if ctx.depth() < DecodeDepth::Design {
-                let displayed = discarded_owners
+                let displayed = discarded_shapes
                     .iter()
-                    .filter(|owner| {
+                    .filter(|shape| {
                         gui_graph.providers.iter().any(|provider| {
                             provider
                                 .object
                                 .as_ref()
                                 .map(cadmpeg_core::text::NonBlankString::as_str)
-                                == Some(**owner)
+                                == Some(shape.owner.as_str())
                         })
                     })
                     .count();
@@ -1309,7 +1302,7 @@ impl CodecBackend for FcstdCodec {
             // and leaves its arenas in identity order, which the root
             // definition lists its bodies in. A shape discarded before
             // transfer leaves that order to this sort.
-            if !discarded_owners.is_empty() {
+            if !discarded_shapes.is_empty() {
                 ir.geometry.finalize();
             }
             if ctx.wants(Product::StoredStates) {
@@ -1622,223 +1615,10 @@ mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 
-/// Retiring a shape removes its bindings, but the unbound styles still
-/// belong to the model. Uniform colors need only the presence of each
-/// subshape kind, not the intermediate shape's geometry or placements.
-fn unbound_styles(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    graph: &gui::Graph,
-    sources: &gui::GuiSources<'_, '_>,
-    discarded: &[&str],
-    entries: &[native::EntryRecord],
-    gui_xml: &[u8],
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::appearance::Appearance;
-    use cadmpeg_ir::ids::{AppearanceId, IdentityKey};
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::topology::Color;
-
-    let owners = discarded.iter().copied().collect::<HashSet<_>>();
-    let listed = sources
-        .payloads
-        .iter()
-        .map(|p| p.property.as_str())
-        .collect::<HashSet<_>>();
-    let shapes = sources
-        .properties
-        .iter()
-        .filter(|p| {
-            p.name == "Shape"
-                && owners.contains(p.owner.as_str())
-                && !listed.contains(p.id.as_str())
-        })
-        .map(|p| (p.owner.as_str(), p))
-        .collect::<HashMap<_, _>>();
-    let mut styles = HashMap::<_, HashMap<_, _>>::new();
-    for property in &graph.properties {
-        styles
-            .entry(property.owner.as_str())
-            .or_default()
-            .insert(property.name.as_str(), property);
-    }
-    let color = |value: u32| {
-        let [r, g, b, a] = value.to_be_bytes();
-        Color::from_rgba8(
-            r,
-            g,
-            b,
-            if sources.requires_alpha_conversion {
-                255 - a
-            } else {
-                a
-            },
-        )
-    };
-    let mut indexed = HashSet::new();
-    for provider in &graph.providers {
-        let Some(shape) = provider
-            .object
-            .as_ref()
-            .and_then(|id| shapes.get(id.as_str()))
-        else {
-            continue;
-        };
-        let Some(properties) = styles.get(provider.id.as_str()) else {
-            continue;
-        };
-        let Some(entry) = brep::direct_shape_entry(ctx, shape)? else {
-            continue;
-        };
-        let Some(bytes) = sources
-            .entries
-            .get(&entry)
-            .map(|view| view.window())
-            .filter(|bytes| !bytes.is_empty())
-        else {
-            continue;
-        };
-        let side = |name: &str| {
-            let file = properties.get(name)?.side_entries.first()?;
-            sources.entries.get(file).map(|view| view.window())
-        };
-        // Indexed colors and materials require the actual occurrence map.
-        let Some(table) = cadmpeg_core::bytes::find(bytes, b"TShapes").filter(|_| {
-            !entry.to_ascii_lowercase().ends_with(".bin")
-                && !properties.contains_key("ShapeAppearance")
-                && ["DiffuseColor", "LineColorArray", "PointColorArray"]
-                    .iter()
-                    .all(|name| side(name).is_none_or(|bytes| bytes.len() <= 8))
-        }) else {
-            indexed.insert(shape.id.as_str());
-            continue;
-        };
-        let name = &provider.name;
-        let key = IdentityKey::encode_segment(name);
-        let scalar = |name: &str| {
-            properties
-                .get(name)?
-                .values
-                .first()?
-                .attributes
-                .get("value")
-        };
-        for (token, kind, label, array, primitive) in [
-            (b"Fa", "face", "Face", "DiffuseColor", None),
-            (
-                b"Ed",
-                "edge",
-                "Edge",
-                "LineColorArray",
-                Some((
-                    "LineColor",
-                    "line",
-                    "LineWidth",
-                    cadmpeg_core::nonblank_literal!("line_width"),
-                )),
-            ),
-            (
-                b"Ve",
-                "vertex",
-                "Vertex",
-                "PointColorArray",
-                Some((
-                    "PointColor",
-                    "point",
-                    "PointSize",
-                    cadmpeg_core::nonblank_literal!("point_size"),
-                )),
-            ),
-        ] {
-            if !bytes[table..]
-                .split(u8::is_ascii_whitespace)
-                .any(|part| part == token)
-            {
-                continue;
-            }
-            let mut appearance = Appearance {
-                id: AppearanceId::mint(format!("fcstd:appearance:{kind}#{key}:1"))
-                    .map_err(CodecError::malformed)?,
-                name: Some(format!("{name} {label}1 appearance")),
-                schema: Some(format!("FCStd {array}")),
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                category: None,
-                base_color: None,
-                textures: Vec::new(),
-                properties: BTreeMap::new(),
-            };
-            if let Some((source, style, size, property)) = primitive {
-                if let Some(packed) = scalar(source).and_then(|s| s.parse().ok()) {
-                    if let Some(value) = scalar(size)
-                        .and_then(|s| s.parse().ok())
-                        .and_then(FiniteReal::new)
-                        .filter(|v| v.get() >= 0.0)
-                    {
-                        appearance.properties.insert(property, value);
-                    }
-                    ir.model.appearances.push(Appearance {
-                        id: AppearanceId::mint(format!("fcstd:appearance:{kind}#{key}"))
-                            .map_err(CodecError::malformed)?,
-                        name: Some(format!("{name} {style} appearance")),
-                        schema: Some(format!("FCStd ViewProvider {style} style")),
-                        base_color: Some(color(packed)),
-                        ..appearance.clone()
-                    });
-                }
-            }
-            // The GUI reader has already checked the count and byte length.
-            if let Some([_, _, _, _, r, g, b, a]) = side(array) {
-                appearance.base_color = Some(color(u32::from_le_bytes([*r, *g, *b, *a])));
-                ir.model.appearances.push(appearance);
-            }
-        }
-    }
-    if !indexed.is_empty() {
-        let (payloads, _) = brep::parse_payloads_where(ctx, sources.properties, entries, |p| {
-            indexed.contains(p.id.as_str())
-        })?;
-        let mut display = CadIr::empty();
-        let occurrences = topology_transfer::transfer(
-            ctx,
-            &mut display,
-            &payloads,
-            sources.properties,
-            &mut Vec::new(),
-        )?;
-        gui::transfer(
-            ctx,
-            &mut display,
-            gui_xml,
-            &gui::GuiSources {
-                payloads: &payloads,
-                topology_occurrences: &occurrences,
-                ..*sources
-            },
-        )?;
-        let current = ir
-            .model
-            .appearances
-            .iter()
-            .map(|a| a.id.clone())
-            .collect::<HashSet<_>>();
-        ir.model.appearances.extend(
-            display
-                .model
-                .appearances
-                .into_iter()
-                .filter(|a| !current.contains(&a.id)),
-        );
-    }
-    Ok(())
-}
-
 /// A decode without stored states keeps the current geometry and drops each
 /// intermediate shape (§5.4) that no product definition lists. Parse the
 /// payload of every other shape property, and return those payloads with the
-/// owner of each shape left out. The shapes left out stay in their side
+/// property of each shape left out. The shapes left out stay in their side
 /// entries.
 fn parse_listed_payloads<'g>(
     ctx: &DecodeContext<'_>,
@@ -1846,22 +1626,20 @@ fn parse_listed_payloads<'g>(
     entries: &[native::EntryRecord],
     records: &[native::ProductNodeRecord],
     joints: &[native::joint::JointRecord],
-) -> Result<(Vec<brep::ShapePayloadRecord>, Vec<&'g str>), CodecError> {
+) -> Result<
+    (
+        Vec<brep::ShapePayloadRecord>,
+        Vec<&'g native::PropertyRecord>,
+    ),
+    CodecError,
+> {
     let listed =
         product::definition_shape_owners(records, joints, &graph.objects, &graph.properties)?;
     let intermediate = design::intermediate_shape_owners(&graph.objects, &graph.properties);
-    let (payloads, left_out) =
-        brep::parse_payloads_where(ctx, &graph.properties, entries, |property| {
-            !design::holds_intermediate(property, &intermediate)
-                || (property.name == "Shape" && listed.contains(property.owner.as_str()))
-        })?;
-    Ok((
-        payloads,
-        left_out
-            .into_iter()
-            .map(|property| property.owner.as_str())
-            .collect(),
-    ))
+    brep::parse_payloads_where(ctx, &graph.properties, entries, |property| {
+        !design::holds_intermediate(property, &intermediate)
+            || (property.name == "Shape" && listed.contains(property.owner.as_str()))
+    })
 }
 
 #[cfg(test)]
