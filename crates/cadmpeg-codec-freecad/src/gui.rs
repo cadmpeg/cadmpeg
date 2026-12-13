@@ -3,6 +3,7 @@
 
 mod schema;
 
+use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
@@ -3662,7 +3663,7 @@ struct GuiLookups<'s, 'i> {
 struct ShapeIndex<'s> {
     shape_properties: HashMap<&'s str, Vec<&'s PropertyRecord>>,
     payloads: HashMap<&'s str, Vec<&'s ShapePayloadMeta>>,
-    occurrences: HashMap<(&'s str, &'s str), Vec<&'s TopologyOccurrence>>,
+    occurrences: HashMap<(&'s str, &'s str), Vec<&'s TopologyOccurrence>, FastBuildHasher>,
 }
 
 impl<'s> ShapeIndex<'s> {
@@ -3674,7 +3675,10 @@ impl<'s> ShapeIndex<'s> {
         let mut index = Self {
             shape_properties: HashMap::new(),
             payloads: HashMap::new(),
-            occurrences: HashMap::new(),
+            occurrences: HashMap::with_capacity_and_hasher(
+                occurrences.len(),
+                FastBuildHasher::default(),
+            ),
         };
         for property in properties
             .iter()
@@ -3738,14 +3742,15 @@ impl<'i> TopologyIndex<'i> {
 
 /// Arena positions by id, and by native id key for payload-prefix queries.
 struct IdIndex<'i> {
-    first: HashMap<&'i str, usize>,
+    first: HashMap<&'i str, usize, FastBuildHasher>,
     keys: Vec<(&'i str, usize)>,
 }
 
 impl<'i> IdIndex<'i> {
     fn new(ids: impl Iterator<Item = &'i str>) -> Self {
-        let mut first = HashMap::new();
-        let mut keys = Vec::new();
+        let mut first =
+            HashMap::with_capacity_and_hasher(ids.size_hint().0, FastBuildHasher::default());
+        let mut keys = Vec::with_capacity(ids.size_hint().0);
         for (index, id) in ids.enumerate() {
             first.entry(id).or_insert(index);
             keys.push((crate::native::id_key(id), index));
@@ -4056,7 +4061,7 @@ fn transfer_topology_colors(
             .into_iter()
             .flatten();
         let mut emit_appearance = unbound > 0;
-        let mut bound_topology = HashSet::new();
+        let mut bound_topology = HashSet::<_, FastBuildHasher>::default();
         for &topology_id in uniform_names.chain(indexed_names) {
             if !bound_topology.insert(topology_id) {
                 continue;

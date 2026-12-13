@@ -326,7 +326,10 @@ pub(crate) fn state(
                 let mut current =
                     Base::current(ir, current_state.at.clone(), &current_state.bodies)?;
                 if let Some(&(key, home)) = tip_shapes.get(feature) {
-                    record_tip_state_ids(feature, home, key, &mut current, &mut empty, state_ids)?;
+                    state_ids
+                        .entry(feature.clone())
+                        .or_default()
+                        .extend(tip_state_ids(home, key, &mut current, &mut empty)?);
                 }
             }
         }
@@ -395,7 +398,7 @@ pub(crate) fn state(
             let mut evaluations = Vec::new();
             let mut moved = HashMap::default();
             let mut payload_states = HashSet::default();
-            let mut state_ids = SelectionMap::new();
+            let mut selections = Vec::new();
             let current = &ir.design.scopes[0].current[body.current];
             let current_base = |ir: &CadIr| -> Result<Option<Base>, CodecError> {
                 let bodies = &ir.design.scopes[0].current[body.current].bodies;
@@ -427,14 +430,10 @@ pub(crate) fn state(
                     if let (Some(current), Some(&(key, home))) =
                         (&mut base, tip_shapes.get(feature))
                     {
-                        record_tip_state_ids(
-                            feature,
-                            home,
-                            key,
-                            current,
-                            &mut drained,
-                            &mut state_ids,
-                        )?;
+                        selections.push((
+                            feature.clone(),
+                            tip_state_ids(home, key, current, &mut drained)?,
+                        ));
                     }
                 }
                 let Some((key, payload)) = states.get(&(index, member)) else {
@@ -462,10 +461,7 @@ pub(crate) fn state(
                     &snapshot.resolved.records,
                 )?;
                 let delta_names = diff_names(&base_names, &state_names);
-                state_ids
-                    .entry(feature.clone())
-                    .or_default()
-                    .extend(snapshot.selection_ids);
+                selections.push((feature.clone(), snapshot.selection_ids));
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
@@ -491,11 +487,15 @@ pub(crate) fn state(
                 });
                 base_names = state_names;
             }
-            Ok::<_, CodecError>((evaluations, moved, payload_states, state_ids))
+            Ok::<_, CodecError>((evaluations, moved, payload_states, selections))
         };
         // Rewriting consumes each topology. Start workers only if all their
         // entity charges fit, so a refusal needs no copy of the input.
-        let work = cadmpeg_core::parallelism::Schedule::default().ordered(
+        let schedule = cadmpeg_core::parallelism::Schedule {
+            serial_span: std::time::Duration::ZERO,
+            ..Default::default()
+        };
+        let work = schedule.ordered(
             inputs.len(),
             |index| run(ctx, index),
             || {
@@ -588,15 +588,13 @@ pub(crate) fn state(
     )
 }
 
-fn record_tip_state_ids(
-    feature: &FeatureId,
+fn tip_state_ids(
     home: &Home,
     key: &str,
     current: &mut Base,
     drained: &mut HashMap<&str, Topology>,
-    state_ids: &mut SelectionMap<FeatureId, SelectionMap<String, String>>,
-) -> Result<(), CodecError> {
-    let ids = state_ids.entry(feature.clone()).or_default();
+) -> Result<Vec<(String, String)>, CodecError> {
+    let mut ids = Vec::new();
     match home {
         Home::Current(_) | Home::Listed => {
             for id in current
@@ -614,7 +612,7 @@ fn record_tip_state_ids(
                         .map(|face| face.id.as_str()),
                 )
             {
-                ids.insert(id.to_owned(), id.to_owned());
+                ids.push((id.to_owned(), id.to_owned()));
             }
         }
         Home::Native => {
@@ -629,7 +627,7 @@ fn record_tip_state_ids(
                         .chain(topology.faces.iter().map(|face| face.id.as_str()))
                     {
                         if let Some(current_id) = map.get(id) {
-                            ids.insert(id.to_owned(), current_id.clone());
+                            ids.push((id.to_owned(), current_id.clone()));
                         }
                     }
                 }
@@ -637,7 +635,7 @@ fn record_tip_state_ids(
         }
         Home::State { .. } | Home::Tool(_) => {}
     }
-    Ok(())
+    Ok(ids)
 }
 
 fn populate_current_names(
@@ -939,7 +937,8 @@ fn record_count(topology: &Topology) -> usize {
 
 /// The id of every record of `topology`.
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
-    let mut ids = HashSet::default();
+    let mut ids =
+        HashSet::with_capacity_and_hasher(record_count(topology), FastBuildHasher::default());
     macro_rules! collect {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             ids.extend(topology.$arena.iter().map(|record| record.id.as_str()));
@@ -1180,7 +1179,19 @@ fn close_carriers(
     keys.sort_unstable();
     let mut partitions = vec![&*current];
     partitions.extend(keys.iter().map(|key| &drained[key]));
-    let mut carriers = HashMap::default();
+    let count = partitions
+        .iter()
+        .map(|records| {
+            records.points.len()
+                + records.surfaces.len()
+                + records.curves.len()
+                + records.subds.len()
+                + records.pcurves.len()
+                + records.procedural_surfaces.len()
+                + records.procedural_curves.len()
+        })
+        .sum();
+    let mut carriers = HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
     let mut owners = Owners::default();
     for records in &partitions {
         macro_rules! index {
@@ -1201,9 +1212,11 @@ fn close_carriers(
         owners.surfaces.extend(local.surfaces);
         owners.curves.extend(local.curves);
     }
-    let extras = partitions
-        .iter()
-        .map(|records| missing_carriers(ctx, records, &carriers, &owners))
+    let extras = ctx
+        .map_ordered(&partitions, |worker, records| {
+            missing_carriers(worker, records, &carriers, &owners)
+        })
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     drop(carriers);
     drop(partitions);
@@ -1225,13 +1238,20 @@ fn missing_carriers(
     carriers: &HashMap<&str, &Topology>,
     owners: &Owners,
 ) -> Result<Topology, CodecError> {
-    let held = record_ids(topology);
+    // A record is eligible only when its carrier belongs to another
+    // partition. Both lookups use the same borrowed index.
+    let external = |id: &str| {
+        carriers
+            .get(id)
+            .copied()
+            .filter(|other| !std::ptr::eq(*other, topology))
+    };
     let mut pending = Vec::new();
     macro_rules! names {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in &topology.$arena {
                 record.visit_identity_references(ctx, &mut |id| {
-                    if !held.contains(id) {
+                    if external(id).is_some() {
                         pending.push(id.to_owned());
                     }
                     Ok(())
@@ -1243,10 +1263,10 @@ fn missing_carriers(
     let mut added = HashSet::<String>::default();
     let mut extra = Topology::default();
     while let Some(id) = pending.pop() {
-        if held.contains(id.as_str()) || !added.insert(id.clone()) {
+        if !added.insert(id.clone()) {
             continue;
         }
-        let Some(records) = carriers.get(id.as_str()) else {
+        let Some(records) = external(&id) else {
             continue;
         };
         macro_rules! append {
@@ -1733,7 +1753,7 @@ impl BaseKeyCache {
 }
 
 /// The unused base records of one carrier arena by content, each in id order.
-type ByContent<'a> = HashMap<&'a [u8], VecDeque<&'a str>>;
+type ByContent<'a> = HashMap<&'a [u8], (&'a str, VecDeque<&'a str>)>;
 
 fn by_content<'a, T: Carrier>(
     rows: &'a [T],
@@ -1745,10 +1765,11 @@ fn by_content<'a, T: Carrier>(
     for row in rows {
         let id = row.record_identity();
         if !used.contains(id) {
+            // A unique key needs no candidate allocation.
             by_content
                 .entry(keys.0[id].as_slice())
-                .or_default()
-                .push_back(id);
+                .and_modify(|(_, more)| more.push_back(id))
+                .or_insert_with(|| (id, VecDeque::new()));
         }
     }
     by_content
@@ -1814,15 +1835,15 @@ fn pair_by_content<'a, T: Carrier + Sync>(
             }
         };
         *missed = Some(names);
-        let Some(old) = by_content.get_mut(key.as_slice()).and_then(|candidates| {
-            while candidates
-                .front()
-                .is_some_and(|candidate| used.contains(*candidate))
-            {
-                candidates.pop_front();
-            }
-            candidates.front().copied()
-        }) else {
+        let Some(old) = by_content
+            .get_mut(key.as_slice())
+            .and_then(|(first, more)| {
+                while used.contains(*first) {
+                    *first = more.pop_front()?;
+                }
+                Some(*first)
+            })
+        else {
             continue;
         };
         used.insert(old);
