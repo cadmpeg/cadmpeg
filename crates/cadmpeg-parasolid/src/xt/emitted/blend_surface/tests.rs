@@ -534,3 +534,80 @@ fn only_an_edge_with_its_own_span_contributes_samples_to_coverage() {
         assert_eq!(covered, boundary[count..]);
     });
 }
+
+#[test]
+fn projection_finds_the_stationary_point_across_the_periodic_seam() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 2.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            12.0,
+        )
+        .unwrap(),
+    ));
+    let spine = Spine::new(&ctx, &curve).unwrap().unwrap();
+    for angle in [0.001_f64, std::f64::consts::TAU - 0.002, 1.23] {
+        let point = [15.0 * angle.cos(), 15.0 * angle.sin(), -1.0];
+        let projected = spine
+            .project(&ctx, point, super::Projection::CoverageSeed)
+            .unwrap()
+            .unwrap();
+        assert!((projected - angle).abs() < 1.0e-12);
+    }
+}
+
+#[test]
+fn projection_uses_the_nearest_bounded_end_outside_the_spine() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let spine = Spine::new(&ctx, &curve).unwrap().unwrap();
+    for (x, expected) in [(-2.0, 0.0), (3.0, 1.0), (0.333, 0.333)] {
+        let projected = spine
+            .project(&ctx, [x, 5.0, 0.0], super::Projection::CoverageSeed)
+            .unwrap()
+            .unwrap();
+        assert!((projected - expected).abs() < 1.0e-12);
+    }
+}
+
+#[test]
+fn projection_finds_a_corner_between_spine_samples() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let corner = 0.491;
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, corner, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![
+                    Point3::new(-1.0, 1.0, 0.0),
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let spine = Spine::new(&ctx, &curve).unwrap().unwrap();
+    let projected = spine
+        .project(&ctx, [0.0, -2.0, 0.0], super::Projection::CoverageSeed)
+        .unwrap()
+        .unwrap();
+    assert!((projected - corner).abs() < 1.0e-12);
+}

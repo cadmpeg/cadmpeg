@@ -15,6 +15,7 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -31,7 +32,9 @@ const MAX_PATCHES: usize = 512;
 const SEED_PATCHES: usize = 4;
 /// Spine samples that bracket the projection of a boundary point.
 const SPINE_SAMPLES: usize = 256;
-/// Golden-section steps that refine a projection onto the spine.
+/// Maximum safeguarded Newton steps per projection.
+const NEWTON_STEPS: usize = 16;
+/// Distance comparisons fixing the extents and reported misses of a fit.
 const PROJECTION_STEPS: usize = 80;
 /// Points sampled on each boundary edge.
 const EDGE_SAMPLES: usize = 32;
@@ -180,7 +183,7 @@ pub(crate) fn solve(
     };
     let mut parameters = Vec::with_capacity(inputs.boundary.len());
     for point in inputs.boundary {
-        let Some(parameter) = spine.project(ctx, to3(*point))? else {
+        let Some(parameter) = spine.project(ctx, to3(*point), Projection::Fit)? else {
             return Ok(None);
         };
         parameters.push(parameter);
@@ -245,7 +248,7 @@ pub(crate) fn vertex_miss(
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };
-    let Some((parameters, extent)) = projections(ctx, &spine, vertices)? else {
+    let Some((parameters, extent)) = projections(ctx, &spine, vertices, Projection::Fit)? else {
         return Ok(None);
     };
     largest_miss(ctx, cache, &spine, extent, vertices, Some(&parameters)).map(Some)
@@ -267,16 +270,25 @@ pub(crate) fn covers(
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };
-    let Some((parameters, extent)) = projections(ctx, &spine, points)? else {
-        return Ok(None);
-    };
-    for (point, parameter) in points.iter().zip(parameters) {
-        let along = spine.within(parameter, extent);
-        if point_miss(ctx, cache, *point, along, allowed)? > allowed {
-            return Ok(Some(false));
+    let check = |purpose| {
+        let Some((parameters, extent)) = projections(ctx, &spine, points, purpose)? else {
+            return Ok::<_, CodecError>(None);
+        };
+        for (point, parameter) in points.iter().zip(parameters) {
+            let along = spine.within(parameter, extent);
+            if point_miss(ctx, cache, *point, along, allowed)? > allowed {
+                return Ok(Some(false));
+            }
         }
+        Ok(Some(true))
+    };
+    // A close foot witnesses coverage. A more distant foot can belong to
+    // another branch, so confirm a miss with the same seeds as vertex_miss.
+    if check(Projection::CoverageSeed)? == Some(true) {
+        Ok(Some(true))
+    } else {
+        check(Projection::Fit)
     }
-    Ok(Some(true))
 }
 
 /// The spine parameter of each point, and the stretch of spine they span.
@@ -288,10 +300,11 @@ fn projections(
     ctx: &DecodeContext<'_>,
     spine: &Spine<'_>,
     points: &[Point3],
+    purpose: Projection,
 ) -> Result<Option<Projections>, CodecError> {
     let mut parameters = Vec::with_capacity(points.len());
     for point in points {
-        let Some(parameter) = spine.project(ctx, to3(*point))? else {
+        let Some(parameter) = spine.project(ctx, to3(*point), purpose)? else {
             return Ok(None);
         };
         parameters.push(parameter);
@@ -329,7 +342,7 @@ fn largest_miss(
     for (index, vertex) in vertices.iter().enumerate() {
         let parameter = match projected {
             Some(parameters) => Some(parameters[index]),
-            None => spine.project(ctx, to3(*vertex))?,
+            None => spine.project(ctx, to3(*vertex), Projection::Fit)?,
         };
         let along = parameter.map_or(lerp(extent, 0.5), |value| spine.within(value, extent));
         largest = largest.max(point_miss(ctx, cache, *vertex, along, f64::NEG_INFINITY)?);
@@ -444,6 +457,12 @@ pub(crate) struct SpineExtent {
     pub(super) full_period: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Projection {
+    Fit,
+    CoverageSeed,
+}
+
 struct Spine<'a> {
     curve: &'a CurveGeometry,
     domain: SpineDomain,
@@ -509,17 +528,17 @@ impl<'a> Spine<'a> {
     }
 
     fn point(&self, ctx: &DecodeContext<'_>, parameter: f64) -> Result<Option<Vec3>, CodecError> {
-        let parameter = match self.domain {
-            SpineDomain::Periodic([first, last]) => {
-                first + (parameter - first).rem_euclid(last - first)
-            }
-            SpineDomain::Line | SpineDomain::Bounded(_) => parameter,
-        };
+        let parameter = self.canonical(parameter);
         Ok(evaluate::curve_point(ctx, self.curve, parameter)?.map(|point| to3(point.get())))
     }
 
     /// The spine parameter closest to `point`.
-    fn project(&self, ctx: &DecodeContext<'_>, point: Vec3) -> Result<Option<f64>, CodecError> {
+    fn project(
+        &self,
+        ctx: &DecodeContext<'_>,
+        point: Vec3,
+        purpose: Projection,
+    ) -> Result<Option<f64>, CodecError> {
         let [first, last] = match self.domain {
             SpineDomain::Line => {
                 let (Some(origin), Some(unit)) = (self.point(ctx, 0.0)?, self.point(ctx, 1.0)?)
@@ -566,6 +585,14 @@ impl<'a> Spine<'a> {
             low = low.max(first);
             high = high.min(last);
         }
+        // Extents set the fitted patch knots. Redistributing those knots
+        // can change which carriers pass the fit. Only a coverage seed is
+        // independently checked against the allowed point-to-surface gap.
+        if matches!(purpose, Projection::CoverageSeed) {
+            if let Some(seed) = self.coverage_seed(ctx, point, centre, low, high)? {
+                return Ok(Some(seed));
+            }
+        }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
         // One probe survives each golden-section step. Recompute both
         // parameters as before, since rounding can move the surviving one.
@@ -592,13 +619,98 @@ impl<'a> Spine<'a> {
                 kept = Some((right.to_bits(), at_right));
             }
         }
-        let parameter = 0.5 * (low + high);
-        Ok(Some(match self.domain {
+        Ok(Some(self.canonical(0.5 * (low + high))))
+    }
+
+    fn coverage_seed(
+        &self,
+        ctx: &DecodeContext<'_>,
+        point: Vec3,
+        centre: f64,
+        mut low: f64,
+        mut high: f64,
+    ) -> Result<Option<f64>, CodecError> {
+        // The derivative of half the squared distance remains informative
+        // after both distance probes round to the same value. Keep the
+        // bracket in unwrapped coordinates, including across a periodic seam.
+        let mut parameter = centre;
+        let mut previous = f64::INFINITY;
+        for _ in 0..NEWTON_STEPS {
+            let t = self.canonical(parameter);
+            let (Some(at), Some(tangent)) = (
+                self.point(ctx, parameter)?,
+                finite_or_refusal(cadmpeg_ir::eval::decode::curve_tangent(ctx, self.curve, t))?,
+            ) else {
+                return Ok(None);
+            };
+            let delta = sub(at, point);
+            let velocity = vector(tangent.get());
+            let g = dot(delta, velocity);
+            if !g.is_finite() {
+                return Ok(None);
+            }
+            if g == 0.0 {
+                return Ok(Some(t));
+            }
+            if g > 0.0 {
+                high = parameter;
+            } else {
+                low = parameter;
+            }
+            if low >= high {
+                return Ok(Some(t));
+            }
+            let mut next = low + 0.5 * (high - low);
+            if g.abs() < previous {
+                if let Some(acceleration) = finite_or_refusal(
+                    cadmpeg_ir::eval::curve_second_derivative(ctx, self.curve, t),
+                )? {
+                    let slope = dot(velocity, velocity) + dot(delta, vector(acceleration.get()));
+                    if slope > 0.0 && slope.is_finite() {
+                        let candidate = parameter - g / slope;
+                        if candidate == parameter {
+                            return Ok(Some(t));
+                        }
+                        if candidate > low && candidate < high {
+                            next = candidate;
+                        }
+                    }
+                }
+            }
+            if next == parameter {
+                return Ok(Some(t));
+            }
+            previous = g.abs();
+            parameter = next;
+        }
+        // At a corner the one-sided derivatives can straddle zero without
+        // either vanishing. Check the knots left inside the bracket.
+        let mut nearest = f64::INFINITY;
+        let mut best = parameter;
+        let first_knot = self.knots.partition_point(|&knot| knot < low);
+        let interior = self.knots[first_knot..]
+            .iter()
+            .copied()
+            .take_while(|&knot| knot <= high);
+        for candidate in [parameter, low, high, centre].into_iter().chain(interior) {
+            if let Some(at) = self.point(ctx, candidate)? {
+                let distance = norm(sub(at, point));
+                if distance < nearest {
+                    nearest = distance;
+                    best = candidate;
+                }
+            }
+        }
+        Ok(Some(self.canonical(best)))
+    }
+
+    fn canonical(&self, parameter: f64) -> f64 {
+        match self.domain {
             SpineDomain::Periodic([first, last]) => {
                 first + (parameter - first).rem_euclid(last - first)
             }
             SpineDomain::Line | SpineDomain::Bounded(_) => parameter,
-        }))
+        }
     }
 
     /// A spine parameter moved into `extent`: by whole periods on a closed
