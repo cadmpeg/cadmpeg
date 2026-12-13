@@ -4,9 +4,10 @@ use crate::application::{
     artifact_store::FileDestination,
     refusal::{ApplicationError, ConversionRefusal},
 };
+use crate::commands::reporting::{payload_report_json, write_payload_report, Payload, ReportBody};
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::report::check::{Finding, ValidationReport};
 use cadmpeg_registry::{
     repro::{check, cut, Bundle, CutOptions},
     InputCatalog,
@@ -71,6 +72,13 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct FragmentCheck<'a> {
+    check_report: &'a ValidationReport,
+}
+
+impl ReportBody for FragmentCheck<'_> {}
+
 pub(crate) fn check_fragment(
     path: &Path,
     json: bool,
@@ -82,26 +90,25 @@ pub(crate) fn check_fragment(
         return Err(anyhow::anyhow!("bundle document must carry fragment=true").into());
     }
     let findings = check(&bundle);
-    let report = cadmpeg_ir::report::check::ValidationReport {
+    let report = ValidationReport {
         entity_counts: bundle.document.census(),
         coverage: cadmpeg_ir::report::check::ValidationCoverage::for_document(&bundle.document),
         findings,
     };
-    let body = cadmpeg_core::json!({"check_report": report});
+    let body = FragmentCheck {
+        check_report: &report,
+    };
     let refusal = (!report.is_ok()).then(|| ConversionRefusal::CheckFailed {
         decode_report: None,
         validation: report.clone(),
     });
-    let text = match refusal.as_ref() {
-        Some(refusal) => crate::commands::reporting::payload_report_json(
-            "check",
-            crate::commands::reporting::Payload::Refused(&body, refusal),
-        )?,
-        None => crate::commands::reporting::command_report_json("check", &body)?,
+    let payload = match refusal.as_ref() {
+        Some(refusal) => Payload::Refused(body, refusal),
+        None => Payload::Ok(body),
     };
-    crate::commands::reporting::write_report_text(path, output, &text)?;
+    write_payload_report(path, output, "check", &payload)?;
     if json {
-        println!("{text}");
+        println!("{}", payload_report_json("check", &payload)?);
     } else {
         crate::commands::reporting::print_check_report(
             &mut std::io::stdout(),

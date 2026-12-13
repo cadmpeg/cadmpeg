@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, Rollback, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::BodyId;
@@ -53,7 +53,7 @@ pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 /// states may decode together.
 pub(crate) struct StateReader {
     tolerances: Tolerances,
-    work: WorkBudget,
+    pub(crate) work: WorkBudget,
 }
 
 /// Runs `work` as a task of `ctx` and commits its charges to `ctx`. Where
@@ -66,21 +66,13 @@ pub(crate) fn task<T>(
     work: impl FnOnce(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
 ) -> Result<Result<T, String>, CodecError> {
     let arena = DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let out = work(&local);
-    let unfit = || {
-        Ok(Err(format!(
+    match ctx.try_transaction(&arena, work) {
+        Ok(out) => Ok(out),
+        Err(Rollback::Failed(error)) => Err(error),
+        Err(Rollback::Unfit) => Ok(Err(format!(
             "{what} does not fit the decode's resource limits left"
-        )))
-    };
-    if local.resource_refusal().is_some() {
-        return unfit();
+        ))),
     }
-    let out = out?;
-    if !ctx.accept_trace(&local.take_trace()) {
-        return unfit();
-    }
-    Ok(out)
 }
 
 /// The model blob of one ASM history.
@@ -249,6 +241,10 @@ impl StateReader {
             tolerances,
             work: WorkBudget::new(work),
         }
+    }
+
+    pub(crate) fn with_budget(tolerances: Tolerances, work: WorkBudget) -> Self {
+        Self { tolerances, work }
     }
 
     /// The states `wanted` of the history of `blob`, whose head holds the
@@ -694,31 +690,29 @@ impl StateDecoder<'_> {
         let mut patch = self.patch.borrow_mut();
         let units = &mut patch.get_or_insert_with(patch::Patch::default).units;
         let arena = DecodeArena::new();
-        let attempt = ctx.checkpoint().resume(&arena);
-        let decoded = units.decode(
-            &attempt,
-            table,
-            Source {
-                bytes: self.blob.bytes,
-                header: Some(self.header),
-                carriers: &self.carriers,
-                stream: self.blob.stream,
-                format: crate::ids::ID_FORMAT,
-            },
-        );
-        if let Ok(decoded) = decoded {
-            if attempt.resource_refusal().is_none() && ctx.accept_trace(&attempt.take_trace()) {
-                let Decoded { graph, origins } = decoded;
-                crate::brep::check_links(
-                    graph
-                        .attributes
-                        .iter()
-                        .zip(&origins.attributes)
-                        .filter(|(_, origin)| **origin == NEW)
-                        .map(|(attribute, _)| attribute),
-                )?;
-                return Ok((graph, Some(origins)));
-            }
+        let decoded = ctx.try_transaction(&arena, |attempt| {
+            units.decode(
+                attempt,
+                table,
+                Source {
+                    bytes: self.blob.bytes,
+                    header: Some(self.header),
+                    carriers: &self.carriers,
+                    stream: self.blob.stream,
+                    format: crate::ids::ID_FORMAT,
+                },
+            )
+        });
+        if let Ok(Decoded { graph, origins }) = decoded {
+            crate::brep::check_links(
+                graph
+                    .attributes
+                    .iter()
+                    .zip(&origins.attributes)
+                    .filter(|(_, origin)| **origin == NEW)
+                    .map(|(attribute, _)| attribute),
+            )?;
+            return Ok((graph, Some(origins)));
         }
         *units = StreamUnits::new();
         crate::brep::decode_state(
@@ -790,14 +784,15 @@ impl StateDecoder<'_> {
         sequence: u64,
     ) -> Option<patch::Patched> {
         let arena = DecodeArena::new();
-        let attempt = ctx.checkpoint().resume(&arena);
-        let patched = patch
-            .records(&attempt, self, asm, origins, kept, sequence)
-            .ok()?;
-        if attempt.resource_refusal().is_none() && ctx.accept_trace(&attempt.take_trace()) {
-            return Some(patched);
+        let mut patched = None;
+        let result = ctx.try_transaction(&arena, |attempt| {
+            patched = Some(patch.records(attempt, self, asm, origins, kept, sequence)?);
+            Ok::<_, CodecError>(())
+        });
+        if result.is_ok() {
+            return patched;
         }
-        if let Some(records) = patched.restore() {
+        if let Some(records) = patched?.restore() {
             *self.prior.borrow_mut() = Some(records);
         }
         None

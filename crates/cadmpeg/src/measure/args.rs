@@ -291,27 +291,25 @@ fn resolve_each<'a, T: Clone + 'a>(
     errors: &mut Vec<String>,
 ) -> Vec<T> {
     let mut resolved = Vec::new();
+    let mut all = None;
     for request in requests {
-        let indexed = ids
-            .clone()
-            .enumerate()
-            .map(|(index, id)| (Some(name(id)), index));
+        let indexed = ids.clone().map(|id| (Some(name(id)), id));
         match resolve_one(request, indexed) {
-            Ok(index) => {
-                if let Some(id) = ids.clone().nth(index) {
-                    resolved.push(id.clone());
-                }
-            }
+            Ok(id) => resolved.push(id.clone()),
             Err(ResolveError::Ambiguous(matches)) => {
                 errors.push(ambiguous_message(request, arena, &matches));
             }
             Err(ResolveError::Missing) => {
-                let all: Vec<String> = ids.clone().map(|id| name(id).to_owned()).collect();
+                let all = all.get_or_insert_with(|| {
+                    ids.clone()
+                        .map(|id| name(id).to_owned())
+                        .collect::<Vec<_>>()
+                });
                 errors.push(miss_id_message(
                     arena,
                     request,
                     cadmpeg_core::decode::u64_from_index(all.len()),
-                    &all,
+                    all,
                 ));
             }
         }
