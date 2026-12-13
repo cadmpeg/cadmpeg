@@ -440,10 +440,11 @@ enum Command {
     /// with its method and error terms, or unavailable with a reason.
     /// `--evaluation` measures a stored evaluation. `--config` measures a
     /// configuration. Both load at design depth, as does `--reject-stale`.
+    /// `--mesh` adds one tessellation row per face.
     #[command(
         mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 5,
-        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n\n\
+        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
                       measure is not a verdict: exit status 0 means the measurement completed,\n\
                       and an unavailable quantity is data. Exit status 1 is a semantic refusal\n\
                       of the input (`strict_measure_rejected`, `stale_state_rejected`).\n\
@@ -467,6 +468,17 @@ enum Command {
         /// kg·mm².
         #[arg(long, value_name = "VALUE", value_parser = parse_density)]
         density: Option<cadmpeg_measure::Density>,
+        /// Tessellate every body in scope and report each face's mesh.
+        #[arg(long)]
+        mesh: bool,
+        /// Chord-deviation tolerance of --mesh, in model length units.
+        /// Finite and greater than 0. The default is 0.01.
+        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        chord: Option<f64>,
+        /// Angular tolerance of --mesh, in radians.
+        /// Finite and greater than 0. The default is 0.25.
+        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        angle: Option<f64>,
         #[command(flatten)]
         report: OptionalFileDestination,
         /// Refuse when the document's scope holds no model class
@@ -488,6 +500,7 @@ enum Command {
         after_help = "Examples:\n  cadmpeg diff a.sldprt b.step\n  cadmpeg diff before.f3d after.f3d\n  cadmpeg diff part.step part_rt.step --geometry\n\n\
                       Exit status 1 means the models differ. With --geometry it means the\n\
                       measured geometry does not agree, or the comparison cannot decide.\n\
+                      A refused or exhausted face is named with its reason.\n\
                       `inspect cmp` compares raw bytes, not decoded models."
     )]
     Diff {
@@ -526,6 +539,18 @@ enum Command {
         #[command(flatten)]
         decode: DecodeArgs,
     },
+}
+
+/// Parse a `--mesh` chord or angle: finite and greater than 0.
+fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
+    let value: f64 = text
+        .parse()
+        .map_err(|_| format!("{text} is not a number"))?;
+    if value.is_finite() && value > 0.0 {
+        Ok(value)
+    } else {
+        Err(format!("{text} is not finite and greater than 0"))
+    }
 }
 
 /// Parse a material density in kilograms per cubic metre.
@@ -746,6 +771,9 @@ fn main() -> ExitCode {
             json,
             tsv,
             density,
+            mesh,
+            chord,
+            angle,
             report,
             reject_empty,
             input_args,
@@ -761,6 +789,9 @@ fn main() -> ExitCode {
                 &inputs,
                 &measure::MeasureCommand {
                     density,
+                    mesh,
+                    chord,
+                    angle,
                     path: file.path(),
                     selection: &selection,
                     output: if json {
