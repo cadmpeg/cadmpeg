@@ -113,7 +113,7 @@ impl<'a> State<'a> {
                 }
             }
         }
-        let mut reached: HashSet<&'a str> = HashSet::new();
+        let mut reached: HashSet<&'a str, super::FastBuildHasher> = HashSet::default();
         while let Some(id) = geometry.pop() {
             if !reached.insert(id) {
                 continue;
@@ -219,7 +219,7 @@ impl<'a> State<'a> {
                 }
             }
         }
-        let mut reached: HashSet<&'a str> = HashSet::new();
+        let mut reached: HashSet<&'a str, super::FastBuildHasher> = HashSet::default();
         while let Some(id) = geometry.pop() {
             if !reached.insert(id) {
                 continue;
