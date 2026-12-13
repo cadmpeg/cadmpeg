@@ -14,6 +14,7 @@ use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_constant as constant;
 use crate::layout::fillet_set_short_constant as short;
 use crate::layout::fillet_set_variable as variable;
+use crate::layout::fillet_set_weighted_offsets as weighted;
 use crate::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
     DesignFilletSetListForm,
@@ -115,7 +116,9 @@ pub(super) fn fillet_set_list(
             parameter_owners,
         )?;
         if set.group_record_index != group_record_index
-            || (compatibility == 1) != matches!(set.law, DesignFilletSetLaw::Asymmetric { .. })
+            || (compatibility == 1)
+                != (matches!(set.law, DesignFilletSetLaw::Asymmetric { .. })
+                    && set.tangency_weight_owner_record_index.is_none())
         {
             return None;
         }
@@ -438,6 +441,7 @@ fn extended_set(
     let frame = window.get(..len)?;
     let (group_record_index, law, weight) = match frame.len() {
         asymmetric::LEN => asymmetric_set(frame)?,
+        weighted::LEN => weighted_offsets_set(frame)?,
         variable::LEN => variable_set(frame)?,
         _ => return None,
     };
@@ -493,8 +497,54 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)
                 frame,
                 layout::OFFSET_TWO_OWNER_REFERENCE,
             )?,
+            reversed: false,
         },
         None,
+    ))
+}
+
+fn weighted_offsets_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
+    use weighted as layout;
+    let zero_runs = [
+        (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
+        (layout::ZERO_RUN_3_AT_23, layout::FLAG),
+        (layout::ZERO_RUN_2_AT_27, layout::EDGE_GROUP_REFERENCE),
+        (layout::ZERO_RUN_1_AT_40, layout::OFFSET_ONE_OWNER_REFERENCE),
+        (
+            layout::ZERO_RUN_29_AT_63,
+            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
+        ),
+        (layout::ZERO_RUN_4_AT_103, layout::LEN),
+    ];
+    if frame.get(layout::FORM_MARKER) != Some(&layout::FORM_MARKER_VALUE)
+        || !matches!(frame.get(layout::FLAG), Some(0 | 1))
+        || !zero_runs
+            .iter()
+            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
+    {
+        return None;
+    }
+    Some((
+        marked_record_reference(frame, layout::EDGE_GROUP_REFERENCE)?,
+        DesignFilletSetLaw::Asymmetric {
+            offset_one_owner_record_index: marked_record_reference(
+                frame,
+                layout::OFFSET_ONE_OWNER_REFERENCE,
+            )?,
+            offset_two_owner_record_index: marked_record_reference(
+                frame,
+                layout::OFFSET_TWO_OWNER_REFERENCE,
+            )?,
+            reversed: match frame.get(layout::DISTANCE_REVERSAL)? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            },
+        },
+        Some(marked_record_reference(
+            frame,
+            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
+        )?),
     ))
 }
 
@@ -602,6 +652,7 @@ pub(crate) fn fillet_set_matches_radius_group(
             DesignFilletSetLaw::Asymmetric {
                 offset_one_owner_record_index,
                 offset_two_owner_record_index,
+                reversed: _,
             },
             DesignFilletRadiusLaw::Asymmetric {
                 offset_one_parameter_record_index,

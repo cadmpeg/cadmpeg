@@ -13,7 +13,7 @@ rewrite_native_record!(DesignFilletSet, []; {record_index, byte_offset, frame_le
 rewrite_native_enum!(DesignFilletSetLaw, []; {
     Constant {radius_owner_record_index},
     Chordal {chord_length_owner_record_index},
-    Asymmetric {offset_one_owner_record_index, offset_two_owner_record_index},
+    Asymmetric {offset_one_owner_record_index, offset_two_owner_record_index, reversed},
     Variable {start_radius_owner_record_index, end_radius_owner_record_index, middle},
 });
 

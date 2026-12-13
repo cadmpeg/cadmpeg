@@ -4607,3 +4607,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder joins a copied suffix that the active Design body map pairs to its neutral body, and a copied suffix with no pair to no neutral body.
+
+### DR-1279. Support face of each offset of a two-offset Fillet set
+
+**Question.** Which support face of a selected edge takes `EdgeOffset1`, and which byte of the set reverses the assignment?
+
+**Known.** `f3d.md` §3.1 gives the 97-byte and 107-byte asymmetric set forms. Each form names an `EdgeOffset1` owner and an `EdgeOffset2` owner. The two-distance Chamfer set stores a distance-reversal byte at offset `22`, and DR-341 gives its side convention. The 107-byte form has a byte at the same offset.
+
+**Need.** One Fillet with unequal offsets on an edge between two faces, saved with and without the reversal control. Compare both set frames and measure the setback on each support face in the output state. Repeat with edges whose support loops run in opposite directions, and with the 97-byte form.
+
+**Conflict.** None.
+
+**Note.** The decoder reads `EdgeOffset1` as the offset on the face whose loop traverses the edge in its own direction, and offset `22` value `1` as the reversal of that assignment. It reports `feature.fillet-offset-side-assumed`.

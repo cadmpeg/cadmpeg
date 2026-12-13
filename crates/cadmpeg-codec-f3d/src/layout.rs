@@ -1154,6 +1154,46 @@ pub(crate) mod fillet_set_asymmetric {
     pub(crate) const SECOND_CONTROL_WORD_VALUE: u32 = 0x0000_0003;
 }
 
+/// Byte offsets for the `fillet_set_weighted_offsets` record.
+///
+/// Spec §3.1. Record length 107 B.
+///
+/// ```text
+/// Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
+/// ```
+pub(crate) mod fillet_set_weighted_offsets {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 107;
+    /// Offset of `zero_run_10_at_11` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10_AT_11: usize = 11;
+    /// Offset of `form_marker` (`u8`). Spec §3.1.
+    pub(crate) const FORM_MARKER: usize = 21;
+    /// Stated value of `form_marker` (`u8`). Spec §3.1.
+    pub(crate) const FORM_MARKER_VALUE: u8 = 1;
+    /// Offset of `distance_reversal` (`u8`). Spec §3.1.
+    pub(crate) const DISTANCE_REVERSAL: usize = 22;
+    /// Offset of `zero_run_3_at_23` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_3_AT_23: usize = 23;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 26;
+    /// Offset of `zero_run_2_at_27` (`bytes[2]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_2_AT_27: usize = 27;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 29;
+    /// Offset of `zero_run_1_at_40` (`bytes[1]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_1_AT_40: usize = 40;
+    /// Offset of `offset_one_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OFFSET_ONE_OWNER_REFERENCE: usize = 41;
+    /// Offset of `offset_two_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OFFSET_TWO_OWNER_REFERENCE: usize = 52;
+    /// Offset of `zero_run_29_at_63` (`bytes[29]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_29_AT_63: usize = 63;
+    /// Offset of `tangency_weight_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const TANGENCY_WEIGHT_OWNER_REFERENCE: usize = 92;
+    /// Offset of `zero_run_4_at_103` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_4_AT_103: usize = 103;
+}
+
 /// Byte offsets for the `fillet_set_variable` record.
 ///
 /// Spec §3.1. Record length 153 B.

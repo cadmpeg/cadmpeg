@@ -264,43 +264,68 @@ fn the_roles_of_its_parameters_give_the_law_of_the_one_set() {
         .all(|point| matches!(point.value, Some(Dimension::Parameter(_)))));
 }
 
-#[test]
-fn an_asymmetric_fillet_keeps_both_offsets_as_options() {
-    let scope = fillet_scope(cadmpeg_core::json!({
+fn offsets_scope(reversed: bool) -> DesignParameterScope {
+    fillet_scope(cadmpeg_core::json!({
         "form": "current", "rolling_ball_corner": true,
         "sets": [{
-            "record_index": 200, "byte_offset": 0, "frame_length": 97,
+            "record_index": 200, "byte_offset": 0, "frame_length": 107,
             "group_record_index": 100,
             "law": {
                 "kind": "asymmetric",
-                "offset_one_owner_record_index": 20, "offset_two_owner_record_index": 24
-            }
+                "offset_one_owner_record_index": 20, "offset_two_owner_record_index": 24,
+                "reversed": reversed
+            },
+            "tangency_weight_owner_record_index": 30
         }]
-    }));
-    let document = Document::new([scope])
+    }))
+}
+
+fn offset(value: f64) -> Option<Dimension<PositiveLength>> {
+    Some(Dimension::Literal(PositiveLength::new(value).unwrap()))
+}
+
+#[test]
+fn a_two_offset_set_states_each_offset_on_its_support_face() {
+    for (reversed, first, second) in [(false, 2.0, 3.0), (true, 3.0, 2.0)] {
+        let document = Document::new([offsets_scope(reversed)])
+            .groups([group(0, 100, &[101], EDGES)])
+            .owners([(20, 0.2), (24, 0.3), (30, 1.0)]);
+        let stated = document.stated();
+        assert!(stated.complete(), "{:?}", stated.losses);
+        assert!(stated.noted(F3dLossCode::FeatureFilletOffsetSideAssumed));
+        let held = fillet(&stated);
+        assert_eq!(
+            section(&held.sets[0]).1.size,
+            Some(FilletSize::Offsets {
+                first: offset(first),
+                second: offset(second),
+            })
+        );
+        assert!(held.native_options.is_empty());
+    }
+}
+
+#[test]
+fn an_offset_that_is_not_positive_stays_an_option_of_its_role() {
+    let document = Document::new([offsets_scope(true)])
         .groups([group(0, 100, &[101], EDGES)])
-        .owners([(20, 0.2), (24, 0.3)]);
+        .owners([(20, -0.2), (24, 0.3), (30, 1.0)]);
     let stated = document.stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
     let held = fillet(&stated);
-    assert_eq!(held.controls.corner_style, Some(CornerStyle::RollingBall));
     assert_eq!(
         section(&held.sets[0]).1.size,
-        Some(FilletSize::Native(cadmpeg_core::nonblank_literal!(
-            "f3d:asymmetric"
+        Some(FilletSize::Offsets {
+            first: offset(3.0),
+            second: None,
+        })
+    );
+    assert_eq!(
+        held.native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:EdgeOffset1")),
+        Some(&NativeOption::Length(Dimension::Literal(
+            Length::new(-2.0).unwrap()
         )))
     );
-    for (name, value) in [
-        (cadmpeg_ir::codec_name!("f3d:EdgeOffset1"), 2.0),
-        (cadmpeg_ir::codec_name!("f3d:EdgeOffset2"), 3.0),
-    ] {
-        assert_eq!(
-            held.native_options.get(&name),
-            Some(&NativeOption::Length(Dimension::Literal(
-                Length::new(value).unwrap()
-            )))
-        );
-    }
 }
 
 #[test]

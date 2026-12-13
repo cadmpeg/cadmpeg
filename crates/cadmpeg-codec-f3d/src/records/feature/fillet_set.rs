@@ -160,7 +160,7 @@ impl DesignFilletSet {
                 && self.curvature_continuity.is_none();
         }
         let asymmetric = matches!(self.law, DesignFilletSetLaw::Asymmetric { .. });
-        self.tangency_weight_owner_record_index.is_some() != asymmetric
+        (asymmetric || self.tangency_weight_owner_record_index.is_some())
             && self.tangent_chain.is_some() != self.law.has_implicit_ordinal()
     }
 }
@@ -185,6 +185,8 @@ pub(crate) enum DesignFilletSetLaw {
         offset_one_owner_record_index: u32,
         /// Second offset owner record.
         offset_two_owner_record_index: u32,
+        /// Whether the set reverses the support face of each offset.
+        reversed: bool,
     },
     /// Endpoint and midpoint owners in native order.
     Variable {
@@ -226,6 +228,7 @@ impl DesignFilletSetLaw {
             Self::Asymmetric {
                 offset_one_owner_record_index,
                 offset_two_owner_record_index,
+                reversed: _,
             } => {
                 roles[0] = Some((offset_one_owner_record_index, "EdgeOffset1"));
                 roles[1] = Some((offset_two_owner_record_index, "EdgeOffset2"));

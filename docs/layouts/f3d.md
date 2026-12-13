@@ -1012,6 +1012,32 @@ Parsed by:
 | 88 | 5 | `zero_run_5_at_88` | `bytes[5]` | little | spec | Every byte that the form does not name is zero |
 | 93 | 4 | `second_control_word` | `u32` | little | spec | `+93: u32 3` · value `3` |
 
+## `fillet_set_weighted_offsets`
+
+Spec §3.1 · layout: byte offsets · size: 107 B
+
+Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
+| 21 | 1 | `form_marker` | `u8` | little | spec | `+21: u8 1` · value `1` |
+| 22 | 1 | `distance_reversal` | `u8` | little | spec | `+22: u8 distance reversal` |
+| 23 | 3 | `zero_run_3_at_23` | `bytes[3]` | little | spec | Every byte that the form does not name is zero |
+| 26 | 1 | `flag` | `u8` | little | spec | `+26: u8 flag` |
+| 27 | 2 | `zero_run_2_at_27` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
+| 29 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+29: edge-group reference` |
+| 40 | 1 | `zero_run_1_at_40` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
+| 41 | 11 | `offset_one_owner_reference` | `bytes[11]` | little | spec | `+41: EdgeOffset1 owner reference` |
+| 52 | 11 | `offset_two_owner_reference` | `bytes[11]` | little | spec | `+52: EdgeOffset2 owner reference` |
+| 63 | 29 | `zero_run_29_at_63` | `bytes[29]` | little | spec | Every byte that the form does not name is zero |
+| 92 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | spec | `+92: TangencyWeight owner reference` |
+| 103 | 4 | `zero_run_4_at_103` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
+
 ## `fillet_set_variable`
 
 Spec §3.1 · layout: byte offsets · size: 153 B

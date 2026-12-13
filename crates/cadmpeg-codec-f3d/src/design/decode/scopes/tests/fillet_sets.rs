@@ -816,6 +816,7 @@ fn asymmetric_fillet_set_requires_two_offset_owners_and_the_prefix_word() {
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index: LAW_OWNER,
             offset_two_owner_record_index: TANGENCY_OWNER,
+            reversed: false,
         }
     );
     assert_eq!(set.tangency_weight_owner_record_index, None);
@@ -824,6 +825,64 @@ fn asymmetric_fillet_set_requires_two_offset_owners_and_the_prefix_word() {
     assert!(read(&bytes[..set_at + frame.len()], &owners).is_none());
     bytes[prefix_word_at] = 0;
     assert!(read(&bytes, &owners).is_none());
+}
+
+#[test]
+fn weighted_two_offset_set_reads_both_offsets_the_weight_and_the_reversal() {
+    use crate::layout::fillet_set_weighted_offsets as layout;
+
+    const WEIGHT: u32 = 298;
+    let (mut bytes, scope) = stream(&Fixture::default());
+    let set_at = usize::try_from(scope.frame_length()).unwrap() + header(b"257", SCOPE).len();
+    let mut frame = header(b"350", SET);
+    frame.resize(layout::LEN, 0);
+    frame[layout::FORM_MARKER] = layout::FORM_MARKER_VALUE;
+    frame[layout::FLAG] = 1;
+    for (at, target) in [
+        (layout::EDGE_GROUP_REFERENCE, GROUP),
+        (layout::OFFSET_ONE_OWNER_REFERENCE, LAW_OWNER),
+        (layout::OFFSET_TWO_OWNER_REFERENCE, TANGENCY_OWNER),
+        (layout::TANGENCY_WEIGHT_OWNER_REFERENCE, WEIGHT),
+    ] {
+        let marked = reference(target);
+        frame[at..at + marked.len()].copy_from_slice(&marked);
+    }
+    bytes.truncate(set_at);
+    bytes.extend_from_slice(&frame);
+    bytes.extend_from_slice(&header(b"351", SET + 1));
+    let (first, first_owner) = owned(LAW_OWNER, "EdgeOffset1");
+    let (second, second_owner) = owned(TANGENCY_OWNER, "EdgeOffset2");
+    let (weight, weight_owner) = owned(WEIGHT, "TangencyWeight");
+    let parameters = [first, second, weight];
+    let owners = [first_owner, second_owner, weight_owner];
+    let read = |stream: &[u8]| {
+        fillet_set_list(
+            stream,
+            &crate::design::test_support::indexed_record_offsets_for_test(stream),
+            &scope,
+            &parameters,
+            &owners,
+        )
+    };
+    for (byte, reversed) in [(0, false), (1, true)] {
+        bytes[set_at + layout::DISTANCE_REVERSAL] = byte;
+        let set = read(&bytes).unwrap().sets.remove(0);
+        assert_eq!(
+            set.law,
+            DesignFilletSetLaw::Asymmetric {
+                offset_one_owner_record_index: LAW_OWNER,
+                offset_two_owner_record_index: TANGENCY_OWNER,
+                reversed,
+            }
+        );
+        assert_eq!(set.tangency_weight_owner_record_index, Some(WEIGHT));
+        assert!(set.options_match_law());
+    }
+    bytes[set_at + layout::DISTANCE_REVERSAL] = 2;
+    assert!(read(&bytes).is_none());
+    bytes[set_at + layout::DISTANCE_REVERSAL] = 0;
+    bytes[set_at + layout::ZERO_RUN_29_AT_63] = 1;
+    assert!(read(&bytes).is_none());
 }
 
 #[test]
