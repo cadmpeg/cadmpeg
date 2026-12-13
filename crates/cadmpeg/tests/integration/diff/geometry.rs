@@ -327,7 +327,7 @@ fn geometry_diff_tsv() {
     assert_eq!(with_report.stdout, text.as_bytes());
     let report: Value = json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert!(report["diff"].is_object());
-    assert!(report["source_fidelity"].is_object());
+    assert_eq!(report.get("source_fidelity"), Some(&Value::Null));
     assert!(report["geometry"]["comparison"].is_object());
     cadmpeg()
         .args(["diff"])
