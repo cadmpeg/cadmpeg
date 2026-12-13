@@ -96,13 +96,12 @@ fn ctc_03_reads_its_child_bodies_as_the_parts_of_their_regions() {
              part of BODY 2 in the REGION that names it as owner and projects no child body."
         ]
     );
-    assert!(
-        !unprojected(&result)
-            .iter()
-            .any(|message| message.starts_with("parasolid#2 BODY 2 stores")
-                && message.contains("child")),
-        "{:?}",
-        unprojected(&result)
-    );
+    let body_2: Vec<&str> = unprojected(&result)
+        .into_iter()
+        .filter(|message| message.starts_with("parasolid#2 BODY 2 stores"))
+        .collect();
+    assert_eq!(body_2.len(), 1, "{body_2:?}");
+    assert!(body_2[0].contains("lowest_node_id"), "{body_2:?}");
+    assert!(!body_2[0].contains("child"), "{body_2:?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
 }

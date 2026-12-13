@@ -528,20 +528,15 @@ pub(crate) fn emit_topology(
                 node,
                 label_for(host.projection, XtProjectionSite::Body, "BODY"),
             );
-            let parts = graph.body_child_parts(body_xmt);
-            let unprojected: Vec<&'static str> = graph
-                .body_unprojected_fields(body_xmt)
-                .iter()
-                .copied()
-                .filter(|field| *field != "child" || parts.is_empty())
-                .collect();
+            let unprojected = graph.body_unprojected_fields(body_xmt);
             if !unprojected.is_empty() {
                 projection_issues.push(XtProjectIssue::BodyFieldsUnprojected {
                     stream: stream_index,
                     body_xmt,
-                    fields: unprojected,
+                    fields: unprojected.to_vec(),
                 });
             }
+            let parts = graph.body_child_parts(body_xmt);
             if !parts.is_empty() {
                 projection_issues.push(XtProjectIssue::BodyChildPartsAssumed {
                     stream: stream_index,
