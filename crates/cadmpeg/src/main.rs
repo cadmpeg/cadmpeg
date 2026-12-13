@@ -326,13 +326,15 @@ enum Command {
         #[command(flatten)]
         decode: DecodeArgs,
     },
-    /// Print a table from a report or CADIR JSON.
+    /// Print a table from a report, CADIR JSON, or a native CAD file.
     ///
-    /// Reads JSON from `--report`, from dump, or from a decode sidecar.
+    /// `summary`, `counts`, `item`, `graph`, `join`, and `schema file` decode
+    /// a native CAD file at design depth. `coverage`, `findings`, `losses`,
+    /// and `fidelity` read a command report or a decode sidecar.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",
-        after_help = "Examples:\n  cadmpeg query losses part.convert.json\n  cadmpeg query counts part.cadir.json\n  cadmpeg query graph part.cadir.json design.features ID\n  cadmpeg query join part.cadir.json model.occurrences model.product_definitions --left-key prototype --right-key id"
+        after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
     )]
     Query {
         /// Table to print.
@@ -537,9 +539,7 @@ fn main() -> ExitCode {
             &decode,
         )
         .map(|()| ExitCode::SUCCESS),
-        Command::Query { view } => query::run(&view)
-            .map(|()| ExitCode::SUCCESS)
-            .map_err(application::refusal::ApplicationError::from),
+        Command::Query { view } => query::run(&inputs, &view).map(|()| ExitCode::SUCCESS),
         Command::Repro(args) => repro::run(&inputs, &args)
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),
