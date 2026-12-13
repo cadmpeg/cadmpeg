@@ -2743,11 +2743,13 @@ pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
 pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<PlaneFrame>, ()> {
     let mut first = None;
     let mut has_strong = false;
-    for frame in matrix_reference_plane_frame_candidates(payload)
-        .map(|(_, frame)| frame)
-        .chain(fixed_reference_plane_frame_candidates(payload).map(|(_, frame)| frame))
+    for (offset, frame) in matrix_reference_plane_frame_candidates(payload)
+        .chain(fixed_reference_plane_frame_candidates(payload))
     {
         has_strong = true;
+        if frame_origin_contains_string(&payload[offset..]) {
+            continue;
+        }
         match first {
             None => first = Some(frame),
             Some(existing) if existing != frame => return Err(()),
@@ -2879,6 +2881,25 @@ pub(super) fn reference_plane_frame_key(
         canonical_bits(u_axis.y),
         canonical_bits(u_axis.z),
     ]
+}
+
+fn frame_origin_contains_string(bytes: &[u8]) -> bool {
+    let Some(origin) = bytes.get(..matrix_plane::NORMAL) else {
+        return false;
+    };
+    memchr::memmem::find_iter(origin, b"\xff\xfe\xff").any(|offset| {
+        let Some(&count) = origin.get(offset + 3) else {
+            return false;
+        };
+        let start = offset + 4;
+        count > 0
+            && origin
+                .get(start..start + usize::from(count) * 2)
+                .is_some_and(|text| {
+                    text.chunks_exact(2)
+                        .all(|unit| unit[1] == 0 && (b' '..=b'~').contains(&unit[0]))
+                })
+    })
 }
 
 fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
@@ -3302,7 +3323,10 @@ fn minimal_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vec
                     scalar(relative + 16)?,
                 ])
             };
-            if bytes[minimal_plane::FRAME_MARKER] != 0 || scalar(minimal_plane::SCALE)? != 1.0 {
+            if bytes[minimal_plane::FRAME_MARKER] != 0
+                || scalar(minimal_plane::SCALE)? != 1.0
+                || frame_origin_contains_string(bytes)
+            {
                 return None;
             }
             let origin = triple(minimal_plane::ORIGIN)?;
@@ -3356,6 +3380,9 @@ fn compact_reference_plane_frame_candidates(
         .filter(|(_, bytes)| bytes[64] == 0 && bytes[81] == 0)
         .flat_map(move |(offset, bytes)| {
             let candidates = (|| {
+                if frame_origin_contains_string(bytes) {
+                    return None;
+                }
                 let origin = Point3::new(
                     scalar(bytes, 0)? * NATIVE_TO_IR,
                     scalar(bytes, 8)? * NATIVE_TO_IR,

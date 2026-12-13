@@ -1731,7 +1731,18 @@
       "process": false
     },
     "source": {
-      "attributes": {},
+      "attributes": {
+        "created_filetime": "134401058370000000",
+        "document_version": "30",
+        "file_name": "Block_rotated.ics",
+        "file_path": "C:\\temp\\ironcad\\Block_rotated.ics",
+        "last_author": "gusta",
+        "last_saved_filetime": "134401928480000000",
+        "last_saved_in": "IRONCAD 27.0 (Build 19811) Product Update 1 Service Pack 2",
+        "locale": "1053",
+        "shape_version": "621",
+        "tree_shape_version": "-31"
+      },
       "identity": {
         "dialects": {
           "extra": [
@@ -1936,31 +1947,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `\u0005SummaryInformation` of 124 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `Public Access Data` of 1929 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `\u0005DocumentSummaryInformation` of 864 bytes is not decoded",
         "severity": "warning"
       },
       {
@@ -1991,7 +1978,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "bcd37e61b7a99a51ee046af8d44597b9b25b2276dc46f3d27755e1b7af3c4a1a",
+    "content_digest": "2a11fa1b8903e45cb06c5d10daa6bd88622064a74a3fc38041e99fd22383da45",
     "decode_digest": "11916661d1cc9e07fb6574249ad89d01ccb4015c094dc03f3fc8b0b80c5779e8",
     "file_digests": {},
     "retained_records": {

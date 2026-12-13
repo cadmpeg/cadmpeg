@@ -920,8 +920,15 @@ fn decode_types_scalar_and_string_property_forms() {
     assert_eq!(property(10).fields().unwrap()["blank"], 0);
     assert_eq!(property(10).fields().unwrap()["line_weight"], 1);
     assert_eq!(property(10).fields().unwrap()["color"], 0);
-    assert!(
-        result.report().losses.is_empty(),
+    let codes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![IgesLossCode::LevelFunctionNotProjected.kind()],
         "{:#?}",
         result.report().losses
     );
@@ -1482,7 +1489,11 @@ fn decode_types_bounded_predefined_associativity_roles() {
         "iges:entity:directory#9"
     );
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
         "{:#?}",
         result.report().losses
     );

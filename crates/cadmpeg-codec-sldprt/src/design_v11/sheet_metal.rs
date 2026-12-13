@@ -66,22 +66,29 @@ pub(super) fn project(
 fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<LossNote> {
     let mut notes = Vec::new();
     for feature in features {
-        if !matches!(feature.definition.operation, FeatureOperation::Native { .. }) {
+        let FeatureOperation::Native {
+            native_options,
+            source_settings,
+            ..
+        } = &mut feature.definition.operation
+        else {
             continue;
-        }
+        };
         let Some(rule) = rules
             .iter()
             .find(|rule| rule.native_ref.is_some() && rule.native_ref == feature.native_ref)
         else {
             continue;
         };
+        let native_options = std::mem::take(native_options);
+        let source_settings = std::mem::take(source_settings);
         feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::ApplyRule {
                 rule: rule.id.clone(),
                 bodies: None,
             },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            native_options,
+            source_settings,
         }));
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
             "the sheet-metal template retains body selection, bend radius side, relief and remaining settings in its native record",

@@ -2125,48 +2125,145 @@ pub(crate) fn parse_payloads_where<'p>(
     entries: &[EntryRecord],
     parse: impl Fn(&PropertyRecord) -> bool,
 ) -> Result<(Vec<ShapePayloadRecord>, Vec<&'p PropertyRecord>), CodecError> {
-    let mut entries_by_name = BTreeMap::new();
-    for entry in entries {
-        entries_by_name.insert(entry.name(), entry);
+    let jobs = PayloadJobs::of(ctx, properties, entries, parse);
+    let parsed = crate::parallel::ordered(&jobs.jobs, PayloadJob::parse);
+    let mut payloads = Vec::with_capacity(parsed.len());
+    for (job, payload) in jobs.jobs.iter().zip(parsed) {
+        payloads.push(job.record(payload?));
     }
-    let mut payloads = Vec::new();
-    let mut passed = Vec::new();
-    for property in properties
-        .iter()
-        .filter(|property| property.type_name == "Part::PropertyPartShape")
-    {
-        let Some(name) = direct_shape_entry(ctx, property)? else {
-            continue;
-        };
-        let Some(entry) = entries_by_name.get(name.as_str()) else {
-            return Err(CodecError::malformed(format_args!(
-                "missing exact-shape entry {name}"
-            )));
-        };
-        if !parse(property) {
-            passed.push(property);
-            continue;
+    if let Some(error) = jobs.stop {
+        return Err(error);
+    }
+    Ok((payloads, jobs.passed))
+}
+
+/// The carrier census of every exact-shape payload, each payload parsed and
+/// dropped on a fork of `ctx` ([`DecodeContext::map_ordered`]). An `Ok` holds
+/// the census of the parsed payloads, an `Err` in it the refusal of the
+/// census; the outer `Err` is the refusal of [`parse_payloads`].
+pub(crate) fn parsed_carrier_census(
+    ctx: &DecodeContext<'_>,
+    properties: &[PropertyRecord],
+    entries: &[EntryRecord],
+) -> Result<Result<Vec<crate::native::CarrierCensusRecord>, CodecError>, CodecError> {
+    let jobs = PayloadJobs::of(ctx, properties, entries, |_| true);
+    let counted = ctx.map_ordered(&jobs.jobs, |ctx, job| {
+        job.parse()
+            .map(|payload| census_of(ctx, &job.record(payload)))
+    });
+    let mut census = Vec::with_capacity(counted.len());
+    let mut refused = None;
+    for counted in counted {
+        match counted? {
+            Ok(Some(record)) => census.push(record),
+            Ok(None) => {}
+            Err(error) => {
+                refused.get_or_insert(error);
+            }
         }
-        let payload = if entry.data().is_empty() {
-            ShapePayload::Empty
-        } else if name
+    }
+    if let Some(error) = jobs.stop {
+        return Err(error);
+    }
+    if let Some(error) = refused {
+        return Ok(Err(error));
+    }
+    census.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(Ok(census))
+}
+
+/// One selected exact-shape property and the entry that holds its payload.
+struct PayloadJob<'p, 'e> {
+    property: &'p PropertyRecord,
+    name: String,
+    entry: &'e EntryRecord<'e>,
+}
+
+impl PayloadJob<'_, '_> {
+    fn parse(&self) -> Result<ShapePayload, CodecError> {
+        let data = self.entry.data();
+        if data.is_empty() {
+            Ok(ShapePayload::Empty)
+        } else if self
+            .name
             .rsplit_once('.')
             .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
         {
-            let (facts, version) = parse_binary_prefix(entry.data())?;
-            ShapePayload::Binary { facts, version }
+            let (facts, version) = parse_binary_prefix(data)?;
+            Ok(ShapePayload::Binary { facts, version })
         } else {
-            let (facts, version) = parse_text(entry.data())?;
-            ShapePayload::Text { facts, version }
-        };
-        payloads.push(ShapePayloadRecord {
-            id: crate::native::native_child_id("shape-payload", &property.id, &name),
-            property: property.id.clone(),
-            entry: entry.id().to_owned(),
-            payload,
-        });
+            let (facts, version) = parse_text(data)?;
+            Ok(ShapePayload::Text { facts, version })
+        }
     }
-    Ok((payloads, passed))
+
+    fn record(&self, payload: ShapePayload) -> ShapePayloadRecord {
+        ShapePayloadRecord {
+            id: crate::native::native_child_id("shape-payload", &self.property.id, &self.name),
+            property: self.property.id.clone(),
+            entry: self.entry.id().to_owned(),
+            payload,
+        }
+    }
+}
+
+/// The exact-shape properties in property order up to the first that does
+/// not bind its entry.
+struct PayloadJobs<'p, 'e> {
+    /// The selected properties with their entries.
+    jobs: Vec<PayloadJob<'p, 'e>>,
+    /// The properties with a side entry the selection passes over.
+    passed: Vec<&'p PropertyRecord>,
+    /// The refusal of the first property that does not bind its entry.
+    stop: Option<CodecError>,
+}
+
+impl<'p, 'e> PayloadJobs<'p, 'e> {
+    fn of(
+        ctx: &DecodeContext<'_>,
+        properties: &'p [PropertyRecord],
+        entries: &'e [EntryRecord],
+        parse: impl Fn(&PropertyRecord) -> bool,
+    ) -> Self {
+        let mut entries_by_name = BTreeMap::new();
+        for entry in entries {
+            entries_by_name.insert(entry.name(), entry);
+        }
+        let mut jobs = Self {
+            jobs: Vec::new(),
+            passed: Vec::new(),
+            stop: None,
+        };
+        for property in properties
+            .iter()
+            .filter(|property| property.type_name == "Part::PropertyPartShape")
+        {
+            let name = match direct_shape_entry(ctx, property) {
+                Ok(Some(name)) => name,
+                Ok(None) => continue,
+                Err(error) => {
+                    jobs.stop = Some(error);
+                    break;
+                }
+            };
+            let Some(&entry) = entries_by_name.get(name.as_str()) else {
+                jobs.stop = Some(CodecError::malformed(format_args!(
+                    "missing exact-shape entry {name}"
+                )));
+                break;
+            };
+            if parse(property) {
+                jobs.jobs.push(PayloadJob {
+                    property,
+                    name,
+                    entry,
+                });
+            } else {
+                jobs.passed.push(property);
+            }
+        }
+        jobs
+    }
 }
 
 pub(crate) fn direct_shape_entry(
@@ -2214,64 +2311,73 @@ pub(crate) fn carrier_census(
 ) -> Result<Vec<crate::native::CarrierCensusRecord>, CodecError> {
     let mut census = Vec::new();
     for payload in payloads {
-        let Some(facts) = payload.payload.shape_set() else {
-            continue;
-        };
-        let Some(version) = payload.payload.topology_version() else {
-            continue;
-        };
-        let curve2ds = &facts.curve2ds;
-        let curves = &facts.curves;
-        let surfaces = &facts.surfaces;
-        let polygons3d = facts.polygons3d.len();
-        let indexed = facts.polygons_on_triangulations.len();
-        let triangulations = facts.triangulations.len();
-        let tshapes = &facts.tshapes;
-        let mut record = crate::native::CarrierCensusRecord {
-            id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
-            payload: payload.id.clone(),
-            form: match payload.payload.form() {
-                ShapePayloadForm::Text => crate::native::CarrierCensusForm::Text,
-                ShapePayloadForm::Binary => crate::native::CarrierCensusForm::Binary,
-                ShapePayloadForm::Empty => continue,
-            },
-            topology_version: version,
-            curves_2d: BTreeMap::new(),
-            curves_3d: BTreeMap::new(),
-            surfaces: BTreeMap::new(),
-            topology: BTreeMap::new(),
-            polygons_3d: cadmpeg_core::decode::u64_from_index(polygons3d),
-            polygons_on_triangulations: cadmpeg_core::decode::u64_from_index(indexed),
-            triangulations: cadmpeg_core::decode::u64_from_index(triangulations),
-        };
-        for curve in curve2ds {
-            census_curve(CensusCurve::Parameter(curve), &mut record.curves_2d)?;
-        }
-        for curve in curves {
-            census_curve(CensusCurve::Model(curve), &mut record.curves_3d)?;
-        }
-        for surface in surfaces {
-            census_surface(ctx, surface, &mut record.surfaces, &mut record.curves_3d)?;
-        }
-        for shape in tshapes.iter() {
-            increment(
-                &mut record.topology,
-                match shape.kind() {
-                    TextShapeKind::Vertex => "vertex",
-                    TextShapeKind::Edge => "edge",
-                    TextShapeKind::Wire => "wire",
-                    TextShapeKind::Face => "face",
-                    TextShapeKind::Shell => "shell",
-                    TextShapeKind::Solid => "solid",
-                    TextShapeKind::CompSolid => "compsolid",
-                    TextShapeKind::Compound => "compound",
-                },
-            );
-        }
-        census.push(record);
+        census.extend(census_of(ctx, payload)?);
     }
     census.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(census)
+}
+
+/// The family census of one parsed exact-shape payload; an empty payload has
+/// none.
+fn census_of(
+    ctx: &DecodeContext<'_>,
+    payload: &ShapePayloadRecord,
+) -> Result<Option<crate::native::CarrierCensusRecord>, CodecError> {
+    let Some(facts) = payload.payload.shape_set() else {
+        return Ok(None);
+    };
+    let Some(version) = payload.payload.topology_version() else {
+        return Ok(None);
+    };
+    let curve2ds = &facts.curve2ds;
+    let curves = &facts.curves;
+    let surfaces = &facts.surfaces;
+    let polygons3d = facts.polygons3d.len();
+    let indexed = facts.polygons_on_triangulations.len();
+    let triangulations = facts.triangulations.len();
+    let tshapes = &facts.tshapes;
+    let mut record = crate::native::CarrierCensusRecord {
+        id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
+        payload: payload.id.clone(),
+        form: match payload.payload.form() {
+            ShapePayloadForm::Text => crate::native::CarrierCensusForm::Text,
+            ShapePayloadForm::Binary => crate::native::CarrierCensusForm::Binary,
+            ShapePayloadForm::Empty => return Ok(None),
+        },
+        topology_version: version,
+        curves_2d: BTreeMap::new(),
+        curves_3d: BTreeMap::new(),
+        surfaces: BTreeMap::new(),
+        topology: BTreeMap::new(),
+        polygons_3d: cadmpeg_core::decode::u64_from_index(polygons3d),
+        polygons_on_triangulations: cadmpeg_core::decode::u64_from_index(indexed),
+        triangulations: cadmpeg_core::decode::u64_from_index(triangulations),
+    };
+    for curve in curve2ds {
+        census_curve(CensusCurve::Parameter(curve), &mut record.curves_2d)?;
+    }
+    for curve in curves {
+        census_curve(CensusCurve::Model(curve), &mut record.curves_3d)?;
+    }
+    for surface in surfaces {
+        census_surface(ctx, surface, &mut record.surfaces, &mut record.curves_3d)?;
+    }
+    for shape in tshapes.iter() {
+        increment(
+            &mut record.topology,
+            match shape.kind() {
+                TextShapeKind::Vertex => "vertex",
+                TextShapeKind::Edge => "edge",
+                TextShapeKind::Wire => "wire",
+                TextShapeKind::Face => "face",
+                TextShapeKind::Shell => "shell",
+                TextShapeKind::Solid => "solid",
+                TextShapeKind::CompSolid => "compsolid",
+                TextShapeKind::Compound => "compound",
+            },
+        );
+    }
+    Ok(Some(record))
 }
 
 fn increment(counts: &mut BTreeMap<String, u64>, family: &str) {

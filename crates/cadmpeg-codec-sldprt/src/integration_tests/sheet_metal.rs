@@ -47,6 +47,20 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
         cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
         if id == &rule.id
     ));
+    for name in ["D1", "Thickness"] {
+        assert!(
+            sheet
+                .native_options
+                .keys()
+                .any(|key| key.as_str().ends_with(name)),
+            "template value {name} is stated"
+        );
+    }
+    // `D2` has no unit without a readable allowance form.
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
+            && loss.message.contains("native parameter D2")
+    }));
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignSheetTemplateFieldsUnread.kind()
     }));
@@ -62,7 +76,10 @@ fn a_template_without_defaults_states_no_rule() {
     let ir = decoded.ir();
     assert!(ir.design.sheet_metal_rules.is_empty());
     assert!(ir.design.features.iter().all(|feature| {
-        !matches!(feature.definition.operation, FeatureOperation::SheetMetal(_))
+        !matches!(
+            feature.definition.operation,
+            FeatureOperation::SheetMetal(_)
+        )
     }));
 }
 

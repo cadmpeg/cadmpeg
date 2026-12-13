@@ -37,6 +37,8 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
                 reference_target: None,
                 section_records,
                 rail_groups,
+                closed_flag: None,
+                solid_flag: None,
             },
             &groups,
         )

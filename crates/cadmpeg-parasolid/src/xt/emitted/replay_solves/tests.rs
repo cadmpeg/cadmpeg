@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
 use cadmpeg_ir::math::Vector3;
 
 use super::*;

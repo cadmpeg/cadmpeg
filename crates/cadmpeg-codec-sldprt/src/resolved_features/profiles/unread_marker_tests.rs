@@ -1093,3 +1093,32 @@ fn an_unbound_sketch_feature_reads_eight_open_drawn_lines() {
     );
     assert!(entities.iter().all(|entity| entity.native_ref.is_some()));
 }
+
+#[test]
+fn a_text_origin_keeps_the_sketch_and_its_local_point_without_placement() {
+    let mut payload = [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>();
+    payload.extend_from_slice(&[0; 18]);
+    payload[1..5].copy_from_slice(&[0xff, 0xfe, 0xff, 4]);
+    for (index, unit) in "Axis".encode_utf16().enumerate() {
+        payload[5 + index * 2..7 + index * 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    let (sketches, entities, _) = projection(
+        vec![input_marker(
+            "point",
+            0,
+            SketchInputKind::Point,
+            Some([0.001, 0.002]),
+        )],
+        payload,
+    );
+    assert_eq!(sketches.len(), 1);
+    assert!(sketches[0].resolved_placement().is_none());
+    assert_eq!(entities.len(), 1);
+    let SketchGeometryDefinition::Point { position } = entities[0].geometry.definition() else {
+        panic!("the point marker keeps its geometry");
+    };
+    assert_eq!(*position, Point2::new(1.0, 2.0));
+}

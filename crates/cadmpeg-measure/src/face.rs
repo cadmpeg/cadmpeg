@@ -49,14 +49,16 @@ use readings::{face_area, AreaInput, Readings};
 
 /// Everything measured about one face.
 pub(crate) struct FaceResult<'ir> {
-    pub(crate) row: FaceMeasures,
+    // Move the row and both readings by pointer through the worker results,
+    // their ordered collection and the face index.
+    pub(crate) row: Box<FaceMeasures>,
     /// The face's box under its reported reading, when measured.
     pub(crate) aabb: Option<Aabb>,
     /// The face's box under the declared and the complement reading.
     aabbs: [Option<Aabb>; 2],
     /// The values that depend on the reading of a declared-orientation
     /// face, under both readings.
-    readings: FaceReadings,
+    readings: Box<FaceReadings>,
     /// The face's chart, when it resolves.
     pub(crate) chart: Option<Chart<'ir>>,
     /// The allowance of the face's boundary.
@@ -751,10 +753,10 @@ impl<'ir> FaceInput<'_, 'ir> {
             if region.rule == RegionRule::WholeSurface && nurbs.closed_domain(tau));
         let natural = region.as_ref().is_ok_and(|region| region.exterior != 0.0) && !closed_domain;
         let mut result = FaceResult {
-            row,
+            row: Box::new(row),
             aabb: aabbs[0],
             aabbs,
-            readings,
+            readings: Box::new(readings),
             chart: chart.as_ref().ok().cloned(),
             alpha,
             tau,
@@ -815,6 +817,17 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
+        // On a NURBS periodic only in v, finite::classify rejects a ring
+        // region before reading its shapes. Findings still need the resolved
+        // coedges and their order, but only a face report reads the winding.
+        if self.work == Work::Orientation
+            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [None, Some(_)]))
+        {
+            return Ok(Boundary {
+                resolved,
+                shapes: Vec::new(),
+            });
+        }
         let mut shapes = Vec::with_capacity(resolved.loops.len());
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
@@ -1263,6 +1276,10 @@ impl<'ir> FaceInput<'_, 'ir> {
                     Some(coedge.id.as_str()),
                     "the coedge's pcurve uses are listed from its end to its start",
                 ));
+            }
+            // The findings pass only reads the caveats collected above.
+            if self.work == Work::Orientation {
+                continue;
             }
             let shape = boundary.shapes.get(index).and_then(Option::as_ref);
             let role = match resolved.map(|resolved| resolved.kind) {

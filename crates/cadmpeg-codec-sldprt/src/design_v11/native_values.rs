@@ -65,7 +65,10 @@ pub(super) fn project(
         let native_options = match &mut feature.definition.operation {
             FeatureOperation::Native { native_options, .. } => native_options,
             FeatureOperation::SheetMetal(sheet)
-                if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
+                if matches!(
+                    sheet.kind,
+                    SheetMetalKind::ApplyRule { .. } | SheetMetalKind::FlatPattern { .. }
+                ) =>
             {
                 &mut sheet.native_options
             }

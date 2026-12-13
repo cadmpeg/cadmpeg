@@ -678,3 +678,117 @@ fn a_direct_form_record_gives_an_object_linked_list_no_side_word() {
     assert_eq!(super::linked_next_side(None, Some(3)), Some(3));
     assert_eq!(super::linked_next_side(None, None), None);
 }
+
+#[test]
+fn cached_result_classes_do_not_take_repeated_cells() {
+    let mut lane = surface_lane(0x8120, 0x8110);
+    lane.generated_surface_identities.extend([
+        identity(420, Some(0x8110), 0),
+        identity(440, Some(0x8120), 6),
+    ]);
+    let result = class(500, "moFilletSurfIdRep_c");
+    let first = result.offset + 8 + u64::try_from(result.name.len()).expect("name length fits");
+    lane.classes.push(result);
+    lane.generated_surface_identities
+        .push(identity(first, None, 9));
+    let classes = SurfaceClasses::of(&lane).expect("inline identity joins");
+    assert_eq!((classes.side, classes.end), (0x8120, 0x8110));
+    assert!(!classes.assumed);
+}
+
+#[test]
+fn one_reference_per_face_preserves_the_complete_generator_path() {
+    let classes = SurfaceClasses::for_test(0x8120, 0x8110);
+    let generators = SideGenerators::default().with_face(45, 7, entity("side"));
+    let mut edge = path([(0x8120, 7), (0x8110, 0), (0x8110, 1), (0x8110, 0)]);
+    edge.references = edge
+        .components
+        .iter()
+        .cloned()
+        .map(|entry| vec![entry])
+        .collect();
+    assert!(generators
+        .unresolved_components(&edge, &classes, 45)
+        .is_empty());
+    edge.references.swap(0, 1);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component path carries edge references"]
+    );
+}
+
+#[test]
+fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use crate::layout::current_extended_zero_tail_92_profile_curve as tail;
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::{math::Point2, units::FinitePoint2};
+
+    let mut lane = surface_lane(0x8120, 0x8110);
+    lane.generated_surface_identities = vec![
+        identity(128, None, 0),
+        identity(231, None, 6),
+        identity(300, Some(0x8120), 7),
+        identity(320, Some(0x8120), 8),
+        identity(340, Some(0x8120), 9),
+        identity(400, Some(0x8110), 1),
+    ];
+    let terminal = 3 * tail::LEN;
+    let mut bytes = vec![0; 4 * tail::LEN];
+    let payload = &mut bytes[terminal..];
+    payload[..5].copy_from_slice(super::super::SKETCH_MARKER);
+    payload[tail::HEADER..tail::NATIVE_KIND].copy_from_slice(&tail::HEADER_VALUE);
+    payload[tail::NATIVE_KIND..tail::NATIVE_KIND + 4].copy_from_slice(&1u32.to_le_bytes());
+    payload[tail::PROFILE_LOCUS..tail::ROLE].copy_from_slice(&[5, 0, 1, 0]);
+    payload[tail::ROLE..tail::STATE].copy_from_slice(&tail::ROLE_VALUE.to_le_bytes());
+    payload[tail::STATE..tail::SELECTOR].copy_from_slice(&tail::STATE_VALUE.to_le_bytes());
+    payload[tail::SELECTOR..tail::SELECTOR + 8].copy_from_slice(&tail::SELECTOR_VALUE);
+    payload[tail::STATE_SCALAR..tail::ZERO_ENDPOINT_PREFIX]
+        .copy_from_slice(&tail::STATE_SCALAR_VALUE.to_le_bytes());
+    payload[tail::ENDPOINT_SECOND..tail::ENDPOINT_SELECTOR].copy_from_slice(&1u16.to_le_bytes());
+    payload[tail::ENDPOINT_SELECTOR..tail::SIGNED_SELECTOR]
+        .copy_from_slice(&tail::ENDPOINT_SELECTOR_VALUE.to_le_bytes());
+    payload[tail::SIGNED_SELECTOR..tail::ZERO_TAIL]
+        .copy_from_slice(&tail::SIGNED_SELECTOR_VALUE.to_le_bytes());
+    lane.native_payload = bytes.into();
+    let sketch = SketchId::mint("synthetic:test:sketch#polygon").unwrap();
+    let mut entities = Vec::new();
+    for (index, (start, end)) in (0u32..).zip(square()) {
+        let name = format!("line-{index}");
+        let mut marker = SketchInputEntity::new(
+            name.clone(),
+            "lane",
+            0,
+            u64::from(index) * u64::try_from(tail::LEN).expect("record length fits"),
+            SketchInputKind::LineOrCircle,
+        );
+        marker.feature_ref = Some("profile".into());
+        if index < 3 {
+            marker.line_sides = Some(LineSides {
+                state: 0,
+                next_side: Some(7 + index),
+            });
+        }
+        lane.sketch_entities.push(marker);
+        let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
+        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
+            start: point(start),
+            end: point(end),
+        })
+        .unwrap();
+        entities.push(
+            SketchEntity::new(entity(&name), sketch.clone(), geometry).with_native_ref(Some(name)),
+        );
+    }
+    let markers = lane
+        .sketch_entities
+        .iter()
+        .map(|marker| (marker.id(), (&lane, marker)))
+        .collect();
+    let refs = entities.iter().collect::<Vec<_>>();
+    let mut generators = SideGenerators::default();
+    generators.extrusion(45, &refs, &markers);
+    for (index, entity) in (0u32..).zip(entities.iter()) {
+        assert_eq!(generators.generator(45, 6 + index), Some(entity.id()));
+    }
+}

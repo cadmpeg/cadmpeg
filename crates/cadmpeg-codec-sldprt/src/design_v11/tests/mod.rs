@@ -1658,6 +1658,24 @@ fn members_follow_the_features_they_pick() {
 }
 
 #[test]
+fn picked_sketch_precedes_its_consumer_when_marks_reverse_them() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let dependency = picks(&timeline, "Boss", "Sketch1");
+    let id = |name| {
+        timeline.features[member_position(&timeline, name)]
+            .id
+            .clone()
+    };
+    let marked = [id("Boss"), id("Sketch1"), id("Fillet1"), id("Odd")];
+    super::order::regeneration_order(&mut timeline, &dependency, [&marked[..]]);
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
+    assert!(member_position(&timeline, "Fillet1") < member_position(&timeline, "Odd"));
+    assert_eq!(timeline.features.len(), 5);
+}
+
+#[test]
 fn compatible_configuration_marks_fill_gaps_in_the_active_order() {
     let ir = part_with_history(BRACKET, BRACKET_CLASSES);
     let native = crate::test_support::native::sldprt_native(&ir);

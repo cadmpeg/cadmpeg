@@ -304,3 +304,62 @@ pub(crate) enum Numbers {
         floats: Vec<f64>,
     },
 }
+
+/// The numbers of a list packed so far, as [`Packed`] holds them: the
+/// exact integer of each is kept while every number is an integer literal.
+#[derive(Debug)]
+pub(crate) struct Packing {
+    floats: Vec<f64>,
+    integers: Option<Vec<i128>>,
+}
+
+impl Default for Packing {
+    fn default() -> Self {
+        Self {
+            floats: Vec::new(),
+            integers: Some(Vec::new()),
+        }
+    }
+}
+
+impl Packing {
+    pub(crate) fn push(&mut self, number: Number) {
+        self.floats.push(number.float);
+        match (number.integer, &mut self.integers) {
+            (Some(integer), Some(integers)) => integers.push(integer),
+            _ => self.integers = None,
+        }
+    }
+
+    /// The count of numbers pushed.
+    pub(crate) fn len(&self) -> usize {
+        self.floats.len()
+    }
+
+    /// The numbers pushed, in order.
+    pub(crate) fn into_numbers(self) -> Vec<Number> {
+        let integers = self.integers;
+        self.floats
+            .into_iter()
+            .enumerate()
+            .map(|(index, float)| Number {
+                float,
+                integer: integers
+                    .as_ref()
+                    .and_then(|integers| integers.get(index).copied()),
+            })
+            .collect()
+    }
+
+    /// The packed list of the numbers pushed, `width` per element.
+    pub(crate) fn finish(self, width: usize) -> Packed {
+        let numbers = match self.integers {
+            Some(integers) => Numbers::Literals {
+                integers,
+                floats: self.floats,
+            },
+            None => Numbers::Reals(self.floats),
+        };
+        Packed { numbers, width }
+    }
+}

@@ -320,6 +320,105 @@ fn constraint(
     Ok(Some(record))
 }
 
+/// Millimetres. A point role agrees with the curve point it names when the
+/// distance is at most this value. An arc end built from a center and two
+/// angles can miss the stored point by less than a tenth of a nanometre.
+/// A mismatch of 0.001 mm is refused.
+const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
+
+const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
+
+fn indexed_point(value: &Value) -> Option<usize> {
+    value.as_u64().and_then(|n| usize::try_from(n).ok())
+}
+
+/// Start and end control indices of a non-periodic spline. `None` for every
+/// other curve, which stores those ends in `a` and `b`.
+fn spline_terminals(item: &Value) -> Option<(Option<usize>, Option<usize>)> {
+    if item.get("type").and_then(Value::as_str) != Some("spline") {
+        return None;
+    }
+    let pts = item.get("pts")?.as_array()?;
+    Some((
+        pts.first().and_then(indexed_point),
+        pts.last().and_then(indexed_point),
+    ))
+}
+
+fn bind_curve_point(curve: &mut Value, field: &str, point: usize) -> Result<(), CodecError> {
+    if curve.get("type").and_then(Value::as_str) == Some("spline") {
+        let pts = curve
+            .get_mut("pts")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| refuse("point role does not match its curve"))?;
+        let slot = match field {
+            "a" => 0,
+            "b" => pts
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| refuse("point role does not match its curve"))?,
+            _ => return Err(refuse("has an unsupported point role")),
+        };
+        if slot >= pts.len() {
+            return Err(refuse("point role does not match its curve"));
+        }
+        pts[slot] = json!(point);
+        return Ok(());
+    }
+    curve[field] = json!(point);
+    Ok(())
+}
+
+fn coincident_pairs(
+    entities: &SketchEntityMap,
+    origin: usize,
+    operands: &[Operand<Planar>],
+) -> Result<Vec<Value>, CodecError> {
+    if operands.len() < 2 {
+        return Err(refuse("coincident constraint has unsupported operands"));
+    }
+    let mut classified = Vec::with_capacity(operands.len());
+    for operand in operands {
+        match (entities.point(operand, origin), entities.curve(operand)) {
+            (Some(point), None) => classified.push((Some(point), None)),
+            (None, Some(curve)) => classified.push((None, Some(curve))),
+            _ => return Err(refuse("coincident constraint has unsupported operands")),
+        }
+    }
+    let mut records = Vec::new();
+    if classified.iter().all(|(point, _)| point.is_some()) {
+        for pair in classified.windows(2) {
+            if let (Some(p), Some(q)) = (pair[0].0, pair[1].0) {
+                if p != q {
+                    records.push(json!({"type":"coincident","p":p,"q":q}));
+                }
+            }
+        }
+        return Ok(records);
+    }
+    let Some(anchor) = classified.iter().find_map(|(point, _)| *point) else {
+        return Err(refuse("coincident constraint has unsupported operands"));
+    };
+    for (point, curve) in classified {
+        match (point, curve) {
+            (Some(point), _) if point != anchor => {
+                records.push(json!({"type":"coincident","p":anchor,"q":point}));
+            }
+            (None, Some(curve)) => {
+                records.push(json!({"type":"point_on_curve","p":anchor,"c":curve}));
+            }
+            _ => {}
+        }
+    }
+    Ok(records)
+}
+
+fn agrees(left: [f64; 3], right: [f64; 3]) -> bool {
+    left.iter()
+        .zip(right)
+        .all(|(left, right)| (left - right).abs() <= EMITTED_FRAME_AGREEMENT)
+}
+
 pub(super) fn record(
     ir: &CadIr,
     id: &SketchId,
@@ -354,27 +453,18 @@ pub(super) fn record(
                         &pick.target
                     {
                         if let Some(target) = lineage.datum_planes.get(feature) {
-                            let matching = ir
-                                .design
-                                .features
-                                .iter()
-                                .find(|f| &f.id == feature)
-                                .and_then(|f| match &f.definition.operation {
-                                    cadmpeg_ir::design::feature::FeatureOperation::Datum(datum) => {
-                                        match &datum.element {
-                                            cadmpeg_ir::design::ops::datum::DatumElement::Plane(
-                                                plane,
-                                            ) => plane.resolved.as_ref(),
-                                            _ => None,
-                                        }
-                                    }
-                                    _ => None,
-                                })
-                                .is_some_and(|datum| {
-                                    datum.origin == frame.origin
-                                        && datum.x_axis == frame.x_axis
-                                        && datum.normal == frame.z_axis
-                                });
+                            let origin = frame.origin.get();
+                            let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+                            let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                            let matching =
+                                lineage
+                                    .datum_plane_frames
+                                    .get(feature)
+                                    .is_some_and(|datum| {
+                                        agrees(datum.origin, [origin.x, origin.y, origin.z])
+                                            && agrees(datum.x_axis, [x.x, x.y, x.z])
+                                            && agrees(datum.normal, [z.x, z.y, z.z])
+                                    });
                             if matching {
                                 plane_ref =
                                     Some(json!({"type": "construction", "feature": target}));
@@ -422,12 +512,18 @@ pub(super) fn record(
         };
         let curve_index = curves.len();
         let curve_id = format!("c{}", curve_index + 1);
+        let mut start = index("a");
+        let mut end = index("b");
+        if let Some((spline_start, spline_end)) = spline_terminals(&item) {
+            start = spline_start;
+            end = spline_end;
+        }
         let indices = EntityIndices {
             curve: Some(curve_index),
             curve_id: Some(curve_id.clone()),
             point: None,
-            start: index("a"),
-            end: index("b"),
+            start,
+            end,
             center: index("c"),
         };
         item["id"] = json!(indices.curve_id);
@@ -458,11 +554,9 @@ pub(super) fn record(
             let Some(stored) = points.0.get(index) else {
                 return Err(refuse("point role does not match its curve"));
             };
-            if stored
-                .iter()
-                .zip(coords)
-                .any(|(a, b)| (a - b).abs() > 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(1.0))
-            {
+            let du = stored[0] - coords[0];
+            let dv = stored[1] - coords[1];
+            if du.hypot(dv) > POINT_ROLE_AGREEMENT_MM {
                 return Err(refuse("point role does not match its curve"));
             }
             role_indices.push((role.of.clone(), field, index));
@@ -485,7 +579,7 @@ pub(super) fn record(
             let curve_index = target
                 .curve
                 .ok_or_else(|| refuse("point role has a missing curve"))?;
-            curves[curve_index][field] = json!(point);
+            bind_curve_point(&mut curves[curve_index], field, point)?;
             match field {
                 "a" => target.start = Some(point),
                 "b" => target.end = Some(point),
@@ -532,6 +626,23 @@ pub(super) fn record(
         if let SketchRelation::Fixed { of } = &entry.relation {
             if let Some(index) = entities.curve(of) {
                 curves[index]["fixed"] = json!(true);
+                continue;
+            }
+        }
+        if let SketchRelation::Native {
+            kind,
+            operands,
+            values,
+        } = &entry.relation
+        {
+            if kind.as_str() == "f3d:coincident" {
+                if !values.is_empty() {
+                    return Err(refuse("coincident constraint has a parameter"));
+                }
+                for mut value in coincident_pairs(&entities, origin_index, operands)? {
+                    value["id"] = json!(format!("k{}", constraints.len() + 1));
+                    constraints.push(value);
+                }
                 continue;
             }
         }
@@ -602,5 +713,269 @@ mod tests {
             json!([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
         );
         assert_eq!(result["nurbs"]["weights"], json!([1.0, 0.5, 1.0]));
+    }
+
+    fn write_sketch(ir: &CadIr, key: &str) -> Result<Value, CodecError> {
+        Ok(record(
+            ir,
+            &cadmpeg_test_support::design::sketch_id(key),
+            1,
+            key,
+            false,
+            false,
+            &super::super::lower::Lineage::default(),
+        )?
+        .0)
+    }
+
+    fn arc_with_start(drift: f64) -> CadIr {
+        use cadmpeg_ir::design::ops::sketch::EntityRole;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Arc",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![design::arc(
+                [0.0, 0.0],
+                10.0,
+                0.0,
+                std::f64::consts::FRAC_PI_2,
+            )],
+        );
+        let mut point = design::entity(
+            &design::sketch_id("Arc"),
+            "start",
+            PlanarCurve::Point(design::point(10.0 + drift, 0.0)),
+        );
+        point.roles.push(EntityRole {
+            of: design::entity_id("Arc-0"),
+            role: DefiningRole::Start,
+        });
+        ir.design.sketch_entities.push(point);
+        ir
+    }
+
+    #[test]
+    fn an_arc_end_within_the_point_role_tolerance_shares_the_curve_point() {
+        for drift in [0.0, 2.5e-8, POINT_ROLE_AGREEMENT_MM] {
+            let value = write_sketch(&arc_with_start(drift), "Arc").unwrap();
+            let curve = &value["sketch"]["curves"][0];
+            assert_eq!(curve["a"], json!(2), "drift {drift}");
+            assert_eq!(value["sketch"]["points"].as_array().unwrap().len(), 4);
+        }
+    }
+
+    #[test]
+    fn an_arc_end_a_thousandth_of_a_millimetre_away_is_refused() {
+        for drift in [1.0e-3, POINT_ROLE_AGREEMENT_MM + 1.0e-6] {
+            let Err(CodecError::NotImplemented(message)) =
+                write_sketch(&arc_with_start(drift), "Arc")
+            else {
+                panic!("drift {drift} was accepted");
+            };
+            assert!(message.contains("point role does not match its curve"));
+        }
+    }
+
+    #[test]
+    fn a_spline_binds_start_and_end_in_its_control_points() {
+        use cadmpeg_ir::design::ops::sketch::EntityRole;
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let spline = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2 { u: 0.0, v: 0.0 },
+                Point2 { u: 1.0, v: 1.0 },
+                Point2 { u: 2.0, v: 0.0 },
+            ],
+            Some(vec![1.0, 1.0, 1.0]),
+            false,
+        )
+        .unwrap();
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Spline",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![PlanarCurve::Nurbs(spline)],
+        );
+        for (key, at, role) in [
+            ("start", [1.0e-8, 0.0], DefiningRole::Start),
+            ("end", [2.0, 0.0], DefiningRole::End),
+        ] {
+            let mut point = design::entity(
+                &design::sketch_id("Spline"),
+                key,
+                PlanarCurve::Point(design::point(at[0], at[1])),
+            );
+            point.roles.push(EntityRole {
+                of: design::entity_id("Spline-0"),
+                role,
+            });
+            ir.design.sketch_entities.push(point);
+        }
+        let value = write_sketch(&ir, "Spline").unwrap();
+        let curve = &value["sketch"]["curves"][0];
+        assert!(curve.get("a").is_none());
+        assert!(curve.get("b").is_none());
+        assert_eq!(curve["pts"], json!([1, 2, 3]));
+        assert_eq!(value["sketch"]["points"].as_array().unwrap().len(), 4);
+    }
+
+    fn push_points(ir: &mut CadIr, key: &str, points: &[[f64; 2]]) {
+        use cadmpeg_test_support::design;
+        for (index, point) in points.iter().enumerate() {
+            ir.design.sketch_entities.push(design::entity(
+                &design::sketch_id(key),
+                &format!("p{index}"),
+                PlanarCurve::Point(design::point(point[0], point[1])),
+            ));
+        }
+    }
+
+    #[test]
+    fn a_multi_entity_coincident_chains_points_and_anchors_curves() {
+        use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![design::line([0.0, 0.0], [10.0, 0.0])],
+        );
+        push_points(&mut ir, "Sketch", &[[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]);
+        let point = |key: &str| Operand::Entity(design::entity_id(key));
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "points",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![point("p0"), point("p1"), point("p2")],
+                values: Vec::new(),
+            },
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "mixed",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![
+                    point("p0"),
+                    Operand::Entity(design::entity_id("Sketch-0")),
+                    point("p1"),
+                ],
+                values: Vec::new(),
+            },
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "same",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![
+                    Operand::Frame(PrincipalEntity::Origin),
+                    Operand::Frame(PrincipalEntity::Origin),
+                ],
+                values: Vec::new(),
+            },
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let constraints = value["sketch"]["constraints"].as_array().unwrap();
+        assert_eq!(constraints.len(), 4);
+        assert_eq!(constraints[0]["type"], "coincident");
+        assert_eq!(constraints[0]["p"], json!(3));
+        assert_eq!(constraints[0]["q"], json!(4));
+        assert_eq!(constraints[1]["p"], json!(4));
+        assert_eq!(constraints[1]["q"], json!(5));
+        assert_eq!(constraints[2]["type"], "point_on_curve");
+        assert_eq!(constraints[2]["p"], json!(3));
+        assert_eq!(constraints[2]["c"], json!(0));
+        assert_eq!(constraints[3]["type"], "coincident");
+        assert_eq!(constraints[3]["p"], json!(3));
+        assert_eq!(constraints[3]["q"], json!(4));
+    }
+
+    #[test]
+    fn unsupported_coincident_and_offset_relations_are_refused() {
+        use cadmpeg_ir::design::construction::ScalarDimension;
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::{Operand, SketchOffset, SketchRelation};
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::line([0.0, 0.0], [10.0, 0.0]),
+                design::line([0.0, 1.0], [10.0, 1.0]),
+            ],
+        );
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "curves",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![line("Sketch-0"), line("Sketch-1")],
+                values: Vec::new(),
+            },
+        );
+        let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
+            panic!("two curves were accepted");
+        };
+        assert!(message.contains("unsupported operands"));
+
+        ir.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "valued",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![line("Sketch-0"), line("Sketch-1")],
+                values: vec![ScalarDimension::Length(Dimension::Literal(
+                    Length::new(1.0).unwrap(),
+                ))],
+            },
+        );
+        let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
+            panic!("a valued coincident was accepted");
+        };
+        assert!(message.contains("has a parameter"));
+
+        ir.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "offset",
+            SketchRelation::Offset(SketchOffset {
+                pairs: vec![[design::entity_id("Sketch-0"), design::entity_id("Sketch-1")]],
+                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+            }),
+        );
+        let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
+            panic!("an offset was accepted");
+        };
+        assert!(message.contains("unsupported constraint relation"));
     }
 }

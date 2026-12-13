@@ -16,6 +16,34 @@ use crate::transform::Transform2;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 #[test]
+fn surface_fits_share_faces_in_document_order_including_duplicate_ids() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let faces = &mut ir.geometry.faces;
+    let surface = faces[0].surface.clone();
+    let unused = faces[2].surface.clone();
+    faces[2].surface = surface.clone();
+    faces.push(faces[0].clone());
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut fits = Approximator::new(&ir, &context);
+    assert!(fits.surface(surface.as_str()).is_none());
+    assert!(fits.faces.by_surface.get().is_none());
+
+    let faces = &ir.geometry.faces;
+    let group = fits.faces.get(&surface);
+    assert_eq!(group.len(), 3);
+    for (face, expected) in group
+        .iter()
+        .zip([&faces[0], &faces[2], faces.last().unwrap()])
+    {
+        assert!(std::ptr::eq(*face, expected));
+    }
+    assert!(fits.faces.get(&unused).is_empty());
+    assert!(std::ptr::eq(group, fits.faces.get(&surface)));
+}
+
+#[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     let ir = crate::examples::unit_cube().unwrap();
     let index = crate::index::ModelIndex::new_model_only(&ir);
@@ -814,4 +842,36 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     };
     assert!(departure_from_supports(&fitted, 4000) <= linear);
     assert_eq!(approximator.free_form_curve_fits().0, 0);
+}
+
+#[test]
+fn plane_projection_retains_conic_carriers() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::math::Vector3;
+    use crate::units::OrthonormalFrame3;
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
+    let frame = OrthonormalFrame3::new(
+        Vector3::new(
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        x,
+    )
+    .unwrap();
+    let result = super::certified::conic(&plane, origin, &frame, 2.0, 2.0).unwrap();
+    let SolvedCurveGeometry::Ellipse(ellipse) = result else {
+        panic!("ellipse required")
+    };
+    assert!((ellipse.major_radius().get() - 2.0).abs() < 1e-12);
+    assert!((ellipse.minor_radius().get() - 2.0_f64.sqrt()).abs() < 1e-12);
+    let frame = OrthonormalFrame3::new(Vector3::new(0.0, 1.0, 0.0), x).unwrap();
+    assert!(matches!(
+        super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
+        Some(SolvedCurveGeometry::Line(_))
+    ));
 }

@@ -105,13 +105,21 @@ from a conformant file.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
-### BNA-01. Conflicting body names
+### BNA-01. Conflicting body and face names
 
-**Question.** Which name applies when one body owner has conflicting valid Type 406 Form 15 names?
+**Question.** Which name applies when one body owner or one Type 510 face has conflicting valid Type 406 Form 15 names?
 
-**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed (`presentation.rs:665`). `iges.md` states that Form 15 attaches one name.
+**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function reads the names of both. `iges.md` states that Form 15 attaches one name.
 
 **Need.** A file with conflicting valid names must establish the correct selection rule.
+
+### VSU-01. Drawing unit of an unplaced view
+
+**Question.** Which drawing unit applies to the scale of a Type 410 view that no Type 404 drawing places?
+
+**Known.** IGES 5.3 §4.96 states the view scale as a drawing-unit length over a model-unit length, and takes the drawing unit from the Form 17 property of the drawing that places the view. No section states a drawing unit for a view that no drawing places. The decoder reads the scale with the model unit as its drawing unit and charges `iges/presentation.view-scale-unit-assumed` (`entities/drawing.rs`, `view_scale`).
+
+**Need.** A file with an unplaced view and a known receiving-system reading must establish the drawing unit.
 
 ## 7. Write path
 

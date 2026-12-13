@@ -69,6 +69,8 @@ pub(crate) enum AlibreLossCode {
     HistoryFaceSelectionUnresolved,
     /// A loft holds settings after its section list that the history does not map.
     HistoryLoftSettingsUnmapped,
+    /// Chamfer side and control fields remain native.
+    HistoryChamferSettingsUnmapped,
     /// A sweep holds attributes, or a path condition, that the history does not map.
     HistorySweepSettingsUnmapped,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
@@ -160,6 +162,7 @@ impl AlibreLossCode {
             Self::HistoryEdgeSelectionUnresolved => "history.edge-selection-unresolved",
             Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
+            Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
             Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
             Self::HistoryVariableFilletDirectionAssumed => {
@@ -220,6 +223,7 @@ impl AlibreLossCode {
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
             | Self::HistoryFaceSelectionUnresolved
+            | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
@@ -283,6 +287,7 @@ impl AlibreLossCode {
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
             | Self::HistoryFaceSelectionUnresolved
+            | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
@@ -365,6 +370,7 @@ mod tests {
                 "history.edge-selection-unresolved",
                 "history.face-selection-unresolved",
                 "history.loft-settings-unmapped",
+                "history.chamfer-settings-unmapped",
                 "history.sweep-settings-unmapped",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",

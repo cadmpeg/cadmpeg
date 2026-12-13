@@ -739,6 +739,38 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
         assert_eq!(space.name_offset, expected.map(|_| u64_from_index(name_at)));
     }
 
+    for reference_first in [false, true] {
+        let mut definition = Vec::new();
+        binding(&mut definition, 17, 2, CONTEXT_UUID);
+        definition.extend_from_slice(&4_u32.to_le_bytes());
+        for code_unit in "Base".encode_utf16() {
+            definition.extend_from_slice(&code_unit.to_le_bytes());
+        }
+        definition.extend_from_slice(&[0, 0]);
+        definition.extend_from_slice(&3_u32.to_le_bytes());
+        definition.extend_from_slice(b"262");
+        definition.extend_from_slice(&18_u32.to_le_bytes());
+        let mut reference = Vec::new();
+        binding(
+            &mut reference,
+            17,
+            3,
+            "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb",
+        );
+        let bulk = if reference_first {
+            [reference, definition].concat()
+        } else {
+            [definition, reference].concat()
+        };
+        let decoded = with_scan(&archive(&bulk), decode_component_naming_spaces)
+            .expect("definition selects the local namespace");
+        assert_eq!(decoded.reference_contexts, 1);
+        let spaces = decoded.spaces;
+        assert_eq!(spaces.len(), 1);
+        assert_eq!(spaces[0].context_uuid.as_str(), CONTEXT_UUID);
+        assert_eq!(spaces[0].name.as_deref(), Some("Base"));
+    }
+
     let mut overlapping_reference = vec![1];
     binding(
         &mut overlapping_reference,

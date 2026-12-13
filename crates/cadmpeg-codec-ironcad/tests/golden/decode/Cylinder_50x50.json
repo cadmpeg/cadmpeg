@@ -704,7 +704,18 @@
       "process": false
     },
     "source": {
-      "attributes": {},
+      "attributes": {
+        "created_filetime": "134401041570000000",
+        "document_version": "30",
+        "file_name": "Cylinder_50x50.ics",
+        "file_path": "C:\\temp\\ironcad\\Cylinder_50x50.ics",
+        "last_author": "gusta",
+        "last_saved_filetime": "134401054690000000",
+        "last_saved_in": "IRONCAD 27.0 (Build 19811) Product Update 1 Service Pack 2",
+        "locale": "1053",
+        "shape_version": "621",
+        "tree_shape_version": "-31"
+      },
       "identity": {
         "dialects": {
           "extra": [
@@ -909,31 +920,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `\u0005SummaryInformation` of 124 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `Public Access Data` of 3028 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `\u0005DocumentSummaryInformation` of 872 bytes is not decoded",
         "severity": "warning"
       },
       {
@@ -964,7 +951,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "75bf1bba5b2188dc25a6240f46ef80aaf85f018981ab1c3d5ad39e1d2b3970cb",
+    "content_digest": "dd533c34e7e73022ec601bb57c0f7cc89e075f0385d7f230dbd39f6b1d89674c",
     "decode_digest": "9ef6166cbf7c9e3f3841a4f931f7d0c78e06e155e26911b6ca500d66f120eb6c",
     "file_digests": {},
     "retained_records": {

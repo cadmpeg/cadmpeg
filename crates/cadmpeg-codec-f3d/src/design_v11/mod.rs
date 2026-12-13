@@ -384,6 +384,7 @@ pub(crate) fn project_with_states(
             &mut scoped_parameters,
             &places,
         );
+        pattern::type_sketch_counts(sketches, &mut scoped_parameters, &places);
         let features = scopes
             .values()
             .flat_map(|(_, projected)| &projected.features)
@@ -651,19 +652,30 @@ pub(crate) fn project_with_states(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
-    let diameter_parameters = ir
+    let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
+        (
+            RadialMeasure::Diameter,
+            Dimension::Parameter(parameter) | Dimension::Negated(parameter),
+        ) => Some(parameter.clone()),
+        _ => None,
+    };
+    let planar = ir
         .design
         .sketch_constraints
         .iter()
         .filter_map(|constraint| match &constraint.relation {
-            SketchRelation::Radial {
-                measure: RadialMeasure::Diameter,
-                value: Dimension::Parameter(parameter) | Dimension::Negated(parameter),
-                ..
-            } => Some(parameter),
+            SketchRelation::Radial { measure, value, .. } => diameter(measure, value),
             _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+        });
+    let spatial = ir
+        .design
+        .spatial_sketch_constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.relation {
+            SketchRelation::Radial { measure, value, .. } => diameter(measure, value),
+            _ => None,
+        });
+    let diameter_parameters = planar.chain(spatial).collect::<BTreeSet<_>>();
     for parameter in &mut scoped_parameters {
         if diameter_parameters.contains(&parameter.id) {
             parameter.display = None;
@@ -805,10 +817,18 @@ pub(crate) fn state_tails<'a>(
                 crate::ids::native_stream(&scope.id)?,
                 u64::from(scope.record_index),
             );
+            let result = thread::result_scope(scope, &records.design_parameter_scopes)
+                .filter(|result| {
+                    histories.is_some_and(|histories| {
+                        histories.contains_key(&scope.id)
+                            && histories.get(&scope.id) == histories.get(&result.id)
+                    })
+                })
+                .unwrap_or(scope);
             Some((
                 key,
                 states::Tail {
-                    state: scope.history_state_id(),
+                    state: result.history_state_id(),
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
                     history: histories

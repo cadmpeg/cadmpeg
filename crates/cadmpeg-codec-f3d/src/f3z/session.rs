@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, View};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeCheckpoint, DecodeContext, DecodeDepth, DecodeTrace, View,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
 
@@ -57,6 +59,11 @@ impl F3zMember {
         self.reference_error.as_deref()
     }
 }
+
+/// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
+/// decode holds its member's expanded entries until it ends, and every result
+/// stays until composition takes it.
+const MEMBER_WORKERS: usize = 4;
 
 /// An independent member result, including its report body and resource trace.
 ///
@@ -316,15 +323,17 @@ impl<'a> F3zSession<'a> {
         let mut joints = Vec::new();
         let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
-            Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources, scope_joints, root_walk)| {
-                    joints = scope_joints;
-                    walk = root_walk;
-                    scene_sources = sources;
-                    operation_poses = poses;
-                    decoded
-                },
-            )),
+            Some(ClassifiedMember::Scanned { .. }) => {
+                Some(self.decode_in_context(&ctx, id, false).map(
+                    |(decoded, poses, sources, scope_joints, root_walk)| {
+                        joints = scope_joints;
+                        walk = root_walk;
+                        scene_sources = sources;
+                        operation_poses = poses;
+                        decoded
+                    },
+                ))
+            }
             _ => None,
         };
         Ok(F3zDecodedMember {
@@ -337,6 +346,74 @@ impl<'a> F3zSession<'a> {
             walk,
             trace: ctx.take_trace(),
         })
+    }
+
+    /// Decodes on worker threads each member that the model root reaches
+    /// through member references, for composition to take at its traversal
+    /// position. Returns no result where an observer times member decodes on
+    /// this thread.
+    pub(super) fn decode_reachable_members(&self) -> BTreeMap<String, F3zDecodedMember> {
+        if super::observer::installed() {
+            return BTreeMap::new();
+        }
+        self.decode_reachable_members_on(cadmpeg_core::parallelism().min(MEMBER_WORKERS))
+    }
+
+    /// [`Self::decode_reachable_members`] on up to `workers` threads. Returns
+    /// no result where one thread would decode every member.
+    fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
+        let mut decoded = BTreeMap::new();
+        let reachable = self.reachable_members();
+        if workers < 2 || reachable.len() < 2 {
+            return decoded;
+        }
+        cadmpeg_core::parallelism::stream(
+            reachable.len(),
+            workers,
+            cadmpeg_core::parallelism::Window {
+                items: reachable.len(),
+                weight: usize::MAX,
+            },
+            |at| self.decode_member(reachable[at]),
+            |_| 0,
+            |_, member| {
+                if let Ok(member) = member {
+                    decoded.insert(member.id.clone(), member);
+                }
+                true
+            },
+        );
+        decoded
+    }
+
+    /// The decodable members that the model root reaches through member
+    /// references, the root first, each once, in depth-first order.
+    fn reachable_members(&self) -> Vec<&str> {
+        let listed = self
+            .members
+            .iter()
+            .map(|member| (member.id.as_str(), member))
+            .collect::<BTreeMap<_, _>>();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut reachable = Vec::new();
+        let mut stack = vec![self.model_root.as_str()];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(member) = listed.get(id) else {
+                continue;
+            };
+            if !matches!(
+                self.archive.members.get(id),
+                Some(ClassifiedMember::Scanned { .. })
+            ) {
+                continue;
+            }
+            reachable.push(id);
+            stack.extend(member.references.iter().rev().map(String::as_str));
+        }
+        reachable
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -388,14 +465,24 @@ impl<'a> F3zSession<'a> {
         super::compose(ctx, self, &mut results)
     }
 
+    /// The decode of member `id` at its traversal position: its result from
+    /// `results` where `ctx` accepts that result's trace, else a new decode on
+    /// `ctx`. With `design`, a result that cut the member's design intent is
+    /// decoded again with it.
     pub(super) fn take_member(
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
         results: &mut BTreeMap<String, F3zDecodedMember>,
+        design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         if let Some(result) = results.remove(id) {
-            if let Some(mut decoded) = result.decoded {
+            let cut = |decoded: &Result<Decoded, CodecError>| {
+                decoded
+                    .as_ref()
+                    .is_ok_and(|decoded| decoded.body.transfer.depth() < DecodeDepth::Design)
+            };
+            if let Some(mut decoded) = result.decoded.filter(|decoded| !(design && cut(decoded))) {
                 if ctx.accept_trace_rebinding(&result.trace, |spaces| {
                     #[cfg(test)]
                     if self
@@ -421,27 +508,33 @@ impl<'a> F3zSession<'a> {
         #[cfg(test)]
         self.reexecutions
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.decode_in_context(ctx, id)
+        self.decode_in_context(ctx, id, design)
     }
 
     fn decode_in_context(
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
+        design: bool,
     ) -> Result<MemberDecoded, CodecError> {
-        super::observer::observed(id, || self.decode_member_scan(ctx, id))
+        super::observer::observed(id, || self.decode_member_scan(ctx, id, design))
     }
 
     fn decode_member_scan(
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
+        design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         self.archive.with_member_scan(&self.scan, id, |scan| {
             let arena = DecodeArena::new();
             ctx.with_arena(&arena, |local| {
-                let mut decoded =
-                    crate::decode::decode_archive_member(local, scan, &self.archive.layers)?;
+                let mut decoded = crate::decode::decode_archive_member(
+                    local,
+                    scan,
+                    &self.archive.layers,
+                    design,
+                )?;
                 crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {

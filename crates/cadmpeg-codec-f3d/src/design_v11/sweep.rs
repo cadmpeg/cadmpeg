@@ -82,7 +82,7 @@ pub(super) fn sweep(
         ),
         _ => return None,
     };
-    let body = source.form(construction.operation);
+    let body = source.stored_form(construction.operation, construction.solid_flag);
     let [path, rail] = paths(source);
     let guide = source.group(DesignOperandRole::FACES);
     // A guide surface form holds the profile selection beside the sketch

@@ -15,6 +15,7 @@ mod binding;
 mod container;
 mod decode;
 mod dialect;
+mod document_properties;
 mod frame;
 #[doc(hidden)]
 pub mod fuzz;

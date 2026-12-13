@@ -31,6 +31,7 @@ mod layout;
 mod loss;
 mod mutation;
 mod native;
+mod parallel;
 mod persistence;
 mod placement;
 mod process;
@@ -107,7 +108,7 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         arena!(namespace.arena_as_for_decode::<native::PropertyRecord>(ctx, "properties"));
     let extensions =
         arena!(namespace.arena_as_for_decode::<native::ExtensionRecord>(ctx, "extensions"));
-    let entries = arena!(namespace.arena_as_for_decode::<native::EntryRecord>(ctx, "entries"));
+    let entries = arena!(native::entry_read::read_entries(ctx, namespace));
     let physical =
         arena!(namespace.arena_as_for_decode::<native::ArchiveSpan>(ctx, "physical_ledger"));
     let logical =
@@ -141,8 +142,8 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     let mut findings = Vec::new();
     // A decode below `Design` states no carrier census.
     if namespace.arenas().contains_key("carrier_census") {
-        let shape_payloads = match brep::parse_payloads(ctx, &properties, &entries) {
-            Ok(payloads) => payloads,
+        let parsed = match brep::parsed_carrier_census(ctx, &properties, &entries) {
+            Ok(parsed) => parsed,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
                 return Ok(vec![finding(
@@ -155,7 +156,7 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         let carrier_census = arena!(
             namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census")
         );
-        if carrier_census != brep::carrier_census(ctx, &shape_payloads)? {
+        if carrier_census != parsed? {
             findings.push(finding(
                 Check::PayloadIntegrity,
                 "FCStd carrier census does not match parsed shape payloads",
@@ -1281,20 +1282,24 @@ impl CodecBackend for FcstdCodec {
                 &state_ids,
                 &pick_witnesses,
             )?;
+            drop(state_ids);
+            let shape_entries = shape_payloads
+                .into_iter()
+                .map(|payload| payload.entry)
+                .collect::<Vec<_>>();
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
             }
             // A persistent name binds the record of the current model it names;
             // the records of other states are not bound.
-            let stated = design::v11::states::record_ids(&ir.geometry)
-                .into_iter()
-                .collect::<HashSet<_>>();
+            let stated = design::v11::states::record_ids(&ir.geometry);
             element_map::bind_topology(
                 &mut element_maps,
                 topology_occurrences
                     .iter()
-                    .filter(|occurrence| stated.contains(&occurrence.topology_id)),
+                    .filter(|occurrence| stated.contains(occurrence.topology_id.as_str())),
             );
+            drop(topology_occurrences);
             for part in element_maps_given_up {
                 scan.losses
                     .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
@@ -1335,9 +1340,13 @@ impl CodecBackend for FcstdCodec {
                     entry.add_reference(owner)?;
                 }
             }
-            ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                .set_arena(ctx, "entries", &entry_records)?;
+            native::set_arena_forked(
+                ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd")),
+                ctx,
+                "entries",
+                &entry_records,
+                1,
+            )?;
             ir.native
                 .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
                 .set_arena(ctx, "gui_documents", &gui_graph.documents)?;
@@ -1351,7 +1360,7 @@ impl CodecBackend for FcstdCodec {
                 &entry_records,
                 &graph.properties,
                 &gui_graph,
-                &shape_payloads,
+                &shape_entries,
                 string_tables.as_slice(),
                 &element_maps,
             )?;

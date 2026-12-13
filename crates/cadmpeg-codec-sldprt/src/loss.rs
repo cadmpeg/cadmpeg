@@ -166,6 +166,8 @@ pub(crate) enum SldprtLossCode {
     /// A sketch line, circle, or arc handle keeps its marker role because no
     /// geometry was admitted for it.
     SketchHandleUnresolved,
+    /// A sketch has no decoded placement frame.
+    SketchPlacementUnread,
     /// A sketch line handle keeps its marker role because its two read
     /// endpoints coincide.
     SketchLineDegenerate,
@@ -908,6 +910,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
+            Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
             Self::SketchArcRecordConflict => "sketch.arc-record-conflict",
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
@@ -1291,6 +1294,7 @@ impl SldprtLossCode {
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
+            | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
@@ -1761,6 +1765,7 @@ impl SldprtLossCode {
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
             | Self::SketchHandleUnresolved
+            | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
@@ -2051,6 +2056,7 @@ mod tests {
                 "history.xml-normalised",
                 "history.summary-ignored",
                 "sketch.handle-unresolved",
+                "sketch.placement-unread",
                 "sketch.line-degenerate",
                 "sketch.arc-record-conflict",
                 "sketch.marker-record-unread",
@@ -2248,6 +2254,7 @@ mod tests {
                 "design.native-value-omitted",
                 "design.flat-pattern-fixed-unread",
                 "design.sheet-allowance-unread",
+                "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
