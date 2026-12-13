@@ -4760,3 +4760,10 @@ definitions occupy separate `Iron.Toolpath`, `Iron.NcCode`,
 `Iron.ToolpathSliceData`, `Iron.ProcessSimResults`, and `Iron.Machine` data.
 
 Manufacture definitions stay in the `native.f3d` CAM arenas. `cam.native-only` states that they have no CADIR model record.
+
+### Profile loop selection
+
+A sketch profile selection stores loop indices. A loop-index selection
+without exterior flags states a region only when the sketch has one profile
+loop, the selection is index zero, and all non-construction curves belong
+to that loop. Profile joins use the document linear tolerance.

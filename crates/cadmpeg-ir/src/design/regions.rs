@@ -803,6 +803,47 @@ impl Arrangement {
     where
         &'a U: Into<TrimmedUse<'a>>,
     {
+        if let Some(first) = ring.first().map(Into::<TrimmedUse<'a>>::into) {
+            if let Some(Slot::Curve(index)) = self.slots.get(first.entity) {
+                let curve = self.curves[*index];
+                if curve.closed()
+                    && ring.iter().map(Into::<TrimmedUse<'a>>::into).all(|usage| {
+                        usage.entity == first.entity && usage.reversed == first.reversed
+                    })
+                {
+                    let ends = |usage: TrimmedUse<'_>| {
+                        let range = usage.interval;
+                        let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
+                        if usage.reversed {
+                            [high, low]
+                        } else {
+                            [low, high]
+                        }
+                    };
+                    let span: f64 = ring
+                        .iter()
+                        .map(Into::<TrimmedUse<'a>>::into)
+                        .map(|usage| {
+                            let [start, end] = ends(usage);
+                            (end - start).abs()
+                        })
+                        .sum();
+                    let joins = ring.iter().zip(ring.iter().cycle().skip(1)).all(|(a, b)| {
+                        distance(
+                            curve.point_at(ends(a.into())[1]),
+                            curve.point_at(ends(b.into())[0]),
+                        ) <= EPS_USE_END_MM
+                    });
+                    if joins && (span - TAU).abs() * curve.scale() <= EPS_USE_END_MM {
+                        self.cuts(*index)?;
+                        return Ok(vec![BoundaryUse {
+                            entity: first.entity.clone(),
+                            fragment: None,
+                        }]);
+                    }
+                }
+            }
+        }
         let mut steps = Vec::new();
         for usage in ring.iter().map(Into::<TrimmedUse<'a>>::into) {
             let index = self.slot(usage.entity)?;

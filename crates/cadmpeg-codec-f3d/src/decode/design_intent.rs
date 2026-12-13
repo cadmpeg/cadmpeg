@@ -1566,6 +1566,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             entities: &sketches.entities,
             arrangements: &arrangements,
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
     losses.extend(
