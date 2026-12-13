@@ -896,6 +896,41 @@ mod tests {
     }
 
     #[test]
+    fn sidecar_streams_a_large_retained_image_as_one_padded_string() {
+        use cadmpeg_ir::hash::digest::Sha256Digest;
+        use cadmpeg_ir::ids::UnknownId;
+        use cadmpeg_ir::RetainedSourceRecord;
+
+        let directory = tempfile::tempdir().unwrap();
+        let cadir = directory.path().join("part.cadir.json");
+        let path = decode_sidecar_path(&cadir).unwrap();
+        let data: Vec<_> = (0..=255u8).cycle().take((3 << 20) + 1).collect();
+        let mut fidelity = SourceFidelity::new(Sha256Digest::digest(&data));
+        let id = UnknownId::mint("test:source:image#0").unwrap();
+        fidelity
+            .insert_retained_record(id.clone(), RetainedSourceRecord::whole("", data))
+            .unwrap();
+        let digest = Sha256Digest::digest(b"document");
+        super::write_decode_sidecar(
+            &cadir,
+            &path,
+            &digest,
+            &cadmpeg_core::json!({}),
+            &fidelity,
+            Some(&cadmpeg_ir::Annotations::default()),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.ends_with("}\n"));
+        let (read, _) = DecodeSidecar::read(&text).unwrap();
+        assert_eq!(read.ir_sha256, digest);
+        assert_eq!(
+            read.fidelity.unwrap().retained_record(id.as_str()),
+            fidelity.retained_record(id.as_str())
+        );
+    }
+
+    #[test]
     fn matching_sidecar_loads_and_a_mismatch_is_stale() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("part.cadir.json");
