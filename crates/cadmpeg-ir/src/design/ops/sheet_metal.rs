@@ -626,6 +626,29 @@ pub enum SheetMetalKind {
         /// The shape of the break.
         shape: CornerBreak,
     },
+    /// Corners where two walls meet, each closed to a seam, with a relief cut
+    /// where the walls' bends meet.
+    CornerSeam {
+        /// The corners, each a pair of sheet edges, one of each wall, that
+        /// meet at the corner.
+        corners: Vec<[SetSelection; 2]>,
+        /// How the walls meet at the seam.
+        seam: CornerSeamForm,
+        /// The relief.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_relief"
+        )]
+        relief: Option<CornerRelief>,
+        /// The sheet-metal rule the feature names, where the source names one.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rule"
+        )]
+        rule: Option<SheetMetalRuleId>,
+    },
     /// An existing wall carried on from an edge, in the wall's own surface,
     /// until it meets a plane.
     ExtendWall {
@@ -1002,6 +1025,102 @@ pub enum CornerBreak {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Chamfer,
     /// A source shape whose meaning is not established.
+    Native(NonBlankString),
+}
+
+/// How the two walls of a corner seam meet.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CornerSeamForm {
+    /// Each wall extended to a plane parallel to the plane that bisects the
+    /// corner, half of `gap` from it, so their end faces lie `gap` apart.
+    Butt {
+        /// The distance between the two end faces.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<NonNegativeLength>>,
+    },
+    /// The wall of the edge `over` names extended past the other wall's end,
+    /// and the other wall extended until its end face lies `gap` from the
+    /// first wall's inner face.
+    Overlap {
+        /// The distance from the other wall's end face to the overlapping
+        /// wall's inner face.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<NonNegativeLength>>,
+        /// The member of each corner whose wall overlaps. `None` does not
+        /// state which.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_over"
+        )]
+        over: Option<PairElement>,
+    },
+    /// A source seam form whose meaning is not established.
+    Native(NonBlankString),
+}
+
+/// The relief a corner seam cuts through the sheet where the two walls' bends
+/// meet. Its centre is the corner point: in the flat state, the point where the
+/// centre lines of the two bends' developed zones meet.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CornerRelief {
+    /// No relief: the walls and bends stay as the seam leaves them.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Absent,
+    /// A round hole centred on the corner point.
+    Round {
+        /// The hole's diameter.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_diameter"
+        )]
+        diameter: Option<Dimension<PositiveLength>>,
+    },
+    /// A square hole centred on the corner point, its sides parallel to the
+    /// bends' centre lines.
+    Square {
+        /// The length of each side.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
+    },
+    /// Each bend zone cut along its edge as far as the other bend zone, no
+    /// material removed.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Tear,
+    /// The material where the two bends' developed zones overlap in the flat
+    /// state removed, each wall cut back to the other bend's zone.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    TrimToBend,
+    /// A source relief whose meaning is not established.
     Native(NonBlankString),
 }
 
@@ -1981,6 +2100,7 @@ cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_offset<T>, T, "offset");
 cadmpeg_core::named_optional_field!(deserialize_outline<T>, T, "outline");
 cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
+cadmpeg_core::named_optional_field!(deserialize_over<T>, T, "over");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_radius<T>, T, "radius");
