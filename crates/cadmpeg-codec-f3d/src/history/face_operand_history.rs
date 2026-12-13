@@ -13,7 +13,7 @@ use super::face_resolution::{
     resolve_split_tool_face, resolve_thread_face_by_transition,
     select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
-use super::history_states::{history_state_index, StateLookup};
+use super::history_states::StateLookup;
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
@@ -282,7 +282,6 @@ pub(crate) fn bind_face_operand_history_candidates(
             let Some(topology) = held.topology(history, previous) else {
                 return;
             };
-            let states = history_state_index(history);
             let mut caches = FaceOperandCaches::default();
             for (position, scope, state_index, operand) in group {
                 let Some(state) = history.states().get(state_index) else {
@@ -294,7 +293,6 @@ pub(crate) fn bind_face_operand_history_candidates(
                     state,
                     previous,
                     topology,
-                    states: &states,
                     held: &held,
                 };
                 if let Err(error) = bind_historical_face_operand_candidates(
@@ -346,7 +344,6 @@ pub(super) struct FaceOperandTransition<'a> {
     pub(super) state: &'a AsmDeltaState,
     pub(super) previous: &'a AsmDeltaState,
     pub(super) topology: &'a AsmHistoricalTopology,
-    pub(super) states: &'a HashMap<i64, Option<&'a AsmDeltaState>>,
     /// The result topologies the operands of this transition read.
     pub(super) held: &'a crate::history_records::HeldTopologies<'a>,
 }
@@ -374,7 +371,6 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         state,
         previous,
         topology,
-        states,
         held,
     } = transition;
     let previous_state_id = previous.state_id;
@@ -464,7 +460,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         .collect::<Vec<_>>();
         operand.alternate_selector_candidate_faces.clear();
     }
-    let Some(changed_faces) = face_changes_across_state_chain(state, previous_state_id, states)
+    let Some(changed_faces) = face_changes_across_state_chain(history, state, previous_state_id)
     else {
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, prior_feature_assumed, withdrawals);

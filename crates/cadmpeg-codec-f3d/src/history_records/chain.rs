@@ -46,6 +46,7 @@ type TailRecords =
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
+    unique_state_ids: OnceLock<bool>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
     tail_records: Option<TailRecords>,
@@ -1454,16 +1455,30 @@ impl AsmHistory {
         &self.validity_and_retained(order).0
     }
 
-    /// State indexes of the bound chain, oldest first.
-    pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
-        let order = self
-            .materialized
+    fn bound_chain_newest_first(&self) -> Option<&[usize]> {
+        self.materialized
             .order
             .get_or_init(|| self.bound_chain())
             .as_ref()
             .ok()?
-            .as_ref()?;
-        Some(order.iter().rev().copied().collect())
+            .as_deref()
+    }
+
+    /// State indexes of the bound chain, newest first, if the chain is valid
+    /// and every state holds a distinct `state_id`.
+    pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
+        let order = self.bound_chain_newest_first()?;
+        let unique = *self.materialized.unique_state_ids.get_or_init(|| {
+            let mut seen = HashSet::with_capacity(self.states.len());
+            self.states.iter().all(|state| seen.insert(state.state_id))
+        });
+        unique.then_some(order)
+    }
+
+    /// State indexes of the bound chain, oldest first.
+    pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
+        self.bound_chain_newest_first()
+            .map(|order| order.iter().rev().copied().collect())
     }
 
     /// Drop cached materializations except the state at `index`.

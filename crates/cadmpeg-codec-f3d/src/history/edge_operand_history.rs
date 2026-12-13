@@ -11,7 +11,7 @@ use super::face_boundaries::{
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
-use super::history_states::{history_state_index, StateLookup};
+use super::history_states::StateLookup;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
@@ -178,7 +178,6 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
                 let Some(topology) = held.topology(history, previous) else {
                     return;
                 };
-                let states = history_state_index(history);
                 let mut caches = EdgeOperandCaches::default();
                 for (position, scope, state_index, operand) in group {
                     let Some(state) = history.states().get(state_index) else {
@@ -189,11 +188,11 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
                     };
                     let transition = EdgeOperandTransition {
                         scope,
+                        history,
                         state,
                         previous,
                         result_topology,
                         topology,
-                        states: &states,
                     };
                     match bind_historical_edge_operand(
                         operand,
@@ -293,11 +292,11 @@ pub(super) fn terminal_state(history: &AsmHistory) -> Option<&AsmDeltaState> {
 /// One edge operand's scope and state pair with their topologies.
 pub(super) struct EdgeOperandTransition<'a> {
     pub(super) scope: &'a crate::records::feature::scope::DesignParameterScope,
+    pub(super) history: &'a AsmHistory,
     pub(super) state: &'a AsmDeltaState,
     pub(super) previous: &'a AsmDeltaState,
     pub(super) result_topology: &'a AsmHistoricalTopology,
     pub(super) topology: &'a AsmHistoricalTopology,
-    pub(super) states: &'a HashMap<i64, Option<&'a AsmDeltaState>>,
 }
 
 /// Per-transition face/edge change sets shared across all operands in a group.
@@ -328,11 +327,11 @@ pub(super) fn bind_historical_edge_operand<'a>(
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
     let &EdgeOperandTransition {
         scope,
+        history,
         state,
         previous,
         result_topology,
         topology,
-        states,
     } = transition;
     let previous_state_id = previous.state_id;
     let EdgeOperandCaches {
@@ -351,11 +350,11 @@ pub(super) fn bind_historical_edge_operand<'a>(
     let Some(sets) = transition_edge_sets
         .entry(std::ptr::from_ref(state))
         .or_insert_with(|| {
-            let changed_faces = face_changes_across_state_chain(state, previous_state_id, states)?;
+            let changed_faces = face_changes_across_state_chain(history, state, previous_state_id)?;
             let EdgeChanges {
                 deleted: chain_deleted_edges,
                 updated: chain_updated_edges,
-            } = edge_changes_across_state_chain(state, previous_state_id, states)?;
+            } = edge_changes_across_state_chain(history, state, previous_state_id)?;
             let preceding_faces = super::selection::FamilySlots::new(&topology.faces);
             let inserted_faces = result_topology
                 .faces
