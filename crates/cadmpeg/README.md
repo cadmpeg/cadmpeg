@@ -270,7 +270,9 @@ Output formats:
 - `step`, `iges`, `usd`: ISO 10303-21 Part 21, IGES Fixed ASCII, OpenUSD layers/packages.
 - `fcstd`, `f3d`, `rhino`, `sldprt`: native writers for their supported subsets.
 
-Run `cadmpeg formats` to list enabled readers and writers, and `cadmpeg dialects [FORMAT]` to list dialect IDs and read/write dispositions.
+Run `cadmpeg formats` to list the readers and writers compiled into this binary. Run `cadmpeg dialects [FORMAT]` to list dialect IDs and their declared read and write dispositions.
+
+`cadmpeg formats --json` and `cadmpeg dialects [FORMAT] --json` write a versioned command report. `query summary` reads that report. Each format row records `compiled_reader`, `compiled_writer`, `edit_support`, the write dialects compiled into this binary, and `declared_dialect_count`. `edit_support` is `verified_history`, `unverified_history`, or `evaluated_only` when this binary has a writer, and null when it does not. A format that the registry declares and this binary does not compile has `compiled_reader` and `compiled_writer` set to false. `dialects --json` lists each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
 
 Each output file is written atomically. Multi-file writers (such as SolidWorks) write the root to `-o FILE` and additional definitions to `<stem>-<n>.<ext>` alongside it; they refuse stdout and write files individually. Existing outputs and input files are preserved unless `--force` is passed. An explicit `--to` overrides a conflicting output extension with a warning.
 
@@ -319,7 +321,11 @@ cadmpeg query lowering bracket.conversion.json --json
 cadmpeg query counts bracket.cadir.json
 cadmpeg query item bracket.cadir.json geometry.faces FACE_ID
 cadmpeg query schema types design.features
+cadmpeg query schema --raw
+cadmpeg query schema sidecar --raw
 cadmpeg query schema file part.cadir.json native.nx.class_definitions
+cadmpeg formats --json
+cadmpeg dialects step --json | cadmpeg query summary -
 cadmpeg query graph bracket.cadir.json design.features ID --hops 1
 cadmpeg query graph bracket.cadir.json geometry.bodies ID --reverse --hops 3
 cadmpeg query join bracket.cadir.json model.occurrences model.product_definitions \
@@ -344,7 +350,7 @@ Subcommand behavior:
 - `item` (alias `record`): looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). Omits ID to print the first record (`--head N` for the first `N`); `--fields a,b.c` projects TSV columns.
 - `graph`: walks ID references starting from selected records. Options: `--hops N` (default `1`; `0` prints starts only), `--follow PATH,...`, `--reverse` (incoming edges), `--max-paths` (default `10000`, truncates with a stderr note and exits `0`).
 - `join`: matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents.
-- `schema`: `schema types [ARENA|sidecar]` prints compile-time neutral IR types and tagged-union variants. `schema file FILE ARENA` infers field paths, JSON types, sample values, and `relation` (`id`, `ref`, `refs`) from a file. Unknown arena names list available arenas.
+- `schema`: `schema` and `schema types [ARENA]` print compile-time neutral IR types and tagged-union variants. `schema sidecar` prints the decode sidecar shape. `schema file FILE [ARENA]` infers field paths, JSON types, sample values, and `relation` (`id`, `ref`, `refs`) from a file. `--json` prints that projection in the versioned command report. `--raw` prints the compiled JSON Schema document for `schema`, `schema types`, and `schema sidecar`, with no report envelope. `--raw` conflicts with `--json`. An arena name and `schema file` refuse `--raw`. Unknown arena names list available arenas.
 - `fidelity`: lists retained source records in a decode sidecar. `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records.
 - `lowering`: lists each source feature as `editable`, `frozen`, or `omitted`, then each freeze boundary when the report has any. `source_operation` is the operation wire name (`extrude`, `sketch`, `native`, `stored`). `--json` returns counts, the feature rows, and the freeze boundaries.
 - `params`: one row per parameter. `--scope` matches an exact product-definition id, a unique definition name, or a unique id suffix. `--config` matches an exact configuration id, a unique configuration name, or a unique id suffix. A configuration in force uses `configured_parameters`. The base uses `parameter_cache` with any active arrangements in force. `driver` is `expression`, `driven`, `assigned`, or `unset`. `overridden` is `yes` when the selected configuration or an arrangement in force states the parameter.

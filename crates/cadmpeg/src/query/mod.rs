@@ -83,6 +83,10 @@ pub(crate) enum QueryView {
     /// `<home>.<arena>` and its element type; `sidecar` prints the
     /// `<stem>.fidelity.json` decode-sidecar shape.
     ///
+    /// `--raw` prints the compiled JSON Schema for the neutral document or the
+    /// decode sidecar, with no report envelope. It conflicts with `--json`.
+    /// An arena filter and `schema file` refuse it.
+    ///
     /// Native arena records are per-document. `query schema file FILE ARENA`
     /// infers each dotted path's presence, JSON type, an example, and a
     /// `relation` column (`id` / `ref` / `refs`) from the records
