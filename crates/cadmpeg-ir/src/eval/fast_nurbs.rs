@@ -47,8 +47,8 @@ pub(super) const fn enabled() -> bool {
     true
 }
 
-/// The highest degree with inline support.
-const INLINE_DEGREE: usize = INLINE_SUPPORT - 1;
+/// Support through cubic degree.
+const CUBIC_SUPPORT: usize = 4;
 
 /// The magnitudes a nonzero basis value, a weight and a nonzero coordinate
 /// may take. Every product of one of each, and every partial product the
@@ -123,38 +123,50 @@ impl GridPole for WeightedPole3<FinitePoint3> {
 /// One parameter direction's span, basis values and derivative bases at a
 /// parameter, as [`super::basis`] forms them.
 #[derive(Clone, Copy)]
-pub(super) struct AxisBasis {
-    pub(super) span: usize,
+struct AxisBasis<const N: usize> {
+    span: usize,
     degree: usize,
     /// The steps of the span search.
     steps: usize,
     /// The basis values, then its first and second derivatives through the
     /// order asked for.
-    levels: [[f64; INLINE_SUPPORT]; 3],
+    levels: [[f64; N]; 3],
 }
 
-impl AxisBasis {
-    /// The basis at `t` with its derivatives through `order`, or `None`
-    /// where the exact path decides another case: a degree above
-    /// [`INLINE_DEGREE`], no span, or a recurrence term outside the normal
-    /// range.
-    fn at(knots: &[f64], degree: usize, count: usize, t: f64, order: usize) -> Option<Self> {
-        if degree > INLINE_DEGREE {
+impl<const N: usize> AxisBasis<N> {
+    const EMPTY: Self = Self {
+        span: 0,
+        degree: 0,
+        steps: 0,
+        levels: [[0.0; N]; 3],
+    };
+
+    /// Fill a fresh basis at `t` with derivatives through `order`, or `None`
+    /// without space for its support, without a span, or with a recurrence
+    /// term outside the normal range.
+    #[inline]
+    fn fill(
+        &mut self,
+        knots: &[f64],
+        degree: usize,
+        count: usize,
+        t: f64,
+        order: usize,
+    ) -> Option<()> {
+        if degree >= N {
             return None;
         }
         let mut steps = 0;
         let span = bspline_span_counting(knots, degree, count, t, &mut steps)?;
-        let mut levels = [[0.0; INLINE_SUPPORT]; 3];
-        // The bases of degree `degree - 1` and `degree - 2`.
-        let mut lower = [[0.0; INLINE_SUPPORT]; 2];
-        let values = &mut levels[0];
+        // Store the lower-degree bases directly in the derivative rows.
+        let [values, slopes, curvatures] = &mut self.levels;
         values[0] = 1.0;
         for j in 1..=degree {
-            if j == degree {
-                lower[0] = *values;
+            if order >= 1 && j == degree {
+                *slopes = *values;
             }
-            if j + 1 == degree {
-                lower[1] = *values;
+            if order >= 2 && j + 1 == degree {
+                *curvatures = *values;
             }
             let mut saved = 0.0;
             for r in 0..j {
@@ -180,25 +192,22 @@ impl AxisBasis {
             values[j] = saved;
         }
         if order >= 1 && degree > 0 {
-            levels[1] = derivative_level(knots, degree, span, &lower[0])?;
+            differentiate(knots, degree, span, slopes)?;
         }
         if order >= 2 && degree > 1 {
-            let lower_slopes = derivative_level(knots, degree - 1, span, &lower[1])?;
-            levels[2] = derivative_level(knots, degree, span, &lower_slopes)?;
+            differentiate(knots, degree - 1, span, curvatures)?;
+            differentiate(knots, degree, span, curvatures)?;
         }
-        let basis = Self {
-            span,
-            degree,
-            steps,
-            levels,
-        };
+        self.span = span;
+        self.degree = degree;
+        self.steps = steps;
         (0..=order.min(2))
-            .flat_map(|level| basis.level(level))
+            .flat_map(|level| self.level(level))
             .all(|value| *value == 0.0 || in_range(*value, BASIS_RANGE))
-            .then_some(basis)
+            .then_some(())
     }
 
-    pub(super) fn values(&self) -> &[f64] {
+    fn values(&self) -> &[f64] {
         self.level(0)
     }
 
@@ -243,36 +252,35 @@ impl AxisBasis {
     }
 }
 
-/// The derivative basis of `degree` over `lower`, the basis of the degree
-/// below it, as [`super::basis`] forms it over finite knot differences.
-fn derivative_level(
-    knots: &[f64],
-    degree: usize,
-    span: usize,
-    lower: &[f64; INLINE_SUPPORT],
-) -> Option<[f64; INLINE_SUPPORT]> {
+/// Replace the basis one degree below `degree` with the derivative
+/// basis. The right term of each slope is the left term of the next,
+/// including a zero term at a repeated knot.
+fn differentiate(knots: &[f64], degree: usize, span: usize, level: &mut [f64]) -> Option<()> {
     let degree_real = f64_from_index(degree)?;
-    let mut level = [0.0; INLINE_SUPPORT];
-    for (local, slope) in level[..=degree].iter_mut().enumerate() {
-        let index = span - degree + local;
-        let left_denominator = knots[index + degree] - knots[index];
-        let right_denominator = knots[index + degree + 1] - knots[index + 1];
-        if !left_denominator.is_finite() || !right_denominator.is_finite() {
+    // Both end denominators must still be finite, even though the
+    // corresponding basis values outside the support are zero.
+    if !(knots[span] - knots[span - degree]).is_finite()
+        || !(knots[span + degree + 1] - knots[span + 1]).is_finite()
+    {
+        return None;
+    }
+    let mut left = 0.0;
+    for (local, value) in level[..degree].iter_mut().enumerate() {
+        let index = span - degree + local + 1;
+        let denominator = knots[index + degree] - knots[index];
+        if !denominator.is_finite() {
             return None;
         }
-        let left = if left_denominator == 0.0 || local == 0 {
+        let right = if denominator == 0.0 {
             0.0
         } else {
-            degree_real * lower[local - 1] / left_denominator
+            degree_real * *value / denominator
         };
-        let right = if right_denominator == 0.0 || local == degree {
-            0.0
-        } else {
-            degree_real * lower[local] / right_denominator
-        };
-        *slope = left - right;
+        *value = left - right;
+        left = right;
     }
-    Some(level)
+    level[degree] = left;
+    Some(())
 }
 
 /// The work of the exact path's basis of `degree`: its inline storage and
@@ -316,7 +324,6 @@ fn in_range(value: f64, [low, high]: [f64; 2]) -> bool {
 /// accepted with every order below it, and the work the exact path charges
 /// for each.
 pub(super) struct SurfaceLanes {
-    pub(super) bases: [AxisBasis; 2],
     pub(super) point: [FiniteReal; 3],
     pub(super) point_work: usize,
     /// The partials along `u` and `v`.
@@ -360,9 +367,9 @@ impl Lanes {
 /// the partials of `ORDER`, with that pole's coordinates. `None` states a
 /// pole outside the grid or a weight or coordinate outside the accepted
 /// ranges.
-fn contract<P: GridPole, const ORDER: usize>(
+fn contract<P: GridPole, const ORDER: usize, const N: usize>(
     rows: &[Vec<P>],
-    bases: &[AxisBasis; 2],
+    bases: &[AxisBasis<N>; 2],
 ) -> Option<([Lanes; SUMS], [f64; 3])> {
     let [u_basis, v_basis] = bases;
     let columns = v_basis.first()..v_basis.first() + v_basis.degree + 1;
@@ -455,29 +462,45 @@ pub(super) fn surface_lanes<const ORDER: usize>(
     at: [f64; 2],
     charged: bool,
 ) -> Option<SurfaceLanes> {
-    let degrees = [
+    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
+        surface_with_support::<ORDER, CUBIC_SUPPORT>(surface, at, charged)
+    } else {
+        surface_with_support::<ORDER, INLINE_SUPPORT>(surface, at, charged)
+    }
+}
+
+#[inline]
+fn surface_bases<const ORDER: usize, const N: usize>(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    bases: &mut [AxisBasis<N>; 2],
+) -> Option<()> {
+    bases[0].fill(
+        surface.u_knots(),
         usize::try_from(surface.u_degree()).ok()?,
+        surface.u_count(),
+        at[0],
+        ORDER,
+    )?;
+    bases[1].fill(
+        surface.v_knots(),
         usize::try_from(surface.v_degree()).ok()?,
-    ];
-    let bases = [
-        AxisBasis::at(
-            surface.u_knots(),
-            degrees[0],
-            surface.u_count(),
-            at[0],
-            ORDER,
-        )?,
-        AxisBasis::at(
-            surface.v_knots(),
-            degrees[1],
-            surface.v_count(),
-            at[1],
-            ORDER,
-        )?,
-    ];
+        surface.v_count(),
+        at[1],
+        ORDER,
+    )
+}
+
+fn surface_with_support<const ORDER: usize, const N: usize>(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    charged: bool,
+) -> Option<SurfaceLanes> {
+    let mut bases = [AxisBasis::<N>::EMPTY; 2];
+    surface_bases::<ORDER, N>(surface, at, &mut bases)?;
     match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => grid_lanes::<_, ORDER>(rows, &bases, charged),
-        NurbsPoleGrid::Rational { rows } => grid_lanes::<_, ORDER>(rows, &bases, charged),
+        NurbsPoleGrid::Polynomial { rows } => grid_lanes::<_, ORDER, N>(rows, &bases, charged),
+        NurbsPoleGrid::Rational { rows } => grid_lanes::<_, ORDER, N>(rows, &bases, charged),
     }
 }
 
@@ -593,12 +616,12 @@ fn accepted_point(
     FiniteReal::array(point)
 }
 
-fn grid_lanes<P: GridPole, const ORDER: usize>(
+fn grid_lanes<P: GridPole, const ORDER: usize, const N: usize>(
     rows: &[Vec<P>],
-    bases: &[AxisBasis; 2],
+    bases: &[AxisBasis<N>; 2],
     charged: bool,
 ) -> Option<SurfaceLanes> {
-    let (sums, reference) = contract::<P, ORDER>(rows, bases)?;
+    let (sums, reference) = contract::<P, ORDER, N>(rows, bases)?;
     if !sums[POINT].sum[3].is_normal() {
         return None;
     }
@@ -657,7 +680,6 @@ fn grid_lanes<P: GridPole, const ORDER: usize>(
         _ => None,
     };
     Some(SurfaceLanes {
-        bases: *bases,
         point,
         point_work,
         first,
@@ -679,6 +701,7 @@ pub(super) struct CurveLanes {
 /// poles that `pole` and `weight` hand out, with its tangent through
 /// `ORDER`, at `t`. `charged` states an admission that counts work steps.
 /// `None` states a point that the exact path decides.
+#[inline]
 pub(super) fn curve_lanes<const ORDER: usize>(
     degree: usize,
     knots: &[f64],
@@ -688,10 +711,27 @@ pub(super) fn curve_lanes<const ORDER: usize>(
     t: f64,
     charged: bool,
 ) -> Option<CurveLanes> {
-    let basis = AxisBasis::at(knots, degree, count, t, ORDER)?;
+    if degree < CUBIC_SUPPORT {
+        curve_with_support::<ORDER, CUBIC_SUPPORT>(degree, knots, count, pole, weight, t, charged)
+    } else {
+        curve_with_support::<ORDER, INLINE_SUPPORT>(degree, knots, count, pole, weight, t, charged)
+    }
+}
+
+fn curve_with_support<const ORDER: usize, const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+    charged: bool,
+) -> Option<CurveLanes> {
+    let mut basis = AxisBasis::<N>::EMPTY;
+    basis.fill(knots, degree, count, t, ORDER)?;
     let support = degree + 1;
-    let mut points = [[0.0; 3]; INLINE_SUPPORT];
-    let mut weights = [0.0; INLINE_SUPPORT];
+    let mut points = [[0.0; 3]; N];
+    let mut weights = [0.0; N];
     let mut admitted = true;
     for local in 0..support {
         let point = pole(basis.first() + local)?;
