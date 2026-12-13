@@ -371,7 +371,10 @@ impl ReplaySolves {
     pub(super) fn blend_workers(&self, requested: usize) -> BlendWorkers<'_> {
         let limit = cadmpeg_core::parallelism();
         let available = |active: usize| {
-            let count = requested.min(limit.saturating_sub(active));
+            let Some(idle) = limit.checked_sub(active) else {
+                return 0;
+            };
+            let count = requested.min(idle);
             if count >= 2 {
                 count
             } else {

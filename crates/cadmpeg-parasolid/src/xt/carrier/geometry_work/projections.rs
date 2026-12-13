@@ -193,7 +193,9 @@ impl Projections {
 
     pub(crate) fn next_state(&self) {
         let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
-        store.generation = store.generation.saturating_add(1);
+        if let Some(next) = store.generation.checked_add(1) {
+            store.generation = next;
+        }
     }
 
     /// Use these projections for carrier evaluations made by `run` on this thread.
