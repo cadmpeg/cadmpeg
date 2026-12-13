@@ -151,6 +151,7 @@ impl<'a> std::ops::Deref for Ctx<'a, '_> {
 }
 
 struct Indexes<'a> {
+    recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
     /// The loaded native namespace.
@@ -326,6 +327,9 @@ impl<'a, 'd> Ctx<'a, 'd> {
         Ctx {
             decode,
             indexes: std::sync::Arc::new(Indexes {
+                recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
+                    &native.persistent_subentity_tags,
+                ),
                 ir,
                 native,
                 records_by_index,

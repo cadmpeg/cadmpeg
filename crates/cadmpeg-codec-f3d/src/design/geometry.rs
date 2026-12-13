@@ -160,7 +160,7 @@ type ArrangementKey = (usize, usize, usize, u64);
 /// The arrangements that [`ProfileGeometryWork::reusing_arrangement`] calls
 /// inside one [`ProfileGeometryWork::sharing_arrangements`] call left
 /// reusable, for keys of the sketches and entities that call holds borrowed.
-pub(super) struct SharedArrangements {
+struct SharedArrangements {
     /// The addresses the borrowed sketches occupy.
     sketches: std::ops::Range<usize>,
     /// The address and length of the borrowed entity slice.
@@ -308,9 +308,11 @@ pub(super) struct ProfileForks {
     arrangement: Arc<AtomicWorkPool>,
     crossing: Arc<AtomicWorkPool>,
     limits: [usize; 2],
+    exhausted: [bool; 2],
 }
 
 pub(super) struct SelectionWork {
+    join_envelope_limit: Option<usize>,
     counts: [usize; 24],
     arrangement: usize,
     crossing: usize,
@@ -318,22 +320,25 @@ pub(super) struct SelectionWork {
 
 impl ProfileForks {
     pub(super) fn local(&self) -> ProfileGeometryWork {
-        ProfileGeometryWork {
+        let local = ProfileGeometryWork {
             shared_arrangements: RefCell::new(Some(Arc::clone(&self.shared))),
             arrangement: WorkBudget::drawing_from(&self.arrangement, self.limits[0]),
             crossing_run_matches: WorkBudget::drawing_from(&self.crossing, self.limits[1]),
             ..ProfileGeometryWork::new()
+        };
+        if self.exhausted[0] {
+            local.arrangement.exhaust();
         }
+        if self.exhausted[1] {
+            local.crossing_run_matches.exhaust();
+        }
+        local
     }
 }
 
 impl ProfileGeometryWork {
     pub(super) fn forks(&self, workers: usize) -> Option<ProfileForks> {
-        if self.join_envelope_limit.get().is_some()
-            || self.arrangement.exhausted()
-            || self.crossing_run_matches.exhausted()
-            || self.flag_cells().iter().any(|cell| cell.get())
-        {
+        if self.flag_cells().iter().any(|cell| cell.get()) {
             return None;
         }
         let limits = [
@@ -345,6 +350,10 @@ impl ProfileGeometryWork {
             arrangement: Arc::new(AtomicWorkPool::new(limits[0], workers)),
             crossing: Arc::new(AtomicWorkPool::new(limits[1], workers)),
             limits,
+            exhausted: [
+                self.arrangement.exhausted(),
+                self.crossing_run_matches.exhausted(),
+            ],
         })
     }
 
@@ -377,14 +386,16 @@ impl ProfileGeometryWork {
         ]
     }
 
-    pub(super) fn completed(&self) -> Option<SelectionWork> {
-        if self.join_envelope_limit.get().is_some()
-            || self.arrangement.exhausted()
-            || self.crossing_run_matches.exhausted()
+    pub(super) fn completed(&self, forks: &ProfileForks) -> Option<SelectionWork> {
+        if [
+            self.arrangement.exhausted(),
+            self.crossing_run_matches.exhausted(),
+        ] != forks.exhausted
         {
             return None;
         }
         Some(SelectionWork {
+            join_envelope_limit: self.join_envelope_limit.get(),
             counts: self.counters().map(Cell::get),
             arrangement: self.arrangement.consumed(),
             crossing: self.crossing_run_matches.consumed(),
@@ -392,8 +403,15 @@ impl ProfileGeometryWork {
     }
 
     pub(super) fn merge(&self, work: &SelectionWork) {
-        self.arrangement.charge_by(work.arrangement);
-        self.crossing_run_matches.charge_by(work.crossing);
+        if let Some(limit) = work.join_envelope_limit {
+            self.note_join_envelope_capped(limit);
+        }
+        if work.arrangement > 0 {
+            self.arrangement.charge_by(work.arrangement);
+        }
+        if work.crossing > 0 {
+            self.crossing_run_matches.charge_by(work.crossing);
+        }
         for (count, add) in self.counters().into_iter().zip(work.counts) {
             count.set(count.get() + add);
         }

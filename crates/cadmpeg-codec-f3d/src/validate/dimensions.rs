@@ -57,11 +57,7 @@ pub(super) fn validate_dimension_recipe_records<'a>(
             record.prefix_offset,
         );
         for reference in &mut decoded_references {
-            design::decode::dimension_frames::bind_recipe_reference_candidates(
-                reference,
-                &native.persistent_subentity_tags,
-                Some(&record.id),
-            );
+            ctx.recipe_tags.bind(reference, &record.id);
         }
         let references_match = decoded_references == record.references;
         let edge_operands_match =

@@ -78,21 +78,19 @@ pub(super) fn bodies_touching(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
-    let mut queried = queries
-        .iter()
-        .enumerate()
-        .flat_map(|(query, entities)| entities.iter().map(move |&entity| (entity, query)))
-        .collect::<Vec<_>>();
-    queried.sort_unstable();
     let mut touched = vec![Vec::new(); queries.len()];
+    let mut queried = super::binding::FastMap::<i64, Vec<usize>>::default();
+    for (query, entities) in queries.iter().enumerate() {
+        for &entity in *entities {
+            queried.entry(entity).or_default().push(query);
+        }
+    }
     walk_body_closures(topology, &topology.bodies, |body, entity| {
-        let start = queried.partition_point(|&(queried, _)| queried < entity);
-        for &(_, query) in queried[start..]
-            .iter()
-            .take_while(|&&(queried, _)| queried == entity)
-        {
-            if touched[query].last() != Some(&body) {
-                touched[query].push(body);
+        if let Some(matches) = queried.get(&entity) {
+            for &query in matches {
+                if touched[query].last() != Some(&body) {
+                    touched[query].push(body);
+                }
             }
         }
     })?;

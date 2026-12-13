@@ -517,3 +517,25 @@ fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
     assert_eq!(regions, vec![None, None]);
     assert_eq!(losses, vec![densification_loss_message(2)]);
 }
+
+#[test]
+fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
+    let work = ProfileGeometryWork::with_arrangement_work(5);
+    work.sharing_arrangements(&[], &[], || {
+        let forks = work.forks(2).unwrap();
+        let local = forks.local();
+        assert!(!local.arrangement.charge_by(6));
+        assert!(local.completed(&forks).is_none());
+        assert_eq!(work.arrangement.remaining(), 5);
+
+        assert!(!work.arrangement.charge_by(6));
+        let forks = work.forks(2).unwrap();
+        let local = forks.local();
+        assert!(local.arrangement.exhausted());
+        local.arrangement_skipped.set(true);
+        local.finish_selection();
+        work.merge(&local.completed(&forks).unwrap());
+        assert!(work.arrangement.exhausted());
+        assert_eq!(work.arrangement_skipped_selections.get(), 1);
+    });
+}

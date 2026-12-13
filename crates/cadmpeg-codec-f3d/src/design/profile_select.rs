@@ -212,7 +212,7 @@ pub(crate) fn bind_extrude_profile_selections(
                         },
                     };
                     bind_one_extrude_profile_selection(&mut extrusion, &inputs, &mut notes).ok()?;
-                    Some((extrusion, notes, local.completed()?))
+                    Some((extrusion, notes, local.completed(&forks)?))
                 });
                 for result in results {
                     if !ctx.commit_fork(&result) {
@@ -4031,101 +4031,50 @@ pub(in crate::design) fn transition_inserted_profile_selection(
     Ok(Some(ResolvedProfileSelection::Regions(output)))
 }
 
-/// A map keyed by historical topology refs.
-type RefMap<V> = HashMap<i64, V, cadmpeg_ir::index::FastBuildHasher>;
-
 struct FacePointsIndex<'a> {
-    face_loops: RefMap<&'a [i64]>,
-    loop_coedges: RefMap<&'a [i64]>,
-    coedge_edge: RefMap<i64>,
-    edge_vertices: RefMap<(i64, i64)>,
-    vertex_point: RefMap<i64>,
-    point_position: RefMap<Point3>,
+    face_loops: FirstKeyedRows<'a, crate::history_records::AsmHistoricalRelation>,
+    loop_coedges: FirstKeyedRows<'a, crate::history_records::AsmHistoricalRelation>,
+    coedges: FirstKeyedRows<'a, crate::history_records::AsmHistoricalCoedge>,
+    edges: FirstKeyedRows<'a, crate::history_records::AsmHistoricalEdge>,
+    vertex_points: FirstKeyedRows<'a, crate::history_records::AsmHistoricalCarrierBinding>,
+    positions: FirstKeyedRows<'a, crate::history_records::AsmHistoricalPoint>,
 }
 
 impl<'a> FacePointsIndex<'a> {
     fn new(topology: &'a crate::history_records::AsmHistoricalTopology) -> Self {
-        use cadmpeg_ir::index::FastBuildHasher;
-
-        let mut face_loops =
-            RefMap::with_capacity_and_hasher(topology.face_loops.len(), FastBuildHasher::default());
-        for rel in &topology.face_loops {
-            face_loops
-                .entry(rel.owner_ref)
-                .or_insert(rel.member_refs.as_slice());
-        }
-        let mut loop_coedges = RefMap::with_capacity_and_hasher(
-            topology.loop_coedges.len(),
-            FastBuildHasher::default(),
-        );
-        for rel in &topology.loop_coedges {
-            loop_coedges
-                .entry(rel.owner_ref)
-                .or_insert(rel.member_refs.as_slice());
-        }
-        let mut coedge_edge = RefMap::with_capacity_and_hasher(
-            topology.coedge_topology.len(),
-            FastBuildHasher::default(),
-        );
-        for row in &topology.coedge_topology {
-            coedge_edge.entry(row.coedge).or_insert(row.edge);
-        }
-        let mut edge_vertices = RefMap::with_capacity_and_hasher(
-            topology.edge_vertices.len(),
-            FastBuildHasher::default(),
-        );
-        for row in &topology.edge_vertices {
-            edge_vertices
-                .entry(row.edge)
-                .or_insert((row.start_vertex, row.end_vertex));
-        }
-        let mut vertex_point = RefMap::with_capacity_and_hasher(
-            topology.vertex_points.len(),
-            FastBuildHasher::default(),
-        );
-        for binding in &topology.vertex_points {
-            vertex_point
-                .entry(binding.entity)
-                .or_insert(binding.carrier);
-        }
-        let mut point_position = RefMap::with_capacity_and_hasher(
-            topology.point_positions.len(),
-            FastBuildHasher::default(),
-        );
-        for row in &topology.point_positions {
-            point_position.entry(row.point).or_insert(row.position);
-        }
         Self {
-            face_loops,
-            loop_coedges,
-            coedge_edge,
-            edge_vertices,
-            vertex_point,
-            point_position,
+            face_loops: FirstKeyedRows::new(&topology.face_loops),
+            loop_coedges: FirstKeyedRows::new(&topology.loop_coedges),
+            coedges: FirstKeyedRows::new(&topology.coedge_topology),
+            edges: FirstKeyedRows::new(&topology.edge_vertices),
+            vertex_points: FirstKeyedRows::new(&topology.vertex_points),
+            positions: FirstKeyedRows::new(&topology.point_positions),
         }
     }
 
+    fn point(&self, vertex: i64) -> Option<Point3> {
+        let point = self.vertex_points.get(vertex)?.carrier;
+        Some(self.positions.get(point)?.position)
+    }
+
     fn all_points(&self, face: i64) -> Vec<Point3> {
-        let Some(&loops) = self.face_loops.get(&face) else {
+        let Some(loops) = self.face_loops.get(face) else {
             return Vec::new();
         };
         let mut positions = Vec::new();
-        for loop_ref in loops {
-            let Some(&coedges) = self.loop_coedges.get(loop_ref) else {
+        for &loop_ref in &loops.member_refs {
+            let Some(coedges) = self.loop_coedges.get(loop_ref) else {
                 continue;
             };
-            for coedge_ref in coedges {
-                let Some(&edge_ref) = self.coedge_edge.get(coedge_ref) else {
+            for &coedge_ref in &coedges.member_refs {
+                let Some(coedge) = self.coedges.get(coedge_ref) else {
                     continue;
                 };
-                let Some(&(start_vertex, end_vertex)) = self.edge_vertices.get(&edge_ref) else {
+                let Some(edge) = self.edges.get(coedge.edge) else {
                     continue;
                 };
-                for vertex_ref in [start_vertex, end_vertex] {
-                    let Some(&point_ref) = self.vertex_point.get(&vertex_ref) else {
-                        continue;
-                    };
-                    let Some(&position) = self.point_position.get(&point_ref) else {
+                for vertex in [edge.start_vertex, edge.end_vertex] {
+                    let Some(position) = self.point(vertex) else {
                         continue;
                     };
                     if !positions.contains(&position) {
@@ -4138,18 +4087,17 @@ impl<'a> FacePointsIndex<'a> {
     }
 
     fn points(&self, face: i64) -> Option<Vec<Point3>> {
-        let &loops = self.face_loops.get(&face)?;
+        let loops = self.face_loops.get(face)?;
         let mut positions = Vec::new();
         let mut closed_edges_only = true;
-        for loop_ref in loops {
-            let &coedges = self.loop_coedges.get(loop_ref)?;
-            for coedge_ref in coedges {
-                let &edge_ref = self.coedge_edge.get(coedge_ref)?;
-                let &(start_vertex, end_vertex) = self.edge_vertices.get(&edge_ref)?;
-                closed_edges_only &= start_vertex == end_vertex;
-                for vertex_ref in [start_vertex, end_vertex] {
-                    let &point_ref = self.vertex_point.get(&vertex_ref)?;
-                    let &position = self.point_position.get(&point_ref)?;
+        for &loop_ref in &loops.member_refs {
+            let coedges = self.loop_coedges.get(loop_ref)?;
+            for &coedge_ref in &coedges.member_refs {
+                let coedge = self.coedges.get(coedge_ref)?;
+                let edge = self.edges.get(coedge.edge)?;
+                closed_edges_only &= edge.start_vertex == edge.end_vertex;
+                for vertex in [edge.start_vertex, edge.end_vertex] {
+                    let position = self.point(vertex)?;
                     if !positions.contains(&position) {
                         positions.push(position);
                     }

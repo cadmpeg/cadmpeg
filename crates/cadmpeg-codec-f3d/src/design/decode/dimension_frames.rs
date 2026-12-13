@@ -779,21 +779,66 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
         && bytes[terminator_at..].iter().all(|byte| *byte == 0)
 }
 
+/// Keep tag order within a Design reference and count a repeated reference
+/// in a single tag only once.
+#[derive(Default)]
+pub(crate) struct RecipeTags<'a>(
+    crate::history::binding::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+);
+
+impl<'a> RecipeTags<'a> {
+    pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
+        let mut index = Self::default();
+        for tag in tags {
+            for &id in &tag.design_references {
+                let group = index.0.entry(id).or_default();
+                if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
+                    group.push(tag);
+                }
+            }
+        }
+        index
+    }
+
+    pub(crate) fn matching(
+        &self,
+        id: i64,
+    ) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
+        self.0.get(&id).into_iter().flatten().copied()
+    }
+
+    pub(crate) fn bind(
+        &self,
+        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        owner: &str,
+    ) {
+        bind_recipe_reference_candidates(
+            reference,
+            self.matching(reference.design_reference),
+            Some(owner),
+        );
+    }
+}
+
 /// Join dimension-recipe selector/reference pairs to active solved subentities.
 pub(crate) fn bind_dimension_recipe_reference_candidates(
     records: &mut [DesignDimensionRecipeRecord],
     tags: &[PersistentSubentityTag],
 ) {
+    if records.is_empty() {
+        return;
+    }
+    let tags = RecipeTags::new(tags);
     for record in records {
         for reference in &mut record.references {
-            bind_recipe_reference_candidates(reference, tags, Some(&record.id));
+            tags.bind(reference, &record.id);
         }
     }
 }
 
-pub(crate) fn bind_recipe_reference_candidates(
+pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference: &mut crate::records::dimensions::DesignRecipeReference,
-    tags: &[PersistentSubentityTag],
+    tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
     owner_id: Option<&str>,
 ) {
     use cadmpeg_ir::attributes::AttributeTarget;
@@ -802,7 +847,7 @@ pub(crate) fn bind_recipe_reference_candidates(
     reference.candidate_edges.clear();
     reference.alternate_selector_faces.clear();
     reference.alternate_selector_edges.clear();
-    for tag in tags.iter().filter(|tag| {
+    for tag in tags.into_iter().filter(|tag| {
         tag.token.as_str() == reference.token
             && tag.token_integer == reference.token_integer
             && tag.design_references.contains(&reference.design_reference)
