@@ -2402,6 +2402,21 @@ Parsed by:
 | 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
 | 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |
 
+## `pm_dc_coil_extent_body`
+
+Spec §13 · layout: byte offsets · size: 8 B
+
+Offsets start after the versioned content header.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/coil.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | `type_value:i16 = 3` · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | `value:u16` |
+| 4 | 4 | `terminal` | `u32` | little | spec | `terminal:u32 = 0` · value `0` |
+
 ## `shell_operands`
 
 Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
