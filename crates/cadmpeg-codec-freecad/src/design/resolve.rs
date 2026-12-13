@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
+use cadmpeg_ir::index::FastBuildHasher;
 
 use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
@@ -69,7 +70,7 @@ pub(crate) fn resolve_operation_selections(
         .map(|face| &face.id)
         .filter(|id| current(id.as_str()))
         .map(|id| (id.as_str(), id))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let edges = ir
         .geometry
         .edges
@@ -77,7 +78,7 @@ pub(crate) fn resolve_operation_selections(
         .map(|edge| &edge.id)
         .filter(|id| current(id.as_str()))
         .map(|id| (id.as_str(), id))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let body_ids = ir
         .geometry
         .bodies
@@ -94,7 +95,7 @@ pub(crate) fn resolve_operation_selections(
     };
     let resolver = Resolver {
         properties,
-        occurrences: index_occurrences(occurrences),
+        occurrences: occurrences_by_key::<FastBuildHasher>(occurrences),
         precedes: &precedes,
         faces,
         edges,
@@ -107,14 +108,16 @@ pub(crate) fn resolve_operation_selections(
     }
 }
 
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+
 struct Resolver<'a> {
     properties: &'a [PropertyRecord],
-    occurrences: HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
+    occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
     /// Whether the second object is a dependency of the first and comes
     /// before it.
     precedes: &'a dyn Fn(&str, &str) -> bool,
-    faces: HashMap<&'a str, &'a FaceId>,
-    edges: HashMap<&'a str, &'a EdgeId>,
+    faces: FastMap<&'a str, &'a FaceId>,
+    edges: FastMap<&'a str, &'a EdgeId>,
     /// The bodies of an object's shape, where each is in the current model.
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
@@ -188,7 +191,7 @@ impl Resolver<'_> {
         &self,
         property: &str,
         indexed_name: &'static str,
-        entities: &HashMap<&str, &T>,
+        entities: &FastMap<&str, &T>,
     ) -> Option<Vec<T>> {
         let selection = self
             .properties
@@ -266,7 +269,7 @@ impl Resolver<'_> {
         shape: &PropertyRecord,
         indexed_name: &'static str,
         index: usize,
-        entities: &HashMap<&str, &T>,
+        entities: &FastMap<&str, &T>,
     ) -> Option<T> {
         let id = (*self
             .occurrences
@@ -278,7 +281,13 @@ impl Resolver<'_> {
 pub(super) fn index_occurrences(
     occurrences: &[crate::topology_transfer::TopologyOccurrence],
 ) -> HashMap<(&str, &str, usize), Option<&str>> {
-    let mut index = HashMap::new();
+    occurrences_by_key(occurrences)
+}
+
+fn occurrences_by_key<S: std::hash::BuildHasher + Default>(
+    occurrences: &[TopologyOccurrence],
+) -> HashMap<(&str, &str, usize), Option<&str>, S> {
+    let mut index = HashMap::with_capacity_and_hasher(occurrences.len(), S::default());
     for occurrence in occurrences {
         let key = (
             occurrence.property.as_str(),
@@ -305,14 +314,14 @@ pub(crate) fn collect_pick_witnesses(
     ir: &CadIr,
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
-) -> HashMap<String, cadmpeg_ir::design::selection::Witness> {
+) -> FastMap<String, cadmpeg_ir::design::selection::Witness> {
     use cadmpeg_ir::design::selection::Witness;
     if ir.design.features.is_empty() && ir.design.sketches.is_empty() {
-        return HashMap::new();
+        return FastMap::default();
     }
     let owners = feature_owners(ir);
-    let index = index_occurrences(occurrences);
-    let mut needed = HashMap::<&str, &'static str>::new();
+    let index = occurrences_by_key::<FastBuildHasher>(occurrences);
+    let mut needed = FastMap::<&str, &'static str>::default();
     visit_design_picks_ref(ir, |pick| {
         if pick.resolved.is_some() || pick.witness.is_some() {
             return;
@@ -322,9 +331,9 @@ pub(crate) fn collect_pick_witnesses(
         }
     });
     if needed.is_empty() {
-        return HashMap::new();
+        return FastMap::default();
     }
-    let mut witnesses = HashMap::<String, Witness>::new();
+    let mut witnesses = FastMap::<String, Witness>::default();
     for (id, kind) in needed {
         let witness = if kind == "Edge" {
             edge_witness(&ir.geometry, id)
@@ -346,7 +355,7 @@ pub(crate) fn resolve_state_picks(
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
     state_ids: &HashMap<cadmpeg_ir::design::ids::FeatureId, HashMap<String, String>>,
-    witnesses: &HashMap<String, cadmpeg_ir::design::selection::Witness>,
+    witnesses: &FastMap<String, cadmpeg_ir::design::selection::Witness>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -380,7 +389,7 @@ pub(crate) fn resolve_state_picks(
         })
         .collect::<HashMap<_, _>>();
     let owners = feature_owners(ir);
-    let index = index_occurrences(occurrences);
+    let index = occurrences_by_key::<FastBuildHasher>(occurrences);
     let current_entities = current_state_entities(ir);
     let ctx = StatePickContext {
         owners: &owners,
@@ -467,10 +476,10 @@ fn current_state_entities(ir: &CadIr) -> HashSet<String> {
 struct StatePickContext<'a> {
     owners: &'a HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
     properties: &'a [PropertyRecord],
-    occurrences: &'a HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
+    occurrences: &'a FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
     state_ids: &'a HashMap<cadmpeg_ir::design::ids::FeatureId, HashMap<String, String>>,
     current_entities: &'a HashSet<String>,
-    witnesses: &'a HashMap<String, cadmpeg_ir::design::selection::Witness>,
+    witnesses: &'a FastMap<String, cadmpeg_ir::design::selection::Witness>,
 }
 
 impl StatePickContext<'_> {
@@ -827,7 +836,7 @@ fn native_occurrence<'a>(
     pick: &cadmpeg_ir::design::selection::Picked,
     owners: &HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
     properties: &[PropertyRecord],
-    occurrences: &HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
+    occurrences: &FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
 ) -> Option<(&'static str, &'a str)> {
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};

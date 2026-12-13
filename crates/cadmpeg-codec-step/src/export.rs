@@ -8,9 +8,10 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs};
+use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -133,9 +134,7 @@ pub(crate) fn write_step_outcome(
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    for line in emitter.into_lines() {
-        writeln!(w, "{line}")?;
-    }
+    emitter.write_data(w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok(outcome)
@@ -190,6 +189,23 @@ fn step_triangle_index(index: u32) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn helix_batch_keeps_later_fits_until_the_writer_requests_them() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let mut batch = super::Helices::new();
+        batch.pending = vec![("third", &3), ("second", &2), ("first", &1)];
+        let value = batch.fit(&context, "first", &1, 2, |&v| Ok(v)).unwrap();
+        assert_eq!(value, 1);
+        assert_eq!(batch.ready.len(), 1);
+        let second = batch
+            .fit(&context, "second", &2, 2, |_| panic!("refitted"))
+            .unwrap();
+        assert_eq!(second, 2);
+        assert_eq!(batch.pending.len(), 1);
+    }
+
     #[test]
     fn triangle_index_widens_before_one_based_conversion() {
         assert_eq!(super::step_triangle_index(0), 1);
@@ -297,6 +313,45 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 /// A set of text or ids the export writes, hashed like [`FastMap`].
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
+/// A bounded batch of fitted helices. Defer error reporting and entity
+/// allocation until the writer reaches the construction.
+struct Helices<'a, H, T> {
+    pending: Vec<(&'a str, &'a H)>,
+    ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
+}
+
+impl<H: Sync, T: Send> Helices<'_, H, T> {
+    fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+            ready: FastMap::default(),
+        }
+    }
+
+    fn fit(
+        &mut self,
+        context: &cadmpeg_core::decode::DecodeContext<'_>,
+        id: &str,
+        helix: &H,
+        workers: usize,
+        fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
+    ) -> Result<T, HelixNurbsError> {
+        if self.ready.is_empty() && self.pending.last().is_some_and(|(next, _)| *next == id) {
+            let count = self.pending.len().min(workers);
+            let batch = self.pending.split_off(self.pending.len() - count);
+            let jobs: Vec<_> = batch.into_iter().rev().collect();
+            let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
+            for (&(name, _), fork) in jobs.iter().zip(forks) {
+                if !context.commit_fork(&fork) {
+                    break;
+                }
+                self.ready.insert(name, fork.value);
+            }
+        }
+        self.ready.remove(id).unwrap_or_else(|| fit(helix))
+    }
+}
+
 pub(crate) struct Builder<'a> {
     ir: &'a CadIr,
     schema: StepSchema,
@@ -356,6 +411,8 @@ pub(crate) struct Builder<'a> {
     /// Helix constructions written as fitted B-splines because they carry no
     /// solved carrier.
     fitted_helix_curves: BTreeSet<String>,
+    helix_curves: Helices<'a, HelixCurveConstruction, NurbsCurve>,
+    helix_surfaces: Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
     /// Helix surface constructions written as fitted B-spline surfaces
     /// because they carry no solved carrier.
     fitted_helix_surfaces: BTreeSet<String>,
@@ -675,6 +732,8 @@ impl<'a> Builder<'a> {
             pcurve_period_shifts: FastMap::default(),
             implicit_outer_bounds: FastMap::default(),
             fitted_helix_curves: BTreeSet::new(),
+            helix_curves: Helices::new(),
+            helix_surfaces: Helices::new(),
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
             fitted_surface_pcurves: BTreeSet::new(),
@@ -4831,7 +4890,14 @@ impl<'a> Builder<'a> {
                 if self.failed_helix_fits.contains_key(id) {
                     return None;
                 }
-                let fitted = match helix_surface_nurbs(helix, self.ir.tolerances.linear) {
+                let tolerance = self.ir.tolerances.linear;
+                let fitted = match self.helix_surfaces.fit(
+                    self.context,
+                    id,
+                    helix,
+                    cadmpeg_core::parallelism(),
+                    |h| helix_surface_nurbs(h, tolerance),
+                ) {
                     Ok(fitted) => fitted,
                     Err(error) => {
                         self.failed_helix_fits
@@ -4896,6 +4962,8 @@ impl<'a> Builder<'a> {
     /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
     /// fitted ahead is fitted when it is asked for.
     fn fit_sampled_surfaces_ahead(&mut self) {
+        let mut seen = FastSet::default();
+        let mut helices = Vec::new();
         let surfaces: Vec<&str> = self
             .ir
             .geometry
@@ -4903,6 +4971,12 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|face| face.surface.as_str())
             .filter(|surface| {
+                if let Some((id, helix)) = self.unsolved_helix_surface(surface) {
+                    if seen.insert(id) {
+                        helices.push((id, helix));
+                    }
+                    return false;
+                }
                 let carrier = self.surfaces.get(surface);
                 let solved = carrier.and_then(|carrier| carrier.geometry.solved());
                 let constructed = self
@@ -4918,6 +4992,8 @@ impl<'a> Builder<'a> {
                 !constructed && !supported
             })
             .collect();
+        helices.reverse();
+        self.helix_surfaces.pending = helices;
         self.approximations.fit_ahead(&surfaces);
     }
 
@@ -4929,6 +5005,8 @@ impl<'a> Builder<'a> {
     fn fit_curves_ahead(&mut self) {
         let mut exact = Vec::new();
         let mut sampled = Vec::new();
+        let mut seen = FastSet::default();
+        let mut helices = Vec::new();
         let face_edges = self
             .ir
             .geometry
@@ -4951,6 +5029,12 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let definition = procedural.definition();
+            if let Some((id, helix)) = self.unsolved_helix(curve) {
+                if seen.insert(id) {
+                    helices.push((id, helix));
+                }
+                continue;
+            }
             let constructed = will_emit_procedural_curve(definition)
                 || matches!(definition, ProceduralCurveDefinition::Helix(_))
                 || matches!(
@@ -4967,6 +5051,8 @@ impl<'a> Builder<'a> {
                 sampled.push(curve);
             }
         }
+        helices.reverse();
+        self.helix_curves.pending = helices;
         self.approximations.fit_curves_ahead(&exact, &sampled);
     }
 
@@ -5227,7 +5313,14 @@ impl<'a> Builder<'a> {
                 if self.failed_helix_fits.contains_key(id) {
                     return None;
                 }
-                let fitted = match helix_nurbs(helix, self.ir.tolerances.linear) {
+                let tolerance = self.ir.tolerances.linear;
+                let fitted = match self.helix_curves.fit(
+                    self.context,
+                    id,
+                    helix,
+                    cadmpeg_core::parallelism(),
+                    |h| helix_nurbs(h, tolerance),
+                ) {
                     Ok(fitted) => fitted,
                     Err(error) => {
                         self.failed_helix_fits
