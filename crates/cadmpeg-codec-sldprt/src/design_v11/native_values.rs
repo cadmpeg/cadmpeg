@@ -62,8 +62,13 @@ pub(super) fn project(
     }
     let mut retained = Vec::new();
     for feature in features {
+        let stored = matches!(
+            feature.definition.operation,
+            FeatureOperation::Stored { .. }
+        );
         let native_options = match &mut feature.definition.operation {
-            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::Native { native_options, .. }
+            | FeatureOperation::Stored { native_options, .. } => native_options,
             FeatureOperation::SheetMetal(sheet)
                 if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
             {
@@ -203,7 +208,7 @@ pub(super) fn project(
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS)
             || record.kind.eq_ignore_ascii_case("Imported");
         let holds_values = !native_options.is_empty() || !record.content.is_empty();
-        if base_body || (classify(record).is_none() && holds_values) {
+        if !stored && (base_body || (classify(record).is_none() && holds_values)) {
             retained.push(named(&feature.id, feature.name.as_deref()));
         }
     }
