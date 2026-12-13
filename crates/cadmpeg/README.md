@@ -261,7 +261,7 @@ Report guarantees:
 
 `query` projects views from command reports, CADIR documents, or `<stem>.fidelity.json` sidecars without `jq`. Aggregate views output TSV with headers; `item`, `graph`, and `join` output JSON. Pass `-` to read stdin, or `--json` for the versioned JSON envelope.
 
-`summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`, `features`, `history`, `assembly`, and `dependents` also accept a native CAD file and decode it at design depth. `--input-format` (`--from`) forces the format. `--limits` selects `desktop` or `service`. `--max-input-bytes` overrides that profile's input cap for a native decode. Native format detection runs first. An unrecognized JSON object is read as a CADIR document, a command report, or a decode sidecar, and a leading UTF-8 BOM on that object is ignored. `coverage`, `findings`, `losses`, and `fidelity` read a command report or a decode sidecar. `join --right-file` accepts a second document; `--input-format-right` (`--from-right`) forces that file's format.
+`summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`, `features`, `history`, `assembly`, and `dependents` also accept a native CAD file and decode it at design depth. `--input-format` (`--from`) forces the format. `--limits` selects `desktop` or `service`. `--max-input-bytes` overrides that profile's input cap for a native decode. Native format detection runs first. An unrecognized JSON object is read as a CADIR document, a command report, or a decode sidecar, and a leading UTF-8 BOM on that object is ignored. `coverage`, `findings`, `losses`, and `fidelity` read a command report or a decode sidecar. `lowering` reads `export.lowering` from a `convert` or `edit` command report, including a dry-run report, and refuses a native CAD file. `join --right-file` accepts a second document; `--input-format-right` (`--from-right`) forces that file's format.
 
 ```sh
 cadmpeg query counts corpus/alibre/box.stp
@@ -273,6 +273,8 @@ cadmpeg check bracket.f3d -o report.json
 cadmpeg query findings report.json
 cadmpeg query losses report.json
 cadmpeg query coverage report.json
+cadmpeg convert bracket.f3d --to FORMAT --dry-run --report - | cadmpeg query lowering -
+cadmpeg query lowering bracket.conversion.json --json
 cadmpeg query counts bracket.cadir.json
 cadmpeg query item bracket.cadir.json geometry.faces FACE_ID
 cadmpeg query schema types design.features
@@ -303,13 +305,14 @@ Subcommand behavior:
 - `join`: matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents.
 - `schema`: `schema types [ARENA|sidecar]` prints compile-time neutral IR types and tagged-union variants. `schema file FILE ARENA` infers field paths, JSON types, sample values, and `relation` (`id`, `ref`, `refs`) from a file. Unknown arena names list available arenas.
 - `fidelity`: lists retained source records in a decode sidecar. `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records.
+- `lowering`: lists each source feature as `editable`, `frozen`, or `omitted`, then each freeze boundary when the report has any. `source_operation` is the operation wire name (`extrude`, `sketch`, `native`, `stored`). `--json` returns counts, the feature rows, and the freeze boundaries.
 - `params`: one row per parameter. `--scope` matches an exact product-definition id, a unique definition name, or a unique id suffix. `--config` matches an exact configuration id, a unique configuration name, or a unique id suffix. A configuration in force uses `configured_parameters`. The base uses `parameter_cache` with any active arrangements in force. `driver` is `expression`, `driven`, `assigned`, or `unset`. `overridden` is `yes` when the selected configuration or an arrangement in force states the parameter.
 - `features`: timeline order. A feature that no container places is omitted. `suppressed` is `yes` or `no` under a configuration, and `yes`, `no`, or `unknown` on the base. `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`.
 - `history`: scope order, then timeline position. `kind` is `current` or `evaluation`. JSON rows add `name` and `base_depth`. `base_depth` is the length of an evaluation's base chain, `0` for a current state or an evaluation with no content, and `null` on a cycle or a missing evaluation.
 - `assembly`: the walk starts at each root product definition. `--config` resolves one configuration and applies to occurrences whose owner scope holds it. `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count` and `active_count` per prototype.
 - `dependents`: `--parameter` or `--feature` names the seed. Exactly one is required. `--upstream` lists what the seed reads. The default lists what reads the seed. `query graph` walks raw JSON ID fields. `query dependents` resolves canonical expression `$i` and `@i` references, `StateRead` anchors, timeline order, owned sketch and sheet rollup, and configuration and occurrence overrides.
 
-Empty or unreached sections print the header, log a note to stderr, and exit `0`. Views incompatible with the input artifact exit `2` and name the command that produces the required artifact.
+Empty or unreached sections print the header, log a note to stderr, and exit `0`. An empty lowering table does this. A report with no export section exits `2`. An export that omits `lowering` exits `2` and names the target writer when the report states one. Views incompatible with the input artifact exit `2` and name the command that produces the required artifact.
 
 ## Exit status
 

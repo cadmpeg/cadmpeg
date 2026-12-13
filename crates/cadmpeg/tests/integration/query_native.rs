@@ -143,6 +143,7 @@ fn report_views_refuse_a_native_file() {
             "a command report written by `check` or `convert`",
         ),
         ("fidelity", "a .fidelity.json decode sidecar"),
+        ("lowering", "a convert or edit command report"),
     ] {
         let result = output(["query", view, file]);
         assert_eq!(result.status.code(), Some(2), "{view}");
