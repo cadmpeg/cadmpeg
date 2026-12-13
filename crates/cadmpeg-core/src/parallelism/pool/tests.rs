@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Barrier, Mutex};
+use std::sync::{Barrier, Condvar, Mutex};
 use std::thread::ThreadId;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::WorkerPool;
 
@@ -185,4 +185,33 @@ fn idle_workers_end_and_calls_start_them_again() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(super::lock(&pool.shared.queue).live, 0);
     assert_eq!(runs(&pool), 3);
+}
+
+/// Waiting workers that an earlier call's untaken copies will take are not
+/// free for a later call, so that call starts workers for its own copies.
+#[test]
+fn a_call_starts_workers_for_copies_that_waiting_workers_owe_an_earlier_call() {
+    let pool = pool(3);
+    let warm = Barrier::new(3);
+    let warm = || {
+        warm.wait();
+    };
+    pool.join(2, &warm, warm);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while super::lock(&pool.shared.queue).idle < 2 {
+        assert!(Instant::now() < deadline, "the started workers wait");
+        std::thread::yield_now();
+    }
+    let arrived = Mutex::new(0);
+    let ready = Condvar::new();
+    let rendezvous = || {
+        let mut count = arrived.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (count, _) = ready
+            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .unwrap();
+        assert_eq!(*count, 4);
+    };
+    pool.join(1, &rendezvous, || pool.join(2, &rendezvous, rendezvous));
 }

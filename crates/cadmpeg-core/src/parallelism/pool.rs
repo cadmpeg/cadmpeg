@@ -168,13 +168,14 @@ impl WorkerPool {
         });
         let started = {
             let mut queue = lock(&self.shared.queue);
+            // Waiting workers take the copies already offered first.
+            let owed: usize = queue.offers.iter().map(|offer| offer.copies).sum();
+            let free = queue.idle.saturating_sub(owed);
             queue.offers.push_back(Offer {
                 call: Arc::clone(&call),
                 copies: helpers,
             });
-            let started = helpers
-                .checked_sub(queue.idle)
-                .map_or(0, |short| short.min(self.threads - queue.live));
+            let started = helpers.saturating_sub(free).min(self.threads - queue.live);
             queue.live += started;
             started
         };
