@@ -18,15 +18,15 @@ use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::document::{reject_non_cadir, RecordArgs, RecordSelection};
+use super::document::{RecordArgs, RecordSelection};
 use super::output::{Output, OutputArgs};
-use super::{print_json, read_input};
+use super::print_json;
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
 /// Input selection for `query item`.
 #[derive(Debug, Args)]
 pub(crate) struct ItemArgs {
-    /// JSON file, or `-` for standard input.
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
     /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
     /// `design`, or `process`, `native.<codec>.<arena>`, or bare `<arena>` as
@@ -39,6 +39,9 @@ pub(crate) struct ItemArgs {
     /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection.
+    #[command(flatten)]
+    decode: super::load::QueryDecodeArgs,
 }
 
 /// Where the requested arena lives in the document.
@@ -129,14 +132,19 @@ fn string_id(raw: &RawValue) -> Option<String> {
     }
 }
 
-/// Runs `query item` against one artifact.
-pub(super) fn run(args: &ItemArgs) -> Result<()> {
+/// Runs `query item` against one CADIR document or native CAD file.
+pub(super) fn run(
+    inputs: &cadmpeg_registry::InputCatalog,
+    args: &ItemArgs,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    let bytes = super::load::load_cadir_bytes(inputs, &args.file, &args.decode, "item")?;
+    project(args, &bytes).map_err(crate::application::refusal::ApplicationError::from)
+}
+
+fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
     let output = args.output.mode();
     let target = ArenaTarget::parse(&args.arena)?;
-    let bytes = read_input(&args.file)?;
-    reject_non_cadir(&bytes, &args.file, "item")?;
-
-    let text = std::str::from_utf8(&bytes)
+    let text = std::str::from_utf8(bytes)
         .with_context(|| format!("{} is not valid UTF-8", args.file.display()))?;
 
     let mut capture = Capture {

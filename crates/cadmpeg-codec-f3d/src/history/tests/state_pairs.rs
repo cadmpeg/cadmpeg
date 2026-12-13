@@ -32,6 +32,7 @@ use crate::history::history_states::header_scope_previous_history_state_id;
 use crate::history::history_states::unique_header_history_state_pair;
 use crate::history::history_states::unique_history_state;
 use crate::history::history_states::unique_history_state_pair;
+use crate::history::history_states::StateLookup;
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
@@ -89,6 +90,7 @@ fn header_state_pairs_ignore_bound_transition_predecessors() {
     assert_eq!(current.state_id, 10);
     assert_eq!(previous.state_id, 6);
     assert!(unique_history_state_pair(&histories, 10, 6).is_none());
+    assert_eq!(StateLookup::new(&histories).pair(None, 10, 6), None);
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:native:scope#0",
@@ -151,6 +153,7 @@ fn state_pairs_are_resolved_within_one_reachable_history() {
 
     let duplicate_pair = [history("first", 9), history("second", 9)];
     assert!(unique_history_state_pair(&duplicate_pair, 9, 2).is_none());
+    assert_eq!(StateLookup::new(&duplicate_pair).pair(None, 9, 2), None);
 
     let indirect = crate::test_support::history::history(
         "indirect".into(),
@@ -174,6 +177,10 @@ fn state_pairs_are_resolved_within_one_reachable_history() {
     let (resolved, _, _) = unique_history_state_pair(&histories, 23, 11)
         .expect("direct transition takes precedence over a reachable pair");
     assert_eq!(resolved.id, "direct");
+    let lookup = StateLookup::new(&histories);
+    assert_eq!(lookup.pair(None, 23, 11), Some((1, 0, 1)));
+    assert_eq!(lookup.pair(Some(0), 23, 11), Some((0, 0, 2)));
+    assert_eq!(lookup.pair(Some(1), 11, 23), None);
 }
 
 #[test]

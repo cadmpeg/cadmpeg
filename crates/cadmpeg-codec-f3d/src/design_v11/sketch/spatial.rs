@@ -69,7 +69,13 @@ pub(super) fn restate(
             sketch: record.id.clone(),
             definition,
             roles: Vec::new(),
-            construction: None,
+            construction: Some(scope.incidence.construction(entity.native_ref.as_deref()).unwrap_or_else(|| {
+                losses.push(F3dLossCode::SketchSpatialConstructionAssumed.note(format!(
+                    "spatial sketch entity {} has no decoded construction flag; it is read as non-construction geometry",
+                    entity.id()
+                )));
+                false
+            })),
             centerline: None,
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),

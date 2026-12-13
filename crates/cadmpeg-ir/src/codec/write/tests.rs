@@ -343,6 +343,78 @@ fn the_wrapper_stamps_cadir_on_a_dialect_free_plan() {
         ),
         FidelityResolution::NotProvided {}
     );
+    assert!(plan.report().lowering().is_none());
+}
+
+struct LoweringEncoder;
+
+impl EncoderBackend for LoweringEncoder {
+    const FORMAT: FormatId = FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    type Target = DialectFree;
+    const TARGET: DialectFree = DialectFree;
+
+    fn plan_resolved(
+        &self,
+        _: &DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
+        Ok(ExportBody::synthesized(
+            Vec::new(),
+            input.ir,
+            ArenaCoverage::Complete,
+            NativeDispositions::written(),
+        )
+        .with_lowering(reported_lowering()))
+    }
+}
+
+fn reported_lowering() -> crate::report::export::LoweringReport {
+    use crate::report::export::{
+        FeatureLowering, FeatureOperationKind, FreezeBoundary, LoweringOutcome, LoweringReport,
+    };
+    let trigger = crate::design::ids::FeatureId::mint("test:design:feature#boss").unwrap();
+    LoweringReport {
+        features: vec![FeatureLowering {
+            source_feature: trigger.clone(),
+            source_name: None,
+            source_operation: FeatureOperationKind::Typed(
+                crate::design::feature::OperationFamily::Extrude,
+            ),
+            outcome: LoweringOutcome::Frozen,
+            target_features: Vec::new(),
+        }],
+        freeze_boundaries: vec![FreezeBoundary {
+            boundary_targets: vec![cadmpeg_core::text::NonBlankString::new("Boss").unwrap()],
+            trigger_feature: trigger,
+            frozen_features: vec![crate::design::ids::FeatureId::mint(
+                "test:design:feature#sketch",
+            )
+            .unwrap()],
+            severed_parameters: vec![crate::design::ids::ParameterId::mint(
+                "test:design:parameter#depth",
+            )
+            .unwrap()],
+            severed_features: vec![crate::design::ids::FeatureId::mint(
+                "test:design:feature#profile",
+            )
+            .unwrap()],
+            live_downstream_features: vec![crate::design::ids::FeatureId::mint(
+                "test:design:feature#hole",
+            )
+            .unwrap()],
+        }],
+    }
+}
+
+#[test]
+fn the_wrapper_copies_a_bodys_lowering_onto_the_report() {
+    let ir = CadIr::empty();
+    let plan = LoweringEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert_eq!(plan.report().lowering(), Some(&reported_lowering()));
 }
 
 #[test]
