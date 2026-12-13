@@ -1609,7 +1609,6 @@ impl EncoderBackend for FcstdCodec {
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
-    const REPORT_STALE_CURRENT: bool = false;
     const COMPARES_UNEDITED: bool = false;
     type Target = Catalog;
     const TARGET: Catalog =
