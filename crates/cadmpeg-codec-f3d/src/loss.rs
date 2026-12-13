@@ -49,9 +49,14 @@ pub(crate) enum F3dLossCode {
     /// Record 0 is present in a design stream but closes no `AssetSettings`
     /// form and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or holds another key; the document states no up axis.
+    /// Where the type table registers another record as `AssetSettings`, that
+    /// record is missing or unreadable and record 0 states no form.
     SettingsUpAxisRecordUnreadable,
     /// Saved scene visibility names retain their native display state.
     SceneVisibilityNative,
+    /// The record that the type table registers as `AssetSettings` holds no
+    /// readable direction pairs, and record 0 supplies the up axis.
+    SettingsUpAxisRecordZeroAssumed,
     DraftPartingControlsPartial,
     DraftNeutralAnchorAssumed,
     ContourVectorOwnerDistanceRoleAssumed,
@@ -1348,6 +1353,7 @@ impl F3dLossCode {
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
             Self::SceneVisibilityNative => "scene.visibility-native",
+            Self::SettingsUpAxisRecordZeroAssumed => "settings.up-axis-record-zero-assumed",
             Self::DraftPartingControlsPartial => "feature.draft-parting-controls-partial",
             Self::DraftNeutralAnchorAssumed => "feature.draft-neutral-anchor-assumed",
             Self::ContourVectorOwnerDistanceRoleAssumed => {
@@ -2265,6 +2271,7 @@ impl F3dLossCode {
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
             Self::SceneVisibilityNative => Severity::Warning,
+            Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
@@ -2916,6 +2923,7 @@ impl F3dLossCode {
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
             Self::OccurrenceVisibilityNative => LossTaxonomy::AttributesNotTransferred,
             Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
+            Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
@@ -3639,6 +3647,7 @@ mod tests {
                 "settings.up-axis-unrecognized",
                 "settings.up-axis-record-unreadable",
                 "scene.visibility-native",
+                "settings.up-axis-record-zero-assumed",
                 "feature.draft-parting-controls-partial",
                 "feature.draft-neutral-anchor-assumed",
                 "feature.contour-vector-owner-distance-role-assumed",
