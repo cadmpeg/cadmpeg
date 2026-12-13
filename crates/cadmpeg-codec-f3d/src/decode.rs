@@ -4700,18 +4700,18 @@ pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr)
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<std::collections::HashSet<_>>();
     let history = ctx.wants(Product::ModelingHistory);
-    ir.native.0.retain(|format, namespace| {
-        if format.as_str() != "f3d" {
-            return true;
+    let Some(namespace) = ir.native.0.get_mut("f3d") else {
+        return;
+    };
+    namespace.arenas_mut().retain(|name, records| {
+        if name.as_str() != "unknowns" && !history {
+            records.retain(|record| linked.contains(record.id()));
         }
-        namespace.arenas_mut().retain(|name, records| {
-            if name.as_str() != "unknowns" && !history {
-                records.retain(|record| linked.contains(record.id()));
-            }
-            !records.is_empty()
-        });
-        !namespace.arenas().is_empty()
+        !records.is_empty()
     });
+    if namespace.arenas().is_empty() {
+        ir.native.0.remove("f3d");
+    }
 }
 
 fn source_has_design_records(scan: &ContainerScan<'_>) -> bool {
