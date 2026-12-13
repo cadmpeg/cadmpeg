@@ -580,9 +580,14 @@ fn parse_occurrences<'a>(
             Ok(occurrence) => {
                 index += 1 + usize::from(occurrence.header_name.is_some());
                 if index > count {
-                    return Err(CodecError::Malformed(
-                        "UFRxDoc occurrence name block exceeds the occurrence count".into(),
-                    ));
+                    cursor.view = checkpoint;
+                    stop = Some(UfrxOccurrenceStop {
+                        index: index - 1,
+                        count,
+                        offset: start,
+                        detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),
+                    });
+                    break;
                 }
                 occurrences.push(occurrence);
             }
@@ -2318,12 +2323,39 @@ mod tests {
     }
 
     #[test]
-    fn a_name_block_beyond_the_declared_count_is_refused() {
-        let bytes = table_with_name_block(1, 2025);
-        assert!(matches!(
-            parse_table(&bytes, 2025),
-            Err(CodecError::Malformed(message)) if message.contains("exceeds the occurrence count")
-        ));
+    fn a_name_block_beyond_the_declared_count_ends_the_table() {
+        for count in [1_u32, 2] {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, count);
+            push_u32(&mut bytes, 0);
+            if count == 2 {
+                push_occurrence(&mut bytes, 28, 2025, 1, 1, "leaf");
+            }
+            let stop_offset = bytes.len();
+            push_named_occurrence(&mut bytes, 28, 2025, (2, 2, ""), Some("root"));
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            let mut cursor = Cursor::new(root);
+            let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
+                .expect("the preceding occurrences are kept");
+            assert_eq!(table.occurrences.len(), (count - 1) as usize);
+            if count == 2 {
+                assert_eq!(table.occurrences[0].occurrence_id, 1);
+                assert_eq!(table.occurrences[0].title.as_deref(), Some("leaf"));
+            }
+            assert_eq!(cursor.position(), stop_offset);
+            assert_eq!(
+                table.stop,
+                Some(UfrxOccurrenceStop {
+                    index: count as usize,
+                    count: count as usize,
+                    offset: stop_offset,
+                    detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),
+                })
+            );
+        }
     }
 
     #[test]
