@@ -602,7 +602,7 @@ fn decode_histories(
                     retained: &mut retained,
                     work: &work,
                     pool: Some(&retained_pool),
-                    workers: (workers / 2).max(1),
+                    workers,
                 },
                 &snapshots,
             );
