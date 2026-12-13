@@ -10,6 +10,7 @@
 //! Every offset and length argument accepts hexadecimal with an `0x` prefix or
 //! decimal, with `_` allowed between digits.
 
+mod cmp_container;
 mod container;
 mod diff;
 mod features;
@@ -26,7 +27,7 @@ use std::process::ExitCode;
 
 use crate::application::artifact_store::OptionalFileDestination;
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
 use clap::{Args, Subcommand, ValueEnum};
 
 use crate::LimitProfile;
@@ -150,6 +151,12 @@ pub(crate) enum ByteTool {
     /// `cadmpeg diff` compares decoded models.
     /// Exit status 1 means the files differ.
     Cmp(CmpArgs),
+    /// Compare decompressed members of two ZIP or CFB containers.
+    ///
+    /// Compression, entry order, timestamps, header offsets, and CFB sector
+    /// layout are ignored. Exit status 1 means a member was added, removed,
+    /// or its bytes differ.
+    CmpContainer(CmpContainerArgs),
 }
 
 /// One resolved input file.
@@ -506,6 +513,30 @@ pub(crate) struct CmpArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
+/// Arguments for `cadmpeg inspect cmp-container`.
+#[derive(Debug, Args)]
+pub(crate) struct CmpContainerArgs {
+    /// First ZIP or CFB container.
+    a: PathBuf,
+    /// Second ZIP or CFB container.
+    b: PathBuf,
+    /// Print the comparison as a JSON command report.
+    #[arg(long)]
+    json: bool,
+    /// Merge two differing spans separated by this many equal bytes or fewer.
+    #[arg(long, default_value_t = 8)]
+    gap: u64,
+    /// Stop listing after this many runs per member; 0 lists every run.
+    #[arg(long, default_value = "32", value_parser = parse_limit)]
+    max_runs: CountLimit,
+    /// Resource-limit profile applied while reading both containers.
+    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
+    limits: LimitProfile,
+    /// Override the profile's maximum number of physical input bytes.
+    #[arg(long)]
+    max_input_bytes: Option<u64>,
+}
+
 /// Runs one byte subcommand.
 ///
 /// # Errors
@@ -522,6 +553,7 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
             let subcommand = match &tool {
                 ByteTool::Find(args) if args.json => Some("find"),
                 ByteTool::Container(args) if args.json => Some("container"),
+                ByteTool::CmpContainer(args) if args.json => Some("cmp-container"),
                 _ => None,
             };
             let result = match &tool {
@@ -533,6 +565,7 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
                 ByteTool::Container(args) => container_list(args).map(|()| ExitCode::SUCCESS),
                 ByteTool::Extract(args) => extract_entry(args).map(|()| ExitCode::SUCCESS),
                 ByteTool::Cmp(args) => cmp_files(args),
+                ByteTool::CmpContainer(args) => cmp_containers(args),
             };
             (subcommand, result)
         }
@@ -821,6 +854,38 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .lock()
         .write_all(payload)
         .context("writing the entry to standard output")
+}
+
+fn cmp_containers(args: &CmpContainerArgs) -> Result<ExitCode> {
+    let limits = args.limits.limits(args.max_input_bytes);
+    let a = read_container(&args.a, limits)?;
+    let b = read_container(&args.b, limits)?;
+    let comparison = cmp_container::compare(&a, &b, limits, args.gap, args.max_runs)?;
+    if args.json {
+        print!("{}", cmp_container::render_json(&comparison)?);
+    } else {
+        print!("{}", cmp_container::render(&comparison, &args.a, &args.b));
+    }
+    Ok(if comparison.is_identical() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+/// Reads one container under `limits`.
+///
+/// A file past the input ceiling returns `CodecError::ResourceLimit` with no
+/// added context, so `run` can emit the JSON refusal report.
+fn read_container(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy { limits };
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let mut file = File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut bytes = Vec::new();
+    ctx.complete_input(&mut file, &mut bytes)?;
+    ctx.finish_session()?;
+    Ok(bytes)
 }
 
 fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
