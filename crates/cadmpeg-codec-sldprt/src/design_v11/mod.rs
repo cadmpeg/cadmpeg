@@ -40,7 +40,7 @@ mod units;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
@@ -277,7 +277,7 @@ pub(crate) fn project(
     let mut configurations =
         configurations::configurations(histories, ir.source.as_ref(), &definition, losses)?;
     let sources = scan
-        .filter(|_| listed)
+        .filter(|_| listed && ctx.wants(Product::StoredStates))
         .map(|scan| states::between::Sources {
             scan,
             histories,
@@ -628,57 +628,74 @@ pub(crate) fn project(
             .into_iter()
             .collect();
         let table = names.entries(&ir.geometry, &bodies, |_| true);
-        let mut resolver = CadIr::empty();
-        resolver.design.features.clone_from(&timeline.features);
-        resolver
-            .design
-            .configurations
-            .clone_from(&configurations.records);
-        resolver.design.parameters.clone_from(&parameters);
-        let scope = states::Scope {
-            resolver: &resolver,
-            definition: &definition,
-            timeline: &id,
-            features: &timeline.features,
-            configurations: &configurations.records,
-            active: configurations.active.as_ref(),
-            stored: &read.configurations,
-            current: &bodies,
-            given_up: given_up_configurations,
-        };
-        let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
-        let mut between = match (&sources, joins) {
-            (Some(sources), Some(joins)) => states::between::states(
-                ctx,
-                ir,
-                &scope,
-                states::between::Latest {
-                    joins,
-                    at: &at,
-                    names: &table,
-                    evaluations: &mut states.evaluations,
-                },
+        let (states, between) = if ctx.wants(Product::StoredStates) {
+            let mut resolver = CadIr::empty();
+            resolver.design.features.clone_from(&timeline.features);
+            resolver
+                .design
+                .configurations
+                .clone_from(&configurations.records);
+            resolver.design.parameters.clone_from(&parameters);
+            let scope = states::Scope {
+                resolver: &resolver,
+                definition: &definition,
+                timeline: &id,
+                features: &timeline.features,
+                configurations: &configurations.records,
+                active: configurations.active.as_ref(),
+                stored: &read.configurations,
+                current: &bodies,
+                given_up: given_up_configurations,
+            };
+            let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
+            let mut between = match (&sources, joins) {
+                (Some(sources), Some(joins)) => states::between::states(
+                    ctx,
+                    ir,
+                    &scope,
+                    states::between::Latest {
+                        joins,
+                        at: &at,
+                        names: &table,
+                        evaluations: &mut states.evaluations,
+                    },
+                    &names,
+                    sources,
+                    losses,
+                )?,
+                _ => states::between::Between::default(),
+            };
+            losses.extend(states::modifiers_unstated(
                 &names,
-                sources,
-                losses,
-            )?,
-            _ => states::between::Between::default(),
-        };
-        losses.extend(states::modifiers_unstated(
-            &names,
-            body_modifiers,
-            (&ir.geometry, &bodies, &table),
-            &states.evaluations,
-        ));
-        for resolved in between.resolved.drain(..) {
-            let feature = timeline
-                .features
-                .iter_mut()
-                .find(|feature| feature.id == resolved.feature);
-            if let Some(feature) = feature {
-                feature.definition.operation = resolved.operation;
+                body_modifiers,
+                (&ir.geometry, &bodies, &table),
+                &states.evaluations,
+            ));
+            for resolved in between.resolved.drain(..) {
+                let feature = timeline
+                    .features
+                    .iter_mut()
+                    .find(|feature| feature.id == resolved.feature);
+                if let Some(feature) = feature {
+                    feature.definition.operation = resolved.operation;
+                }
             }
-        }
+            (states, between)
+        } else {
+            (
+                states::States {
+                    retired: states::retired_records(
+                        ctx,
+                        ir,
+                        &read.configurations,
+                        histories,
+                        &bodies,
+                    )?,
+                    ..Default::default()
+                },
+                states::between::Between::default(),
+            )
+        };
         let container = Container::Ordered {
             name: None,
             id,
@@ -887,7 +904,7 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
     Some((container, features))
 }
 
-/// The geometry-only root projection and its unresolved body ownership losses.
+/// The current root projection and its unresolved body ownership losses.
 #[derive(Default)]
 pub(crate) struct CurrentModel {
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
@@ -901,11 +918,25 @@ pub(crate) fn state_current_model(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     read: &DesignRead,
-    histories: &[FeatureHistory],
-    length: Option<UnitSymbol>,
+    native: &crate::native::SldprtNative,
+    scan: &ContainerScan<'_>,
+    has_sketch: bool,
     mut bodies: Vec<BodyId>,
 ) -> Result<CurrentModel, CodecError> {
-    let retired = if tree::has_members(histories) {
+    let length = length_unit(scan);
+    let histories = &native.feature_histories;
+    let listed = tree::has_members(histories);
+    let mut timeline = tree::Timeline::default();
+    for history in histories {
+        for feature in &history.features {
+            if crate::history::classify::feature_tree_node_role(feature, &history.features)
+                == Some(crate::classification::TreeNodeRole::Equations)
+            {
+                timeline.equation_records.insert(feature.id.clone());
+            }
+        }
+    }
+    let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
             states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
         })?
@@ -913,9 +944,11 @@ pub(crate) fn state_current_model(
             return Ok(CurrentModel::default());
         };
         retired
-    } else if read.sketches.is_empty()
-        && read.spatial_sketches.is_empty()
+    } else if !has_sketch
         && configurations::native_with_active(histories, ir.source.as_ref()).is_none()
+        && !histories.iter().flat_map(|h| &h.features).any(|feature| {
+            timeline.equation_records.contains(&feature.id) && !feature.parameters.is_empty()
+        })
     {
         return Ok(CurrentModel::default());
     } else {
@@ -925,6 +958,75 @@ pub(crate) fn state_current_model(
     let unassigned =
         configurations::unassigned_bodies(&ir.geometry.bodies, &bodies, &retired, &mut losses);
     bodies.extend(unassigned);
+    if ctx.depth() == DecodeDepth::Design {
+        let definition = root_definition();
+        let mut configurations = configurations::configurations(
+            histories,
+            ir.source.as_ref(),
+            &definition,
+            &mut losses,
+        )?;
+        configurations
+            .records
+            .retain(|record| Some(&record.id) == configurations.active.as_ref());
+        let mut parameters = Vec::new();
+        if !timeline.equation_records.is_empty() {
+            let entries = parameters::Entries::new(histories, histories, &timeline)?;
+            let readings = parameters::Readings::new(
+                parameters::Decoded::new(
+                    &read.parameters,
+                    &native.feature_input_lanes,
+                    &ConfigurationMaps::new(),
+                ),
+                length,
+                length_places(scan),
+                std::collections::HashMap::new(),
+            );
+            let (globals, notes, bare) = entries.parameters(&definition, &readings);
+            parameters = globals;
+            losses.extend(notes);
+            losses.extend(equations::bare_references(
+                &mut parameters,
+                &bare,
+                &[],
+                length,
+                &ir.tolerances,
+            ));
+        }
+        // A manager can be the only source of a named global.
+        // discarded-value: link also diagnoses missing feature dimensions, which this demand leaves out.
+        let _ = equations::link(
+            &mut parameters,
+            &equations::Linking {
+                managers: &equations::managers(scan),
+                scope: &definition,
+                active: equations::active_slot(histories, ir.source.as_ref()),
+                features: &[],
+                length_unit: length,
+                tolerances: &ir.tolerances,
+            },
+        );
+        if !parameters.is_empty() || !configurations.records.is_empty() {
+            ctx.charge_entities(
+                cadmpeg_core::decode::u64_from_index(
+                    1 + configurations.records.len() + parameters.len(),
+                ),
+                "state SolidWorks active design",
+            )?;
+            ir.design.parameters = parameters;
+            ir.design.configurations = configurations.records;
+            ir.design.scopes.push(DesignScope {
+                definition,
+                roots: Vec::new(),
+                active_configuration: configurations.active,
+                active_arrangements: BTreeSet::new(),
+                occurrences: BTreeMap::new(),
+                current: Vec::new(),
+                unproduced: bodies.iter().cloned().collect(),
+                unstated: None,
+            });
+        }
+    }
     ctx.charge_entities(1, "root product definition")?;
     ir.model
         .product_definitions

@@ -196,6 +196,34 @@ impl Brep {
     }
 }
 
+fn model_purpose(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> DecodePurpose {
+    if ctx.wants_native("f3d") {
+        DecodePurpose::Model
+    } else {
+        DecodePurpose::Neutral
+    }
+}
+
+fn model_graph(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    asm: AsmBrep,
+) -> Result<Brep, CodecError> {
+    if ctx.wants_native("f3d") {
+        return Brep::from_asm(asm);
+    }
+    let mut brep = Brep {
+        asm,
+        ..Brep::default()
+    };
+    if ctx.wants(cadmpeg_core::decode::Product::ModelingHistory) {
+        for attribute in &brep.asm.attributes {
+            brep.persistent_subentity_tags
+                .extend(persistent_subentity_tags(attribute)?);
+        }
+    }
+    Ok(brep)
+}
+
 /// Decode a framed active slice into the IR B-rep graph.
 ///
 /// `stream` names the source ZIP entry for provenance. Ids are minted as
@@ -207,14 +235,10 @@ pub(crate) fn decode(
     stream: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    Brep::from_asm(decode_with_purpose(
+    model_graph(
         ctx,
-        records,
-        bytes,
-        stream,
-        format,
-        DecodePurpose::Model,
-    )?)
+        decode_with_purpose(ctx, records, bytes, stream, format, model_purpose(ctx))?,
+    )
 }
 
 /// Decode the record table of one stored history state of the ASM stream
@@ -278,15 +302,18 @@ pub(crate) fn decode_text(
     entry: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    Brep::from_asm(decode_with_header(
+    model_graph(
         ctx,
-        &stream.records,
-        bytes,
-        Some(&stream.header.as_kernel_header()),
-        entry,
-        format,
-        DecodePurpose::Model,
-    )?)
+        decode_with_header(
+            ctx,
+            &stream.records,
+            bytes,
+            Some(&stream.header.as_kernel_header()),
+            entry,
+            format,
+            model_purpose(ctx),
+        )?,
+    )
 }
 
 /// Decode the topology, bounded curve caches, analytic measurements, and exact

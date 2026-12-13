@@ -14,6 +14,7 @@ use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Fast non-cryptographic hasher for internal bounded slot-index tables.
@@ -70,9 +71,16 @@ use indexed::IndexedTopology;
 // resource-cap: MAX_HISTORY_BINDING_WORK = 4
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
 
-/// Maximum number of concurrent binders for one stream.
-// resource-cap: MAX_BINDING_WORKERS = N
-pub(crate) const MAX_BINDING_WORKERS: usize = 6;
+struct Helpers<'a> {
+    permits: &'a AtomicUsize,
+    count: usize,
+}
+
+impl Drop for Helpers<'_> {
+    fn drop(&mut self) {
+        self.permits.fetch_add(self.count, Ordering::Relaxed);
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Statistics {
@@ -91,7 +99,16 @@ pub(crate) fn bind(
     width: RefWidth,
     work: &WorkBudget,
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
-    bind_with_cache_and_preframed(ctx, states, bytes, width, work, None).map(|(stats, _)| stats)
+    bind_with_cache_and_preframed(
+        ctx,
+        states,
+        bytes,
+        width,
+        work,
+        None,
+        &AtomicUsize::new(cadmpeg_core::parallelism() - 1),
+    )
+    .map(|(stats, _)| stats)
 }
 
 pub(crate) fn bind_with_cache_and_preframed(
@@ -101,6 +118,7 @@ pub(crate) fn bind_with_cache_and_preframed(
     width: RefWidth,
     work: &WorkBudget,
     preframed: Option<&mut HashMap<usize, Record>>,
+    inner_permits: &AtomicUsize,
 ) -> Result<
     (
         Statistics,
@@ -141,7 +159,6 @@ pub(crate) fn bind_with_cache_and_preframed(
         cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&serialized_records)
             .with_save_format_version(version);
     drop(serialized_records);
-    let workers = cadmpeg_core::parallelism().min(MAX_BINDING_WORKERS);
     if states.len() > 1 {
         let env = ParallelBindEnv {
             archive: &archive,
@@ -152,7 +169,7 @@ pub(crate) fn bind_with_cache_and_preframed(
             saved_limit,
             bytes,
             work,
-            workers,
+            inner_permits,
             started,
         };
         let bound = match plan_steps(states, &env) {
@@ -162,8 +179,7 @@ pub(crate) fn bind_with_cache_and_preframed(
                 work.exhaust();
                 Some(std::mem::take(&mut stats))
             }
-            planned if workers > 1 => try_bind_parallel(ctx, states, &env, planned),
-            _ => None,
+            planned => try_bind_parallel(ctx, states, &env, planned),
         };
         if let Some(stats) = bound {
             return Ok((
@@ -1169,7 +1185,7 @@ struct ParallelBindEnv<'a> {
     saved_limit: Option<i64>,
     bytes: &'a [u8],
     work: &'a WorkBudget,
-    workers: usize,
+    inner_permits: &'a AtomicUsize,
     started: Instant,
 }
 
@@ -1301,15 +1317,13 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned<'_>,
 ) -> Option<Statistics> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let ParallelBindEnv {
         archive,
         bytes,
         header,
         source_subtypes,
         work,
-        workers,
+        inner_permits,
         started,
         ..
     } = *env;
@@ -1323,6 +1337,18 @@ fn try_bind_parallel(
         return None;
     };
 
+    if plans.len() < 16 || bytes.len() < 4 * 1024 * 1024 {
+        return None;
+    }
+    let count = inner_permits.swap(0, Ordering::Relaxed);
+    if count == 0 {
+        return None;
+    }
+    let _helpers = Helpers {
+        permits: inner_permits,
+        count,
+    };
+    let workers = count.checked_add(1)?.min(plans.len());
     // Nested state decoders draw on the same pool as the history runs.
     // Keep the charges pending until all the transitions can be installed.
     let mut steps = ctx.fork_each(workers, &plans, |local, plan| {
@@ -1508,83 +1534,36 @@ fn try_bind_parallel(
     }
 
     if !full_transition_jobs.is_empty() {
-        let computed = if full_transition_jobs.len() == 1 || workers <= 1 {
-            full_transition_jobs
-                .into_iter()
-                .map(|job| {
-                    let mut transition = transition_for_changes(
-                        job.older_state_id,
-                        &job.topology,
-                        &job.older_versions,
-                        job.newer_state_id,
-                        &job.prior,
-                        &job.newer_versions,
-                        &job.changed,
-                    )?;
-                    transition.geometry_unchanged = transition_geometry::unchanged(
-                        &transition,
-                        &job.older_versions,
-                        &job.newer_versions,
-                        archive,
-                    );
-                    Some((job.newer_ordinal, transition))
-                })
-                .collect::<Vec<_>>()
-        } else {
-            let job_cursor = AtomicUsize::new(0);
-            let jobs_ref = &full_transition_jobs;
-            let cursor_ref = &job_cursor;
-            let num_threads = workers.min(full_transition_jobs.len());
-            let mut results: Vec<Option<(usize, AsmHistoricalTransition)>> =
-                (0..full_transition_jobs.len()).map(|_| None).collect();
-            let batches = crate::scoped::scope(|scope| {
-                let handles: Vec<_> = (0..num_threads)
-                    .map(|_| {
-                        scope.spawn(move || {
-                            let mut local = Vec::new();
-                            loop {
-                                let idx = cursor_ref.fetch_add(1, Ordering::Relaxed);
-                                let Some(job) = jobs_ref.get(idx) else {
-                                    break;
-                                };
-                                let item = transition_for_changes(
-                                    job.older_state_id,
-                                    &job.topology,
-                                    &job.older_versions,
-                                    job.newer_state_id,
-                                    &job.prior,
-                                    &job.newer_versions,
-                                    &job.changed,
-                                )
-                                .map(|mut transition| {
-                                    transition.geometry_unchanged = transition_geometry::unchanged(
-                                        &transition,
-                                        &job.older_versions,
-                                        &job.newer_versions,
-                                        archive,
-                                    );
-                                    (job.newer_ordinal, transition)
-                                });
-                                local.push((idx, item));
-                            }
-                            local
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().ok())
-                    .collect::<Vec<_>>()
-            });
-            for batch in batches {
-                let local = batch?;
-                for (idx, item) in local {
-                    results[idx] = item;
-                }
-            }
-            results
+        let compute = |index: usize| {
+            let job = &full_transition_jobs[index];
+            let mut transition = transition_for_changes(
+                job.older_state_id,
+                &job.topology,
+                &job.older_versions,
+                job.newer_state_id,
+                &job.prior,
+                &job.newer_versions,
+                &job.changed,
+            )?;
+            transition.geometry_unchanged = transition_geometry::unchanged(
+                &transition,
+                &job.older_versions,
+                &job.newer_versions,
+                archive,
+            );
+            Some((job.newer_ordinal, transition))
         };
-        for item in computed {
+        let computed = cadmpeg_core::parallelism::Schedule {
+            workers,
+            ..Default::default()
+        }
+        .ordered(
+            full_transition_jobs.len(),
+            compute,
+            || Some(()),
+            |(), index| compute(index),
+        );
+        for item in computed.serial.into_iter().chain(computed.parallel) {
             let pair = item?;
             transitions.push(pair);
         }

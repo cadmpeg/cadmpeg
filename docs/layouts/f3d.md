@@ -10923,7 +10923,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | spec | The 76-byte tail |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | The 76-byte tail |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | spec | The 76-byte tail |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | spec | The 76-byte tail |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | spec | The 76-byte tail |
 | 30 | 4 | `previous_history_state_id` | `u32` | little | spec | The 76-byte tail |
 | 34 | 4 | `first_lane` | `u32` | little | spec | The 76-byte tail |
@@ -10945,7 +10946,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | spec | The 88-byte tail |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | The 88-byte tail |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | spec | The 88-byte tail |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | spec | The 88-byte tail |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | spec | The 88-byte tail |
 | 30 | 11 | `additional_reference` | `bytes[11]` | little | spec | The 88-byte tail |
 | 41 | 4 | `previous_history_state_id` | `u32` | little | spec | The 88-byte tail |
@@ -10970,7 +10972,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | derived | The twelve-byte zero run ends at the three state bytes. |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 30 | 4 | `previous_history_state_id` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 34 | 4 | `first_lane` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
@@ -10994,7 +10997,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
 | 30 | 1 | `null_reference` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
 | 31 | 4 | `previous_history_state_id` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
@@ -11019,7 +11023,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | derived | The twelve-byte zero run ends at the three state bytes. |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 30 | 11 | `additional_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 41 | 4 | `previous_history_state_id` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
@@ -17712,6 +17717,19 @@ Parsed by:
 | 0 | 11 | `reference` | `bytes[11]` | little | spec | between its plain local reference and identity byte |
 | 11 | 5 | `zeros` | `bytes[5]` | little | spec | can store five zero bytes instead of six · value `[0, 0, 0, 0, 0]` |
 | 16 | 1 | `identity` | `u8` | little | spec | The identity byte is at offset 16 |
+
+## `pathless_attributed_external_placement_prefix`
+
+Spec §1.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/xref.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 15 | `indexed_header` | `bytes[15]` | little | spec | Its 20-byte prefix |
+| 15 | 4 | `empty_name` | `u32` | little | spec | Its 20-byte prefix · value `0` |
+| 19 | 1 | `path_flag` | `u8` | little | spec | Its 20-byte prefix · value `0` |
 
 ## Not tabulated
 

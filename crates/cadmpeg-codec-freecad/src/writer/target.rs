@@ -421,6 +421,16 @@ fn read_entries(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<(Vec<Retained>, Vec<String>), CodecError> {
+    // A malformed record must still reach the per-member recovery below.
+    if let Ok(Some(entries)) = crate::native::entry_read::checked_entries(ctx, namespace) {
+        return Ok((
+            entries
+                .into_iter()
+                .map(|(entry, crc32)| Retained { entry, crc32 })
+                .collect(),
+            Vec::new(),
+        ));
+    }
     let ids = namespace
         .arenas()
         .get("entries")

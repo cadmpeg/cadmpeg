@@ -456,7 +456,7 @@ fn parse_decal_asset_record(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::parse_decal_image_frame;
     use crate::records::decal::{DesignDecalImage, DesignDecalScopeLayout};
     use crate::records::feature::scope::DesignParameterScope;
@@ -488,7 +488,7 @@ mod tests {
         }
     }
 
-    fn fixture(layout: DesignDecalScopeLayout, scope_code: u8) -> (Vec<u8>, usize) {
+    pub(crate) fn fixture(layout: DesignDecalScopeLayout, scope_code: u8) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         header(&mut bytes, *b"258", 17);
         bytes.extend_from_slice(&[0; 8]);
@@ -700,7 +700,7 @@ mod tests {
             .expect("complete synthetic Decal frame")
     }
 
-    fn scope() -> DesignParameterScope {
+    pub(crate) fn scope() -> DesignParameterScope {
         DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:scope#23",
             crate::records::feature::scope::DesignFeatureKind::Decal,
