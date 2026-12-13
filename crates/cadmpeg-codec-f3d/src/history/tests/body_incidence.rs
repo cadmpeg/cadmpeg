@@ -155,14 +155,22 @@ fn body_queries_over_many_bodies_find_every_owner_of_each_entity() {
     expected.push((0..BODIES).map(|body| 100 * body).collect());
     queries.push(BTreeSet::from([-1, 6, 100 * BODIES + 50]));
     expected.push(BTreeSet::new());
+    let queries = queries
+        .into_iter()
+        .map(|q| q.into_iter().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
     let touched = super::super::body_closures::bodies_touching(
         &topology,
-        &queries.iter().collect::<Vec<_>>(),
+        &queries.iter().map(Vec::as_slice).collect::<Vec<_>>(),
     )
     .unwrap();
     assert_eq!(touched.len(), expected.len());
     for ((query, bodies), expected) in queries.iter().zip(&touched).zip(&expected) {
-        assert_eq!(bodies, expected, "query {query:?}");
+        assert_eq!(
+            &bodies.iter().copied().collect::<BTreeSet<_>>(),
+            expected,
+            "query {query:?}"
+        );
     }
 }
 
@@ -193,25 +201,23 @@ fn an_entity_one_body_reaches_twice_after_another_body_lists_each_body_once() {
 
 #[test]
 fn one_closure_walk_answers_every_query() {
-    use std::collections::BTreeSet;
-
     let queries = [
-        BTreeSet::from([205, 304]),
-        BTreeSet::from([4, 104, 403]),
-        BTreeSet::new(),
+        Vec::from([205, 304]),
+        Vec::from([4, 104, 403]),
+        Vec::new(),
         (0..=500).collect(),
-        BTreeSet::from([-1, 6]),
-        BTreeSet::from([304]),
+        Vec::from([-1, 6]),
+        Vec::from([304]),
     ];
     let expected = [
-        BTreeSet::from([100, 200, 300]),
-        BTreeSet::from([0, 100]),
-        BTreeSet::new(),
-        BTreeSet::from([0, 100, 200, 300]),
-        BTreeSet::new(),
-        BTreeSet::from([200, 300]),
+        Vec::from([100, 200, 300]),
+        Vec::from([0, 100]),
+        Vec::new(),
+        Vec::from([0, 100, 200, 300]),
+        Vec::new(),
+        Vec::from([200, 300]),
     ];
-    let queries = queries.iter().collect::<Vec<_>>();
+    let queries = queries.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let topology = shared_point_topology(4);
     assert_eq!(
         super::super::body_closures::bodies_touching(&topology, &queries),
@@ -245,7 +251,6 @@ fn one_closure_walk_answers_every_query() {
 #[test]
 fn the_last_row_of_a_repeated_key_binds_the_closure() {
     use crate::history_records::AsmHistoricalCarrierBinding;
-    use std::collections::BTreeSet;
 
     let mut topology = wire_topology(false);
     topology.vertex_points.insert(
@@ -255,17 +260,11 @@ fn the_last_row_of_a_repeated_key_binds_the_closure() {
             carrier: 30,
         },
     );
-    let touched = super::super::body_closures::bodies_touching(
-        &topology,
-        &[&BTreeSet::from([28]), &BTreeSet::from([30])],
-    );
-    assert_eq!(touched, Some(vec![BTreeSet::new(), BTreeSet::from([1])]));
+    let touched = super::super::body_closures::bodies_touching(&topology, &[&[28], &[30]]);
+    assert_eq!(touched, Some(vec![Vec::new(), Vec::from([1])]));
     topology.vertex_points.reverse();
-    let touched = super::super::body_closures::bodies_touching(
-        &topology,
-        &[&BTreeSet::from([28]), &BTreeSet::from([30])],
-    );
-    assert_eq!(touched, Some(vec![BTreeSet::from([1]), BTreeSet::new()]));
+    let touched = super::super::body_closures::bodies_touching(&topology, &[&[28], &[30]]);
+    assert_eq!(touched, Some(vec![Vec::from([1]), Vec::new()]));
 }
 
 #[test]

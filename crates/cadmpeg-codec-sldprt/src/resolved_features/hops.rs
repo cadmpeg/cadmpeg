@@ -39,13 +39,27 @@ const CLASSES: [(&str, u32, usize); 10] = [
     ("moThinOffsetSurfIdRep_c", 78, 1),
 ];
 
+/// What [`selection_hops`] reads of the reference vectors of a lane.
+#[derive(Debug, Default)]
+pub(crate) struct SelectionHops<'c> {
+    /// The hops of each edge selection and the first hop of each surface
+    /// selection, by the offset of the vector's marker, each hop as the
+    /// `FACE_ID_2001` list of the face it names.
+    pub(crate) hops: HashMap<u64, Vec<Vec<u32>>>,
+    /// The tags whose fallback classes contradict their face-list candidates.
+    pub(crate) contradicted: Vec<u16>,
+    /// The class of each hop tag that the face-list joins and the declaration
+    /// order settle, by its map index (the tag with bit 15 clear). A
+    /// contradicted tag is not listed.
+    pub(crate) classes: HashMap<u16, &'c str>,
+}
+
 /// The hops of each edge selection of `lane` and the first hop of each surface
 /// selection, by the offset of the vector's marker, each hop as the
 /// `FACE_ID_2001` list of the face it names. The first hop of a face's vector
 /// is the face, and the hops after it are the faces beside it. A null entry, a
 /// wrapping hop and a hop whose class is not established have no list, and the
-/// vector that needs it is not listed. The second result names tags whose
-/// fallback classes contradict their face-list candidates.
+/// vector that needs it is not listed.
 ///
 /// `declared` are the identity classes that the lane's `Config-N` declares,
 /// in stream order, and `faces` the `FACE_ID_2001` lists of the part.
@@ -53,11 +67,11 @@ pub(crate) fn selection_hops<'a>(
     lane: &'a FeatureInputLane,
     declared: impl Iterator<Item = &'a str>,
     faces: impl Iterator<Item = &'a [u32]>,
-) -> (HashMap<u64, Vec<Vec<u32>>>, Vec<u16>) {
+) -> SelectionHops<'a> {
     let Some(vectors) = Vectors::new(lane) else {
-        return (HashMap::new(), Vec::new());
+        return SelectionHops::default();
     };
-    let (classes, contradicted) = vectors.classes(declared, faces);
+    let (mut classes, contradicted) = vectors.classes(declared, faces);
     let edges = lane.edge_selections.iter().filter_map(|edge| {
         let marker = usize::try_from(edge.offset).ok()?;
         Some((edge.offset, vectors.lists(marker, &classes)?))
@@ -68,7 +82,13 @@ pub(crate) fn selection_hops<'a>(
         let (list, _) = vectors.list(entries(marker)?, &classes)?;
         Some((face.offset, vec![list]))
     });
-    (edges.chain(faces).collect(), contradicted)
+    let hops = edges.chain(faces).collect();
+    classes.retain(|tag, _| !contradicted.contains(tag));
+    SelectionHops {
+        hops,
+        contradicted,
+        classes,
+    }
 }
 
 /// The `FACE_ID_2001` lists that `values` holds end to end, each of a class

@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::DecodeDepth;
-use crate::text::NonBlankString;
+use crate::text::{NonBlankString, StaticCodecId};
 
 /// A product of a decode that a consumer may not read, so a decoder may skip
 /// it.
@@ -19,17 +19,22 @@ pub enum Product {
     /// The per-state models of a design's evaluations. A decode below
     /// [`DecodeDepth::Design`] holds none.
     StoredStates,
+    /// Modeling features, sketches, profiles and history bindings. A design
+    /// without these keeps its model, assembly joints and rigid groups, user
+    /// and joint parameters and active configurations.
+    ModelingHistory,
 }
 
 impl Product {
     /// Every product, in declaration order.
-    pub const ALL: [Self; 1] = [Self::StoredStates];
+    pub const ALL: [Self; 2] = [Self::StoredStates, Self::ModelingHistory];
 
     /// The wire name of this product.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::StoredStates => "stored_states",
+            Self::ModelingHistory => "modeling_history",
         }
     }
 
@@ -44,13 +49,21 @@ impl Product {
     /// Whether a decode at `depth` holds this product.
     const fn held_at(self, depth: DecodeDepth) -> bool {
         match self {
-            Self::StoredStates => matches!(depth, DecodeDepth::Design),
+            Self::StoredStates | Self::ModelingHistory => matches!(depth, DecodeDepth::Design),
         }
     }
 
     const fn bit(self) -> u8 {
         match self {
             Self::StoredStates => 1,
+            Self::ModelingHistory => 1 << 1,
+        }
+    }
+
+    const fn implied_skips(self) -> u8 {
+        match self {
+            Self::StoredStates => self.bit(),
+            Self::ModelingHistory => self.bit() | Self::StoredStates.bit(),
         }
     }
 }
@@ -61,8 +74,31 @@ impl fmt::Display for Product {
     }
 }
 
-/// What a consumer reads from a decoded document: a depth, and the products
-/// that depth holds which the consumer does not read.
+/// The native namespaces a consumer reads, independent of neutral products.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum NativeDemand {
+    /// Read every namespace.
+    #[default]
+    All,
+    /// Read only this codec's namespace.
+    Format(StaticCodecId),
+    /// Read no native namespace.
+    None,
+}
+
+impl NativeDemand {
+    /// Whether the consumer reads the namespace of `codec`.
+    #[must_use]
+    pub fn wants(self, codec: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Format(id) => id.as_str() == codec,
+            Self::None => false,
+        }
+    }
+}
+
+/// The depth, products and native namespaces a consumer reads.
 ///
 /// The value stores what is skipped, so [`Self::at`] skips nothing and means
 /// what its depth means. A product the depth does not hold is never
@@ -71,13 +107,18 @@ impl fmt::Display for Product {
 pub struct DecodeDemand {
     depth: DecodeDepth,
     skipped: u8,
+    native: NativeDemand,
 }
 
 impl DecodeDemand {
     /// Everything `depth` holds.
     #[must_use]
     pub const fn at(depth: DecodeDepth) -> Self {
-        Self { depth, skipped: 0 }
+        Self {
+            depth,
+            skipped: 0,
+            native: NativeDemand::All,
+        }
     }
 
     /// Everything: [`DecodeDepth::Design`] with no product skipped.
@@ -87,16 +128,35 @@ impl DecodeDemand {
     }
 
     /// This demand without `product`. A product the depth does not hold
-    /// leaves the demand as it is.
+    /// leaves the demand as it is. Skipping modeling history also skips
+    /// the stored states of that history.
     #[must_use]
     pub const fn without(self, product: Product) -> Self {
         if !product.held_at(self.depth) {
             return self;
         }
         Self {
-            depth: self.depth,
-            skipped: self.skipped | product.bit(),
+            skipped: self.skipped | product.implied_skips(),
+            ..self
         }
+    }
+
+    /// Select the native namespaces to read.
+    #[must_use]
+    pub const fn with_native(self, native: NativeDemand) -> Self {
+        Self { native, ..self }
+    }
+
+    /// The native namespaces this demand reads.
+    #[must_use]
+    pub const fn native(self) -> NativeDemand {
+        self.native
+    }
+
+    /// Whether this demand reads the namespace of `codec`.
+    #[must_use]
+    pub fn wants_native(self, codec: &str) -> bool {
+        self.native.wants(codec)
     }
 
     /// The depth this demand reads.
@@ -210,7 +270,7 @@ impl JsonSchema for Omitted {
         let mut schema = NonBlankString::json_schema(generator);
         schema.insert(
             "description".to_owned(),
-            "The name of a product the decode skipped: `stored_states`, or a name a later \
+            "The name of a product the decode skipped: `stored_states`, `modeling_history`, or a name a later \
              release adds, which a reader keeps."
                 .into(),
         );
@@ -287,7 +347,44 @@ impl Omissions {
 
 #[cfg(test)]
 mod tests {
-    use super::{DecodeDemand, DecodeDepth, Omissions, Omitted, Product};
+    use super::{
+        DecodeDemand, DecodeDepth, NativeDemand, Omissions, Omitted, Product, StaticCodecId,
+    };
+
+    #[test]
+    fn skipping_modeling_history_also_skips_stored_states() {
+        let full = DecodeDemand::everything();
+        let history = Product::ModelingHistory;
+        assert!(full.without(Product::StoredStates).wants(history));
+        let demand = full.without(history);
+        assert_eq!(demand.depth(), DecodeDepth::Design);
+        assert!(!demand.wants(history));
+        assert!(!demand.wants(Product::StoredStates));
+        assert_eq!(demand, demand.without(Product::StoredStates));
+        for depth in [DecodeDepth::Geometry, DecodeDepth::Container] {
+            let shallow = DecodeDemand::at(depth);
+            assert!(!shallow.wants(history));
+            assert_eq!(shallow.without(history), shallow);
+        }
+    }
+
+    #[test]
+    fn native_selection_is_independent_of_depth_and_products() {
+        let full = DecodeDemand::everything();
+        assert_eq!(full.native(), NativeDemand::All);
+        assert!(full.wants_native("f3d"));
+        let native = NativeDemand::Format(StaticCodecId::new("f3d").unwrap());
+        let demand = full.with_native(native).without(Product::ModelingHistory);
+        assert_eq!(demand.native(), native);
+        assert!(demand.wants_native("f3d"));
+        assert!(!demand.wants_native("fcstd"));
+        let none = full.with_native(NativeDemand::None);
+        assert!(!none.wants_native("f3d"));
+        assert!(none.wants(Product::StoredStates));
+        assert!(DecodeDemand::at(DecodeDepth::Geometry)
+            .with_native(native)
+            .wants_native("f3d"));
+    }
 
     #[test]
     fn a_depth_demand_wants_every_product_its_depth_holds() {
@@ -324,9 +421,10 @@ mod tests {
 
     #[test]
     fn omissions_keep_an_unknown_name_and_sort_by_name() {
-        let wire = r#"["display_meshes","stored_states"]"#;
+        let wire = r#"["display_meshes","modeling_history","stored_states"]"#;
         let read: Omissions = serde_json::from_str(wire).expect("omissions read");
         assert!(read.contains(Product::StoredStates));
+        assert!(read.contains(Product::ModelingHistory));
         assert!(read.iter().any(
             |omitted| matches!(omitted, Omitted::Unknown(name) if name.as_str() == "display_meshes")
         ));

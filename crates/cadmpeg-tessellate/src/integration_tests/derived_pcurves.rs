@@ -261,7 +261,7 @@ fn derived_pcurves_follow_their_edges_within_the_pcurve_tolerance() {
     for (name, (ir, face), tolerance, derives) in [
         ("cap", tilted_sphere_cap(CAP_TILT), 1e-7, true),
         ("near pole", tilted_sphere_cap(near_pole), 1e-7, true),
-        ("lune", super::sphere_less_a_lune(), 1e-7, false),
+        ("lune", super::lune::sphere_less_a_lune(), 1e-7, false),
         ("patch", skewed_quad_on_graded_patch(), 1e-9, true),
     ] {
         let found = derived_gap(&ir, &face, tolerance);

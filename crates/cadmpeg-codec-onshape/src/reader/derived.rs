@@ -47,13 +47,42 @@ impl From<CodecError> for Failure {
     }
 }
 
-/// The Onshape feature type that inserts the bodies of another Part Studio.
+/// The Onshape feature types that insert the bodies of another Part Studio.
 const DERIVED_TYPE: &str = "importDerived";
+const LEGACY_DERIVED_TYPE: &str = "derived";
 /// The Onshape feature type of a Boolean.
 pub(super) const BOOLEAN_TYPE: &str = "booleanBodies";
 
+#[derive(Debug, Clone)]
+pub(super) struct CapturedBody {
+    /// Host native body id (`id("body", native)`) recorded in `History.results`.
+    pub(super) host_native: String,
+    /// Native body id of the body in the host Part Studio (e.g. `JHD`).
+    pub(super) host_native_key: String,
+    /// Rescoped neutral body id of this body in the retained referenced studio.
+    pub(super) ref_body_id: cadmpeg_ir::ids::BodyId,
+    /// Rescoped structured topo name of the referenced body, when available.
+    pub(super) ref_topo_name: Option<cadmpeg_ir::design::names::TopoName>,
+    /// Native name of the referenced body, when available or derived from the referenced studio.
+    pub(super) ref_native_name: Option<cadmpeg_ir::design::names::NativeName>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Captured {
+    pub(super) definition: cadmpeg_ir::ids::ProductDefinitionId,
+    pub(super) document_id: String,
+    pub(super) version_id: String,
+    pub(super) element_id: String,
+    pub(super) step_path: String,
+    pub(super) bodies: Vec<CapturedBody>,
+    pub(super) studio: Rc<super::Model>,
+}
+
 pub(super) fn is_derived(feature: &Value) -> bool {
-    feature.get("featureType").and_then(Value::as_str) == Some(DERIVED_TYPE)
+    matches!(
+        feature.get("featureType").and_then(Value::as_str),
+        Some(DERIVED_TYPE | LEGACY_DERIVED_TYPE)
+    )
 }
 
 /// The pinned document, version and element of the `partStudio` reference parameter.
@@ -237,8 +266,8 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     Ok(selected)
 }
 
-/// Read the referenced studio of a derived feature. Returns the identities, in
-/// the stored states, of the bodies it inserts.
+/// Read the referenced studio of a derived feature. Returns the decoded
+/// studio, its pinned identity, and host-to-reference body correspondences.
 pub(super) fn map(
     session: &mut Session<'_, '_>,
     feature: &Value,
@@ -247,7 +276,7 @@ pub(super) fn map(
     folder: &str,
     depth: usize,
     report: &mut Report,
-) -> Result<Vec<String>, Failure> {
+) -> Result<Captured, Failure> {
     if feature
         .get("namespace")
         .and_then(Value::as_str)
@@ -347,14 +376,21 @@ pub(super) fn map(
     if !source.final_step {
         return Err("the derived Part Studio has no solid bodies".into());
     }
-    if made.len() != source.ir.geometry.bodies.len() {
+    let source_bodies: Vec<_> = source
+        .ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| super::assembly::id_qualifier(body.id.as_str()).is_none())
+        .collect();
+    if made.len() != source_bodies.len() {
         return Err(
             "the derived bodies cannot be matched to the whole referenced Part Studio".into(),
         );
     }
     // A STEP export can omit its sole solid's name. The name of the sole solid in the
     // final rollback state then names the body.
-    let sole_name = match source.ir.geometry.bodies.as_slice() {
+    let sole_name = match source_bodies.as_slice() {
         [body] if body.name.as_ref().is_none_or(|name| name.trim().is_empty()) => {
             let parts = source_parts.as_ref().map_err(Clone::clone)?;
             let names: Vec<_> = parts.values().collect();
@@ -365,9 +401,12 @@ pub(super) fn map(
         }
         _ => None,
     };
+    let definition = super::design::external_definition_id(d, v, e)?;
+    let rehome = super::assembly::Rehome::for_definition(&source.ir, &definition)?;
+    let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
     let mut bodies = Vec::new();
     let mut names = BTreeSet::new();
-    for body in &source.ir.geometry.bodies {
+    for body in source_bodies {
         let name = body
             .name
             .as_deref()
@@ -384,9 +423,60 @@ pub(super) fn map(
         if !names.insert(name) {
             return Err("referenced body names are not unique".into());
         }
-        bodies.push(id("body", native));
+        let entry = source
+            .ir
+            .design
+            .names
+            .entries()
+            .get(&cadmpeg_ir::design::refs::EntityRef::Body(body.id.clone()))
+            .cloned();
+        let (ref_body_id, rescoped_entry): (
+            cadmpeg_ir::ids::BodyId,
+            Option<cadmpeg_ir::design::names::NameEntry>,
+        ) = super::assembly::rescope_home(session.ctx, &(body.id.clone(), entry), &rehome)?;
+        let (ref_topo_name, mut ref_native_name) = match rescoped_entry {
+            Some(entry) => (entry.name, entry.native),
+            None => (None, None),
+        };
+        if ref_topo_name.is_none() && ref_native_name.is_none() {
+            let fallback = source_parts
+                .as_ref()
+                .ok()
+                .and_then(|parts| {
+                    let matching: Vec<_> = parts
+                        .iter()
+                        .filter(|(_, part_name)| {
+                            part_name.as_deref() == Some(name) || parts.len() == 1
+                        })
+                        .map(|(part_id, _)| part_id.as_str())
+                        .collect();
+                    (matching.len() == 1).then(|| matching[0])
+                })
+                .unwrap_or(name);
+            if let Some(non_blank) = cadmpeg_core::text::NonBlankString::new(fallback.to_owned()) {
+                ref_native_name = Some(cadmpeg_ir::design::names::NativeName::text(
+                    codec.clone(),
+                    non_blank,
+                ));
+            }
+        }
+        bodies.push(CapturedBody {
+            host_native: id("body", native),
+            host_native_key: native.as_str().to_owned(),
+            ref_body_id,
+            ref_topo_name,
+            ref_native_name,
+        });
     }
-    Ok(bodies)
+    Ok(Captured {
+        definition,
+        document_id: d.to_owned(),
+        version_id: v.to_owned(),
+        element_id: e.to_owned(),
+        step_path: format!("{source_prefix}/export.step"),
+        bodies,
+        studio: source,
+    })
 }
 
 pub(super) struct BooleanBody<'a> {

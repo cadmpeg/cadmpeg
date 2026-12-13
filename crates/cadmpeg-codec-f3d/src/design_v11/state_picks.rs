@@ -27,7 +27,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
-use cadmpeg_ir::design::options::{Boolean, ProfileRef, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, ProfileRef, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, SelectionRule,
@@ -1518,6 +1518,21 @@ impl FeatureWalker<'_> {
 
     fn operation(&mut self, operation: &mut FeatureOperation) {
         match operation {
+            FeatureOperation::Native {
+                kind,
+                native_options,
+                ..
+            } if *kind == cadmpeg_ir::codec_name!("f3d:reverse_shape") => {
+                if let Some(NativeOption::Selection(bodies)) =
+                    native_options.get_mut(&cadmpeg_ir::codec_name!("f3d:bodies"))
+                {
+                    self.selection(
+                        "native_options.f3d:bodies.value",
+                        bodies,
+                        ExpectedKind::Body,
+                    );
+                }
+            }
             FeatureOperation::Extrude(extrude) => {
                 self.profile("profile", &mut extrude.profile, ExpectedKind::Face);
                 if let Some(origin) = &mut extrude.origin {
@@ -1627,6 +1642,16 @@ impl FeatureWalker<'_> {
                         for (index, point) in placed.iter_mut().enumerate() {
                             self.construction(
                                 &format!("positions.value.{index}"),
+                                point,
+                                ExpectedKind::Any,
+                            );
+                        }
+                    }
+                    HolePositions::PointsAndPlaced { points, placed, .. } => {
+                        self.selection("positions.points", points, ExpectedKind::Any);
+                        for (index, point) in placed.iter_mut().enumerate() {
+                            self.construction(
+                                &format!("positions.placed.{index}"),
                                 point,
                                 ExpectedKind::Any,
                             );

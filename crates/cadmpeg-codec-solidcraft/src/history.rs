@@ -1115,6 +1115,7 @@ fn extrude(
                 Span::Symmetric {
                     amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 }
             }
             None => between(termination()?, termination()?),
@@ -1327,6 +1328,7 @@ fn revolve(
         Span::Symmetric {
             amount: Some(turn(angle)?),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         }
     } else if let Some(second) = record.get("angle2").filter(|value| !value.is_null()) {
         let second = scope.eval_json(second, Kind::Angle)?;

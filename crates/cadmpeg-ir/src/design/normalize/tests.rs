@@ -513,6 +513,41 @@ fn a_selection_in_a_stored_features_options_is_normalized() {
 }
 
 #[test]
+fn a_corner_seams_corner_selections_are_normalized_in_pair_order() {
+    use crate::design::ops::sheet_metal::{CornerSeamForm, SheetMetal, SheetMetalKind};
+    let corner_seam = |first, second| {
+        let side = |picks| Selection::<Unordered> {
+            at: Anchor::Input,
+            picks,
+            native: None,
+        };
+        FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::CornerSeam {
+                corners: vec![[side(first), side(second)]],
+                seam: CornerSeamForm::Butt { gap: None },
+                relief: None,
+                rule: None,
+            },
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    };
+    let mut ir = document();
+    ir.design.features[1].definition.operation = corner_seam(
+        rule(vec![explicit(vec![picks_feature("b")])]),
+        rule(vec![explicit(vec![picks_feature("a")])]),
+    );
+    normalize(&mut ir).unwrap();
+    assert_eq!(
+        ir.design.features[1].definition.operation,
+        corner_seam(
+            named(vec![picks_feature("b")]),
+            named(vec![picks_feature("a")]),
+        )
+    );
+}
+
+#[test]
 fn normalizing_twice_equals_normalizing_once() {
     let once = normalized();
     let mut twice = once.clone();
