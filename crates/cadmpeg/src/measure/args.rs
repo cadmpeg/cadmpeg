@@ -115,6 +115,11 @@ pub(crate) struct SelectionArgs {
     /// more than once.
     #[arg(long = "occurrence", value_name = "ID")]
     occurrence: Vec<String>,
+    /// Enumerate every placed instance of the root definition's bodies
+    /// (and unlisted bodies), placing each by its own transform and then
+    /// by its occurrence chain from the root.
+    #[arg(long, conflicts_with = "occurrence")]
+    instances: bool,
     /// Print a row for every face in scope.
     #[arg(long = "faces")]
     all_faces: bool,
@@ -226,6 +231,7 @@ impl SelectionArgs {
             surfaces,
             occurrence,
             occurrence_above,
+            instances: self.instances,
             all_faces: self.all_faces,
             all_edges: self.all_edges,
             face_filter: FaceFilter {
