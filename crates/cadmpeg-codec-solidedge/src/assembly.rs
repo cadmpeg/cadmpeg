@@ -360,30 +360,6 @@ fn hidden_occurrences<'a>(
     Some(hidden)
 }
 
-/// The flags of each entry of an occurrence structure list (§9.4) by occurrence
-/// object, or `None` where the stream is not 20 + 20·`n` bytes long for its
-/// stated count `n`.
-fn structure_flags(bytes: &[u8]) -> Option<BTreeMap<u32, u32>> {
-    let count =
-        usize::try_from(View::u32_le_at(bytes, occurrence_structure_header::COUNT)?).ok()?;
-    let body = count.checked_mul(occurrence_structure_entry::LEN)?;
-    if occurrence_structure_header::LEN.checked_add(body)? != bytes.len() {
-        return None;
-    }
-    let mut flags = BTreeMap::new();
-    for index in 0..count {
-        let at = index
-            .checked_mul(occurrence_structure_entry::LEN)?
-            .checked_add(occurrence_structure_header::LEN)?;
-        let object = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::OBJECT)?)?;
-        let entry = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::FLAGS)?)?;
-        if flags.insert(object, entry).is_some() {
-            return None;
-        }
-    }
-    Some(flags)
-}
-
 fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
 }
