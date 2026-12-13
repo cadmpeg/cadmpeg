@@ -117,6 +117,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_sources: Option<(usize, usize)>,
     /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
+    /// The native values of a body pattern.
+    pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
 }
 
 /// The seeds of `lists`, named through `positions` and `names`.
@@ -144,6 +146,7 @@ fn pattern_seeds(
             other_sources: list.other_sources,
             body_sources: list.body_sources,
             axis_reference: list.axis_reference,
+            body_carrier: list.body_carrier.clone(),
         })
         .collect()
 }

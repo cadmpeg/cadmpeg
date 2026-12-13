@@ -69,6 +69,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         axis: None,
         body_sources: None,
         axis_reference: None,
+        body_carrier: None,
         other_sources: false,
     }];
     let positions = std::collections::HashMap::from([(7, 40), (9, 60), (11, 100)]);
@@ -86,6 +87,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
             axis: None,
             body_sources: None,
             axis_reference: None,
+            body_carrier: None,
             other_sources: false,
         }]
     );

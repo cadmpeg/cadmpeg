@@ -42,6 +42,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         axis: Some(([0.001, 0.0, 0.0005, 0.0, 0.0, 1.0, 0.0], 1)),
         body_sources: None,
         axis_reference: None,
+        body_carrier: None,
         other_sources: false,
     }
 }

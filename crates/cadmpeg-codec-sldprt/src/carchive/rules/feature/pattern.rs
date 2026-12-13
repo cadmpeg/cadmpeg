@@ -8,7 +8,7 @@ use super::{
     bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
     objat, u32s, units_after_head, M12345, PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
-use crate::carchive::reader::{bad, PatternSeedList, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
 use cadmpeg_core::decode::View;
 
 /// The most bytes before a pattern's matrix index helper.
@@ -78,6 +78,9 @@ pub(super) struct PatternBlock {
     /// The body identifiers its two rosters state, when both agree and count
     /// the bodies of the pattern's framed body list.
     pub(super) body_ids: Option<Vec<V>>,
+    /// The byte after the matrix index helper of the block that writes body
+    /// identifiers.
+    pub(super) helper_byte: Option<u8>,
 }
 
 /// The block of the pattern `class` whose third `suObList` has just been
@@ -95,6 +98,7 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
                 length,
                 flagged: length == later,
                 body_ids: None,
+                helper_byte: None,
             };
         }
     }
@@ -102,6 +106,7 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
         length: earlier,
         flagged: false,
         body_ids: None,
+        helper_byte: None,
     }
 }
 
@@ -161,11 +166,12 @@ pub(super) fn pattern_body_block(
         }
         reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
         let second = pattern_body_ids(reader)?;
-        reader.u8()?;
+        let helper_byte = reader.u8()?;
         let mut block = pattern_block(reader, "moCirPattern_c");
         if !isclass(reader, reader.p + block.length, &["suObList"])? {
             return Err(bad("pattern body block boundary"));
         }
+        block.helper_byte = Some(helper_byte);
         if first == second && first.len() == body_count {
             block.body_ids = Some(first);
         }
@@ -184,7 +190,10 @@ pub(super) fn pattern_body_block(
 /// A circular pattern's counted end: the map of the pattern's body
 /// identifiers, then those identifiers and a named object. `None` when the
 /// rows or the roster state other identifiers.
-pub(super) fn pattern_body_end(reader: &mut Reader<'_>, expected_ids: &[V]) -> Res<Option<V>> {
+pub(super) fn pattern_body_end(
+    reader: &mut Reader<'_>,
+    expected_ids: &[V],
+) -> Res<Option<PatternBodyEnd>> {
     let Ok(width) = u32::try_from(expected_ids.len()) else {
         return Ok(None);
     };
@@ -192,7 +201,7 @@ pub(super) fn pattern_body_end(reader: &mut Reader<'_>, expected_ids: &[V]) -> R
         return Ok(None);
     }
     let saved = reader.snapshot();
-    let result = (|| -> Res<V> {
+    let result = (|| -> Res<PatternBodyEnd> {
         reader.expect_bytes(&[1, 0, 0, 0, 0, 1, 0, 0], "circular body end marker")?;
         let count = reader.u32()?;
         if count > PATTERN_BODY_ROW_LIMIT {
@@ -207,24 +216,26 @@ pub(super) fn pattern_body_end(reader: &mut Reader<'_>, expected_ids: &[V]) -> R
             )
             .ok_or_else(|| bad("circular body end row extent"))?
             .get();
-        let mut entries = Vec::new();
+        let mut rows = Vec::new();
         for _ in 0..count {
             let key = reader.u32()?;
             let width = reader.u32()?;
             if usize::try_from(width).ok() != Some(expected_ids.len()) {
                 return Err(bad("circular body end row width"));
             }
-            entries.push(V::map([
-                ("key", V::from(key)),
-                ("values", V::List(u32s(reader, width)?)),
-            ]));
+            let values = (0..width).map(|_| reader.u32()).collect::<Res<Vec<_>>>()?;
+            rows.push((key, values));
         }
         let count = reader.u32()?;
         if usize::try_from(count).ok() != Some(expected_ids.len()) {
             return Err(bad("circular body end identifier count"));
         }
-        let ids = u32s(reader, count)?;
-        if ids.as_slice() != expected_ids {
+        let body_ids = (0..count).map(|_| reader.u32()).collect::<Res<Vec<_>>>()?;
+        if body_ids
+            .iter()
+            .map(|&id| V::from(id))
+            .ne(expected_ids.iter().cloned())
+        {
             return Err(bad("circular body end identifiers"));
         }
         let name_at = reader.p + 4;
@@ -234,10 +245,7 @@ pub(super) fn pattern_body_end(reader: &mut Reader<'_>, expected_ids: &[V]) -> R
         {
             return Err(bad("circular body end named-object boundary"));
         }
-        Ok(V::map([
-            ("entries", V::List(entries)),
-            ("body_ids", V::List(ids)),
-        ]))
+        Ok(PatternBodyEnd { rows, body_ids })
     })();
     match result {
         Ok(value) => {
@@ -296,7 +304,7 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
 fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = reader.last_class().ok_or(Stop::End(reader.p))?;
     let class = &*class;
-    let mut count = feature(reader, class)?;
+    let count = feature(reader, class)?;
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
     let axis_list = reader.eq(reader.p, &[0, 0]) && isclass(reader, reader.p + 2, &["suObList"])?;
@@ -320,6 +328,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 axis: None,
                 body_sources: None,
                 axis_reference: None,
+                body_carrier: None,
                 other_sources: false,
             });
         }
@@ -350,6 +359,9 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let mut body_ids = None;
     let mut later = false;
     if let Some(block) = body_block {
+        if let Some(helper_byte) = block.helper_byte {
+            reader.note_pattern_body_helper(helper_byte);
+        }
         if matches!(seeds.value(), Some(V::List(entries)) if entries.is_empty()) {
             if let Some(count) = body_count {
                 reader.note_pattern_body_sources(bodies_at, count);
@@ -506,8 +518,8 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             }
         }
         if let Some(ids) = body_ids.as_deref() {
-            if let Some(value) = pattern_body_end(reader, ids)? {
-                count.set("body_end", value);
+            if let Some(end) = pattern_body_end(reader, ids)? {
+                reader.note_pattern_body_end(end);
                 return Ok(count);
             }
         }

@@ -70,6 +70,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     axis: None,
                     body_sources: None,
                     axis_reference: None,
+                    body_carrier: None,
                     other_sources: false,
                 });
             assert!(super::super::pattern::featpattern(reader).is_err());
@@ -253,6 +254,7 @@ fn a_body_pattern_reads_its_matrix_objects_before_the_fixed_block() {
         .unwrap();
     assert_eq!(block.length, 228);
     assert!(!block.flagged);
+    assert_eq!(block.helper_byte, Some(3));
     assert_eq!(reader.counter, 4);
     assert!(super::super::isclass(&reader, reader.p + block.length, &["suObList"]).unwrap());
 }
@@ -376,11 +378,8 @@ fn a_body_pattern_end_reads_counted_native_rows_without_opening_numeric_tags() {
     let native = super::super::pattern::pattern_body_end(&mut reader, &[V::from(17_u32)])
         .unwrap()
         .unwrap();
-    assert_eq!(native.get("entries").as_list().unwrap().len(), 2);
-    assert_eq!(
-        native.get("body_ids").as_list().unwrap(),
-        &[V::from(17_u32)]
-    );
+    assert_eq!(native.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
+    assert_eq!(native.body_ids, [17]);
     assert_eq!(reader.p, end);
     assert_eq!(reader.counter, 20);
     assert!(reader.trace.is_empty());
@@ -439,4 +438,61 @@ fn an_empty_ordinary_pattern_end_does_not_become_a_body_identifier_end() {
     );
     assert_eq!(reader.p, 0);
     assert!(reader.layout_assumptions.is_empty());
+}
+
+#[test]
+fn a_body_pattern_notes_its_helper_byte_and_counted_end_with_its_seed_list() {
+    let mut bytes = pattern_head("moCirPattern_c");
+    bytes.truncate(bytes.len() - (8 + 2 + 11 + 2 + 228 + 2 + 11));
+    for word in [0x8002_u16, 0, 0] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    for word in [0x8002_u16, 1, 7] {
+        bytes.extend(word.to_le_bytes());
+    }
+    for value in [1_u32, 7, u32::MAX, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(body_pattern_block(1, "suObList"));
+    bytes.extend([0; 11]);
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(7_u16.to_le_bytes());
+    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    bytes.extend(super::super::M12345);
+    bytes.extend([0; 4]);
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend([0; 20]);
+    for value in [0.0_f64, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0, 1]);
+    let (end_bytes, end) = body_end_frame(1, 7, true);
+    let end = bytes.len() + end;
+    bytes.extend(end_bytes);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([
+        (1, Arc::<str>::from("moNodeName_c")),
+        (2, Arc::<str>::from("suObList")),
+        (12, Arc::<str>::from("moProfileFeature_c")),
+    ]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, 20, Some(9000));
+    reader.trace.push(Trace {
+        class: "moCirPattern_c".into(),
+        body: 0,
+        at: 100,
+    });
+    reader.open.push(("moCirPattern_c".into(), 100));
+    reader.objs.insert(7, "moCompSolidBody_c".into());
+    super::super::pattern::featpattern(&mut reader).unwrap();
+    assert_eq!(reader.p, end);
+    let carrier = reader.pattern_seeds[0].body_carrier.as_ref().unwrap();
+    assert_eq!(carrier.helper_byte, 3);
+    let counted = carrier.end.as_ref().unwrap();
+    assert_eq!(counted.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
+    assert_eq!(counted.body_ids, [7]);
 }

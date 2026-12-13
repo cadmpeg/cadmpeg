@@ -21,6 +21,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
+use crate::carchive::reader::PatternBodyCarrier;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::resolved_features::patterns::PatternOperands;
@@ -353,6 +354,37 @@ impl Reader<'_> {
     }
 }
 
+/// The native values of a body pattern, as native options.
+fn body_options(carrier: &PatternBodyCarrier) -> impl Iterator<Item = (CodecName, NativeOption)> {
+    let integer = |value: u32| NativeOption::Integer(Dimension::Literal(i64::from(value)));
+    let list = move |values: &[u32]| {
+        NativeOption::List(values.iter().map(|&value| integer(value)).collect())
+    };
+    let end = carrier.end.as_ref();
+    [
+        Some((
+            "body_pattern_helper_byte",
+            integer(u32::from(carrier.helper_byte)),
+        )),
+        end.map(|end| {
+            let rows = end
+                .rows
+                .iter()
+                .map(|(key, values)| NativeOption::List(vec![integer(*key), list(values)]));
+            ("body_pattern_end_rows", NativeOption::List(rows.collect()))
+        }),
+        end.map(|end| ("body_pattern_end_body_ids", list(&end.body_ids))),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|(name, option)| {
+        Some((
+            CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?,
+            option,
+        ))
+    })
+}
+
 /// The pick of an entry of the seed list at `at` that names no feature before
 /// the pattern.
 fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option<Picked> {
@@ -391,6 +423,14 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
             (0..count).map(|slot| picks::text(&format!("{}@body-list:{at}:{slot}", lane.id), None)),
         )
     });
+    if let Some(carrier) = reader
+        .context
+        .read
+        .seeds(record)
+        .and_then(|(_, list)| list.body_carrier.as_ref())
+    {
+        native_options.extend(body_options(carrier));
+    }
     let seeds = if let Some(bodies) = bodies {
         PatternSeeds::Bodies {
             bodies: reader.selection(bodies),

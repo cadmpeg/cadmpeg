@@ -474,6 +474,27 @@ pub(crate) struct PatternSeedList {
     pub(crate) body_sources: Option<(usize, usize)>,
     /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
+    /// The native values of a body pattern.
+    pub(crate) body_carrier: Option<PatternBodyCarrier>,
+}
+
+/// The values of a circular body pattern that have no portable
+/// interpretation (sldprt.md §2.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternBodyCarrier {
+    /// The byte after the matrix index helper.
+    pub(crate) helper_byte: u8,
+    /// The counted end, where the pattern writes one.
+    pub(crate) end: Option<PatternBodyEnd>,
+}
+
+/// The counted end of a circular body pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternBodyEnd {
+    /// Each row's key and values, in stored order.
+    pub(crate) rows: Vec<(u32, Vec<u32>)>,
+    /// The body identifiers after the rows.
+    pub(crate) body_ids: Vec<u32>,
 }
 
 /// A `moPMarkRecord_c` object the walk read and the named object that holds it.
@@ -764,8 +785,28 @@ impl<'b> Reader<'b> {
             axis: None,
             body_sources: None,
             axis_reference: None,
+            body_carrier: None,
             other_sources: false,
         });
+    }
+
+    pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if list.at == owner {
+                list.body_carrier = Some(PatternBodyCarrier {
+                    helper_byte,
+                    end: None,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn note_pattern_body_end(&mut self, end: PatternBodyEnd) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if let Some(carrier) = list.body_carrier.as_mut().filter(|_| list.at == owner) {
+                carrier.end = Some(end);
+            }
+        }
     }
 
     pub(crate) fn note_pattern_body_sources(&mut self, at: usize, count: usize) {

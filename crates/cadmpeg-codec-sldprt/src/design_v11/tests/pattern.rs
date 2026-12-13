@@ -20,6 +20,7 @@ use super::{
     assert_no_design_findings, feature_named, objects, part_with_history, timeline_feature,
     typed_timeline_with,
 };
+use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -41,6 +42,7 @@ struct Stored<'a> {
     axis: Option<[f64; 7]>,
     plane_source: bool,
     body_sources: Option<(usize, usize)>,
+    body_carrier: Option<PatternBodyCarrier>,
     axis_reference: Option<usize>,
     /// One face the pattern's object stores.
     face: bool,
@@ -126,6 +128,7 @@ fn pattern(
         parameters: Vec::new(),
         axis: stored.axis.map(|tail| (tail, 0)),
         body_sources: stored.body_sources,
+        body_carrier: stored.body_carrier,
         axis_reference: stored.axis_reference,
         other_sources: false,
     };
@@ -628,6 +631,48 @@ fn a_body_pattern_keeps_native_body_and_axis_references() {
             };
             assert!(!reference_unread(&layout.axis));
             assert!(layout.axis.resolved.is_some());
+        },
+    );
+}
+
+#[test]
+fn a_body_pattern_keeps_its_helper_byte_and_counted_end_as_native_options() {
+    let stored = Stored {
+        body_sources: Some((24, 1)),
+        body_carrier: Some(PatternBodyCarrier {
+            helper_byte: 3,
+            end: Some(PatternBodyEnd {
+                rows: vec![(2, vec![9])],
+                body_ids: vec![7],
+            }),
+        }),
+        ..Stored::default()
+    };
+    pattern(
+        "moCirPattern_c",
+        &[("D1", "6"), ("D2", "360")],
+        stored,
+        |pattern, _, _| {
+            let integer = |value| NativeOption::Integer(Dimension::Literal(value));
+            let option = |name: &str| {
+                pattern
+                    .native_options
+                    .iter()
+                    .find(|(key, _)| key.to_string() == format!("sldprt:{name}"))
+                    .map(|(_, value)| value.clone())
+            };
+            assert_eq!(option("body_pattern_helper_byte"), Some(integer(3)));
+            assert_eq!(
+                option("body_pattern_end_rows"),
+                Some(NativeOption::List(vec![NativeOption::List(vec![
+                    integer(2),
+                    NativeOption::List(vec![integer(9)]),
+                ])]))
+            );
+            assert_eq!(
+                option("body_pattern_end_body_ids"),
+                Some(NativeOption::List(vec![integer(7)]))
+            );
         },
     );
 }
