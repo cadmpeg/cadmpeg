@@ -235,17 +235,71 @@ fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
 }
 
 #[test]
-fn off_line_vertex_keeps_stored_range_and_reports() {
+fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
+        // The end vertex lies 1 off the line and 6 past the stored end: the
+        // stored point misses it by more than twice its distance from the line.
+        let mut ir = line_state(Point3::new(20.0, 1.0, 0.0));
+        let vertices = ir.geometry.vertices.clone();
+        let mut losses = Vec::new();
+        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 1);
+        assert_eq!(
+            ir.geometry.edges[0].param_range().unwrap().get(),
+            [-2.0, 10.0]
+        );
+        assert_eq!(ir.geometry.vertices, vertices);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
+        assert!(
+            loss.message
+                .ends_with("its parameter is its vertex's projection onto the line"),
+            "{}",
+            loss.message
+        );
+    });
+}
+
+#[test]
+fn off_line_vertex_near_the_stored_end_keeps_the_stored_range_and_reports() {
+    crate::test_support::with_decode_context(|ctx| {
+        // The end vertex lies 2 off the line and 3 past the stored end: the
+        // stored point misses it by less than twice its distance from the line.
         let mut ir = line_state(Point3::new(17.0, 2.0, 0.0));
         let expected = ir.geometry.clone();
         let mut losses = Vec::new();
         assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
         assert_eq!(ir.geometry, expected);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "geometry.line-endpoint-off-carrier"
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
+        assert!(
+            loss.message.ends_with("its stored parameter is retained"),
+            "{}",
+            loss.message
+        );
+    });
+}
+
+#[test]
+fn projection_that_would_unorder_the_range_keeps_the_stored_range_and_reports() {
+    crate::test_support::with_decode_context(|ctx| {
+        // The end vertex projects before the stored start.
+        let mut ir = line_state(Point3::new(5.0, 2.0, 0.0));
+        let expected = ir.geometry.clone();
+        let mut losses = Vec::new();
+        assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
+        assert_eq!(ir.geometry, expected);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
+        assert!(
+            loss.message.ends_with("its stored parameter is retained"),
+            "{}",
+            loss.message
         );
     });
 }
