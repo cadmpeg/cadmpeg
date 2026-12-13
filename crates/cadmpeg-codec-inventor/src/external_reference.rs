@@ -1249,7 +1249,7 @@ mod tests {
     use super::{
         parse_embedded_references, parse_occurrence_item_value, parse_occurrence_value,
         parse_occurrences, parse_schema_table, parse_stream, Cursor, UfrxLevelOfDetail,
-        UfrxLevelOfDetailMember, UfrxLevelOfDetailMemberKind, UfrxState,
+        UfrxLevelOfDetailMember, UfrxLevelOfDetailMemberKind, UfrxOccurrenceStop, UfrxState,
     };
     use crate::rse::DocumentKind;
     use crate::test_support::truncation::{displayed_truncation, located_truncation};
