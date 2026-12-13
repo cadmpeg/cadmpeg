@@ -44,6 +44,7 @@ use crate::design::sketches::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
 mod loci;
 mod ownership;
@@ -595,6 +596,64 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     assert_eq!(sketch.owner.as_str(), OWNER);
     assert_eq!(sketch.name.as_deref(), Some("Path"));
     assert_eq!(out.spatial_entities.len(), 2);
+    assert!(out
+        .spatial_entities
+        .iter()
+        .all(|entity| entity.construction == Some(false)));
+    for entity in &out.spatial_entities {
+        assert!(names(
+            &losses,
+            F3dLossCode::SketchSpatialConstructionAssumed,
+            entity.id.as_str()
+        ));
+    }
+    let mut curves = [true, false].map(|construction| SketchCurveIdentity {
+        id: format!("{STREAM}:curve#{}", if construction { 10 } else { 11 }),
+        record_index: if construction { 10 } else { 11 },
+        owner_reference: Some(20),
+        geometry_group: None,
+        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(1).unwrap(),
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::line(
+                Point3::new(0.0, 0.0, 0.0),
+                rise,
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: Some(construction),
+        fixed: None,
+    });
+    for (entity, curve) in model.spatial_entities.iter_mut().zip(&curves) {
+        entity.native_ref = Some(curve.id.clone());
+    }
+    crate::design::sketch_project::retain_construction(&mut curves, &[], &[]);
+    let incidence = super::Incidence::from_records(&curves, &[]);
+    let (decoded, decoded_losses) = restated(&model, &incidence);
+    assert_eq!(
+        decoded
+            .spatial_entities
+            .iter()
+            .map(|entity| entity.construction)
+            .collect::<Vec<_>>(),
+        vec![Some(true), Some(false)]
+    );
+    for entity in &decoded.spatial_entities {
+        assert!(!names(
+            &decoded_losses,
+            F3dLossCode::SketchSpatialConstructionAssumed,
+            entity.id.as_str()
+        ));
+    }
+
     assert!(out.records.is_empty());
     assert!(names(
         &losses,
@@ -724,4 +783,19 @@ fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_feature
     let listing = BTreeSet::from([String::new()]);
     let listed = super::outside(&model, &stored, &BTreeSet::new(), &listing);
     assert!(listed.is_empty(), "{listed:#?}");
+}
+
+#[test]
+fn decoded_construction_keeps_false_distinct_from_absent() {
+    let incidence = super::Incidence {
+        construction: std::collections::HashMap::from([
+            ("curve:false".to_owned(), false),
+            ("curve:true".to_owned(), true),
+        ]),
+        ..Default::default()
+    };
+    assert_eq!(incidence.construction(Some("curve:false")), Some(false));
+    assert_eq!(incidence.construction(Some("curve:true")), Some(true));
+    assert_eq!(incidence.construction(Some("curve:absent")), None);
+    assert_eq!(incidence.construction(None), None);
 }
