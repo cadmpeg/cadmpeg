@@ -761,3 +761,122 @@ fn colliding_configuration_sites_name_distinct_given_up_records() {
         );
     }
 }
+
+#[test]
+fn demand_keeps_the_active_partition_and_global_parameters() {
+    use crate::SldprtCodec;
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let mut part = sldprt_with_colliding_sites();
+    part.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords>
+        <Configuration Name="First" SourceIndex="0"/>
+        <Configuration Name="Second" SourceIndex="1"/>
+        <Feature Name="Equations" Type="EquationDriven" id="16">
+            <Dimension Name="wall">5</Dimension>
+        </Feature>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+    </Keywords>"#,
+    ));
+    part.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
+    ));
+    for bytes in [
+        native_envelope_fixture(&part),
+        faceless_active_configuration(true),
+    ] {
+        let decode = |demand| {
+            SldprtCodec
+                .decode(
+                    &mut std::io::Cursor::new(&bytes),
+                    &DecodeOptions {
+                        demand,
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap()
+        };
+        let all = DecodeDemand::everything();
+        let full = decode(all);
+        let original = full.ir();
+        assert!(original.omitted().is_empty());
+        assert!(!original.design.evaluations.is_empty());
+        let active = original.design.scopes[0]
+            .active_configuration
+            .as_ref()
+            .unwrap();
+        let configuration = |ir: &cadmpeg_ir::CadIr| {
+            ir.design
+                .configurations
+                .iter()
+                .find(|record| record.id == *active)
+                .unwrap()
+                .clone()
+        };
+        let globals = |ir: &cadmpeg_ir::CadIr| {
+            ir.design
+                .parameters
+                .iter()
+                .filter(|parameter| parameter.owner.is_none())
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if !original.geometry.bodies.is_empty() {
+            assert_eq!(globals(original).len(), 1);
+        }
+        let no_history = all.without(Product::ModelingHistory);
+        for demand in [
+            all.without(Product::StoredStates),
+            no_history,
+            no_history.with_native(NativeDemand::None),
+            all.with_native(NativeDemand::None),
+        ] {
+            let decoded = decode(demand);
+            let ir = decoded.ir();
+            let validation =
+                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, decoded.source_fidelity())
+                    .unwrap();
+            assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
+            assert_eq!(ir.geometry, original.geometry);
+            assert_eq!(ir.model, original.model);
+            assert_eq!(
+                ir.design.scopes[0].active_configuration.as_ref(),
+                Some(active)
+            );
+            assert_eq!(configuration(ir), configuration(original));
+            assert_eq!(globals(ir), globals(original));
+            assert_eq!(
+                ir.design.evaluations.is_empty(),
+                !demand.wants(Product::StoredStates)
+            );
+            assert_eq!(
+                ir.design.features.is_empty(),
+                !demand.wants(Product::ModelingHistory)
+            );
+            for product in Product::ALL {
+                assert_eq!(ir.omitted().contains(product), !demand.wants(product));
+            }
+            if !demand.wants_native("sldprt") {
+                assert!(ir
+                    .native
+                    .namespace("sldprt")
+                    .is_none_or(|ns| !ns.arenas().contains_key("feature_histories")));
+            }
+            if demand.wants(Product::StoredStates) {
+                assert_eq!(decoded.report().losses, full.report().losses);
+            }
+            for loss in &decoded.report().losses {
+                assert!(
+                    loss.code.local_code() == "demand.not-delivered"
+                        || full.report().losses.contains(loss),
+                    "{demand:?} {loss:?}"
+                );
+            }
+        }
+    }
+}

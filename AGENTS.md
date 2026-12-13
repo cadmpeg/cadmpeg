@@ -1,5 +1,13 @@
 A task brief or issue may narrow these rules; it may not loosen them.
 
+## North star
+
+- cadmpeg is a standalone, kernel-free compiler for cross-format parametric CAD design history. It decodes one native CAD format into neutral `CadIr` v11 and writes editable native target files in another format that keep live parametric behavior under edits and rebuilds ([docs/architecture.md](docs/architecture.md#parametric-compilation-model), [docs/roadmap.md](docs/roadmap.md)).
+- Do not propose embedding a solid-modeling B-rep kernel, automating vendor CAD applications, or abandoning standalone cross-format parametric conversion because cadmpeg has no B-rep kernel.
+- Translate construction programs and symbolic persistent references, query decoded historical states in `design.evaluations` when geometric context is needed, and leave B-rep construction to the target CAD engine on reopen.
+- Keep cadmpeg completely standalone with zero runtime dependency on any CAD application. External CAD tools and CLIs are strictly development and test verification oracles.
+- Verify parametric conversions under parameter edits, feature suppressions, pattern-count changes, cache-free reopens, and expected failures, in addition to initial geometry. When a construct cannot lower natively, freeze only the required dependency boundary and report the triggering feature and every severed upstream link. Never bake silently.
+
 cadmpeg decodes as much of each file as current format knowledge allows. When the format allows more than one reading, the decoder applies the most likely reading and charges a loss code that names the assumption. Dropping a value that the most likely reading decodes is a regression, also when a loss code reports the drop.
 
 Writing:

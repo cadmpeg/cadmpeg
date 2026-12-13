@@ -57,6 +57,12 @@ impl FormatId {
         self.0.as_str()
     }
 
+    /// The namespace used to select native records for this format.
+    #[must_use]
+    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
+        self.0
+    }
+
     /// The registry namespace word as a codec id.
     #[must_use]
     pub const fn codec(self) -> crate::design::names::CodecId {

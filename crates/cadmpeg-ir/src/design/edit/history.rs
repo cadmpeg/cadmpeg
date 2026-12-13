@@ -8,22 +8,27 @@
 //! a parameter on what its expression references, including the states its
 //! measures read.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::wire::{record_reads, Reads, StateRead};
 use super::{container_members, EditError};
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
-use crate::design::ids::{FeatureId, ParameterId};
-use crate::design::parameter::{ParameterDefinition, ParameterOwner};
-use crate::design::refs::{Member, Position};
+use crate::design::ids::{ContainerId, FeatureId, ParameterId};
+use crate::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
+use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 
+pub(super) mod query;
+
 /// What a container states of the order of its members (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Order {
+pub enum ContainerOrder {
+    /// Members build one cumulative state in the given order.
     Ordered,
+    /// Each member has its own result.
     Unordered,
     /// The container states none: one member may be before another.
     Unstated,
@@ -33,8 +38,8 @@ pub(super) enum Order {
 /// the member's index in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Step {
-    pub(super) container: String,
-    pub(super) order: Order,
+    pub(super) container: ContainerId,
+    pub(super) order: ContainerOrder,
     pub(super) index: usize,
 }
 
@@ -46,7 +51,7 @@ pub(crate) struct History {
     /// The definition whose scope each root container belongs to.
     roots: BTreeMap<String, ProductDefinitionId>,
     /// The members of each container, in order where it is ordered.
-    members: BTreeMap<String, (Order, Vec<Member>)>,
+    members: BTreeMap<String, (ContainerOrder, Vec<Member>)>,
     /// The containers that state no rollback.
     unstated: BTreeSet<String>,
 }
@@ -63,9 +68,9 @@ impl History {
         for container in &design.containers {
             let id = container.id().as_str().to_owned();
             let order = match container {
-                Container::Ordered { .. } => Order::Ordered,
-                Container::Unordered { .. } => Order::Unordered,
-                Container::Unstated { .. } => Order::Unstated,
+                Container::Ordered { .. } => ContainerOrder::Ordered,
+                Container::Unordered { .. } => ContainerOrder::Unordered,
+                Container::Unstated { .. } => ContainerOrder::Unstated,
             };
             if matches!(
                 container,
@@ -76,7 +81,7 @@ impl History {
             let members: Vec<Member> = container_members(container).into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
                 let step = Step {
-                    container: id.clone(),
+                    container: container.id().clone(),
                     order,
                     index,
                 };
@@ -104,7 +109,7 @@ impl History {
                     break;
                 }
                 path.push(step.clone());
-                next = nested.get(&step.container);
+                next = nested.get(step.container.as_str());
             }
             path.reverse();
             history.paths.insert(member.clone(), path);
@@ -138,65 +143,67 @@ impl History {
     }
 
     /// The members of a container, and the order it states of them.
-    pub(super) fn members(&self, container: &str) -> Option<&(Order, Vec<Member>)> {
+    pub(super) fn members(&self, container: &str) -> Option<&(ContainerOrder, Vec<Member>)> {
         self.members.get(container)
     }
 
     /// The definition whose scope holds a member.
     pub(super) fn scope_of(&self, member: &Member) -> Option<&ProductDefinitionId> {
-        let root = match self.path(member)?.first() {
-            Some(step) => step.container.as_str(),
-            None => match member {
-                Member::Container(id) => id.as_str(),
-                Member::Feature(_) => return None,
-            },
-        };
-        self.roots.get(root)
+        let root = &self.path(member)?.first()?.container;
+        self.roots.get(root.as_str())
     }
 
-    /// The steps and inclusiveness of the state at a position: `After(m)`
-    /// holds `m` and what precedes it; `Start(c)` holds only what precedes
-    /// `c`.
-    fn state_steps(&self, at: &Position) -> Option<(Vec<Step>, bool)> {
-        match at {
-            Position::After(Member::Container(container))
-                if self.unstated.contains(container.as_str()) =>
+    /// The state entering a member of an ordered container (§5.3).
+    pub(super) fn entering(&self, step: &Step) -> Option<Position> {
+        let (ContainerOrder::Ordered, members) = self.members(step.container.as_str())? else {
+            return None;
+        };
+        let previous = members
+            .get(..step.index)?
+            .iter()
+            .rev()
+            .find(|member| matches!(member, Member::Feature(_)));
+        Some(previous.map_or_else(
+            || Position::Start(step.container.clone()),
+            |member| Position::After(member.clone()),
+        ))
+    }
+
+    /// `Input` excludes its member. A root result includes all its members,
+    /// also at an unstated rollback.
+    fn extent<'a>(&'a self, anchor: Anchor<'a>) -> Option<Extent<'a>> {
+        let (container, at_end) = match anchor {
+            Anchor::Input(member) => return Some(Extent::Path(self.path(member)?.into(), false)),
+            Anchor::At(Position::After(root @ Member::Container(id)))
+                if self.path(root).is_none() && self.roots.contains_key(id.as_str()) =>
             {
-                let mut steps = self
-                    .path(&Member::Container(container.clone()))
-                    .map(<[Step]>::to_vec)
-                    .unwrap_or_default();
-                let (order, members) = self.members.get(container.as_str())?;
-                steps.push(Step {
-                    container: container.as_str().to_owned(),
-                    order: *order,
-                    index: members.len(),
-                });
-                Some((steps, false))
+                return Some(Extent::Root(root));
             }
-            Position::After(member) => Some((self.path(member)?.to_vec(), true)),
-            Position::Start(container) => {
-                let mut steps = self
-                    .path(&Member::Container(container.clone()))
-                    .map(<[Step]>::to_vec)
-                    .unwrap_or_default();
-                let order = self.members.get(container.as_str())?.0;
-                steps.push(Step {
-                    container: container.as_str().to_owned(),
-                    order,
-                    index: 0,
-                });
-                Some((steps, false))
+            Anchor::At(Position::After(Member::Container(id)))
+                if self.unstated.contains(id.as_str()) =>
+            {
+                (id, true)
             }
-        }
+            Anchor::At(Position::After(member)) => {
+                return Some(Extent::Path(self.path(member)?.into(), true))
+            }
+            Anchor::At(Position::Start(id)) => (id, false),
+        };
+        let (order, members) = self.members(container.as_str())?;
+        let mut path = self
+            .path(&Member::Container(container.clone()))
+            .unwrap_or_default()
+            .to_vec();
+        path.push(Step {
+            container: container.clone(),
+            order: *order,
+            index: if at_end { members.len() } else { 0 },
+        });
+        Some(Extent::Path(Cow::Owned(path), false))
     }
 
-    /// Whether member `item` is at or before the state given by `steps`, or
-    /// may be, where a container that holds both states no order.
-    fn holds(&self, steps: &[Step], inclusive: bool, item: &Member) -> bool {
-        let Some(own) = self.path(item) else {
-            return false;
-        };
+    /// Whether a member at `own` is or can be at or before the state.
+    fn holds(steps: &[Step], inclusive: bool, own: &[Step]) -> bool {
         let Some(last) = steps.len().checked_sub(1) else {
             return false;
         };
@@ -207,52 +214,51 @@ impl History {
             if mine.container != step.container {
                 return false;
             }
-            if mine.index != step.index && step.order == Order::Unstated {
+            if mine.index != step.index && step.order == ContainerOrder::Unstated {
                 return true;
             }
             if level == last {
                 return (inclusive && mine.index == step.index)
-                    || (step.order == Order::Ordered && mine.index < step.index);
+                    || (step.order == ContainerOrder::Ordered && mine.index < step.index);
             }
             if mine.index != step.index {
                 return mine.index < step.index
                     && steps[level..last]
                         .iter()
-                        .all(|up| up.order != Order::Unordered);
+                        .all(|up| up.order != ContainerOrder::Unordered);
             }
         }
         false
     }
 
-    /// Whether the state at `at` depends on any feature of `features`. The
-    /// state at `After(Container(c))` for a root container `c` holds every
-    /// member of `c`, as the state at an unstated rollback does (§4).
-    pub(super) fn state_depends(&self, at: &Position, features: &BTreeSet<FeatureId>) -> bool {
-        if let Position::After(root @ Member::Container(id)) = at {
-            if self.path(root).is_none() && self.roots.contains_key(id.as_str()) {
-                return self
-                    .features_of(root)
-                    .iter()
-                    .any(|feature| features.contains(feature));
-            }
+    pub(super) fn evaluation_depends(
+        &self,
+        of: &Evaluated,
+        features: &BTreeSet<FeatureId>,
+    ) -> bool {
+        match of {
+            Evaluated::State(at) => self.state_depends(at, features),
+            Evaluated::Tool(feature) => features.contains(feature),
         }
-        let Some((steps, inclusive)) = self.state_steps(at) else {
-            return false;
-        };
-        features
-            .iter()
-            .any(|feature| self.holds(&steps, inclusive, &Member::Feature(feature.clone())))
     }
 
-    /// Whether the state entering `member` depends on any feature of
-    /// `features`.
-    pub(super) fn entering_depends(&self, member: &Member, features: &BTreeSet<FeatureId>) -> bool {
-        let Some(steps) = self.path(member) else {
-            return false;
-        };
-        features
-            .iter()
-            .any(|feature| self.holds(steps, false, &Member::Feature(feature.clone())))
+    /// Whether the state at `at` depends on any feature of `features`.
+    pub(super) fn state_depends(&self, at: &Position, features: &BTreeSet<FeatureId>) -> bool {
+        self.depends(Anchor::At(at), features)
+    }
+
+    fn depends(&self, anchor: Anchor<'_>, features: &BTreeSet<FeatureId>) -> bool {
+        match self.extent(anchor) {
+            Some(Extent::Root(root)) => self
+                .features_of(root)
+                .iter()
+                .any(|id| features.contains(id)),
+            Some(Extent::Path(steps, inclusive)) => features.iter().any(|id| {
+                self.path(&Member::Feature(id.clone()))
+                    .is_some_and(|own| Self::holds(&steps, inclusive, own))
+            }),
+            None => false,
+        }
     }
 
     /// Every feature of a member: the feature itself, or the features of a
@@ -287,16 +293,16 @@ impl History {
             return found;
         };
         for step in path.iter().rev() {
-            let Some((order, members)) = self.members.get(&step.container) else {
+            let Some((order, members)) = self.members.get(step.container.as_str()) else {
                 continue;
             };
             let later = match order {
-                Order::Ordered => step
+                ContainerOrder::Ordered => step
                     .index
                     .checked_add(1)
                     .and_then(|start| members.get(start..)),
-                Order::Unordered => break,
-                Order::Unstated => Some(members.as_slice()),
+                ContainerOrder::Unordered => break,
+                ContainerOrder::Unstated => Some(members.as_slice()),
             };
             for member in later.into_iter().flatten() {
                 found.extend(self.features_of(member));
@@ -308,9 +314,27 @@ impl History {
 
 /// A feature or a parameter of the dependency graph.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Node {
+pub enum DependencyNode {
+    /// A design feature, including the records it owns.
     Feature(FeatureId),
+    /// A design parameter.
     Parameter(ParameterId),
+}
+
+/// The source of a direct dependency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum DependencyEdgeKind {
+    /// A parameter's base expression names the target.
+    ExpressionRef,
+    /// A feature or its sketch, sketch records, or sheet names the target.
+    FeatureRef,
+    /// The target contributes to a state the source reads.
+    StateRead,
+    /// A configuration, arrangement, or occurrence override names the target.
+    OverrideRef,
+    /// The program that assigns the parameter names the target.
+    ProgramRef,
 }
 
 /// Where a record reads states from: the feature whose `Input` state an
@@ -337,7 +361,59 @@ pub(super) fn currents(design: &Design) -> Currents {
     found
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Anchor<'a> {
+    At(&'a Position),
+    Input(&'a Member),
+}
+
+enum Extent<'a> {
+    Root(&'a Member),
+    Path(Cow<'a, [Step]>, bool),
+}
+
 impl Context {
+    pub(super) fn feature(history: &History, id: &FeatureId) -> Self {
+        let member = Member::Feature(id.clone());
+        Self {
+            scope: history.scope_of(&member).cloned(),
+            feature: Some(member),
+        }
+    }
+
+    pub(super) fn parameter(parameter: &DesignParameter) -> Self {
+        Self {
+            feature: match &parameter.owner {
+                Some(ParameterOwner::Feature(id)) => Some(Member::Feature(id.clone())),
+                _ => None,
+            },
+            scope: Some(parameter.scope.clone()),
+        }
+    }
+
+    fn anchors<'a>(
+        &'a self,
+        reads: &'a [StateRead],
+        currents: &'a Currents,
+    ) -> impl Iterator<Item = Anchor<'a>> {
+        reads.iter().flat_map(|read| {
+            let mut input = None;
+            let positions: &[Position] = match read {
+                StateRead::At(at) => std::slice::from_ref(at),
+                StateRead::Input => {
+                    input = self.feature.as_ref().map(Anchor::Input);
+                    &[]
+                }
+                StateRead::Current => self
+                    .scope
+                    .as_ref()
+                    .and_then(|scope| currents.get(scope))
+                    .map_or(&[], Vec::as_slice),
+            };
+            input.into_iter().chain(positions.iter().map(Anchor::At))
+        })
+    }
+
     /// Whether any of `states`, read in this context, depends on any of
     /// `features`.
     pub(super) fn reads_depend(
@@ -347,36 +423,25 @@ impl Context {
         currents: &Currents,
         features: &BTreeSet<FeatureId>,
     ) -> bool {
-        states.iter().any(|read| match read {
-            StateRead::At(at) => history.state_depends(at, features),
-            StateRead::Input => self
-                .feature
-                .as_ref()
-                .is_some_and(|member| history.entering_depends(member, features)),
-            StateRead::Current => self
-                .scope
-                .as_ref()
-                .and_then(|scope| currents.get(scope))
-                .is_some_and(|positions| {
-                    positions
-                        .iter()
-                        .any(|at| history.state_depends(at, features))
-                }),
-        })
+        self.anchors(states, currents)
+            .any(|anchor| history.depends(anchor, features))
     }
 }
 
+#[derive(Debug)]
 struct Entry {
-    node: Node,
+    node: DependencyNode,
     context: Context,
-    mentions: BTreeSet<usize>,
+    mentions: BTreeSet<(usize, DependencyEdgeKind)>,
     states: Vec<StateRead>,
 }
 
 /// The features and parameters of a design, with what each references.
+#[derive(Debug)]
 pub(super) struct Graph {
     entries: Vec<Entry>,
-    index: BTreeMap<Node, usize>,
+    index: BTreeMap<DependencyNode, usize>,
+    reverse: Vec<Vec<usize>>,
 }
 
 /// The features and parameters that depend on an edit.
@@ -399,8 +464,7 @@ impl Graph {
         let mut index = BTreeMap::new();
         let mut owners: BTreeMap<String, usize> = BTreeMap::new();
         for feature in &design.features {
-            let member = Member::Feature(feature.id.clone());
-            let node = Node::Feature(feature.id.clone());
+            let node = DependencyNode::Feature(feature.id.clone());
             index.insert(node.clone(), entries.len());
             owners.insert(feature.id.as_str().to_owned(), entries.len());
             if let FeatureOperation::Spreadsheet(sheet) = &feature.definition.operation {
@@ -408,34 +472,25 @@ impl Graph {
             }
             entries.push(Entry {
                 node,
-                context: Context {
-                    scope: history.scope_of(&member).cloned(),
-                    feature: Some(member),
-                },
+                context: Context::feature(history, &feature.id),
                 mentions: BTreeSet::new(),
                 states: Vec::new(),
             });
         }
         for parameter in &design.parameters {
-            let node = Node::Parameter(parameter.id.clone());
+            let node = DependencyNode::Parameter(parameter.id.clone());
             index.insert(node.clone(), entries.len());
             owners.insert(parameter.id.as_str().to_owned(), entries.len());
-            let feature = match &parameter.owner {
-                Some(ParameterOwner::Feature(feature)) => Some(Member::Feature(feature.clone())),
-                _ => None,
-            };
             entries.push(Entry {
                 node,
-                context: Context {
-                    feature,
-                    scope: Some(parameter.scope.clone()),
-                },
+                context: Context::parameter(parameter),
                 mentions: BTreeSet::new(),
                 states: Vec::new(),
             });
         }
-        let feature_at = |id: &FeatureId| index.get(&Node::Feature(id.clone())).copied();
-        let parameter_at = |id: &ParameterId| index.get(&Node::Parameter(id.clone())).copied();
+        let feature_at = |id: &FeatureId| index.get(&DependencyNode::Feature(id.clone())).copied();
+        let parameter_at =
+            |id: &ParameterId| index.get(&DependencyNode::Parameter(id.clone())).copied();
         for sketch in &design.sketches {
             if let Some(at) = feature_at(&sketch.owner) {
                 owners.insert(sketch.id.as_str().to_owned(), at);
@@ -446,12 +501,12 @@ impl Graph {
                 owners.insert(sketch.id.as_str().to_owned(), at);
             }
         }
-        let mut reads: Vec<(usize, Reads)> = Vec::new();
+        let mut reads = Vec::new();
         let mut owned =
             |owners: &mut BTreeMap<String, usize>, sketch: &str, id: &str, record: Reads| {
                 if let Some(&at) = owners.get(sketch) {
                     owners.insert(id.to_owned(), at);
-                    reads.push((at, record));
+                    reads.push((at, DependencyEdgeKind::FeatureRef, record));
                 }
             };
         for entity in &design.sketch_entities {
@@ -504,7 +559,11 @@ impl Graph {
         }
         for feature in &design.features {
             if let Some(at) = feature_at(&feature.id) {
-                reads.push((at, record_reads(feature, &is_container)?));
+                reads.push((
+                    at,
+                    DependencyEdgeKind::FeatureRef,
+                    record_reads(feature, &is_container)?,
+                ));
             }
         }
         let overrides = design
@@ -520,12 +579,20 @@ impl Graph {
         for overrides in overrides {
             for (parameter, value) in &overrides.parameters {
                 if let Some(at) = parameter_at(parameter) {
-                    reads.push((at, record_reads(value, &is_container)?));
+                    reads.push((
+                        at,
+                        DependencyEdgeKind::OverrideRef,
+                        record_reads(value, &is_container)?,
+                    ));
                 }
             }
             for (feature, state) in &overrides.features {
                 if let Some(at) = feature_at(feature) {
-                    reads.push((at, record_reads(state, &is_container)?));
+                    reads.push((
+                        at,
+                        DependencyEdgeKind::OverrideRef,
+                        record_reads(state, &is_container)?,
+                    ));
                 }
             }
         }
@@ -533,7 +600,11 @@ impl Graph {
             for occurrence in scope.occurrences.values() {
                 for (parameter, value) in &occurrence.parameters {
                     if let Some(at) = parameter_at(parameter) {
-                        reads.push((at, record_reads(value, &is_container)?));
+                        reads.push((
+                            at,
+                            DependencyEdgeKind::OverrideRef,
+                            record_reads(value, &is_container)?,
+                        ));
                     }
                 }
             }
@@ -542,25 +613,48 @@ impl Graph {
             let Some(at) = parameter_at(&parameter.id) else {
                 continue;
             };
-            reads.push((at, record_reads(&parameter.definition, &is_container)?));
+            reads.push((
+                at,
+                DependencyEdgeKind::ExpressionRef,
+                record_reads(&parameter.definition, &is_container)?,
+            ));
             if let ParameterDefinition::Assigned(program) = &parameter.definition {
                 if let Some(record) = design.programs.iter().find(|record| &record.id == program) {
-                    reads.push((at, record_reads(&record.body, &is_container)?));
+                    reads.push((
+                        at,
+                        DependencyEdgeKind::ProgramRef,
+                        record_reads(&record.body, &is_container)?,
+                    ));
                 }
             }
         }
-        for (at, found) in reads {
+        for (at, kind, found) in reads {
             let entry = &mut entries[at];
-            for mention in found.mentions {
+            for (mention, source) in found.mentions.into_iter().map(|id| (id, kind)).chain(
+                found
+                    .state_mentions
+                    .into_iter()
+                    .map(|id| (id, DependencyEdgeKind::StateRead)),
+            ) {
                 if let Some(&target) = owners.get(&mention) {
                     if target != at {
-                        entry.mentions.insert(target);
+                        entry.mentions.insert((target, source));
                     }
                 }
             }
             entry.states.extend(found.states);
         }
-        Ok(Self { entries, index })
+        let mut reverse: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
+        for (at, entry) in entries.iter().enumerate() {
+            for &(target, _) in &entry.mentions {
+                reverse[target].push(at);
+            }
+        }
+        Ok(Self {
+            entries,
+            index,
+            reverse,
+        })
     }
 
     /// The features and parameters that depend, transitively, on the seeds,
@@ -569,14 +663,8 @@ impl Graph {
         &self,
         history: &History,
         currents: &Currents,
-        seeds: impl IntoIterator<Item = Node>,
+        seeds: impl IntoIterator<Item = DependencyNode>,
     ) -> Dependents {
-        let mut reverse: Vec<Vec<usize>> = vec![Vec::new(); self.entries.len()];
-        for (at, entry) in self.entries.iter().enumerate() {
-            for &target in &entry.mentions {
-                reverse[target].push(at);
-            }
-        }
         let mut found = Dependents::default();
         let mut held = vec![false; self.entries.len()];
         let mut queue = Vec::new();
@@ -591,12 +679,14 @@ impl Graph {
         for seed in seeds {
             match self.index.get(&seed) {
                 Some(&at) => hold(at, &mut held, &mut found, &mut queue),
-                None => found.insert(seed),
+                None => {
+                    found.insert(seed);
+                }
             }
         }
         loop {
             while let Some(at) = queue.pop() {
-                for &dependent in &reverse[at] {
+                for &dependent in &self.reverse[at] {
                     hold(dependent, &mut held, &mut found, &mut queue);
                 }
             }
@@ -617,14 +707,10 @@ impl Graph {
 }
 
 impl Dependents {
-    fn insert(&mut self, node: Node) {
+    fn insert(&mut self, node: DependencyNode) -> bool {
         match node {
-            Node::Feature(feature) => {
-                self.features.insert(feature);
-            }
-            Node::Parameter(parameter) => {
-                self.parameters.insert(parameter);
-            }
+            DependencyNode::Feature(feature) => self.features.insert(feature),
+            DependencyNode::Parameter(parameter) => self.parameters.insert(parameter),
         }
     }
 }

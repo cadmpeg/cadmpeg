@@ -4041,6 +4041,30 @@ tolerance is the larger of the face's write tolerance, the edge's tolerance,
 and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
 trims as stated.
 
+On a torus face, not under a placement, whose boundary is two loops of
+one trim each, where each trim is a ring, the two rings bound two bands of
+the tube, and the stated `v` values do not tell which band is the face. A
+ring is a stated pcurve whose ends differ by 2π in `u` and whose control
+points lie at the `v` of its start, each within `1e-6` times 2π. The face
+lies to the left of each ring in `(u, v)` where its sense is forward, and
+to the right where it is reversed. The writer takes each ring's direction
+along its coedge as the trims of a loop take it above: from the interval
+its use states, or, where its uses state none, from the image of the point
+an eighth of its domain from its start. A ring that runs toward increasing
+`u` on a forward face, or toward decreasing `u` on a reversed face, has the
+face toward increasing `v` and is the lower ring; the other ring is the
+upper ring. One ring whose direction is decided fixes both. The upper ring
+then moves by the whole periods of `v` that put it above the lower ring by
+more than `1e-12` times 2π and at most 2π times `1 + 1e-12`, the bound of a
+written periodic patch. Two rings whose stated `v` values differ by a whole
+number of periods within `1e-12` times 2π so bound the whole tube, whatever
+their directions. Where the directions of both rings are not decided and
+the rings do not bound the whole tube, the writer writes the face on the
+band between the stated `v` values of its rings and charges
+`writer.torus-band-assumed`, which names the face and both rings. Where
+both rings put the face on the same side of them, no band is the face, and
+the face is not written.
+
 ### 15.4 Loop and face
 
 Loop:

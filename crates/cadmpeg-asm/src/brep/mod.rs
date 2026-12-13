@@ -221,9 +221,9 @@ pub struct UnboundedFace {
 #[derive(Default)]
 pub struct ChainOrder {
     /// The regions of each body record.
-    pub body_regions: HashMap<i64, Vec<RegionId>>,
+    pub body_regions: FastMap<i64, Vec<RegionId>>,
     /// The faces of each shell record, including those of its subshells.
-    pub shell_faces: HashMap<i64, Vec<FaceId>>,
+    pub shell_faces: FastMap<i64, Vec<FaceId>>,
 }
 
 /// Flat wire shape of [`AsmBrep`].
@@ -423,6 +423,7 @@ struct Carriers {
 /// sets so only reachable entities appear in the output.
 #[derive(Default)]
 pub struct Reachable {
+    neutral: bool,
     /// Face slots admitted by the face pass.
     pub faces: FastSet<i64>,
     loops: FastSet<i64>,
@@ -454,6 +455,8 @@ pub struct WireShellTopology {
 pub enum DecodePurpose {
     /// Transfer complete neutral geometry and retained native records.
     Model,
+    /// Transfer neutral model geometry, body keys, attributes and loss accounting.
+    Neutral,
     /// Transfer stable topology plus measurements used by history binding.
     History,
 }
@@ -461,6 +464,7 @@ pub enum DecodePurpose {
 #[derive(Clone, Copy)]
 enum Purpose<'a> {
     Model(&'a [u8]),
+    Neutral(&'a [u8]),
     /// A model decode whose caller keeps only the neutral geometry and the
     /// unknown records. It charges what the model decode charges, and builds
     /// no annotations, withheld records or record-kind counts.
@@ -551,7 +555,7 @@ pub fn decode_history_with_subtypes(
 /// Decode a History subset using a pre-parsed kernel header and subtype table.
 pub fn decode_history_with_header_and_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     format: IdFormat,
@@ -571,7 +575,7 @@ pub fn decode_history_with_header_and_subtypes(
 /// Keep stream subtype ordinals when decoding a materialized record table.
 pub fn decode_with_table(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
@@ -583,6 +587,7 @@ pub fn decode_with_table(
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let purpose = match purpose {
         DecodePurpose::Model => Purpose::Model(bytes),
+        DecodePurpose::Neutral => Purpose::Neutral(bytes),
         DecodePurpose::History => Purpose::History(bytes),
     };
     decode_graph(ctx, records, tables, stream, format, purpose, None)
@@ -598,7 +603,7 @@ pub fn decode_with_table(
 /// kinds.
 pub fn decode_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     carriers: &carriers::StreamCarriers<'_>,
@@ -621,7 +626,7 @@ pub fn decode_with_carriers(
 #[cfg(any(test, feature = "test-support"))]
 pub fn decode_model_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     carriers: &carriers::StreamCarriers<'_>,
@@ -661,7 +666,7 @@ pub fn inspect_with_header(
 /// record table.
 pub fn inspect_with_table(
     scratch: &ScratchContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
@@ -706,7 +711,7 @@ pub fn inspect_with_source(
 
 fn decode_graph(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
@@ -723,9 +728,12 @@ fn decode_graph(
     };
 
     // Index records by RecordTable index (== position for a framed slice).
-    let mut by_index: HashMap<i64, &Record> = HashMap::with_capacity(records.len());
+    let mut by_index: FastMap<i64, &Record> = FastMap::with_capacity_and_hasher(
+        records.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
 
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         by_index.insert(
             i64::try_from(record.index).map_err(|_| {
                 cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -750,13 +758,17 @@ fn decode_graph(
         .and_then(|count| i64::try_from(count).ok());
 
     let (mut carriers, inward_normal_surfaces) = decode_analytic_carriers(records)?;
-    let mut reach = Reachable::default();
+    let mut reach = Reachable {
+        neutral: matches!(purpose, Purpose::Neutral(_)),
+        ..Default::default()
+    };
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
-        Purpose::Model(bytes) | Purpose::State(bytes) | Purpose::Unit(bytes) => {
-            (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes))
-        }
+        Purpose::Model(bytes)
+        | Purpose::Neutral(bytes)
+        | Purpose::State(bytes)
+        | Purpose::Unit(bytes) => (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes)),
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
         Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
     };
@@ -836,7 +848,7 @@ fn decode_graph(
     emit_containers(
         ctx,
         &mut out,
-        ContainerInputs {
+        &ContainerInputs {
             records,
             shell_bytes,
             by_index: &by_index,
@@ -869,9 +881,12 @@ fn decode_graph(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
                 )?;
             } else if keep {
-                emit_annotation_records(
-                    ctx, &mut out, records, &by_index, &carriers, stream, format,
-                )?;
+                let emit = if reach.neutral {
+                    emit_annotation_records::<true>
+                } else {
+                    emit_annotation_records::<false>
+                };
+                emit(ctx, &mut out, records, &by_index, &carriers, stream, format)?;
             } else {
                 charge_annotation_records(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
@@ -886,6 +901,9 @@ fn decode_graph(
         attach_point_edge_carriers(&mut out, records, format);
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
+    if matches!(purpose, Purpose::Neutral(_)) {
+        out.face_sidedness.clear();
+    }
     out.mark(units::Pass::End, 0);
 
     Ok(out)
@@ -893,7 +911,7 @@ fn decode_graph(
 
 fn inherited_attribute_target<S: std::hash::BuildHasher>(
     mut owner: i64,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
     targets: &HashMap<i64, AttributeTarget, S>,
 ) -> Option<AttributeTarget> {
     for _ in 0..=by_index.len() {

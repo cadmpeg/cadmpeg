@@ -51,6 +51,48 @@ pub(super) struct Projected {
 }
 
 impl Projected {
+    /// Keep the authored order and the built prefix of the delivered joints.
+    /// Returns whether this removed any modeling features.
+    pub(super) fn retain_assembly(&mut self) -> bool {
+        let count = self.features.len();
+        self.features.retain(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Joint(_) | FeatureOperation::RigidGroup(_)
+            )
+        });
+
+        let kept = self.features.iter().map(|f| &f.id).collect::<HashSet<_>>();
+        for container in &mut self.containers {
+            let keep = |member: &Member| matches!(member, Member::Feature(id) if kept.contains(id));
+            match container {
+                Container::Ordered {
+                    members,
+                    rollback,
+                    folders,
+                    ..
+                } => {
+                    if let Some(Rollback::Before(marker)) = rollback {
+                        *rollback = Some(
+                            members
+                                .iter()
+                                .skip_while(|m| *m != marker)
+                                .find(|m| keep(m))
+                                .cloned()
+                                .map_or(Rollback::End, Rollback::Before),
+                        );
+                    }
+                    members.retain(keep);
+                    folders.clear();
+                }
+                Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                    members.retain(keep);
+                }
+            }
+        }
+        count != self.features.len()
+    }
+
     pub(super) fn roots(&self) -> Vec<ContainerId> {
         let nested = self
             .containers

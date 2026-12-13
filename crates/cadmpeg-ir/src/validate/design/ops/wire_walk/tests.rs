@@ -253,6 +253,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         span: Some(Span::Symmetric {
             amount: Some(Dimension::Literal(Length::new(10.0).unwrap())),
             measure: None,
+            limit: None,
         }),
         draft: None,
         fit: None,

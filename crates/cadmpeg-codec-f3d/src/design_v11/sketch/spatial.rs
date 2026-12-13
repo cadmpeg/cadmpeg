@@ -69,7 +69,13 @@ pub(super) fn restate(
             sketch: record.id.clone(),
             definition,
             roles: Vec::new(),
-            construction: None,
+            construction: Some(scope.incidence.construction(entity.native_ref.as_deref()).unwrap_or_else(|| {
+                losses.push(F3dLossCode::SketchSpatialConstructionAssumed.note(format!(
+                    "spatial sketch entity {} has no decoded construction flag; it is read as non-construction geometry",
+                    entity.id()
+                )));
+                false
+            })),
             centerline: None,
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
@@ -246,6 +252,7 @@ fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial
             b: entity(second),
             about: entity(axis),
         }),
+        Kind::Fixed { entity: of } => Some(SketchRelation::Fixed { of: entity(of) }),
         Kind::Midpoint { point, entity: of } => Some(SketchRelation::Midpoint {
             point: point.clone(),
             of: entity(of),
@@ -270,6 +277,15 @@ fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial
         } => distance(a, b),
         Kind::LineLength { entity: of, .. } => Some(SketchRelation::Length {
             of: vec![of.clone()],
+            value: value?.length()?,
+        }),
+        Kind::Radial {
+            entity: of,
+            measure,
+            ..
+        } => Some(SketchRelation::Radial {
+            of: of.clone(),
+            measure: *measure,
             value: value?.length()?,
         }),
         _ => None,
@@ -314,6 +330,7 @@ fn native(
                 values,
             }
         }
+        Kind::Fixed { entity } => ("fixed", vec![entity]),
         Kind::Coincident { first, second } => ("coincident", vec![first, second]),
         Kind::Symmetric {
             first,
@@ -326,6 +343,7 @@ fn native(
         Kind::PointDistance { first, second, .. } => ("point_distance", vec![first, second]),
         Kind::PointLineDistance { point, line, .. } => ("point_line_distance", vec![point, line]),
         Kind::LineLength { entity, .. } => ("line_length", vec![entity]),
+        Kind::Radial { entity, .. } => ("radial", vec![entity]),
         Kind::RepeatedLineLength { entities, .. } => {
             ("repeated_line_length", entities.iter().collect())
         }

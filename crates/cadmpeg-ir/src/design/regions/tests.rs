@@ -868,3 +868,27 @@ fn a_trimmed_region_maps_onto_whole_pieces() {
     let bad = [stored("bottom", [0.0, 0.25], false)];
     assert!(region_of(&entities, &bad, NO_HOLES).is_err());
 }
+
+#[test]
+fn circle_ring_joins_seam_uses_before_cut_mapping() {
+    let entities = [circle("included", (0.0, 0.0), 2.0)];
+    let arrangement = Arrangement::new(&entities, &sketch()).unwrap();
+    for reversed in [false, true] {
+        let mut ring = vec![
+            stored("included", [0.3, 0.3 + PI], reversed),
+            stored("included", [0.3 + PI, 0.3 + TAU], reversed),
+        ];
+        if reversed {
+            ring.reverse();
+        }
+        assert_eq!(
+            shape(&arrangement.ring(&ring, true).unwrap()),
+            vec![("included".to_owned(), None)]
+        );
+    }
+    let incomplete = [stored("included", [0.3, 0.3 + PI], false)];
+    assert_eq!(
+        arrangement.ring(&incomplete, true).unwrap_err(),
+        "a trimmed boundary use does not start and end at cut points"
+    );
+}

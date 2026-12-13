@@ -116,6 +116,9 @@ pub enum MeasureError {
         /// The occurrence.
         occurrence: String,
     },
+    /// `--instances` and `--occurrence` cannot be combined.
+    #[error("--instances and --occurrence cannot be combined")]
+    ConflictingSelection,
     /// The caller's [`MeasureOptions::strictness`] refused an entry of the
     /// completed report.
     #[error("the caller's strictness refuses the measurement at {}", code_name(&report.losses()[*entry].code))]
@@ -248,6 +251,9 @@ pub struct Measurer<'ir> {
 
 struct ResolvedRows<'ir> {
     space: Option<crate::occurrence::Space<'ir>>,
+    instances: Option<
+        Result<Vec<crate::instances::PlacedInstance<'ir>>, crate::instances::EnumerationFailure>,
+    >,
     body_level: bool,
     face_rows: BTreeSet<&'ir str>,
     edge_rows: BTreeSet<&'ir str>,
@@ -336,6 +342,9 @@ impl<'ir> Measurer<'ir> {
         rows: &ResolvedRows<'ir>,
         selection: &Selection,
     ) -> Result<BTreeSet<&'ir str>, MeasureError> {
+        if matches!(&rows.instances, Some(Err(_))) {
+            return Ok(BTreeSet::new());
+        }
         let mut surface_ids: BTreeSet<&str> = rows
             .needed_faces
             .iter()
@@ -406,6 +415,9 @@ impl<'ir> Measurer<'ir> {
     }
 
     fn resolve_rows(&self, selection: &Selection) -> Result<ResolvedRows<'ir>, MeasureError> {
+        if selection.instances && selection.occurrence.is_some() {
+            return Err(MeasureError::ConflictingSelection);
+        }
         let geometry = &self.input.ir.geometry;
         let space = match &selection.occurrence {
             None => None,
@@ -423,7 +435,27 @@ impl<'ir> Measurer<'ir> {
                     })?,
             ),
         };
-        let scope = self.scope(selection, space.as_ref())?;
+        let (scope, instances) = if selection.instances {
+            let scope = self.scope(selection, None)?;
+            let enumerated =
+                crate::instances::enumerate_instances(self.input.ir).map(|mut list| {
+                    if let Some(scope) = &scope {
+                        list.retain(|inst| scope.contains(inst.body.as_str()));
+                    }
+                    list
+                });
+            let active_scope = match &enumerated {
+                Ok(list) => Some(
+                    list.iter()
+                        .map(|inst| inst.body.as_str())
+                        .collect::<BTreeSet<_>>(),
+                ),
+                Err(_) => Some(BTreeSet::new()),
+            };
+            (active_scope, Some(enumerated))
+        } else {
+            (self.scope(selection, space.as_ref())?, None)
+        };
         let face_level = selection.face_level();
         let edge_level = selection.edge_level();
         let body_level = !face_level && !edge_level && !selection.surface_level();
@@ -462,14 +494,45 @@ impl<'ir> Measurer<'ir> {
             Vec::new()
         };
 
+        let (needed_faces, needed_edges) = self.needed_entities(&body_rows, &face_rows, &edge_rows);
+
+        Ok(ResolvedRows {
+            space,
+            instances,
+            body_level,
+            face_rows,
+            edge_rows,
+            body_rows,
+            needed_faces,
+            needed_edges,
+        })
+    }
+
+    fn needed_entities(
+        &self,
+        body_rows: &[&'ir cadmpeg_ir::topology::Body],
+        face_rows: &BTreeSet<&'ir str>,
+        edge_rows: &BTreeSet<&'ir str>,
+    ) -> (BTreeSet<&'ir str>, BTreeSet<&'ir str>) {
         let mut needed_faces: BTreeSet<&'ir str> = face_rows.clone();
         let mut needed_edges: BTreeSet<&'ir str> = edge_rows.clone();
-        for body in &body_rows {
+        for body in body_rows {
             needed_faces.extend(self.owners.body_faces(body.id.as_str()));
             needed_edges.extend(self.owners.body_edges(body.id.as_str()));
         }
-        for face in &face_rows {
-            needed_faces.extend(self.witness_shell(face));
+        if face_rows.len() < self.input.ir.geometry.faces.len() {
+            let shells: BTreeSet<_> = face_rows
+                .iter()
+                .filter_map(|id| self.witness_shell(id))
+                .collect();
+            for shell in shells {
+                needed_faces.extend(
+                    self.owners
+                        .stated_shell_faces(shell)
+                        .iter()
+                        .map(|face| face.id.as_str()),
+                );
+            }
         }
         for face in &needed_faces {
             if let Some(face) = self.owners.face(face) {
@@ -484,16 +547,7 @@ impl<'ir> Measurer<'ir> {
                 }
             }
         }
-
-        Ok(ResolvedRows {
-            space,
-            body_level,
-            face_rows,
-            edge_rows,
-            body_rows,
-            needed_faces,
-            needed_edges,
-        })
+        (needed_faces, needed_edges)
     }
 
     fn measure_rows(
@@ -505,6 +559,7 @@ impl<'ir> Measurer<'ir> {
     ) -> Result<MeasureReport, MeasureError> {
         let ResolvedRows {
             space,
+            instances,
             body_level,
             face_rows,
             edge_rows,
@@ -512,6 +567,11 @@ impl<'ir> Measurer<'ir> {
             needed_faces,
             needed_edges,
         } = rows;
+        if let Some(instances) = instances {
+            return self.measure_instances(
+                ctx, selection, instances, body_level, &face_rows, &edge_rows,
+            );
+        }
         let geometry = &self.input.ir.geometry;
 
         let pass = self.pass("measurement pass allowance")?;
@@ -521,236 +581,43 @@ impl<'ir> Measurer<'ir> {
         let mut placements: FastMap<&'ir str, Outcome<Placement>> =
             crate::fast_map_with_capacity(geometry.bodies.len());
         for body in &geometry.bodies {
-            let placed = match (world(body.id.as_str()), body.transform) {
-                (None, transform) => Ok(transform),
-                (Some(world), transform) => world
-                    .compose(transform.unwrap_or_else(Transform::identity))
-                    .map(Some),
-            };
-            if let Ok(transform) = placed {
-                composed.insert(
-                    body.id.as_str(),
-                    transform.filter(|transform| *transform != Transform::identity()),
-                );
-            }
-            let placement = match placed {
-                Ok(Some(transform)) => settle(Placement::of(transform)),
-                Ok(None) => Ok(Ok(Placement::identity())),
-                Err(_) => Ok(Err(Missing {
-                    reason: crate::reason::UnavailableReason::PlacementNonFinite,
-                    entity: Some(body.id.as_str().to_owned()),
-                    message: "the occurrence placement and the body transform do not \
-                              compose to a finite placement"
-                        .to_owned(),
-                })),
-            };
-            placements.insert(body.id.as_str(), placement?);
+            let (body_composed, placement) = compose_body_placement(body, world(body.id.as_str()))?;
+            composed.insert(body.id.as_str(), body_composed);
+            placements.insert(body.id.as_str(), placement);
         }
-        let placement_of = |body: Option<&str>| -> Outcome<Placement> {
-            body.and_then(|body| placements.get(body))
-                .cloned()
-                .unwrap_or(Ok(Placement::identity()))
-        };
 
         let surface_ids: BTreeSet<&str> = selection
             .surfaces
             .iter()
             .map(cadmpeg_ir::ids::SurfaceId::as_str)
             .collect();
-        let surfaces = SurfaceInput {
-            owners: &self.owners,
-            fidelity: self.input.fidelity,
-            faces: &geometry.faces,
-            scope: space.as_ref().map(|space| &space.bodies),
-            transform: &|body: &str| composed.get(body).copied().flatten(),
-            placement: &placement_of,
-        };
-        let mut surface_out: Vec<SurfaceMeasures> = Vec::new();
         let placed = space.as_ref().is_none_or(crate::occurrence::Space::placed);
-        for id in surface_ids.into_iter().filter(|_| placed) {
-            if let Some(surface) = self.owners.surface(id) {
-                surface_out.push(surfaces.row(surface)?);
-            }
-        }
-
-        let owners = &self.owners;
-        let index = &self.owners.index;
-        let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
-            .into_iter()
-            .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
-            .collect();
-        let measured_edges = measured_in_order(
+        let subset = self.measure_subset(
             ctx,
             &pass,
-            ItemKind::Edge,
-            cadmpeg_core::parallelism(),
-            &needed_edges,
-            |ctx, slice, &(edge_id, edge)| {
-                let eval = Eval {
-                    ctx,
-                    index,
-                    work: slice,
-                };
-                let placement = placement_of(owners.edge_body(edge_id));
-                measure_edge(&eval, owners, edge, &placement, Work::Row)
+            SubsetInput {
+                selection,
+                body_rows: &body_rows,
+                face_rows: &face_rows,
+                edge_rows: &edge_rows,
+                needed_faces,
+                needed_edges,
+                surface_ids,
+                surface_scope: space.as_ref().map(|space| &space.bodies),
+                placed,
+                composed: &composed,
+                placements: &placements,
+                edge_body_override: None,
+                reads,
             },
         )?;
-        let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
-            crate::fast_map_with_capacity(needed_edges.len());
-        for (&(edge_id, _), (geometry, _)) in needed_edges.iter().zip(measured_edges) {
-            edges.insert(edge_id, geometry);
-        }
-
-        let flux_bodies: BTreeSet<&'ir str> = needed_faces
-            .iter()
-            .filter_map(|face| self.owners.face(face))
-            .filter_map(|face| self.owners.face_body(face))
-            .collect();
-        let mut flux_origins: FastMap<&'ir str, cadmpeg_ir::math::Point3> =
-            crate::fast_map_with_capacity(flux_bodies.len());
-        for id in flux_bodies {
-            flux_origins.insert(id, self.flux_origin(id, &edges, &placement_of(Some(id))));
-        }
-        let fidelity = self.input.fidelity;
-        let measure_face = |ctx: &DecodeContext<'_>,
-                            slice: &ItemBudget<'_>,
-                            &(face_id, face): &(&'ir str, &'ir Face)| {
-            let body = owners.face_body(face);
-            let eval = Eval {
-                ctx,
-                index,
-                work: slice,
-            };
-            let input = FaceInput {
-                work: if face_rows.contains(face_id) {
-                    Work::Row
-                } else {
-                    Work::Body
-                },
-                owners,
-                edges: &edges,
-                fidelity,
-                body,
-                placement: placement_of(body),
-                flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
-            };
-            input.measure(&eval, face)
-        };
-        let workers = cadmpeg_core::parallelism();
-        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
-            crate::fast_map_with_capacity(needed_faces.len());
-        let mut needed_faces = needed_faces;
-        for body in &body_rows {
-            let id = body.id.as_str();
-            let Some(&body_reads) = reads.and_then(|reads| reads.get(id)) else {
-                continue;
-            };
-            if body_reads.every {
-                continue;
-            }
-            let body_faces: Vec<(&'ir str, &'ir Face)> = owners
-                .body_faces(id)
-                .filter(|face_id| needed_faces.remove(face_id))
-                .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
-                .collect();
-            let cut = FaceCut::new(
-                body_reads,
-                || crate::body::open_shells_by_faces(owners, &edges, body),
-                || crate::body::shells_open_by_edges(owners, &edges, body),
-            );
-            let measured = measured_until(
-                ctx,
-                &pass,
-                ItemKind::Face,
-                workers,
-                &body_faces,
-                measure_face,
-                cut.clone(),
-            )?;
-            let cut = cut.read_all(
-                body_faces
-                    .iter()
-                    .zip(measured.iter().map(|(result, _)| result)),
-            );
-            let read = measured.len();
-            for (&(face_id, _), (result, _)) in body_faces.iter().zip(measured) {
-                faces.insert(face_id, result);
-            }
-            if read < body_faces.len() && !cut.witnessed().is_empty() {
-                measure_witness_neighbourhood(
-                    owners,
-                    &edges,
-                    cut.witnessed(),
-                    &mut faces,
-                    |missing| {
-                        let measured = measured_until(
-                            ctx,
-                            &pass,
-                            ItemKind::Face,
-                            workers,
-                            missing,
-                            measure_face,
-                            Every,
-                        )?;
-                        Ok(measured.into_iter().map(|(result, _)| result).collect())
-                    },
-                )?;
-            }
-        }
-        let needed_faces: Vec<(&'ir str, &'ir Face)> =
-            faces_by_inverted_boundary(owners, &needed_faces)
-                .into_iter()
-                .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
-                .collect();
-        let measured_faces = measured_in_order(
-            ctx,
-            &pass,
-            ItemKind::Face,
-            workers,
-            &needed_faces,
-            measure_face,
-        )?;
-        for (&(face_id, _), (result, _)) in needed_faces.iter().zip(measured_faces) {
-            faces.insert(face_id, result);
-        }
-        let witness_slice = pass.face_slice();
-        WitnessInput {
-            owners: &self.owners,
-            edges: &edges,
-            pass: &pass,
-            eval: Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &witness_slice,
-            },
-            placements: &placements,
-        }
-        .run(&mut faces)?;
-        if let Some(limit) = ctx.resource_refusal() {
-            return Err(limit.into());
-        }
-
-        let mut face_out: Vec<FaceMeasures> = face_rows
-            .iter()
-            .filter_map(|id| faces.get(id))
-            .filter(|result| filter_matches(selection, result))
-            .map(|result| result.row.clone())
-            .collect();
-        let mut edge_out: Vec<EdgeMeasures> = edge_rows
-            .iter()
-            .filter_map(|id| edges.get(id))
-            .map(|geometry| geometry.row(&self.owners, self.input.fidelity))
-            .collect();
-        let bodies = BodyInput {
-            owners: &self.owners,
-            faces: &faces,
-            edges: &edges,
-            origins: &flux_origins,
-            placements: &placements,
-            density: self.options.density,
-        };
-        let mut body_out: Vec<BodyMeasures> =
-            body_rows.iter().map(|body| bodies.row(body)).collect();
+        let SubsetMeasures {
+            mut body_out,
+            mut face_out,
+            mut edge_out,
+            mut surface_out,
+            faces,
+        } = subset;
         if !body_out.is_empty() {
             let visibility = crate::visibility::bodies(self.input.ir, selection, ctx)?;
             for row in &mut body_out {
@@ -766,20 +633,13 @@ impl<'ir> Measurer<'ir> {
             let placement = RowPlacement::Occurrence {
                 occurrence: space.report.occurrence.clone(),
             };
-            for row in &mut body_out {
-                row.placement = placement.clone();
-            }
-            for row in &mut face_out {
-                row.placement = placement.clone();
-            }
-            for row in &mut edge_out {
-                row.placement = placement.clone();
-            }
-            for row in &mut surface_out {
-                if row.placement == (RowPlacement::Model {}) {
-                    row.placement = placement.clone();
-                }
-            }
+            stamp_placement(
+                &placement,
+                &mut body_out,
+                &mut face_out,
+                &mut edge_out,
+                &mut surface_out,
+            );
         }
 
         let rows = Rows {
@@ -794,7 +654,7 @@ impl<'ir> Measurer<'ir> {
         };
         let document = Self::document(
             &rows,
-            &faces,
+            orientation_of_faces(&faces),
             &pass,
             [
                 if body_level {
@@ -815,6 +675,556 @@ impl<'ir> Measurer<'ir> {
                 },
             ],
         );
+        self.finish_report(
+            space.map(|space| space.report),
+            body_out,
+            face_out,
+            edge_out,
+            surface_out,
+            document,
+        )
+    }
+
+    fn measure_instances(
+        &self,
+        ctx: &DecodeContext<'_>,
+        selection: &Selection,
+        instances: Result<
+            Vec<crate::instances::PlacedInstance<'ir>>,
+            crate::instances::EnumerationFailure,
+        >,
+        body_level: bool,
+        face_rows: &BTreeSet<&'ir str>,
+        edge_rows: &BTreeSet<&'ir str>,
+    ) -> Result<MeasureReport, MeasureError> {
+        type PlacementKey<'a> = (&'a str, [[u64; 4]; 3]);
+        struct BodySelection<'a> {
+            body: &'a cadmpeg_ir::topology::Body,
+            body_rows: Vec<&'a cadmpeg_ir::topology::Body>,
+            face_rows: BTreeSet<&'a str>,
+            edge_rows: BTreeSet<&'a str>,
+            surface_ids: BTreeSet<&'a str>,
+            needed_faces: BTreeSet<&'a str>,
+            needed_edges: BTreeSet<&'a str>,
+        }
+
+        let enumerated = match instances {
+            Ok(enumerated) => enumerated,
+            Err(failure) => {
+                let unplaced =
+                    Unavailable::new(failure.reason, failure.entity.as_deref(), failure.message);
+                let pass = self.pass_items(0, "measurement pass allowance")?;
+                let rows = Rows {
+                    bodies: &[],
+                    faces: &[],
+                    edges: &[],
+                    surfaces: &[],
+                    body_level,
+                    unplaced: Some(&unplaced),
+                };
+                let document = Self::document(&rows, DocumentOrientation::default(), &pass, [0, 0]);
+                return self.finish_report(
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    document,
+                );
+            }
+        };
+
+        let all_edges = selection.all_edges || selection.edges.is_empty();
+        let selected_surfaces: BTreeSet<&str> = selection
+            .surfaces
+            .iter()
+            .map(cadmpeg_ir::ids::SurfaceId::as_str)
+            .collect();
+        let face_level = selection.face_level();
+        let edge_level = selection.edge_level();
+        let surface_level = selection.surface_level();
+
+        let key_of = |body: &'ir str, transform: &Transform| -> PlacementKey<'ir> {
+            (
+                body,
+                transform.affine_rows().map(|row| row.map(f64::to_bits)),
+            )
+        };
+
+        let mut per_body: FastMap<&'ir str, BodySelection<'ir>> = fast_map();
+        let mut unique_keys: Vec<(PlacementKey<'ir>, Transform)> = Vec::new();
+        let mut seen_keys: FastMap<PlacementKey<'ir>, usize> = fast_map();
+        let mut total_items = 0_usize;
+
+        for instance in &enumerated {
+            let body_id = instance.body.as_str();
+            let selection_for_body = match per_body.entry(body_id) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let Some(body) = self.owners.body(body_id) else {
+                        continue;
+                    };
+                    let body_faces: BTreeSet<&'ir str> = if face_level {
+                        self.owners
+                            .body_faces(body_id)
+                            .filter(|id| face_rows.contains(id))
+                            .collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    let body_edges: BTreeSet<&'ir str> = if edge_level {
+                        self.owners
+                            .body_edges(body_id)
+                            .filter(|id| {
+                                edge_rows.contains(id)
+                                    || (all_edges
+                                        || selection
+                                            .edges
+                                            .iter()
+                                            .any(|selected| selected.as_str() == *id))
+                            })
+                            .collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    let body_surfaces: BTreeSet<&'ir str> = if surface_level {
+                        self.owners
+                            .body_faces(body_id)
+                            .filter_map(|face_id| self.owners.face(face_id))
+                            .map(|face| face.surface.as_str())
+                            .filter(|surface| selected_surfaces.contains(surface))
+                            .collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    let body_vec = if body_level { vec![body] } else { Vec::new() };
+                    let (needed_faces, needed_edges) =
+                        self.needed_entities(&body_vec, &body_faces, &body_edges);
+                    entry.insert(BodySelection {
+                        body,
+                        body_rows: body_vec,
+                        face_rows: body_faces,
+                        edge_rows: body_edges,
+                        surface_ids: body_surfaces,
+                        needed_faces,
+                        needed_edges,
+                    })
+                }
+            };
+            let has_work = !selection_for_body.body_rows.is_empty()
+                || !selection_for_body.face_rows.is_empty()
+                || !selection_for_body.edge_rows.is_empty()
+                || !selection_for_body.surface_ids.is_empty();
+            if !has_work {
+                continue;
+            }
+            let key = key_of(body_id, &instance.placement);
+            if let std::collections::hash_map::Entry::Vacant(entry) = seen_keys.entry(key) {
+                let items =
+                    selection_for_body.needed_faces.len() + selection_for_body.needed_edges.len();
+                total_items = total_items.checked_add(items).ok_or_else(|| {
+                    ResourceLimit::budget_exceeded(
+                        ResourceDimension::Entities,
+                        0,
+                        u64::MAX,
+                        0,
+                        "measurement pass allowance",
+                    )
+                })?;
+                entry.insert(unique_keys.len());
+                unique_keys.push((key, instance.placement));
+            }
+        }
+
+        let pass = self.pass_items(total_items, "measurement pass allowance")?;
+        let mut templates: Vec<SubsetMeasures<'ir>> = Vec::with_capacity(unique_keys.len());
+        for ((body_id, _), occ_transform) in &unique_keys {
+            let spec = &per_body[body_id];
+            let (body_composed, placement) =
+                compose_body_placement(spec.body, Some(occ_transform))?;
+            let mut composed = crate::fast_map_with_capacity(1);
+            composed.insert(*body_id, body_composed);
+            let mut placements = crate::fast_map_with_capacity(1);
+            placements.insert(*body_id, placement);
+            let scope = BTreeSet::from([*body_id]);
+            let subset = self.measure_subset(
+                ctx,
+                &pass,
+                SubsetInput {
+                    selection,
+                    body_rows: &spec.body_rows,
+                    face_rows: &spec.face_rows,
+                    edge_rows: &spec.edge_rows,
+                    needed_faces: spec.needed_faces.clone(),
+                    needed_edges: spec.needed_edges.clone(),
+                    surface_ids: spec.surface_ids.clone(),
+                    surface_scope: Some(&scope),
+                    placed: true,
+                    composed: &composed,
+                    placements: &placements,
+                    edge_body_override: Some(*body_id),
+                    reads: None,
+                },
+            )?;
+            templates.push(subset);
+        }
+
+        let mut body_out = Vec::new();
+        let mut face_out = Vec::new();
+        let mut edge_out = Vec::new();
+        let mut surface_out = Vec::new();
+        let mut emitted_surfaces: BTreeSet<&'ir str> = BTreeSet::new();
+        let mut orientation_sets = OrientationSets::default();
+
+        for instance in &enumerated {
+            let body_id = instance.body.as_str();
+            let key = key_of(body_id, &instance.placement);
+            let Some(&index) = seen_keys.get(&key) else {
+                continue;
+            };
+            let template = &templates[index];
+            let placement = RowPlacement::Instance {
+                chain: instance
+                    .chain
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+                    .collect(),
+            };
+            let mut bodies = template.body_out.clone();
+            for row in &mut bodies {
+                row.placement = placement.clone();
+                if row.visible != Some(false) {
+                    row.visible = crate::visibility::body_instance(
+                        self.input.ir,
+                        instance.body,
+                        &instance.chain,
+                        ctx,
+                    )?;
+                }
+            }
+            let mut faces = template.face_out.clone();
+            let mut edges = template.edge_out.clone();
+            let mut surfaces = template.surface_out.clone();
+            for surface in &surfaces {
+                if let Some(id) = self.owners.surface(&surface.surface) {
+                    emitted_surfaces.insert(id.id.as_str());
+                }
+            }
+            stamp_placement(&placement, &mut [], &mut faces, &mut edges, &mut surfaces);
+            body_out.extend(bodies);
+            face_out.extend(faces);
+            edge_out.extend(edges);
+            surface_out.extend(surfaces);
+            orientation_sets.record(&template.faces);
+        }
+
+        if surface_level {
+            let empty_scope: BTreeSet<&'ir str> = BTreeSet::new();
+            let empty_composed: FastMap<&'ir str, Option<Transform>> = fast_map();
+            let empty_placements: FastMap<&'ir str, Outcome<Placement>> = fast_map();
+            let unused = SurfaceInput {
+                owners: &self.owners,
+                fidelity: self.input.fidelity,
+                faces: &self.input.ir.geometry.faces,
+                scope: Some(&empty_scope),
+                transform: &|body: &str| empty_composed.get(body).copied().flatten(),
+                placement: &|body: Option<&str>| {
+                    body.and_then(|body| empty_placements.get(body))
+                        .cloned()
+                        .unwrap_or(Ok(Placement::identity()))
+                },
+            };
+            for id in selected_surfaces {
+                if !emitted_surfaces.contains(id) {
+                    if let Some(surface) = self.owners.surface(id) {
+                        surface_out.push(unused.row(surface)?);
+                    }
+                }
+            }
+        }
+
+        let rows = Rows {
+            bodies: &body_out,
+            faces: &face_out,
+            edges: &edge_out,
+            surfaces: &surface_out,
+            body_level,
+            unplaced: None,
+        };
+        let counts = if body_level {
+            [
+                body_out.iter().map(|body| *body.faces()).sum(),
+                body_out.iter().map(|body| *body.edges()).sum(),
+            ]
+        } else {
+            [face_out.len(), edge_out.len()]
+        };
+        let document = Self::document(&rows, orientation_sets.finish(), &pass, counts);
+        self.finish_report(None, body_out, face_out, edge_out, surface_out, document)
+    }
+
+    fn measure_subset(
+        &self,
+        ctx: &DecodeContext<'_>,
+        pass: &PassAllowance,
+        input: SubsetInput<'_, 'ir>,
+    ) -> Result<SubsetMeasures<'ir>, MeasureError> {
+        let SubsetInput {
+            selection,
+            body_rows,
+            face_rows,
+            edge_rows,
+            mut needed_faces,
+            needed_edges,
+            surface_ids,
+            surface_scope,
+            placed,
+            composed,
+            placements,
+            edge_body_override,
+            reads,
+        } = input;
+        let geometry = &self.input.ir.geometry;
+        let placement_of = |body: Option<&str>| -> Outcome<Placement> {
+            body.and_then(|body| placements.get(body))
+                .cloned()
+                .unwrap_or(Ok(Placement::identity()))
+        };
+
+        let surfaces = SurfaceInput {
+            owners: &self.owners,
+            fidelity: self.input.fidelity,
+            faces: &geometry.faces,
+            scope: surface_scope,
+            transform: &|body: &str| composed.get(body).copied().flatten(),
+            placement: &placement_of,
+        };
+        let mut surface_out: Vec<SurfaceMeasures> = Vec::new();
+        for id in surface_ids.into_iter().filter(|_| placed) {
+            if let Some(surface) = self.owners.surface(id) {
+                surface_out.push(surfaces.row(surface)?);
+            }
+        }
+
+        let owners = &self.owners;
+        let index = &self.owners.index;
+        let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
+            .into_iter()
+            .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .collect();
+        let measured_edges = measured_in_order(
+            ctx,
+            pass,
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
+            &needed_edges,
+            |ctx, slice, &(edge_id, edge)| {
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: slice,
+                };
+                let placement =
+                    placement_of(edge_body_override.or_else(|| owners.edge_body(edge_id)));
+                measure_edge(&eval, owners, edge, &placement, Work::Row)
+            },
+        )?;
+        let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
+            crate::fast_map_with_capacity(needed_edges.len());
+        for (&(edge_id, _), (geometry, _)) in needed_edges.iter().zip(measured_edges) {
+            edges.insert(edge_id, geometry);
+        }
+
+        let flux_bodies: BTreeSet<&'ir str> = needed_faces
+            .iter()
+            .filter_map(|face| self.owners.face(face))
+            .filter_map(|face| self.owners.face_body(face))
+            .collect();
+        let mut flux_origins: FastMap<&'ir str, cadmpeg_ir::math::Point3> =
+            crate::fast_map_with_capacity(flux_bodies.len());
+        for id in flux_bodies {
+            flux_origins.insert(id, self.flux_origin(id, &edges, &placement_of(Some(id))));
+        }
+        let fidelity = self.input.fidelity;
+        let measure_face = |need_flux: bool,
+                            ctx: &DecodeContext<'_>,
+                            slice: &ItemBudget<'_>,
+                            &(face_id, face): &(&'ir str, &'ir Face)| {
+            let body = owners.face_body(face);
+            let eval = Eval {
+                ctx,
+                index,
+                work: slice,
+            };
+            let input = FaceInput {
+                work: if face_rows.contains(face_id) {
+                    Work::Row
+                } else {
+                    Work::Body
+                },
+                owners,
+                edges: &edges,
+                fidelity,
+                body,
+                placement: placement_of(body),
+                flux_origin: body
+                    .filter(|_| need_flux)
+                    .and_then(|body| flux_origins.get(body).copied()),
+            };
+            input.measure(&eval, face)
+        };
+        let workers = cadmpeg_core::parallelism();
+        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
+            crate::fast_map_with_capacity(needed_faces.len());
+        for body in body_rows {
+            let id = body.id.as_str();
+            let Some(&body_reads) = reads.and_then(|reads| reads.get(id)) else {
+                continue;
+            };
+            if body_reads.every {
+                continue;
+            }
+            let body_faces: Vec<(&'ir str, &'ir Face)> = owners
+                .body_faces(id)
+                .filter(|face_id| needed_faces.remove(face_id))
+                .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
+                .collect();
+            let cut = FaceCut::new(body_reads, owners, &edges, body, &body_faces);
+            let measured = measured_until(
+                ctx,
+                pass,
+                ItemKind::Face,
+                workers,
+                &body_faces,
+                |ctx, slice, item| measure_face(cut.needs_flux(item.1), ctx, slice, item),
+                cut.clone(),
+            )?;
+            let cut = cut.read_all(
+                body_faces
+                    .iter()
+                    .zip(measured.iter().map(|(result, _)| result)),
+            );
+            let read = measured.len();
+            for (&(face_id, _), (result, _)) in body_faces.iter().zip(measured) {
+                faces.insert(face_id, result);
+            }
+            if read < body_faces.len() && !cut.witnessed().is_empty() {
+                measure_witness_neighbourhood(
+                    owners,
+                    &edges,
+                    cut.witnessed(),
+                    &mut faces,
+                    |missing| {
+                        let measured = measured_until(
+                            ctx,
+                            pass,
+                            ItemKind::Face,
+                            workers,
+                            missing,
+                            |ctx, slice, item| {
+                                measure_face(cut.needs_flux(item.1), ctx, slice, item)
+                            },
+                            Every,
+                        )?;
+                        Ok(measured.into_iter().map(|(result, _)| result).collect())
+                    },
+                )?;
+            }
+            if read < body_faces.len() && cut.needs_closure() {
+                let placement = placement_of(Some(id)).ok();
+                let remaining: Vec<_> = body_faces[read..]
+                    .iter()
+                    .copied()
+                    .filter(|(id, _)| !faces.contains_key(id))
+                    .filter(|(_, face)| {
+                        placement
+                            .is_some_and(|body| crate::face::can_open_shell(owners, face, body))
+                    })
+                    .collect();
+                let measured = measured_in_order(
+                    ctx,
+                    pass,
+                    ItemKind::Face,
+                    workers,
+                    &remaining,
+                    |ctx, slice, item| measure_face(false, ctx, slice, item),
+                )?;
+                for (&(id, _), (result, _)) in remaining.iter().zip(measured) {
+                    faces.insert(id, result);
+                }
+            }
+        }
+        let needed_faces: Vec<(&'ir str, &'ir Face)> =
+            faces_by_inverted_boundary(owners, &needed_faces)
+                .into_iter()
+                .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
+                .collect();
+        let measured_faces = measured_in_order(
+            ctx,
+            pass,
+            ItemKind::Face,
+            workers,
+            &needed_faces,
+            |ctx, slice, item| measure_face(true, ctx, slice, item),
+        )?;
+        for (&(face_id, _), (result, _)) in needed_faces.iter().zip(measured_faces) {
+            faces.insert(face_id, result);
+        }
+        let witness_slice = pass.face_slice();
+        WitnessInput {
+            owners: &self.owners,
+            edges: &edges,
+            pass,
+            eval: Eval {
+                ctx,
+                index: &self.owners.index,
+                work: &witness_slice,
+            },
+            placements,
+        }
+        .run(&mut faces)?;
+        if let Some(limit) = ctx.resource_refusal() {
+            return Err(limit.into());
+        }
+
+        let face_out: Vec<FaceMeasures> = face_rows
+            .iter()
+            .filter_map(|id| faces.get(id))
+            .filter(|result| filter_matches(selection, result))
+            .map(|result| result.row.as_ref().clone())
+            .collect();
+        let edge_out: Vec<EdgeMeasures> = edge_rows
+            .iter()
+            .filter_map(|id| edges.get(id))
+            .map(|geometry| geometry.row(&self.owners, self.input.fidelity))
+            .collect();
+        let bodies = BodyInput {
+            owners: &self.owners,
+            faces: &faces,
+            edges: &edges,
+            origins: &flux_origins,
+            placements,
+            density: self.options.density,
+        };
+        let body_out: Vec<BodyMeasures> = body_rows.iter().map(|body| bodies.row(body)).collect();
+        Ok(SubsetMeasures {
+            body_out,
+            face_out,
+            edge_out,
+            surface_out,
+            faces,
+        })
+    }
+
+    fn finish_report(
+        &self,
+        occurrence: Option<crate::report::OccurrenceMeasures>,
+        body_out: Vec<BodyMeasures>,
+        face_out: Vec<FaceMeasures>,
+        edge_out: Vec<EdgeMeasures>,
+        surface_out: Vec<SurfaceMeasures>,
+        document: DocumentMeasures,
+    ) -> Result<MeasureReport, MeasureError> {
         let mut caveats = Vec::new();
         if self.input.fidelity.is_none() {
             caveats.push(Caveat::new(
@@ -838,7 +1248,7 @@ impl<'ir> Measurer<'ir> {
                 .note("the document's scope holds no model class, so the pass measured no body")]
         };
         let report = MeasureReport {
-            occurrence: space.map(|space| space.report),
+            occurrence,
             tolerances: ReportTolerances {
                 linear: self.input.ir.tolerances.linear.get(),
                 angular: self.input.ir.tolerances.angular.get(),
@@ -865,6 +1275,14 @@ impl<'ir> Measurer<'ir> {
     fn pass(&self, operation: &'static str) -> Result<PassAllowance, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
         let items = geometry.faces.len() + geometry.edges.len();
+        self.pass_items(items, operation)
+    }
+
+    fn pass_items(
+        &self,
+        items: usize,
+        operation: &'static str,
+    ) -> Result<PassAllowance, ResourceLimit> {
         let allowance = self.options.work.pass_allowance(items).ok_or_else(|| {
             ResourceLimit::budget_exceeded(
                 ResourceDimension::Entities,
@@ -890,13 +1308,9 @@ impl<'ir> Measurer<'ir> {
         Ok(placements)
     }
 
-    /// The faces of the shell of a face whose region may rest on its
-    /// declared orientation: their witnesses read the whole shell. A face
-    /// on a plane, cylinder or cone has none.
-    fn witness_shell(&self, face: &str) -> Vec<&'ir str> {
-        let Some(face) = self.owners.face(face) else {
-            return Vec::new();
-        };
+    /// A face whose region may rest on its declared orientation needs witnesses from its whole shell.
+    fn witness_shell(&self, face: &str) -> Option<&'ir cadmpeg_ir::ids::ShellId> {
+        let face = self.owners.face(face)?;
         let settled = self
             .owners
             .surface(face.surface.as_str())
@@ -910,14 +1324,7 @@ impl<'ir> Measurer<'ir> {
                     )
                 )
             });
-        if settled {
-            return Vec::new();
-        }
-        self.owners
-            .stated_shell_faces(&face.shell)
-            .iter()
-            .map(|face| face.id.as_str())
-            .collect()
+        (!settled).then_some(&face.shell)
     }
 
     /// The reference point of a body's fluxes: the centre of the box of its
@@ -1078,7 +1485,7 @@ impl<'ir> Measurer<'ir> {
 
     fn document(
         rows: &Rows<'_>,
-        face_results: &FastMap<&'ir str, FaceResult<'ir>>,
+        orientation: DocumentOrientation,
         pass: &PassAllowance,
         counts: [usize; 2],
     ) -> DocumentMeasures {
@@ -1122,42 +1529,6 @@ impl<'ir> Measurer<'ir> {
             ),
             _ => (None, None, None),
         };
-        let mut orientation = DocumentOrientation::default();
-        let mut face_ids: Vec<&&str> = face_results.keys().collect();
-        face_ids.sort();
-        for id in face_ids {
-            let Some(result) = face_results.get(*id) else {
-                continue;
-            };
-            let face = &result.row;
-            match (
-                face.orientation.consistent,
-                face.orientation.loop_normal,
-                result.verdict,
-            ) {
-                (_, _, Verdict::Conflict | Verdict::Contradicted) => {}
-                (Some(false), NormalReading::Mixed, _) => {
-                    orientation.mixed.push(face.face.clone());
-                }
-                (Some(false), _, _) => orientation.inconsistent.push(face.face.clone()),
-                _ => {}
-            }
-            match result.verdict {
-                Verdict::Unconfirmed => orientation.unconfirmed.push(face.face.clone()),
-                Verdict::Conflict | Verdict::Contradicted => {
-                    orientation.conflict.push(face.face.clone());
-                }
-                Verdict::Settled | Verdict::Confirmed => {}
-            }
-            if face.measures.loops.iter().any(|entry| {
-                matches!(
-                    entry.listed_order,
-                    Some(ListedOrder::Reversed | ListedOrder::Other)
-                )
-            }) {
-                orientation.ring_order.push(face.face.clone());
-            }
-        }
         DocumentMeasures {
             bodies: bodies.len(),
             faces: counts[0],
@@ -1173,6 +1544,147 @@ impl<'ir> Measurer<'ir> {
                 used: pass.used(),
                 exhausted: pass.exhausted(),
             },
+        }
+    }
+}
+
+struct SubsetInput<'a, 'ir> {
+    selection: &'a Selection,
+    body_rows: &'a [&'ir cadmpeg_ir::topology::Body],
+    face_rows: &'a BTreeSet<&'ir str>,
+    edge_rows: &'a BTreeSet<&'ir str>,
+    needed_faces: BTreeSet<&'ir str>,
+    needed_edges: BTreeSet<&'ir str>,
+    surface_ids: BTreeSet<&'a str>,
+    surface_scope: Option<&'a BTreeSet<&'ir str>>,
+    placed: bool,
+    composed: &'a FastMap<&'ir str, Option<Transform>>,
+    placements: &'a FastMap<&'ir str, Outcome<Placement>>,
+    edge_body_override: Option<&'ir str>,
+    reads: Option<&'a BTreeMap<&'a str, BodyReads>>,
+}
+
+struct SubsetMeasures<'ir> {
+    body_out: Vec<BodyMeasures>,
+    face_out: Vec<FaceMeasures>,
+    edge_out: Vec<EdgeMeasures>,
+    surface_out: Vec<SurfaceMeasures>,
+    faces: FastMap<&'ir str, FaceResult<'ir>>,
+}
+
+#[derive(Default)]
+struct OrientationSets {
+    inconsistent: BTreeSet<String>,
+    mixed: BTreeSet<String>,
+    unconfirmed: BTreeSet<String>,
+    conflict: BTreeSet<String>,
+    ring_order: BTreeSet<String>,
+}
+
+impl OrientationSets {
+    fn record(&mut self, face_results: &FastMap<&str, FaceResult<'_>>) {
+        for result in face_results.values() {
+            let face = &result.row;
+            match (
+                face.orientation.consistent,
+                face.orientation.loop_normal,
+                result.verdict,
+            ) {
+                (_, _, Verdict::Conflict | Verdict::Contradicted) => {}
+                (Some(false), NormalReading::Mixed, _) => {
+                    self.mixed.insert(face.face.clone());
+                }
+                (Some(false), _, _) => {
+                    self.inconsistent.insert(face.face.clone());
+                }
+                _ => {}
+            }
+            match result.verdict {
+                Verdict::Unconfirmed => {
+                    self.unconfirmed.insert(face.face.clone());
+                }
+                Verdict::Conflict | Verdict::Contradicted => {
+                    self.conflict.insert(face.face.clone());
+                }
+                Verdict::Settled | Verdict::Confirmed => {}
+            }
+            if face.measures.loops.iter().any(|entry| {
+                matches!(
+                    entry.listed_order,
+                    Some(ListedOrder::Reversed | ListedOrder::Other)
+                )
+            }) {
+                self.ring_order.insert(face.face.clone());
+            }
+        }
+    }
+
+    fn finish(self) -> DocumentOrientation {
+        DocumentOrientation {
+            inconsistent: self.inconsistent.into_iter().collect(),
+            mixed: self.mixed.into_iter().collect(),
+            unconfirmed: self.unconfirmed.into_iter().collect(),
+            conflict: self.conflict.into_iter().collect(),
+            ring_order: self.ring_order.into_iter().collect(),
+        }
+    }
+}
+
+fn orientation_of_faces(face_results: &FastMap<&str, FaceResult<'_>>) -> DocumentOrientation {
+    let mut sets = OrientationSets::default();
+    sets.record(face_results);
+    sets.finish()
+}
+
+fn compose_body_placement(
+    body: &cadmpeg_ir::topology::Body,
+    world: Option<&Transform>,
+) -> Result<(Option<Transform>, Outcome<Placement>), ResourceLimit> {
+    let placed = match (world, body.transform) {
+        (None, transform) => Ok(transform),
+        (Some(world), transform) => world
+            .compose(transform.unwrap_or_else(Transform::identity))
+            .map(Some),
+    };
+    let composed = placed
+        .as_ref()
+        .ok()
+        .copied()
+        .flatten()
+        .filter(|transform| *transform != Transform::identity());
+    let placement = match placed {
+        Ok(Some(transform)) => settle(Placement::of(transform))?,
+        Ok(None) => Ok(Placement::identity()),
+        Err(_) => Err(Missing {
+            reason: crate::reason::UnavailableReason::PlacementNonFinite,
+            entity: Some(body.id.as_str().to_owned()),
+            message: "the occurrence placement and the body transform do not \
+                      compose to a finite placement"
+                .to_owned(),
+        }),
+    };
+    Ok((composed, placement))
+}
+
+fn stamp_placement(
+    placement: &RowPlacement,
+    body_out: &mut [BodyMeasures],
+    face_out: &mut [FaceMeasures],
+    edge_out: &mut [EdgeMeasures],
+    surface_out: &mut [SurfaceMeasures],
+) {
+    for row in body_out {
+        row.placement = placement.clone();
+    }
+    for row in face_out {
+        row.placement = placement.clone();
+    }
+    for row in edge_out {
+        row.placement = placement.clone();
+    }
+    for row in surface_out {
+        if row.placement == (RowPlacement::Model {}) {
+            row.placement = placement.clone();
         }
     }
 }
@@ -1312,6 +1824,38 @@ mod tests {
 
     use crate::owners::Owners;
     use crate::test_support::builders::Builder;
+
+    #[test]
+    fn selected_ruled_faces_need_their_whole_shell() {
+        use super::{MeasureInput, MeasureOptions, Measurer};
+        use crate::select::Selection;
+
+        let ir = crate::integration_tests::procedural::ruled_cube();
+        let measurer = Measurer::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let faces = &ir.geometry.faces;
+        let expected: BTreeSet<_> = faces.iter().map(|face| face.id.as_str()).collect();
+        for count in [1, 2, faces.len()] {
+            let rows = measurer
+                .resolve_rows(&Selection {
+                    faces: faces
+                        .iter()
+                        .take(count)
+                        .map(|face| face.id.clone())
+                        .collect(),
+                    ..Selection::default()
+                })
+                .unwrap();
+            assert_eq!(rows.face_rows.len(), count);
+            assert_eq!(rows.needed_faces, expected);
+        }
+    }
 
     #[test]
     fn procedural_carriers_follow_selected_rows() {

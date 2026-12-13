@@ -89,6 +89,33 @@ fn parse_radius(text: &str) -> Result<RadiusArg, String> {
     })
 }
 
+/// Evaluation, configuration, and stale-state selection.
+#[derive(Debug, Args)]
+pub(crate) struct HistoryArgs {
+    /// Measure the stored evaluation ID: an exact id or a unique id suffix.
+    #[arg(long, value_name = "ID", conflicts_with = "config")]
+    pub(crate) evaluation: Option<String>,
+    /// Measure the configuration CONFIG: an exact id, a unique name, or a
+    /// unique id suffix.
+    #[arg(long, value_name = "CONFIG")]
+    pub(crate) config: Option<String>,
+    /// Scope of `--config`: an exact product-definition id, a unique name,
+    /// or a unique id suffix.
+    #[arg(long, value_name = "SCOPE", requires = "config")]
+    pub(crate) scope: Option<String>,
+    /// Exit 1 when the measured state is not current. Without `--evaluation`
+    /// or `--config`, exit 1 when any current state is not current.
+    #[arg(long)]
+    pub(crate) reject_stale: bool,
+}
+
+impl HistoryArgs {
+    /// Whether the command reads design records.
+    pub(crate) fn needs_design(&self) -> bool {
+        self.evaluation.is_some() || self.config.is_some() || self.reject_stale
+    }
+}
+
 /// What `measure` measures.
 #[derive(Debug, Args)]
 pub(crate) struct SelectionArgs {
@@ -115,6 +142,11 @@ pub(crate) struct SelectionArgs {
     /// more than once.
     #[arg(long = "occurrence", value_name = "ID")]
     occurrence: Vec<String>,
+    /// Enumerate every placed instance of the root definition's bodies
+    /// (and unlisted bodies), placing each by its own transform and then
+    /// by its occurrence chain from the root.
+    #[arg(long, conflicts_with = "occurrence")]
+    instances: bool,
     /// Print a row for every face in scope.
     #[arg(long = "faces")]
     all_faces: bool,
@@ -226,6 +258,7 @@ impl SelectionArgs {
             surfaces,
             occurrence,
             occurrence_above,
+            instances: self.instances,
             all_faces: self.all_faces,
             all_edges: self.all_edges,
             face_filter: FaceFilter {
@@ -291,27 +324,25 @@ fn resolve_each<'a, T: Clone + 'a>(
     errors: &mut Vec<String>,
 ) -> Vec<T> {
     let mut resolved = Vec::new();
+    let mut all = None;
     for request in requests {
-        let indexed = ids
-            .clone()
-            .enumerate()
-            .map(|(index, id)| (Some(name(id)), index));
+        let indexed = ids.clone().map(|id| (Some(name(id)), id));
         match resolve_one(request, indexed) {
-            Ok(index) => {
-                if let Some(id) = ids.clone().nth(index) {
-                    resolved.push(id.clone());
-                }
-            }
+            Ok(id) => resolved.push(id.clone()),
             Err(ResolveError::Ambiguous(matches)) => {
                 errors.push(ambiguous_message(request, arena, &matches));
             }
             Err(ResolveError::Missing) => {
-                let all: Vec<String> = ids.clone().map(|id| name(id).to_owned()).collect();
+                let all = all.get_or_insert_with(|| {
+                    ids.clone()
+                        .map(|id| name(id).to_owned())
+                        .collect::<Vec<_>>()
+                });
                 errors.push(miss_id_message(
                     arena,
                     request,
                     cadmpeg_core::decode::u64_from_index(all.len()),
-                    &all,
+                    all,
                 ));
             }
         }

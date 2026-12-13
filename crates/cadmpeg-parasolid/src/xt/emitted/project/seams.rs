@@ -264,6 +264,7 @@ pub fn synthesize_cylinder_seams(
         .map(|curve| (&curve.id, curve))
         .collect::<HashMap<_, _>>();
     let mut candidates = Vec::new();
+    let mut rings = Vec::new();
     for face in faces {
         let Some(surface) = surfaces.get(&face.surface) else {
             continue;
@@ -328,35 +329,36 @@ pub fn synthesize_cylinder_seams(
             })
             .flatten()
         };
-        let Some([pa, pb]) = ring_seam_points(
-            [circle_a, circle_b],
-            [pinned(ea), pinned(eb)],
-            *cylinder_surface.frame().axis().as_raw(),
-            ref_direction,
-        ) else {
-            continue;
-        };
+        rings.push(SeamRings {
+            vertices: [start_a.clone(), start_b.clone()],
+            circles: [circle_a, circle_b],
+            stored: [pinned(ea), pinned(eb)],
+            axis: *cylinder_surface.frame().axis().as_raw(),
+            reference: ref_direction,
+        });
         candidates.push((
             face.id.clone(),
             a.id.clone(),
             b.id.clone(),
             ca.id.clone(),
             cb.id.clone(),
-            [
-                (start_a.clone(), pinned(ea).is_some()),
-                (start_b.clone(), pinned(eb).is_some()),
-            ],
-            pa,
-            pb,
         ));
     }
 
     let mut seams = CylinderSeams::default();
-    for (face_id, loop_a, loop_b, circle_a, circle_b, ring_vertices, pa, pb) in candidates {
-        let [(vertex_a, pinned_a), (vertex_b, pinned_b)] = ring_vertices;
-        for (vertex_id, position, pinned) in [(&vertex_a, pa, pinned_a), (&vertex_b, pb, pinned_b)]
+    let mut moved = std::collections::HashSet::new();
+    let placed = place_ring_seams(&rings);
+    for ((face_id, loop_a, loop_b, circle_a, circle_b), (ring, seam)) in
+        candidates.into_iter().zip(rings.iter().zip(placed))
+    {
+        let Some([pa, pb]) = seam else {
+            continue;
+        };
+        let [vertex_a, vertex_b] = ring.vertices.clone();
+        let [stored_a, stored_b] = ring.stored.map(|stored| stored.is_some());
+        for (vertex_id, position, pinned) in [(&vertex_a, pa, stored_a), (&vertex_b, pb, stored_b)]
         {
-            if pinned {
+            if pinned || !moved.insert(vertex_id.clone()) {
                 continue;
             }
             let Some(point_id) = vertices
@@ -504,6 +506,77 @@ pub fn synthesize_cylinder_seams(
         seams.steps.push(SeamStep::RemoveLoop(loop_b));
     }
     Ok(seams)
+}
+
+/// The rings of a two-ring cylinder face that its seam joins.
+struct SeamRings<K> {
+    /// The vertex of each ring.
+    vertices: [K; 2],
+    /// The center and radius of each ring circle.
+    circles: [(cadmpeg_ir::math::Point3, f64); 2],
+    /// The position of each ring vertex that another edge also bounds.
+    stored: [Option<cadmpeg_ir::math::Point3>; 2],
+    /// The cylinder axis.
+    axis: cadmpeg_ir::math::Vector3,
+    /// The cylinder reference direction.
+    reference: cadmpeg_ir::math::Vector3,
+}
+
+/// The seam points of each face of `faces`, in the same order.
+///
+/// Faces that share a ring vertex share the position of that vertex. A face
+/// takes its seam after a face that shares a ring vertex with it, and its
+/// seam runs through the position that this face gave the vertex. A face
+/// with no such vertex starts with a face that has a stored ring vertex, or
+/// else with the first face.
+fn place_ring_seams<K: Eq + std::hash::Hash>(
+    faces: &[SeamRings<K>],
+) -> Vec<Option<[cadmpeg_ir::math::Point3; 2]>> {
+    let mut sharing = HashMap::<&K, Vec<usize>>::new();
+    for (index, face) in faces.iter().enumerate() {
+        for vertex in &face.vertices {
+            sharing.entry(vertex).or_default().push(index);
+        }
+    }
+    let mut placed = HashMap::<&K, cadmpeg_ir::math::Point3>::new();
+    let mut seams = vec![None; faces.len()];
+    let mut queued = vec![false; faces.len()];
+    let mut queue = std::collections::VecDeque::new();
+    let stored_first = faces
+        .iter()
+        .enumerate()
+        .filter(|(_, face)| face.stored.iter().any(Option::is_some))
+        .map(|(index, _)| index)
+        .chain(0..faces.len());
+    for first in stored_first {
+        if queued[first] {
+            continue;
+        }
+        queued[first] = true;
+        queue.push_back(first);
+        while let Some(index) = queue.pop_front() {
+            let face = &faces[index];
+            let pinned = [0, 1].map(|slot| {
+                face.stored[slot].or_else(|| placed.get(&face.vertices[slot]).copied())
+            });
+            let seam = ring_seam_points(face.circles, pinned, face.axis, face.reference);
+            if let Some(points) = seam {
+                for (vertex, point) in face.vertices.iter().zip(points) {
+                    placed.entry(vertex).or_insert(point);
+                }
+            }
+            seams[index] = seam;
+            for vertex in &face.vertices {
+                for &next in sharing.get(vertex).into_iter().flatten() {
+                    if !queued[next] {
+                        queued[next] = true;
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+    }
+    seams
 }
 
 /// The seam points of a two-ring cylinder face, one on each ring circle.

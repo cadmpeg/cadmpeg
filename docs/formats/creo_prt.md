@@ -2015,18 +2015,16 @@ coordinates followed by `21`. Its split form stores two coordinates, `3a`, a
 six-byte body-local control payload, and two more coordinates at the bounded
 body end. The control payload does not occupy a coordinate slot.
 
-A placement-complete direct torus replay continues after `21` with the control
-bytes `b1 48 0a e3`, a twelve-slot local system, and two terminal radius
-scalars. Local-system support slots 0 through 8 use the first-coordinate lane;
-in slot 6, `28 b1 b2 b3 b4 b5 b6 b7` stores the negative IEEE-754 image `bf b1
-b2 b3 b4 b5 b6 b7`. Origin slots 9 through 11 use the positional row lane.
-Slots 0 through 2 and 6 through 8 are equal-scale orthogonal support
-directions; their normalized cross product is the torus axis. The origin is
-the torus center. The first terminal scalar is a positive major radius. The
-second is a nonzero signed minor radius; its magnitude is the analytic minor
-radius. The five-coordinate envelope independently satisfies the two-radius
-equation below. The local system and both radius scalars consume the remainder
-of the bounded body.
+A placement-complete positional type-26 row begins with an envelope ending in
+`e3`, followed by a twelve-slot local system and two terminal radius slots.
+Every local-system slot uses the first-coordinate lane before the positional row
+lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
+through 8 are equal-scale orthogonal support directions; their normalized cross
+product is the frame axis. The origin is the surface center. The two terminal
+radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
+`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
+of radius `radius2` when `radius1 = 0`. The local system and both radius slots
+consume the remainder of the bounded body.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2341,20 +2339,23 @@ positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there.
 
-The stateful plane scalar lane, which the compact rotation origin, the
-stateful standard envelope, and the support-frame origins share, also defines
-these tiny-magnitude literals. A three-byte form `<prefix> XX YY`
-reconstructs a double from `(byte0, XX, fill...)`.
+The surface-row frame lane and the stateful plane scalar lane share these
+tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
+double from `(byte0, XX, fill...)`.
 
 | Prefix | `byte0` | Fill                  |
 | ------ | ------- | --------------------- |
 | `1a`   | `3C`    | `YY` repeated 6 times |
 | `1b`   | `3C`    | `YY 00 00 00 00 00`   |
+| `1f`   | `3D`    | `YY` repeated 6 times |
 | `20`   | `3D`    | `YY 00 00 00 00 00`   |
 | `33`   | `BC`    | `YY` repeated 6 times |
 | `34`   | `BC`    | `YY 00 00 00 00 00`   |
+| `38`   | `BD`    | `YY` repeated 6 times |
 | `39`   | `BD`    | `YY 00 00 00 00 00`   |
 
+In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
+`36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
 `3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
 
@@ -5260,6 +5261,21 @@ nonzero and perpendicular. The local z axis is the datum normal, the local x
 axis is its in-plane reference direction, and the stored origin is the datum
 origin. Incomplete sibling `local_sys` fields do not compete with the complete
 frame.
+A class-923 feature that no rule above places instead uses its owned plane row
+of the `NovisGeom` namespace. The feature owns exactly one `NovisGeom` plane row
+whose identifier is unique in that namespace. A complete counted `srf_array`
+frame bounds the prototype's owning row.
+The prototype lies within that row's span, before the next row or frame end.
+A binding requires a complete counted frame and exactly one prototype in the row. The complete plane
+`local_sys` of the bound prototype supplies the datum origin, normal, and
+in-plane reference direction by the same rule as a visible first-instance
+plane row; a local system that this rule does not admit states no plane. A
+`NovisGeom` plane row without a prototype states only two scalar slots and no
+frame; the feature then states no plane. A `parent_table` of the feature, with
+its `creo:parents` option, names the parent features. It does not state how the plane depends on
+them, so the picks of the datum input stay unread.
+A class-923 feature that states no plane by these rules carries the loss
+`feature.datum-plane-unplaced`.
 
 For a linear section sweep, generated plane carriers parallel to the section normal bound the sweep axially. Their signed offsets are measured from the section origin along the section normal. The extreme nonzero offset on one side defines a blind extrusion from offset zero to that offset; its sign determines the sweep direction. Extreme offsets on opposite sides define a two-sided extrusion. Equal magnitudes select the symmetric form with total length equal to the sum of the magnitudes. Interior axis-normal planes do not shorten the sweep. When no complete section transform or ordered cap equations are available, a rectilinear plane-family carrier chart uses the uniquely owned `gsec3d_ptr` record with a resolved sketch-plane identifier. Its start-cap `orient` reversal is the parity of set `plane_flip` and set section `flip`; each field independently negates the sketch normal. `flip_flag` and the feature Boolean operation do not select cap polarity. Without that section flag witness, the direction and extent remain unresolved. The section-definition identifier is the profile reference; it denotes a neutral sketch profile only when the sketch contains a resolved profile chain. The first resolved section sweep in feature-definition order forms the base body. Feature-definition order is increasing absolute byte offset of the bounded definition record, not current operation-state order. A material feature enters this resolved sweep order only when exactly one section transform joins exactly one bounded definition; a duplicate or missing join cannot select the base body. A later sweep requires its Boolean operation before it can be committed as an independent body. A section-sweep definition is solid when its evaluated closed-profile topology produces a solid body. An absent evaluated body does not define a nonsolid sweep.
 One or more uniquely decoded positional cylinder frames joined from section arcs
@@ -7349,3 +7365,13 @@ Repeated thickness dimensions must agree in signed value. An unread, zero,
 or conflicting value leaves thickness unread. Other owners and dimension
 types do not supply wall thickness. The signed value is retained separately
 from the positive IR thickness. The material side remains unread (DE-46).
+
+### Flange wall form
+
+A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
+flange wall. All rows for the feature must agree on the class and form.
+The owner-bound type-`10` dimension is read as the bend sweep in degrees.
+This interpretation charges `creo/feature.flange-angle-assumed`. Repeated
+values must agree. An unread or conflicting value leaves the angle unread.
+The attachment, height, radius, relief, height datum, and direction remain
+unread and charge `creo/feature.flange-operands-unresolved` (DE-49).

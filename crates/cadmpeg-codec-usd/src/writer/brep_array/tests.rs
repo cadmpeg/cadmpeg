@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::codec::write::SceneOptions;
+
 use super::outward;
 
 #[test]
@@ -114,4 +116,81 @@ fn a_full_turn_whose_ends_differ_by_the_period_does_not_join() {
     brep.loops[0].oriented_edges = vec![0];
     brep.nurbs_pcurves[0].points = vec![[0.0, 0.5], [1.0, 0.5]];
     assert!(!super::loops_join(&brep));
+}
+
+#[test]
+fn preparation_follows_the_requested_bodies_and_skips_arena_neighbours() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\ndef Cube \"A\"\n{\n}\ndef Cube \"B\"\n{\n}\ndef Cube \"C\"\n{\n}\n",
+    );
+    let ir = source.ir();
+    let [a, b, c] = ir.geometry.bodies.as_slice() else {
+        panic!("three bodies");
+    };
+    crate::test_support::with_context(&[], |ctx| {
+        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        assert_eq!(writer.mesh_ahead(&[c, a, c], 20), 3);
+        assert!(writer.mesh_options.contains_key(&c.id));
+        assert!(writer.mesh_options.contains_key(&a.id));
+        assert!(!writer.mesh_options.contains_key(&b.id));
+    });
+}
+
+#[test]
+fn preparation_finishes_the_body_that_reaches_the_face_target() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\ndef Cube \"Box\"\n{\n}\ndef Sphere \"Round\"\n{\n}\n",
+    );
+    let ir = source.ir();
+    let [cube, sphere] = ir.geometry.bodies.as_slice() else {
+        panic!("two bodies");
+    };
+    crate::test_support::with_context(&[], |ctx| {
+        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        // The face target counts both export and fallback faces.
+        assert_eq!(writer.mesh_ahead(&[sphere, sphere, cube], 2), 2);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 2);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 8), 3);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere], 1), 1);
+    });
+}
+
+#[test]
+fn cone_sectors_share_the_apex_position_and_bound_the_normal_turn() {
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_tessellate::Tessellator;
+
+    let decoded = crate::test_support::decode(
+        "#usda 1.0\ndef Cone \"Funnel\" {\n double radius = 2\n double height = 3\n}\n",
+    );
+    let ir = decoded.ir();
+    let index = ModelIndex::new_model_only(ir);
+    let options = super::super::brep::mesh_options(&index, &ir.geometry.bodies[0]);
+    let mut tessellator = Tessellator::new(ir, options);
+    let side = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| {
+            index
+                .surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some_and(|s| {
+                    matches!(
+                        s.geometry.solved(),
+                        Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(_))
+                    )
+                })
+        })
+        .unwrap();
+    let mesh = tessellator.face(&side.id).unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(mesh.triangles.len() >= 3);
+    let apex = mesh.positions.last().copied().unwrap();
+    for &[a, b, c] in &mesh.triangles {
+        assert!([a, b, c].iter().any(|&i| mesh.positions[i] == apex));
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let (x, y) = (mesh.normals[u], mesh.normals[v]);
+            assert!(x.x * y.x + x.y * y.y + x.z * y.z >= options.angle.cos());
+        }
+    }
 }

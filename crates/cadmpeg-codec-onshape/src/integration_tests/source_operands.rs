@@ -666,17 +666,31 @@ fn suppressed_variables_keep_their_owned_definition_and_derived_features_keep_th
         let definition = &operation["value"]["origin"]["document"]["definition"];
         let (written, _) = cadir_round_trip(&result);
         let wire = cadmpeg_core::serde_erase::json::to_value(&written).unwrap();
-        let external = wire["model"]["product_definitions"]
+        let definition_record = wire["model"]["product_definitions"]
             .as_array()
             .unwrap()
             .iter()
             .find(|record| record["id"] == *definition)
             .unwrap();
-        assert_eq!(
-            external["storage"],
-            json!({"kind":"external","document_id":"111111111111111111111111",
-            "version":"222222222222222222222222","object":"444444444444444444444444"})
-        );
+        if suppressed {
+            assert_eq!(
+                definition_record["storage"],
+                json!({"kind":"external","document_id":"111111111111111111111111",
+                "version":"222222222222222222222222","object":"444444444444444444444444"})
+            );
+        } else {
+            assert_eq!(definition_record["storage"]["kind"], "file");
+            assert_eq!(
+                definition_record["storage"]["document"],
+                json!({
+                    "document_id":"111111111111111111111111",
+                    "version":"222222222222222222222222",
+                    "object":"444444444444444444444444",
+                    "path":"references/111111111111111111111111/222222222222222222222222/444444444444444444444444/partstudios/444444444444444444444444/export.step"
+                })
+            );
+            assert!(definition_record["storage"]["source"].is_object());
+        }
         validate(result);
     }
 }

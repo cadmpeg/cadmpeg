@@ -219,6 +219,37 @@ fn find_requires_an_explicit_encoding() {
 }
 
 #[test]
+fn find_only_reports_truncation_when_another_match_exists() {
+    let dir = tempdir().unwrap();
+    let file = write(dir.path(), "overlap.bin", b"aaa");
+    for (max, expected, truncated) in [
+        ("1", 1, true),
+        ("2", 2, false),
+        ("3", 2, false),
+        ("0", 2, false),
+    ] {
+        let output = cadmpeg()
+            .args([
+                "inspect",
+                "find",
+                file.to_str().unwrap(),
+                "--encoding",
+                "ascii",
+                "aa",
+                "--max",
+                max,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["hits"].as_array().unwrap().len(), expected);
+        assert_eq!(value["truncated"], truncated);
+    }
+}
+
+#[test]
 fn find_notes_truncation_after_the_last_hit() {
     let dir = tempdir().unwrap();
     // Four single-byte hits at offsets 0..4, of which `--max 2` reports two.

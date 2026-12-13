@@ -53,10 +53,12 @@ use cadmpeg_ir::units::UnitVector3;
 use self::points::Points;
 use self::relations::{Measure, Value};
 use super::timeline;
+use crate::design::constraints::scalar_close;
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
 use crate::loss::F3dLossCode;
+use crate::records::sketch_geometry::SketchPointClosure;
 
 mod points;
 mod relations;
@@ -455,9 +457,14 @@ pub(super) struct Incidence {
     curves: HashMap<String, Vec<String>>,
     origins: HashSet<String>,
     flags: HashMap<String, NonBlankString>,
+    construction: HashMap<String, bool>,
 }
 
 impl Incidence {
+    fn construction(&self, native_ref: Option<&str>) -> Option<bool> {
+        self.construction.get(native_ref?).copied()
+    }
+
     /// The incidence of the point records `points` (identity, the record
     /// indexes of its incident curves, and whether it stores the sketch
     /// origin) over the curve records `curves` (identity and record index).
@@ -505,11 +512,22 @@ impl Incidence {
                 )
             }),
         );
+        incidence.construction = curves
+            .iter()
+            .filter_map(|curve| Some((curve.id.clone(), curve.construction?)))
+            .collect();
         incidence.flags = points
             .iter()
             .filter_map(|point| {
                 let flags = point.flags();
                 let stored = &flags[..point.stored_flags().len()];
+                // The version-11 curve point carries no override in the default free state.
+                if stored == [0; 8]
+                    && incidence.curves.contains_key(&point.id)
+                    && point.closure() == Some(SketchPointClosure::Selector0State1)
+                {
+                    return None;
+                }
                 let flags = cadmpeg_ir::native::bytes::NativeBytes::from(stored).to_string();
                 Some((point.id.clone(), NonBlankString::new(flags)?))
             })
@@ -657,7 +675,11 @@ fn restate(
             sketch: record.id.clone(),
             definition,
             roles: points.roles(entity.id()),
-            construction: entity.construction.then_some(true),
+            construction: if entity.construction {
+                Some(true)
+            } else {
+                scope.incidence.construction(entity.native_ref.as_deref())
+            },
             centerline: None,
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
@@ -794,6 +816,25 @@ fn relation(
     let kind = &constraint.definition;
     if let Some(relation) = relations::geometric(kind, points) {
         return (relation, false);
+    }
+    let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
+        scope
+            .parameters
+            .iter()
+            .any(|candidate| &candidate.id == parameter && candidate.kind == Some(of.clone()))
+            .then_some(())?;
+        let ValueKind::Quantity(quantity) = of else {
+            return Some(false);
+        };
+        let stored = scope.records.stored_value(parameter, quantity)?.get();
+        if scalar_close(stored, value) {
+            Some(false)
+        } else {
+            scalar_close(stored, -value).then_some(true)
+        }
+    };
+    if let Some(pattern) = relations::pattern(kind, points, &bind) {
+        return pattern;
     }
     let measure = relations::measure(kind, |parameter| {
         scope
