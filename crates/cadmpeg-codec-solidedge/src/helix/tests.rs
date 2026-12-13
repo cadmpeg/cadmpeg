@@ -179,7 +179,7 @@ fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
 fn unread(result: &DecodeResult) {
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(result).contains(&"feature.extent-unread".to_owned()));
