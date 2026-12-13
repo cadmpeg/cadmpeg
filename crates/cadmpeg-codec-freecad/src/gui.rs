@@ -3,6 +3,7 @@
 
 mod schema;
 
+use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
@@ -17,7 +18,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceProvenance;
 
-use crate::brep::ShapePayloadRecord;
+use crate::brep::ShapePayloadMeta;
 use crate::loss::FreecadLossCode;
 use crate::native::{
     parse_bool, GuiDocumentRecord, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord,
@@ -166,7 +167,7 @@ pub(crate) struct GuiSources<'a, 'b> {
     pub(crate) entries: &'a BTreeMap<String, View<'b>>,
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
-    pub(crate) payloads: &'a [ShapePayloadRecord],
+    pub(crate) payloads: &'a [ShapePayloadMeta],
     /// Shape properties skipped with their stored states.
     pub(crate) discarded: &'a [&'a PropertyRecord],
     pub(crate) topology_occurrences: &'a [TopologyOccurrence],
@@ -3661,20 +3662,23 @@ struct GuiLookups<'s, 'i> {
 
 struct ShapeIndex<'s> {
     shape_properties: HashMap<&'s str, Vec<&'s PropertyRecord>>,
-    payloads: HashMap<&'s str, Vec<&'s ShapePayloadRecord>>,
-    occurrences: HashMap<(&'s str, &'s str), Vec<&'s TopologyOccurrence>>,
+    payloads: HashMap<&'s str, Vec<&'s ShapePayloadMeta>>,
+    occurrences: HashMap<(&'s str, &'s str), Vec<&'s TopologyOccurrence>, FastBuildHasher>,
 }
 
 impl<'s> ShapeIndex<'s> {
     fn new(
         properties: &'s [PropertyRecord],
-        payloads: &'s [ShapePayloadRecord],
+        payloads: &'s [ShapePayloadMeta],
         occurrences: &'s [TopologyOccurrence],
     ) -> Self {
         let mut index = Self {
             shape_properties: HashMap::new(),
             payloads: HashMap::new(),
-            occurrences: HashMap::new(),
+            occurrences: HashMap::with_capacity_and_hasher(
+                occurrences.len(),
+                FastBuildHasher::default(),
+            ),
         };
         for property in properties
             .iter()
@@ -3738,14 +3742,15 @@ impl<'i> TopologyIndex<'i> {
 
 /// Arena positions by id, and by native id key for payload-prefix queries.
 struct IdIndex<'i> {
-    first: HashMap<&'i str, usize>,
+    first: HashMap<&'i str, usize, FastBuildHasher>,
     keys: Vec<(&'i str, usize)>,
 }
 
 impl<'i> IdIndex<'i> {
     fn new(ids: impl Iterator<Item = &'i str>) -> Self {
-        let mut first = HashMap::new();
-        let mut keys = Vec::new();
+        let mut first =
+            HashMap::with_capacity_and_hasher(ids.size_hint().0, FastBuildHasher::default());
+        let mut keys = Vec::with_capacity(ids.size_hint().0);
         for (index, id) in ids.enumerate() {
             first.entry(id).or_insert(index);
             keys.push((crate::native::id_key(id), index));
@@ -3795,7 +3800,7 @@ pub(crate) fn select_shape_bodies<'a>(
 fn displayed_shape_payload<'s>(
     object_id: &str,
     shapes: &ShapeIndex<'s>,
-) -> Result<Option<&'s ShapePayloadRecord>, CodecError> {
+) -> Result<Option<&'s ShapePayloadMeta>, CodecError> {
     let Some(shape_properties) = shapes.shape_properties.get(object_id) else {
         return Ok(None);
     };
@@ -4056,7 +4061,7 @@ fn transfer_topology_colors(
             .into_iter()
             .flatten();
         let mut emit_appearance = unbound > 0;
-        let mut bound_topology = HashSet::new();
+        let mut bound_topology = HashSet::<_, FastBuildHasher>::default();
         for &topology_id in uniform_names.chain(indexed_names) {
             if !bound_topology.insert(topology_id) {
                 continue;
@@ -4248,7 +4253,7 @@ mod color_tests {
 #[cfg(test)]
 mod shape_association_tests {
     use super::{displayed_shape_topology, select_shape_bodies, IdIndex, ShapeIndex};
-    use crate::brep::{ShapePayload, ShapePayloadRecord};
+    use crate::brep::ShapePayloadMeta;
     use crate::native::{PropertyFamily, PropertyRecord};
 
     fn shape_property(id: &str) -> PropertyRecord {
@@ -4270,12 +4275,12 @@ mod shape_association_tests {
         }
     }
 
-    fn shape_payload(id: &str, property: &str) -> ShapePayloadRecord {
-        ShapePayloadRecord {
+    fn shape_payload(id: &str, property: &str) -> ShapePayloadMeta {
+        ShapePayloadMeta {
             id: id.into(),
             property: property.into(),
             entry: "Shape.brp".into(),
-            payload: ShapePayload::Empty,
+            root_count: None,
         }
     }
 
@@ -4384,7 +4389,7 @@ mod shape_association_tests {
             Err(cadmpeg_core::CodecError::Malformed(_))
         ));
 
-        let duplicate_payload = ShapePayloadRecord {
+        let duplicate_payload = ShapePayloadMeta {
             id: "payload-2".into(),
             ..payload.clone()
         };
