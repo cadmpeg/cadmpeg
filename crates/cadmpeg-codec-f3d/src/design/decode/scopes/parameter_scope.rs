@@ -154,6 +154,7 @@ pub(crate) fn decode_parameter_scopes_for(
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
+    let mut placement_owners = None;
     for entry in scan
         .entries
         .iter()
@@ -305,6 +306,20 @@ pub(crate) fn decode_parameter_scopes_for(
             {
                 continue;
             }
+            // Alignment and component-pattern scopes prove their occurrence
+            // paths with parameter-owner backlinks. Read those headers only
+            // when the model has carriers that can use them.
+            if geometry_only
+                && placement_owners.is_none()
+                && !component_occurrences.is_empty()
+                && matches!(
+                    scope.kind(),
+                    Kind::Assemble | Kind::AsBuilt | Kind::RPattern | Kind::RectangularPattern
+                )
+            {
+                placement_owners = Some(crate::design::decode::parameters::placement_owners(scan)?);
+            }
+            let parameter_owners = placement_owners.as_deref().unwrap_or(parameter_owners);
             if mesh_scope_ranges
                 .get(&u64::from(scope.record_index))
                 .is_some_and(|(start, _)| u64::try_from(*start).ok() != Some(scope.byte_offset()))

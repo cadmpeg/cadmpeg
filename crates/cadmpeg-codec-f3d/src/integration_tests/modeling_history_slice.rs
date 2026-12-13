@@ -53,6 +53,12 @@ fn joint_losses(result: &DecodeResult) -> Vec<&cadmpeg_ir::report::loss::LossNot
 fn compare(bytes: &[u8]) {
     let everything = DecodeDemand::everything();
     let full = decode(bytes, everything);
+    let geometry = decode(
+        bytes,
+        DecodeDemand::at(DecodeDepth::Geometry).with_native(NativeDemand::None),
+    );
+    assert_eq!(geometry.ir().geometry, full.ir().geometry);
+    assert_eq!(geometry.ir().model, full.ir().model);
     let expected = &full.ir().design;
     let selected = joints(&full);
     let parameters = expected
@@ -165,5 +171,27 @@ fn compressed_geometry_needs_no_history_partition() {
         );
         assert_eq!(geometry.ir().geometry, full.ir().geometry);
         assert_eq!(geometry.ir().model, full.ir().model);
+    }
+}
+
+#[test]
+fn a_writer_that_skips_history_warns_about_the_omitted_products() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    use cadmpeg_ir::report::Severity;
+    let decoded = decode(
+        include_bytes!("../../../../corpus/f3d/combine_join_control.f3d"),
+        DecodeDemand::everything()
+            .without(Product::ModelingHistory)
+            .with_native(NativeDemand::None),
+    );
+    let plan = cadmpeg_codec_step::StepCodec::default()
+        .plan(EncodeInput::new(decoded.ir(), None))
+        .unwrap();
+    for product in [Product::ModelingHistory, Product::StoredStates] {
+        assert!(plan.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "product.omitted"
+                && loss.severity == Severity::Warning
+                && loss.message.contains(&product.to_string())
+        }));
     }
 }
