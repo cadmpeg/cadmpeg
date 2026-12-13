@@ -214,10 +214,13 @@ Selection and filtering:
 - `--body ID` narrows the scope; `--kind KIND[,KIND...]` and `--radius RANGE` (`MIN..MAX`, `MIN..`, `..MAX`, or `R`) filter face rows. IDs accept exact strings or unique suffixes.
 - `--occurrence ID` measures a prototype subtree in assembly occurrence space. Repeat `--occurrence` outermost-first when a subassembly appears multiple times (`--occurrence SUB --occurrence PART`). Unplaceable spaces omit rows and report unavailable totals with a reason.
 - `--instances` enumerates every active, non-suppressed instance from the root definitions (plus root-owned and unlisted bodies), places each body by its occurrence chain and own transform, emits one row per placed instance, and totals area, closed volume, and bounding box across all instances. Mutually exclusive with `--occurrence`.
+- `--evaluation ID` measures a stored evaluation (exact id or unique id suffix). `--config CONFIG` measures that configuration (exact id, unique name, or unique id suffix). `--scope SCOPE` selects the product definition when more than one scope matches `CONFIG`. `--evaluation` and `--config` conflict. These options, and `--reject-stale`, load at design depth. The default measure loads at geometry depth.
 
 Face rows report carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation. Body rows report area, closed volume, centroid, second moments of volume about the centroid (mm^5) with principal moments and axes, and with `--density VALUE` (kg/m^3), mass (kg) and inertia tensor about the centroid (kg*mm^2). Every value includes unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
 
 `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one of `--faces`, `--edges`, or `--surfaces`. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
+
+With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `status`). TSV keeps its columns. `status` is `current`, `stale`, `failed`, or `none`. A status other than `current` writes a warning to standard error and exits 0. `--reject-stale` exits 1 with `stale_state_rejected`. Passed alone, `--reject-stale` exits 1 when any current state is not `current`.
 
 ## Inputs and outputs
 
@@ -317,7 +320,7 @@ Empty or unreached sections print the header, log a note to stderr, and exit `0`
 ## Exit status
 
 - `0`: operation completed (positive verdict on verdict commands).
-- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`).
+- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`) or `stale_state_rejected` (`--reject-stale`).
 - `2`: operational error (bad arguments, unrecognized input, decode/encode failure, I/O error).
 
 `dump`, `query`, `measure`, and `inspect` (except `inspect cmp`) are non-verdict commands. In `measure`, an unavailable quantity is data and leaves the exit status `0`.

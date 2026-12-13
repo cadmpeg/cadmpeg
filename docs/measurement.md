@@ -4,6 +4,29 @@
 
 Measurement acts as an independent oracle on decoded output. Decoders and encoders never branch on measured geometry; outside `[dev-dependencies]`, only `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively `body_boxes` in `crates/cadmpeg-codec-f3d/src/writer/`) may depend on `cadmpeg-measure`.
 
+## Selected state
+
+`cadmpeg measure` measures the geometry the file holds. `--evaluation ID` measures a stored evaluation: an exact id or a unique id suffix. `--config CONFIG` measures that configuration: an exact id, a unique name, or a unique id suffix. `--scope SCOPE` names the configuration's product definition when more than one scope matches. `--evaluation` and `--config` conflict. Each of `--evaluation`, `--config`, and `--reject-stale` loads the file at design depth. A measure that passes none of them loads at geometry depth.
+
+`--evaluation` and `--config` add `measure.state`:
+
+| Member | Meaning |
+| --- | --- |
+| `kind` | `evaluation` or `configuration`. |
+| `id` | The resolved evaluation id or configuration id. |
+| `scope` | The product definition of the state. |
+| `status` | `current`, `stale`, `failed`, or `none`. |
+
+Text output prints `state: {kind} {id} ({status})` before the measurement. TSV output keeps its columns. The default measure omits `measure.state`.
+
+A status other than `current` writes this warning to standard error and exits 0:
+
+```
+warning: measured state {id} has status {status}; geometry may not reflect the selected state
+```
+
+`--reject-stale` exits 1 with refusal code `stale_state_rejected` when that status is not `current`. With neither `--evaluation` nor `--config`, `--reject-stale` exits 1 when any current state of a scope is not `current`.
+
 ## Value object
 
 Each body row's `visible` is its effective display state. The body and each
