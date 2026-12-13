@@ -23,26 +23,21 @@ pub fn parasolid(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     Ok(())
 }
 
-/// Exercise spline-curve carrier scanning.
-pub fn spline_curves(data: &[u8]) {
-    drop(crate::brep::spline::scan_curve_carriers(
-        data,
-        &mut Vec::new(),
-    ));
-}
-
-/// Exercise spline-surface carrier scanning.
-pub fn spline_surfaces(data: &[u8]) {
-    drop(crate::brep::spline::scan_surface_carriers(
-        data,
-        &mut Vec::new(),
-    ));
-}
-
-/// Exercise topology record scanning.
-pub fn topology(data: &[u8]) {
-    drop(crate::brep::topology::scan(data));
-    drop(crate::brep::topology::scan_plain(data));
+/// Exercise the SLDPRT host of the shared XT driver over one inflated
+/// Parasolid stream.
+pub fn xt_stream(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(data, &arena, &DecodePolicy::service())?;
+    let Some(header) = crate::parasolid::stream_header(data)? else {
+        return Ok(());
+    };
+    let section = cadmpeg_ir::stream_name!("parasolid");
+    drop(crate::brep::xt_host::decode_bodies(
+        &ctx,
+        &[(data, &header, section.clone())],
+        &section,
+    )?);
+    Ok(())
 }
 
 /// Exercise framed counted-`CString` reading.

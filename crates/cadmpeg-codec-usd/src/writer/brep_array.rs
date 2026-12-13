@@ -4,11 +4,14 @@
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
-use super::text::{quoted, real, tuple};
+use super::text::{quoted, Integers, Reals};
 use super::{records, Placement, Writer};
+use crate::brep::convert::{evaluate, nurbs_only, surface_domain};
 use crate::brep::solid::{
     Curves, Packed, EDGE_CURVE_API, SURFACE_API, TRIM_CURVE_API, VERTEX_POINT_API,
 };
+use crate::brep::{Brep, Catalog};
+use cadmpeg_ir::math::portable::Portable;
 
 /// The arrays of a `BrepArray` prim and the IR face of each of its faces.
 pub(super) struct BrepPrim {
@@ -19,31 +22,46 @@ pub(super) struct BrepPrim {
 /// The `BrepArray` prim name of a body written with fallback prims.
 pub(super) const PRIM_NAME: &str = "Brep";
 
-/// `value` with a negative zero written as zero.
-fn unsigned_zero(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        value
-    }
-}
+/// The largest distance between two trim curves of a loop that join, as a
+/// fraction of the larger side of the parameter domain of the face surface.
+const TRIM_JOIN: f64 = 1e-9;
 
-fn reals(values: &[f64]) -> Vec<String> {
-    values
-        .iter()
-        .map(|value| real(unsigned_zero(*value)))
-        .collect()
-}
-
-fn tuples<const N: usize>(values: &[[f64; N]]) -> Vec<String> {
-    values
-        .iter()
-        .map(|value| tuple(&value.map(unsigned_zero)))
-        .collect()
-}
-
-fn counts(values: &[u32]) -> Vec<String> {
-    values.iter().map(ToString::to_string).collect()
+/// Whether the trim curves of each loop of `brep`, a NURBS form with a trim
+/// curve for each oriented edge, join end to start within [`TRIM_JOIN`].
+fn loops_join(brep: &Brep) -> bool {
+    let ends = |oriented: usize| {
+        let (Catalog::Nurbs, index) = brep.oriented_edges.get(oriented)?.pcurve? else {
+            return None;
+        };
+        let curve = brep.nurbs_pcurves.get(index)?;
+        let low = *curve.knots.get(curve.order.checked_sub(1)?)?;
+        let high = *curve.knots.get(curve.points.len())?;
+        Some([evaluate(curve, low)?, evaluate(curve, high)?])
+    };
+    brep.faces.iter().all(|face| {
+        let (Catalog::Nurbs, surface) = face.surface else {
+            return false;
+        };
+        let Some(domain) = brep.nurbs_surfaces.get(surface).and_then(surface_domain) else {
+            return false;
+        };
+        let reach = TRIM_JOIN * (domain[0][1] - domain[0][0]).max(domain[1][1] - domain[1][0]);
+        face.loops.iter().all(|loop_| {
+            let Some(loop_) = brep.loops.get(*loop_) else {
+                return false;
+            };
+            let uses = &loop_.oriented_edges;
+            (0..uses.len()).all(|at| {
+                let next = uses[(at + 1) % uses.len()];
+                match (ends(uses[at]), ends(next)) {
+                    (Some([_, end]), Some([start, _])) => {
+                        (end[0] - start[0]).portable_hypot(end[1] - start[1]) <= reach
+                    }
+                    _ => false,
+                }
+            })
+        })
+    })
 }
 
 fn tokens(values: impl Iterator<Item = &'static str>) -> Vec<String> {
@@ -80,14 +98,76 @@ impl Writer<'_> {
     /// edge of the body has no NURBS form, and the tessellation of each face
     /// meshed on the way.
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
+        let display = self.mesh_options(body);
         self.tessellator
-            .set_options(super::brep::mesh_options(&self.index, body));
+            .set_options(super::brep::pcurve_options(&self.index, display));
         let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
         else {
             return (None, FaceMeshes::new());
         };
+        if exported.placed_skipped && self.joined_trims(&exported).is_none() {
+            let meshes = exported.meshes.clone();
+            let placed = records::export_placed(self.ir, &self.index, body, meshes);
+            if let Some(placed) = placed.filter(|placed| self.joined_trims(placed) == Some(true)) {
+                exported = placed;
+            }
+        }
         let meshes = std::mem::take(&mut exported.meshes);
         (self.packed(body, exported), meshes)
+    }
+
+    /// Prepares a prefix of the bodies the writer will visit next. Returns
+    /// the number of whole bodies covered, including those with no mesh.
+    /// Finish the body that reaches either target. Counting fallback faces
+    /// separately keeps planar faces from crowding out B-rep work.
+    pub(super) fn mesh_ahead(&mut self, bodies: &[&Body], target: usize) -> usize {
+        let mut batches = Vec::new();
+        let mut export_faces = 0;
+        let mut fallback_faces = 0;
+        let mut count = 0;
+        for next in bodies {
+            let meshed = records::export_meshed(self.ir, &self.index, next);
+            let faces: Vec<_> = meshed.iter().map(|(face, _)| *face).collect();
+            let fallback = self.fallback_meshed(next, &faces);
+            count += 1;
+            if faces.is_empty() && fallback.is_empty() {
+                continue;
+            }
+            export_faces += faces.len();
+            fallback_faces += fallback.len();
+            let used = |use_: records::DerivedUse| -> Vec<_> {
+                meshed
+                    .iter()
+                    .filter(|(_, derived)| *derived == use_)
+                    .map(|(face, _)| *face)
+                    .collect()
+            };
+            let display = self.mesh_options(next);
+            let pcurves = super::brep::pcurve_options(&self.index, display);
+            batches.push((used(records::DerivedUse::Trim), pcurves));
+            batches.push((used(records::DerivedUse::Guide), display));
+            batches.push((fallback, display));
+            if export_faces >= target || fallback_faces >= target {
+                break;
+            }
+        }
+        let batches: Vec<_> = batches
+            .iter()
+            .map(|(faces, options)| (faces.as_slice(), *options))
+            .collect();
+        self.tessellator.mesh_ahead(&batches);
+        count
+    }
+
+    /// Whether the trim curves of each loop of the NURBS form of `exported`
+    /// join end to start, or `None` when `exported` has no NURBS form with
+    /// trim curves.
+    fn joined_trims(&self, exported: &records::Exported) -> Option<bool> {
+        let records = exported.brep.divided(self.millimetres_per_unit);
+        let converted = nurbs_only(&records)
+            .ok()
+            .filter(|converted| converted.trimmed)?;
+        Some(loops_join(&converted.brep))
     }
 
     /// The `BrepArray` arrays of the exported B-rep of `body`.
@@ -161,21 +241,24 @@ impl Writer<'_> {
         }
         self.color_primvars(body.color);
         let out = &mut self.out;
-        out.array(
+        out.values(
             "uniform double[] brep:intersectTol3d",
-            &reals(&packed.intersect_tol),
+            &packed.intersect_tol,
             "",
+            &Reals,
         );
-        out.array("uniform double3[] brep:extent", &tuples(&packed.extent), "");
-        out.array(
+        out.values("uniform double3[] brep:extent", &packed.extent, "", &Reals);
+        out.values(
             "uniform uint[] brep:regionCount",
-            &counts(&packed.region_count),
+            &packed.region_count,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             "uniform uint[] region:shellCount",
-            &counts(&packed.region_shell_count),
+            &packed.region_shell_count,
             "",
+            &Integers,
         );
         out.array(
             "uniform token[] region:type",
@@ -188,15 +271,17 @@ impl Writer<'_> {
             })),
             "",
         );
-        out.array(
+        out.values(
             "uniform uint[] shell:faceuseCount",
-            &counts(&packed.shell_faceuse_count),
+            &packed.shell_faceuse_count,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             "uniform uint[] shell:wireEdgeCount",
-            &counts(&packed.shell_wire_edge_count),
+            &packed.shell_wire_edge_count,
             "",
+            &Integers,
         );
         out.array(
             "uniform token[] shell:pointType",
@@ -208,10 +293,11 @@ impl Writer<'_> {
             ),
             "",
         );
-        out.array(
+        out.values(
             "uniform uint[] faceuse:faceIndex",
-            &counts(&packed.faceuse_face),
+            &packed.faceuse_face,
             "",
+            &Integers,
         );
         out.array(
             "uniform token[] faceuse:orientationType",
@@ -223,10 +309,11 @@ impl Writer<'_> {
             ),
             "",
         );
-        out.array(
+        out.values(
             "uniform uint[] face:loopCount",
-            &counts(&packed.face_loop_count),
+            &packed.face_loop_count,
             "",
+            &Integers,
         );
         out.array(
             "uniform token[] face:surfaceType",
@@ -238,25 +325,29 @@ impl Writer<'_> {
             &tokens(packed.face_loop_count.iter().map(|_| "general")),
             "",
         );
-        out.array(
+        out.values(
             "uniform double2[] face:range",
-            &tuples(&packed.face_range),
+            &packed.face_range,
             "",
+            &Reals,
         );
-        out.array(
+        out.values(
             "uniform uint[] loop:edgeuseCount",
-            &counts(&packed.loop_edgeuse_count),
+            &packed.loop_edgeuse_count,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             "uniform uint[] loop:vertexIndex",
-            &counts(&packed.loop_vertex),
+            &packed.loop_vertex,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             "uniform uint[] edgeuse:edgeIndex",
-            &counts(&packed.edgeuse_edge),
+            &packed.edgeuse_edge,
             "",
+            &Integers,
         );
         out.array(
             "uniform token[] edgeuse:orientationType",
@@ -268,10 +359,11 @@ impl Writer<'_> {
             ),
             "",
         );
-        out.array(
+        out.values(
             "uniform uint[] edgeuse:nextRadialEUIndex",
-            &counts(&packed.edgeuse_next_radial),
+            &packed.edgeuse_next_radial,
             "",
+            &Integers,
         );
         out.array(
             "uniform token[] edgeuse:thisRadialEntryType",
@@ -289,19 +381,17 @@ impl Writer<'_> {
             &tokens(packed.edge_vertices.iter().map(|_| "BrepCurve3dNurbAPI")),
             "",
         );
-        out.array(
+        out.values(
             "uniform double[] edge:range",
-            &reals(&packed.edge_range),
+            &packed.edge_range,
             "",
+            &Reals,
         );
-        out.array(
+        out.values(
             "uniform int2[] edge:vertexIndices",
-            &packed
-                .edge_vertices
-                .iter()
-                .map(|[start, end]| format!("({start}, {end})"))
-                .collect::<Vec<_>>(),
+            &packed.edge_vertices,
             "",
+            &Integers,
         );
         out.array("uniform token[] wireEdge:curveType", &[], "");
         out.array("uniform double[] wireEdge:range", &[], "");
@@ -311,10 +401,11 @@ impl Writer<'_> {
             &tokens(packed.vertices.iter().map(|_| "BrepPointAPI")),
             "",
         );
-        out.array(
+        out.values(
             "uniform point3d[] brep:vertexPoint:point:position",
-            &tuples(&packed.vertices),
+            &packed.vertices,
             "",
+            &Reals,
         );
         curves(
             out,
@@ -324,45 +415,53 @@ impl Writer<'_> {
         );
         let surfaces = &packed.surfaces;
         let prefix = "brep:surface:nurb";
-        out.array(
+        out.values(
             &format!("uniform point3d[] {prefix}:controlVertices"),
-            &tuples(&surfaces.control_vertices),
+            &surfaces.control_vertices,
             "",
+            &Reals,
         );
-        out.array(
+        out.values(
             &format!("uniform uint[] {prefix}:uVertexCount"),
-            &counts(&surfaces.u_vertex_count),
+            &surfaces.u_vertex_count,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             &format!("uniform uint[] {prefix}:vVertexCount"),
-            &counts(&surfaces.v_vertex_count),
+            &surfaces.v_vertex_count,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             &format!("uniform uint[] {prefix}:uOrder"),
-            &counts(&surfaces.u_order),
+            &surfaces.u_order,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             &format!("uniform uint[] {prefix}:vOrder"),
-            &counts(&surfaces.v_order),
+            &surfaces.v_order,
             "",
+            &Integers,
         );
-        out.array(
+        out.values(
             &format!("uniform double[] {prefix}:uKnots"),
-            &reals(&surfaces.u_knots),
+            &surfaces.u_knots,
             "",
+            &Reals,
         );
-        out.array(
+        out.values(
             &format!("uniform double[] {prefix}:vKnots"),
-            &reals(&surfaces.v_knots),
+            &surfaces.v_knots,
             "",
+            &Reals,
         );
-        out.array(
+        out.values(
             &format!("uniform double[] {prefix}:weights"),
-            &reals(&surfaces.weights),
+            &surfaces.weights,
             "",
+            &Reals,
         );
         if let Some(trims) = &packed.trim_curves {
             curves(out, "brep:curveUv:nurb", trims, "double2");
@@ -413,31 +512,59 @@ fn curves<const N: usize>(
     curves: &Curves<N>,
     point_type: &str,
 ) {
-    out.array(
+    out.values(
         &format!("uniform {point_type}[] {prefix}:controlVertices"),
-        &tuples(&curves.control_vertices),
+        &curves.control_vertices,
         "",
+        &Reals,
     );
-    out.array(
+    out.values(
         &format!("uniform uint[] {prefix}:vertexCount"),
-        &counts(&curves.vertex_count),
+        &curves.vertex_count,
         "",
+        &Integers,
     );
-    out.array(
+    out.values(
         &format!("uniform uint[] {prefix}:order"),
-        &counts(&curves.order),
+        &curves.order,
         "",
+        &Integers,
     );
-    out.array(
+    out.values(
         &format!("uniform double[] {prefix}:knots"),
-        &reals(&curves.knots),
+        &curves.knots,
         "",
+        &Reals,
     );
-    out.array(
+    out.values(
         &format!("uniform double[] {prefix}:weights"),
-        &reals(&curves.weights),
+        &curves.weights,
         "",
+        &Reals,
     );
+}
+
+impl<'ir> Writer<'ir> {
+    /// The faces of `body` on carriers other than NURBS surfaces that its
+    /// fallback mesh meshes and its B-rep export, which meshes `exported`,
+    /// does not.
+    fn fallback_meshed(
+        &self,
+        body: &Body,
+        exported: &[&'ir cadmpeg_ir::ids::FaceId],
+    ) -> Vec<&'ir cadmpeg_ir::ids::FaceId> {
+        if !self.tessellations(&body.id).is_empty() {
+            return Vec::new();
+        }
+        let exported: std::collections::HashSet<_> = exported.iter().copied().collect();
+        self.body_faces(body)
+            .into_iter()
+            .filter(|(face, surface)| {
+                surface.and_then(super::nurbs_surface).is_none() && !exported.contains(&face.id)
+            })
+            .map(|(face, _)| &face.id)
+            .collect()
+    }
 }
 
 #[cfg(test)]

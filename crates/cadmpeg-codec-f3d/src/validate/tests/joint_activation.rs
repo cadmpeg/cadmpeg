@@ -27,6 +27,8 @@ fn motion(locked: u64, suppressed: u64, light_bulb: u64) -> DesignJointMotion {
             offset: 1021,
         }],
         entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: None,
     }
 }

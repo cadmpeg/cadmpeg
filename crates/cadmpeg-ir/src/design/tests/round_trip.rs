@@ -202,6 +202,7 @@ fn every_design_type_round_trips() {
     report.check("Generator", fixtures::generators());
     report.check("GenerationRole", fixtures::generation_roles());
     report.check("HoleFaceRole", fixtures::hole_face_roles());
+    report.check("SplitSide", fixtures::split_sides());
     report.check("Selection<Ordered>", fixtures::selections::<Ordered>());
     report.check("Selection<Unordered>", fixtures::selections::<Unordered>());
     report.check("Anchor", fixtures::anchors());

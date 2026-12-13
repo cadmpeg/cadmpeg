@@ -21,7 +21,7 @@ use crate::report::check::{Check, Finding};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::schema::EntitySchema;
 use crate::units::FinitePoint3;
-use crate::validate::design::fixture::{design_findings, document, id};
+use crate::validate::design::fixture::{design_findings, document, family_findings, id};
 use crate::validate::design::records::{DesignRecords, PositionKey};
 use crate::validate::nested_finding;
 use crate::validate::topology::nested;
@@ -102,7 +102,7 @@ fn resolve_base<'a>(
             match current {
                 Some(current) => resolver
                     .geometry_extent(&current.bodies)
-                    .map(|extent| Some(extent.records)),
+                    .map(|extent| Some(extent.records.into_iter().collect())),
                 None => Ok(None),
             }
         }
@@ -341,6 +341,26 @@ fn the_region_of_a_change_gives_the_findings_of_the_whole_state() {
     }
 }
 
+#[test]
+fn a_region_that_reaches_the_work_cap_on_a_worker_is_read_whole() {
+    use crate::test_support::evaluation_work::with_evaluation_cap;
+    let ir = two_capped_chains();
+    let resolved = |workers| {
+        family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
+            let records = DesignRecords::new(ir);
+            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+        })
+    };
+    let (serial, parallel) = with_evaluation_cap(64, || (resolved(1), resolved(4)));
+    assert!(
+        serial
+            .iter()
+            .any(|finding| finding.message.contains("MAX_MODEL_EVALUATION_WORK")),
+        "{serial:#?}"
+    );
+    assert_eq!(parallel, serial);
+}
+
 /// `topology` with `test:model:` in each identity replaced by `test:<scope>:`.
 fn rescoped(topology: Topology, scope: &str) -> Topology {
     let arena = DecodeArena::new();
@@ -353,13 +373,12 @@ fn rescoped(topology: Topology, scope: &str) -> Topology {
     rescoped
 }
 
-#[test]
-fn a_region_that_reaches_the_work_cap_is_read_whole() {
-    // Each copy of the carrier chain holds a curve whose evaluation runs out
-    // of a work slice of 64 steps. The second state adds a second copy beside
-    // the first: its region holds the second copy only, the whole state both.
-    use crate::test_support::evaluation_work::{doubling_model, with_evaluation_cap};
-    let (chain, _) = doubling_model(8);
+/// Two states, each adding a copy of a carrier chain that holds a curve
+/// whose evaluation runs out of a work slice of 64 steps. The second state
+/// adds its copy beside the first: its region holds the second copy only,
+/// the whole state both.
+fn two_capped_chains() -> CadIr {
+    let (chain, _) = crate::test_support::evaluation_work::doubling_model(8);
     let mut ir = document();
     let first = ir.design.evaluations[0].id.clone();
     ir.design.evaluations[0].content = Some(StateContent {
@@ -378,6 +397,13 @@ fn a_region_that_reaches_the_work_cap_is_read_whole() {
             ..StateDelta::default()
         },
     });
+    ir
+}
+
+#[test]
+fn a_region_that_reaches_the_work_cap_is_read_whole() {
+    use crate::test_support::evaluation_work::with_evaluation_cap;
+    let ir = two_capped_chains();
     let (region, whole) =
         with_evaluation_cap(64, || (region_findings(&ir), whole_state_findings(&ir)));
     assert_eq!(region, whole);

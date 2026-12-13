@@ -205,7 +205,11 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         ],
     );
 
-    let result_topology = history.topology(&history.states()[1]).unwrap().clone();
+    let result_topology = history
+        .topology(&history.states()[1])
+        .unwrap()
+        .as_ref()
+        .clone();
     crate::test_support::history::edit(&mut history, 1, |_, versions| {
         *versions = [7, 8, 9, 10]
             .into_iter()
@@ -302,6 +306,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     let cylinders = cylinder_history
         .topology(&cylinder_history.states()[1])
         .unwrap()
+        .as_ref()
         .clone();
     crate::test_support::history::edit(&mut cylinder_history, 0, |topology, _| {
         *topology = cylinders;
@@ -389,6 +394,132 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     assert_eq!(rejected[0].preceding_candidate_faces, [face(9), face(10)]);
     assert!(rejected[0].changed_candidate_faces.is_empty());
     assert!(rejected[0].resolved_face_slots.is_empty());
+}
+
+#[test]
+fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
+    use crate::history::face_resolution::resolve_thread_face_by_transition;
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalTopology,
+    };
+    use crate::records::feature::{
+        scope::{DesignFeatureKind, DesignParameterScope},
+        thread::{DesignThreadConstruction, DesignThreadDiameters, DesignThreadExtended},
+    };
+    use cadmpeg_ir::ids::FaceId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashSet;
+
+    let topology = |radii: &[f64]| {
+        let slots = (0..radii.len())
+            .map(|slot| i64::try_from(slot).unwrap())
+            .collect::<Vec<_>>();
+        AsmHistoricalTopology {
+            faces: slots.clone(),
+            surfaces: slots.iter().map(|slot| 100 + slot).collect(),
+            face_surfaces: slots
+                .iter()
+                .map(|slot| AsmHistoricalCarrierBinding {
+                    entity: *slot,
+                    carrier: 100 + slot,
+                })
+                .collect(),
+            surface_cylinders: slots
+                .iter()
+                .zip(radii)
+                .map(|(slot, radius)| AsmHistoricalCylinder {
+                    surface: 100 + slot,
+                    origin: Point3::new(0.0, 0.0, 0.0),
+                    axis: Vector3::new(0.0, 0.0, 1.0),
+                    radius: *radius,
+                })
+                .collect(),
+            ..AsmHistoricalTopology::default()
+        }
+    };
+    let history = crate::test_support::history::history(
+        "f3d:Breps.BlobParts/BREP.input:asm-history#1".into(),
+        0,
+        None,
+        false,
+        vec![(
+            AsmDeltaState {
+                id: "f3d:history:state#1".into(),
+                parent: "f3d:history".into(),
+                byte_offset: 0,
+                state_id: 1,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref: None,
+                node_index: 1,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(AsmHistoricalTopology::default()),
+            Vec::new(),
+        )],
+    );
+    let scope = |external: Option<bool>| {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:scope#42",
+            DesignFeatureKind::Thread,
+            42,
+        );
+        scope
+            .try_edit(
+                crate::records::feature::scope::DesignParameterScopeDraft::layout_fixture_tail,
+            )
+            .unwrap();
+        if let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
+            scope.payload_mut()
+        {
+            let mut construction: DesignThreadConstruction =
+                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                    "form": "standard_extended", "designation_offset": 100,
+                    "designation": "M8x1.25", "nominal_size_text": "8",
+                    "nominal_size": 8.0, "profile": "ISO Metric profile",
+                    "major_diameter": 0.7866, "minor_diameter": 0.6466,
+                    "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
+                    "angle": 60.0, "face_group_record_indices": [100],
+                    "extended": {"class": "6g", "external": true,
+                        "full_length": true, "right_handed": true}
+                }))
+                .unwrap();
+            construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
+            construction.extended = external.map(|external| DesignThreadExtended {
+                class: "6g".to_owned(),
+                external,
+                full_length: None,
+                right_handed: None,
+            });
+            *slot = Some(construction);
+        }
+        scope
+    };
+    let candidates = [FaceId::mint("f3d:brep:entity#99").unwrap()];
+    let resolve = |external, radii: &[f64], changed: &[i64]| {
+        resolve_thread_face_by_transition(
+            &scope(external),
+            &candidates,
+            &history,
+            &topology(radii),
+            &changed.iter().copied().collect::<HashSet<_>>(),
+        )
+    };
+    assert_eq!(resolve(Some(true), &[3.9], &[0]), Some((0, false)));
+    assert_eq!(resolve(Some(true), &[3.9625], &[0]), Some((0, true)));
+    assert_eq!(resolve(Some(false), &[3.9625], &[0]), None);
+    assert_eq!(resolve(None, &[3.9625], &[0]), None);
+    assert_eq!(resolve(Some(true), &[3.9625, 4.5], &[0, 1]), None);
+    assert_eq!(
+        resolve(Some(true), &[3.9625, 3.9], &[0, 1]),
+        Some((1, false))
+    );
+    assert_eq!(resolve(Some(true), &[3.0], &[0]), None);
 }
 
 #[test]

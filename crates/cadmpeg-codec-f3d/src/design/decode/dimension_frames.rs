@@ -1339,6 +1339,23 @@ fn parse_dimension_null_locus_pair(
     .ok()
 }
 
+pub(crate) fn annotation_can_follow_parameter(
+    parameter: &DesignParameter,
+    owners: &[DesignParameterOwner],
+    stored_records: &HashSet<(&str, u32)>,
+) -> bool {
+    let Some(stream) = native_stream(&parameter.id) else {
+        return false;
+    };
+    parameter.kind() == DesignParameterKind::User
+        || parameter.owner_record_index().is_some_and(|index| {
+            !stored_records.contains(&(stream, index))
+                && !owners.iter().any(|owner| {
+                    native_stream(owner.id()) == Some(stream) && owner.record_index() == index
+                })
+        })
+}
+
 /// Decode paired `EntityGenesis` dimensional frames carrying annotation data
 /// and a direct backlink to the governed parameter owner.
 pub(crate) fn decode_dimension_annotation_frames(
@@ -1431,16 +1448,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         }
         for parameter in document_parameters.iter().filter(|parameter| {
             native_stream(&parameter.id) == Some(stream)
-                && (parameter.kind() == DesignParameterKind::User
-                    || parameter
-                        .owner_record_index()
-                        .is_some_and(|owner_record_index| {
-                            !stored_records.contains(&(stream, owner_record_index))
-                                && !owners.iter().any(|owner| {
-                                    native_stream(owner.id()) == Some(stream)
-                                        && owner.record_index() == owner_record_index
-                                })
-                        }))
+                && annotation_can_follow_parameter(parameter, owners, &stored_records)
         }) {
             if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
                 intervals.push((interval.0, interval.1, None));
@@ -2053,7 +2061,7 @@ enum MemberOf {
 
 /// Record offsets that end the byte interval a parameter companion owns,
 /// indexed by stream.
-pub(super) struct CompanionBounds<'a> {
+pub(crate) struct CompanionBounds<'a> {
     /// Scope record index of the first owner with each (stream, record index).
     owner_scopes: HashMap<(&'a str, u32), u32>,
     /// Sorted offsets of owner, parameter and scope records.
@@ -2064,7 +2072,7 @@ pub(super) struct CompanionBounds<'a> {
 }
 
 impl<'a> CompanionBounds<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         parameters: impl IntoIterator<Item = &'a DesignParameter>,
         owners: &'a [DesignParameterOwner],
         scopes: &'a [DesignParameterScope],
@@ -2140,7 +2148,7 @@ impl<'a> CompanionBounds<'a> {
 
     /// The bytes after `byte_offset` up to the next owner,
     /// parameter, or scope record of `stream`.
-    fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
+    pub(crate) fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
         let offsets = self.record_offsets.get(stream)?;
         let next = offsets.partition_point(|&offset| u64_from_index(offset) <= byte_offset);
         let start = usize::try_from(byte_offset).ok()?.checked_add(1)?;

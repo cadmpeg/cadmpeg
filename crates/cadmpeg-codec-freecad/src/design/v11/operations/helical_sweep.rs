@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength};
 use crate::design::helical_sweep::{ReadHelicalSweep, ReadHelixMode};
 
 use super::{
-    axis_frame, kinds, sloped, stated_boolean, unread, BodyForm, Construction, ConstructionInput,
+    axis_frame, kinds, sloped, stated_boolean, BodyForm, Construction, ConstructionInput,
     Dimension, FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
 };
 
@@ -102,12 +102,9 @@ pub(super) fn state(
         inputs: read
             .reference
             .iter()
-            .map(|property| ConstructionInput {
+            .map(|selection| ConstructionInput {
                 role: None,
-                reference: Some(InputReference::Picks(unread(
-                    Some(property),
-                    &stating.anchor,
-                ))),
+                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
                 value: None,
                 reversed: None,
             })

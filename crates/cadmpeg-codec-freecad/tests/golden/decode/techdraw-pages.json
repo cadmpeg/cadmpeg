@@ -616,7 +616,6 @@
           "applications": 6,
           "attachments": 0,
           "byte_coverage": 1,
-          "carrier_census": 0,
           "document": 1,
           "drawings": 6,
           "element_maps": 0,
@@ -631,7 +630,6 @@
           "physical_ledger": 22,
           "product_nodes": 0,
           "properties": 98,
-          "shape_payloads": 0,
           "string_tables": 1
         }
       },
@@ -641,11 +639,10 @@
           "applications": "ae275c73a1e7a51e53564d699aed1f7494c9eb91ae1fd91ea16f5657111aaf6c",
           "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "byte_coverage": "c760d4936fcb1b697bdd649e964a09f89135e0cdbd99502211c911a63134e9b8",
-          "carrier_census": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "document": "e8bf34055c74cf54337477bc1bcf132bd8e5eca917aa63a6696ffe71977f376e",
           "drawings": "77cb108f1902671f37fa430e0ac6ce4689e652841fd52a94b8d94c6b92ffa797",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "e30ee79bbe52609cdfcf785c4a095a84bbbc8eb2451f0fc81fefabf2cf18494f",
+          "entries": "848d87a7c51b73c3903f08cfbef6699a40b82eb2677b7010678bb018b5b34273",
           "extensions": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -656,7 +653,6 @@
           "physical_ledger": "8ce85f5cc8f4761b94ed44324aaa7e82f35b3e628209d472f473285ab5401a4e",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "e8eb0249eb9be35be385c601ff470ec0faa956df52ad25974c693718ac019001",
-          "shape_payloads": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
       },

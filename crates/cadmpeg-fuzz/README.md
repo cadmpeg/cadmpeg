@@ -82,7 +82,7 @@ decoding:
 - `sat_container`
 - `pvz_container`
 - `usd_container`, `usd_crate`, `usd_package`
-- `solidedge_codec`, `ironcad_codec`
+- `solidedge_codec`, `ironcad_codec`, `xt_codec`
 
 Native writing and replay:
 
@@ -96,13 +96,15 @@ Native writing and replay:
 - `usd_roundtrip` decodes a USDA layer, writes it as USDA 1.0, and decodes the
   result.
 
-Focused parser coverage. Focused codec parser targets import `::fuzz` only.
+Focused parser coverage. A focused codec parser target calls its codec's
+`::fuzz` entry points, except the NX XT targets, which call the shared
+`cadmpeg_fuzz::xt` wrappers with the host profile from `cadmpeg_codec_nx::fuzz`.
 
 - Kernel: `acis_header`, `asm_acis_interned`, `parasolid_native`
 - F3D: `f3d_asm_header`, `f3d_sab_frame`, `f3d_nurbs_surfaces`,
   `f3d_nurbs_curves`, `f3d_nurbs_pcurves`
 - SolidWorks: `sldprt_parasolid`, `sldprt_container_scan`, `sldprt_entity`,
-  `sldprt_topology`, `sldprt_spline_curves`, `sldprt_spline_surfaces`
+  `sldprt_xt_stream`
 - CATIA: `catia_geometry_vertices`, `catia_geometry_surfaces`,
   `catia_a8_surfaces`, `catia_a5_surfaces`, `catia_b5`, `catia_e5`,
   `catia_zero_entity`, `catia_container_dir`, `catia_e5_orientation`,
@@ -131,6 +133,8 @@ Focused parser coverage. Focused codec parser targets import `::fuzz` only.
   `cadmpeg_codec_edrawings::fuzz`
 - OpenUSD: `usd_layer` goes through `cadmpeg_codec_usd::fuzz`
 - IronCAD: `ironcad_scene` goes through `cadmpeg_codec_ironcad::fuzz`
+- SolidCraft: `solidcraft_source` goes through `cadmpeg_codec_solidcraft::fuzz`
+  and the whole-codec inspect and decode paths
 
 IR and STEP:
 

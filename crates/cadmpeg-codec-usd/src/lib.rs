@@ -37,7 +37,7 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -119,9 +119,12 @@ impl CodecBackend for UsdCodec {
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "USD";
-    /// Writes topology, geometry, tessellations, appearances, and placements;
-    /// design arenas are not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    /// Writes topology, geometry, tessellations, appearances, placements,
+    /// and the joint features of the design.
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design)
+        .without(Product::StoredStates)
+        .without(Product::ModelingHistory)
+        .with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
@@ -139,9 +142,9 @@ impl EncoderBackend for UsdCodec {
         let binary = target
             .synthesized_row()
             .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDC_0_8_0);
-        let (mut body, members) = writer::plan(ctx, input, &target, packaged)?;
+        let (mut body, members, stored) = writer::plan(ctx, input, &target, packaged, binary)?;
         if binary {
-            let (bytes, left_out) = crate_layer(ctx, &body.bytes)?;
+            let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
             body.bytes = bytes;
             body.losses
                 .extend(cadmpeg_ir::codec::write::value_unwritable(
@@ -169,13 +172,18 @@ impl EncoderBackend for UsdCodec {
     }
 }
 
-/// The USDC form of the written text layer `text`, and the fields left out
-/// because their value has no USDC form.
+/// The USDC form of the written text layer `text`, which holds the values
+/// `stored` beside it, and the fields left out because their value has no
+/// USDC form.
 ///
 /// The text is this writer's own, so it parses: only the encode session's
 /// budget stops the parse.
-fn crate_layer(ctx: &DecodeContext<'_>, text: &[u8]) -> Result<(Vec<u8>, Vec<String>), CodecError> {
-    let layer = text::grammar::parse_layer(ctx, text).inspect_err(|error| {
+fn crate_layer(
+    ctx: &DecodeContext<'_>,
+    text: &[u8],
+    stored: Vec<text::syntax::Value>,
+) -> Result<(Vec<u8>, Vec<String>), CodecError> {
+    let layer = text::grammar::parse_written_layer(ctx, text, stored).inspect_err(|error| {
         debug_assert!(
             matches!(error, CodecError::ResourceLimit(_)),
             "the written layer parses: {error}"

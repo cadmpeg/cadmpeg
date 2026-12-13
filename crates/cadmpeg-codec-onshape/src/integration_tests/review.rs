@@ -646,7 +646,7 @@ fn stale_unused_and_optional_responses_are_omitted_at_geometry_and_design_depth(
                 .decode(
                     &mut Cursor::new(bytes),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..Default::default()
                     },
                 )

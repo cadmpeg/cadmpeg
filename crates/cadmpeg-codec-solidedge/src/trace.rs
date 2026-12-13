@@ -336,7 +336,7 @@ pub(crate) fn conform(
     ends: Option<[Point3; 2]>,
     document_linear: f64,
 ) -> Result<Option<(f64, bool)>, CodecError> {
-    let stated = chart.fit.as_ref().map(|fit| fit.fit_tolerance.get());
+    let stated = chart.fit.as_ref().map(|fit| fit.fit_tolerance().get());
     let surfaces = chart.supports.map(|index| {
         nodes
             .get(&index)

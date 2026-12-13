@@ -110,7 +110,7 @@ Parsed by:
 | 0 | 16 | `class_guid` | `bytes[16]` | little | spec | \| 0 \| 16-byte class GUID \| |
 | 16 | 4 | `index` | `u32` | little | spec | \| 16 \| `u32` declaration index |
 | 20 | 2 | `marker_one` | `u16` | little | spec | \| 20 \| `u16` `1` \| · value `1` |
-| 22 | 2 | `marker_absent` | `u16` | little | spec | \| 22 \| `u16` `0xFFFF` \| · value `65535` |
+| 22 | 2 | `relation_word` | `u16` | little | spec | \| 22 \| `u16` relation word \| |
 | 24 | 4 | `metadata` | `u32` | little | spec | \| 24 \| `u32` metadata word \| |
 | 28 | 2 | `name_len` | `u16` | little | spec | \| 28 \| `u16` class-name byte count `n` \| |
 
@@ -130,6 +130,70 @@ Unstated regions:
 
 - `16..18` (2 B): §3.2 states no field before the value.
 - `20..26` (6 B): §3.2 states no field after the value.
+
+## `function_object`
+
+Spec §4.2 · layout: byte offsets · size: 136 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `state` | `u32` | little | spec | The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word. |
+| 132 | 4 | `block_count` | `u32` | little | spec | 132 is a byte count `L` |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `12..132` (120 B): The prefix between the state word and the function block count.
+
+## `navigator_prefix`
+
+Spec §4.1 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `flags` | `u32` | little | spec | a `u32` flag word |
+| 12 | 16 | `guid` | `bytes[16]` | little | spec | object offset 12. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame.
+
+## `group_feature_object`
+
+Spec §4.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `suppressed` | `u32` | little | spec | The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed state. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `8..12` (4 B): §4.3 states no field before the suppressed state.
+
+## `folder_object`
+
+Spec §4.3 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `member_count` | `u32` | little | spec | The `u32` at object offset 8 is the member count `c`. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
 
 ## `profile`
 
@@ -425,7 +489,6 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 16 | 4 | `state` | `u32` | little | spec | \| 16 \| `u32` state word; bit `0x04` set states that the occurrence is suppressed \| |
 | 113 | 4 | `site` | `u32` | little | spec | \| 113 \| `u32` identifier of the `CLSID_JSite` object of the referenced document \| |
 | 125 | 72 | `rotation` | `f64[9]` | little | spec | \| 125 \| nine `f64`: the rotation `R`, row-major \| |
 | 197 | 24 | `translation` | `f64[3]` | little | spec | \| 197 \| three `f64`: the translation `t`, in metres \| |
@@ -434,8 +497,40 @@ Parsed by:
 Unstated regions:
 
 - `0..16` (16 B): §9.2 states no field before the state word.
-- `20..113` (93 B): §9.2 states no field between the state word and the site identifier.
+- `16..113` (97 B): The state word of §9.2 is not decoded into a field; §9.2 states no other field before the site identifier.
 - `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
+
+## `occurrence_structure_header`
+
+Spec §9.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `count` | `u32` | little | spec | A 20-byte header holds a `u32` entry count `n` at offset 16. |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.4 states no field before the entry count.
+
+## `occurrence_structure_entry`
+
+Spec §9.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
+| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
+
+Unstated regions:
+
+- `4..8` (4 B): §9.4 states no field between the flags and the occurrence identifier.
+- `12..20` (8 B): §9.4 states no field after the occurrence identifier.
 
 ## `file_moniker`
 
@@ -449,6 +544,20 @@ Parsed by:
 | 0 | 16 | `clsid` | `bytes[16]` | little | spec | \| 0 \| the file moniker CLSID `{00000303-0000-0000-C000-000000000046}` \| · value `[3, 3, 0, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70]` |
 | 16 | 2 | `up_level` | `u16` | little | spec | \| 16 \| `u16` up-level count, `0` \| |
 | 18 | 4 | `path_len` | `u32` | little | spec | \| 18 \| `u32` byte count `n` \| |
+
+## `file_moniker_extension`
+
+Spec §9.3 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 20 | `reserved` | `bytes[20]` | little | spec | \| 0 \| 20 reserved bytes \| |
+| 20 | 4 | `size` | `u32` | little | spec | \| 20 \| `u32` size `s` of the remaining extension, `0` when the moniker stores no Unicode path \| |
+| 24 | 4 | `path_bytes` | `u32` | little | spec | \| 24 \| `u32` byte count `m` of the Unicode path; `s` is `m` + 6 \| |
+| 28 | 2 | `key` | `u16` | little | spec | \| 28 \| `u16` key value \| |
 
 ## `variable_table_header`
 
@@ -491,7 +600,28 @@ Parsed by:
 | 4 | 4 | `marker_word` | `u32` | little | spec | \| 4 \| `u32` `8` \| · value `8` |
 | 8 | 4 | `flags` | `u32` | little | spec | \| 8 \| `u32` flag word \| |
 | 12 | 4 | `word_a` | `u32` | little | spec | \| 12 \| `u32` \| |
-| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` design body, `2` construction body \| |
+| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first \| |
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
-| 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |
+| 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` feature name count `n` \| |
+
+## `parts_lite_body_name`
+
+Spec §13.2 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 76 | 4 | `count` | `u32` | little | spec | \| 76 \| `u32` body name count `k` \| |
+
+Unstated regions:
+
+- `0..76` (76 B): §12.2 states no field between the end of the feature name and the body name count.
+
+## Not tabulated
+
+| Area | Spec | Reason |
+| ---- | ---- | ------ |
+| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. |

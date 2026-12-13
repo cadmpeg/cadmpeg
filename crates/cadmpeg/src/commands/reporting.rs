@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Result;
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions, Omitted};
 use cadmpeg_ir::report::{check::ValidationReport, decode::DecodeReport, export::ExportReport};
 use cadmpeg_ir::SourceFidelity;
 use serde::ser::SerializeStruct;
@@ -16,6 +16,11 @@ use serde::{Serialize, Serializer};
 use crate::application::artifact_store::{FileDestination, SidecarPersistOutcome};
 use crate::application::refusal::ConversionRefusal;
 use crate::application::transcoder::{EmittedArtifact, ExportEmission};
+
+pub(crate) mod listing;
+
+use cadmpeg_ir::report::loss::LossNote;
+use listing::{Entry, FullReport};
 
 pub(super) fn print_source_diff(source: &cadmpeg_ir::SourceDiff) -> Result<()> {
     if let Some(change) = &source.format_change {
@@ -54,6 +59,17 @@ fn render_attribute(value: Option<&str>) -> String {
 /// The classes a scope holds, as `diff` prints them.
 pub(super) fn render_scope(scope: ContentScope) -> String {
     render_classes(&scope.classes().collect())
+}
+
+pub(super) fn render_omissions(omitted: &Omissions) -> String {
+    if omitted.is_empty() {
+        return "none".to_owned();
+    }
+    omitted
+        .iter()
+        .map(Omitted::name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn render_classes(classes: &BTreeSet<ArenaClass>) -> String {
@@ -252,7 +268,7 @@ pub(super) fn write_command_report(
     command: &'static str,
     body: CommandReportBody<'_>,
 ) -> Result<()> {
-    write_serialized_report(input, output, &body.command_report(command))
+    write_serialized_report(input, output, command, &body.command_report(command))
 }
 
 pub(super) fn command_body_json(
@@ -272,10 +288,13 @@ fn generator() -> String {
     )
 }
 
+/// Writes `emission` through a buffer, as [`print_decode_report`] does.
 pub(super) fn print_export_emission(
     writer: &mut impl Write,
     emission: &ExportEmission,
+    full: FullReport<'_>,
 ) -> io::Result<()> {
+    let mut writer = io::BufWriter::new(writer);
     match &emission.artifact {
         EmittedArtifact::File { written, sidecar } => {
             match sidecar {
@@ -314,17 +333,11 @@ pub(super) fn print_export_emission(
     }
     if !emission.report.losses.is_empty() {
         writeln!(writer, "{} export losses:", emission.report.format())?;
-        for loss in &emission.report.losses {
-            writeln!(
-                writer,
-                "  [{}/{}] {}",
-                loss.severity,
-                loss.code.category(),
-                loss.message,
-            )?;
+        if write_losses(&mut writer, &emission.report.losses)? {
+            listing::write_full_report(&mut writer, full)?;
         }
     }
-    Ok(())
+    writer.flush()
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -425,20 +438,40 @@ pub(crate) fn write_json_report<P: ReportBody>(
     write_serialized_report(
         input,
         output,
+        command,
         &CommandReport::new(command, Payload::Ok(payload)),
     )
 }
 
+/// Persist the report `report` of `command`. A check report goes through
+/// [`write_report_text`], which attaches the input locator; any other report
+/// streams its canonical JSON to the file.
 fn write_serialized_report(
     input: &Path,
     output: Option<&FileDestination>,
+    command: &str,
     report: &impl Serialize,
 ) -> Result<()> {
     let Some(output) = output else {
         return Ok(());
     };
-    let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(report)?;
-    write_report_text(input, Some(output), &text)
+    if command == "check" {
+        let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(report)?;
+        return write_report_text(input, Some(output), &text);
+    }
+    output.write_with(input, |writer| {
+        cadmpeg_core::finite_json::write_pretty_json_erased(
+            None,
+            cadmpeg_core::finite_json::JsonFloats::Canonical,
+            None,
+            &mut *writer,
+            &|serializer| report.serialize(serializer),
+        )
+        .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
+        Ok(writer.write_all(b"\n")?)
+    })?;
+    eprintln!("wrote report {}", output.path.display());
+    Ok(())
 }
 
 /// Persist an envelope and attach the input locator to check reports.
@@ -485,10 +518,11 @@ pub(super) fn print_id_delta(label: &str, ids: &[String]) {
 }
 
 /// Writes `report` through a buffer: standard error writes each piece of a
-/// formatted line apart, and a report holds a line for each loss.
+/// formatted line apart.
 pub(crate) fn print_decode_report(
     writer: &mut impl Write,
     report: &DecodeReport,
+    full: FullReport<'_>,
 ) -> io::Result<()> {
     let mut writer = io::BufWriter::new(writer);
     writeln!(
@@ -498,35 +532,70 @@ pub(crate) fn print_decode_report(
         report.depth(),
         report.geometry_transferred()
     )?;
-    for line in crate::registry_view::dialect_lines(report.dialects()).map_err(io::Error::other)? {
+    let dialects =
+        crate::registry_view::dialect_lines(report.dialects()).map_err(io::Error::other)?;
+    for line in listing::collapse_repeats(dialects) {
         writeln!(writer, "{line}")?;
     }
+    let mut shortened = false;
     if !report.losses.is_empty() {
         writeln!(writer, "losses:")?;
-        for loss in &report.losses {
-            writeln!(
-                writer,
-                "  [{}/{}] {}",
-                loss.severity,
-                loss.code.category(),
-                loss.message
-            )?;
-        }
+        shortened |= write_losses(&mut writer, &report.losses)?;
     }
     for note in &report.notes {
-        writeln!(writer, "  note: {note}")?;
+        shortened |= listing::write_note(&mut writer, note)?;
+    }
+    if shortened {
+        listing::write_full_report(&mut writer, full)?;
     }
     writer.flush()
 }
 
+/// Write `losses` as a bounded listing. Returns whether it left anything out.
+fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool> {
+    listing::write_entries(
+        writer,
+        losses.iter().map(|loss| Entry {
+            severity: loss.severity,
+            label: format!("[{}/{}] {}", loss.severity, loss.code.category(), loss.code),
+            message: &loss.message,
+            tail: None,
+        }),
+        "note",
+    )
+}
+
+/// Writes `report` through a buffer, as [`print_decode_report`] does.
 pub(crate) fn print_check_report(
     writer: &mut impl Write,
     report: &ValidationReport,
+    full: FullReport<'_>,
 ) -> io::Result<()> {
+    let mut writer = io::BufWriter::new(writer);
+    write!(
+        writer,
+        "check: {}",
+        if report.is_ok() { "OK" } else { "FAILED" }
+    )?;
+    let coverage = &report.coverage;
+    if !coverage.is_complete() {
+        let skipped = coverage
+            .excluded_classes
+            .iter()
+            .map(ToString::to_string)
+            .chain(coverage.omitted.iter().map(ToString::to_string))
+            .chain(
+                coverage
+                    .skipped_native
+                    .iter()
+                    .map(|id| format!("native.{id}")),
+            )
+            .collect::<Vec<_>>();
+        write!(writer, " (partial — not checked: {})", skipped.join(", "))?;
+    }
     writeln!(
         writer,
-        "check: {} ({} error(s), {} warning(s))",
-        if report.is_ok() { "OK" } else { "FAILED" },
+        " ({} error(s), {} warning(s))",
         report.error_count(),
         report.warning_count()
     )?;
@@ -535,18 +604,29 @@ pub(crate) fn print_check_report(
             writeln!(writer, "  {kind}: {count}")?;
         }
     }
-    for finding in &report.findings {
-        writeln!(
-            writer,
-            "  [{}/{}] {}: {} ({})",
-            finding.severity,
-            finding.check,
-            finding.rule,
-            finding.message,
-            finding.entity.as_deref().unwrap_or("-")
-        )?;
+    let tails = report
+        .findings
+        .iter()
+        .map(|finding| format!("({})", finding.entity.as_deref().unwrap_or("-")))
+        .collect::<Vec<_>>();
+    let shortened = listing::write_entries(
+        &mut writer,
+        report
+            .findings
+            .iter()
+            .zip(&tails)
+            .map(|(finding, tail)| Entry {
+                severity: finding.severity,
+                label: format!("[{}/{}] {}", finding.severity, finding.check, finding.rule),
+                message: &finding.message,
+                tail: Some(tail),
+            }),
+        "finding",
+    )?;
+    if shortened {
+        listing::write_full_report(&mut writer, full)?;
     }
-    Ok(())
+    writer.flush()
 }
 
 #[cfg(test)]
@@ -565,8 +645,8 @@ mod tests {
     impl cadmpeg_ir::codec::write::EncoderBackend for RootRefused {
         const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
         const NAME: &'static str = "CADIR";
-        const REQUEST: cadmpeg_core::decode::DecodeDepth =
-            cadmpeg_core::decode::DecodeDepth::Design;
+        const DEMAND: cadmpeg_core::decode::DecodeDemand =
+            cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
         const REUSES_SOURCE: bool = false;
         const DEFINITION_PER_FILE: bool = true;
         type Target = cadmpeg_ir::codec::write::target::DialectFree;
@@ -660,7 +740,8 @@ mod tests {
             .iter()
             .any(|loss| loss.code.local_code() == "output.unwritten"));
         let mut printed = Vec::new();
-        super::print_export_emission(&mut printed, &emission).unwrap();
+        super::print_export_emission(&mut printed, &emission, super::FullReport::default())
+            .unwrap();
         let printed = String::from_utf8(printed).unwrap();
         let part = dir.path().join("part.out");
         let digest = Sha256Digest::from_bytes(sha2::Sha256::digest(b"part").into());
@@ -775,6 +856,7 @@ mod tests {
         use cadmpeg_ir::report::check::{Check, Finding, ValidationReport};
         use cadmpeg_ir::report::Severity;
         let report = ValidationReport {
+            coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
             entity_counts: std::collections::BTreeMap::default(),
             findings: vec![Finding {
                 check: Check::ReferentialIntegrity,
@@ -786,7 +868,7 @@ mod tests {
             }],
         };
         let mut out = Vec::new();
-        super::print_check_report(&mut out, &report).unwrap();
+        super::print_check_report(&mut out, &report, super::FullReport::default()).unwrap();
         let out = String::from_utf8(out).unwrap();
         assert!(
             out.lines().any(|line| line

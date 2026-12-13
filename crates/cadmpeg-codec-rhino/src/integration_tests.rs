@@ -82,7 +82,7 @@ fn archive_pipeline_aligns_versions_detection_inspection_units_and_container_onl
                 .decode(
                     &mut Cursor::new(bytes),
                     &DecodeOptions {
-                        depth: cadmpeg_core::decode::DecodeDepth::Container,
+                        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                         ..DecodeOptions::default()
                     },
                 )

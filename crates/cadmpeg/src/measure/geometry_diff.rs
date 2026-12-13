@@ -10,8 +10,12 @@ use std::path::Path;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::decode::DecodeReport;
+use cadmpeg_ir::report::loss::LossTaxonomy;
 use cadmpeg_ir::DecodeOptions;
-use cadmpeg_measure::compare::{compare, CompareOptions, Comparison, Operand, Row, Verdict};
+use cadmpeg_measure::compare::{
+    compare, CompareOptions, Comparison, Operand, Pairing, Row, Verdict,
+};
+use cadmpeg_measure::reason::CompareCause;
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{Selection, WorkProfile};
 use serde::Serialize;
@@ -82,7 +86,7 @@ impl GeometryDiff {
         };
         let a = measured(left)?;
         let b = measured(right)?;
-        let comparison = compare(
+        let mut comparison = compare(
             &left.ir,
             &a,
             &right.ir,
@@ -92,6 +96,25 @@ impl GeometryDiff {
         .map_err(|limit| {
             ApplicationError::from(CodecError::ResourceLimit(limit)).at_stage(RefusalStage::Measure)
         })?;
+        if [left, right].into_iter().any(|loaded| {
+            loaded.decode_report().is_some_and(|report| {
+                !report.geometry_transferred()
+                    || report.losses.iter().any(|loss| {
+                        matches!(
+                            loss.code.taxonomy(),
+                            LossTaxonomy::GeometryNotTransferred
+                                | LossTaxonomy::TopologyNotTransferred
+                                | LossTaxonomy::MissingGeometryStream
+                                | LossTaxonomy::SourceTopologyInvalid
+                                | LossTaxonomy::AssemblyComponentsExternal
+                                | LossTaxonomy::AssemblyPlacementsNotTransferred
+                        )
+                    })
+            })
+        }) {
+            comparison.add_inconclusive_cause(CompareCause::IncompleteDecode);
+        }
+        super::surface_diff::compare_surfaces(left, right, &a, &b, &args.compare, &mut comparison);
         Ok(Self { a, b, comparison })
     }
 
@@ -143,7 +166,11 @@ impl GeometryDiff {
             name(&placement.b())
         )?;
         for pair in comparison.pairs() {
-            writeln!(out, "  pair {} = {}", pair.a(), pair.b())?;
+            let marker = match pair.pairing() {
+                Pairing::Compatible => "",
+                Pairing::Signature => " (signature)",
+            };
+            writeln!(out, "  pair {} = {}{marker}", pair.a(), pair.b())?;
             for row in pair.quantities() {
                 writeln!(out, "    {}", row_text(row))?;
             }
@@ -188,7 +215,8 @@ impl GeometryDiff {
     }
 
     /// The comparison table: one row per compared value, document rows with
-    /// `document` in both ID cells, unmatched and ambiguous bodies.
+    /// `document` in both ID cells, signature pairs, unmatched and ambiguous
+    /// bodies.
     pub(crate) fn tsv(&self) -> String {
         let comparison = &self.comparison;
         let mut lines = vec![HEADER.join("\t")];
@@ -207,6 +235,11 @@ impl GeometryDiff {
                 .collect::<Vec<&str>>()
                 .join("\t")
         };
+        for pair in comparison.pairs() {
+            if pair.pairing() == Pairing::Signature {
+                lines.push(marker(pair.a(), pair.b(), "signature_pair"));
+            }
+        }
         for id in comparison.unmatched_a() {
             lines.push(marker(id, "", "unmatched"));
         }

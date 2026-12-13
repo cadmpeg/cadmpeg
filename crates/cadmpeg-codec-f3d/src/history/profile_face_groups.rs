@@ -118,7 +118,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                     }
                 } else {
                     profile_face_group_cardinality_candidates(
-                        topology,
+                        &topology,
                         &changed_faces,
                         group.members().len(),
                     )
@@ -132,7 +132,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                 .map(|index| &operands[*index])
                 .zip(faces.iter().copied())
                 .collect();
-            if !withdrawals.admits_pairs(&pairs, topology, &mut topology_queries) {
+            if !withdrawals.admits_pairs(&pairs, &topology, &mut topology_queries) {
                 withdrawals.refuse(
                     &format!("Extrude profile group {}", group.id),
                     &format!("faces {faces:?} in stable face-slot member order"),

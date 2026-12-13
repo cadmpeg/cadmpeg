@@ -76,7 +76,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 if face_changes_across_state_chain(state, previous.state_id, &states).is_none() {
                     continue;
                 }
-                bind_body_recipe_operand_preceding_faces(operand, topology, source);
+                bind_body_recipe_operand_preceding_faces(operand, &topology, source);
                 bound.push(position);
             }
             let face_slots = bound
@@ -96,7 +96,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             let mut body_slots = if face_slots.is_empty() {
                 None
             } else {
-                bodies_touching(topology, &face_slots.iter().collect::<Vec<_>>())
+                bodies_touching(&topology, &face_slots.iter().collect::<Vec<_>>())
             }
             .map(Vec::into_iter);
             let closures_read = body_slots.is_some();
@@ -126,7 +126,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                                 && reference.preceding_candidate_faces.is_empty()
                         }));
                 if let Some(body) = design_link_applies
-                    .then(|| design_linked_body_slot(operand, &recipes_by_id, topology))
+                    .then(|| design_linked_body_slot(operand, &recipes_by_id, &topology))
                     .flatten()
                 {
                     operand.resolved_body_slot = Some(body);
@@ -150,7 +150,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     continue;
                 };
                 if let Some(faces) = complete_bodies
-                    .get_or_insert_with(|| CompleteBodyIndex::new(topology))
+                    .get_or_insert_with(|| CompleteBodyIndex::new(&topology))
                     .faces(body_slot)
                 {
                     operand.resolved_body_state_id = Some(previous.state_id);
@@ -222,7 +222,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             let Some(topology) = history.topology(previous) else {
                 return;
             };
-            let complete_bodies = CompleteBodyIndex::new(topology);
+            let complete_bodies = CompleteBodyIndex::new(&topology);
             for (position, body_slot) in group {
                 let (Some(operand), Some(faces)) =
                     (operands.get_mut(position), complete_bodies.faces(body_slot))

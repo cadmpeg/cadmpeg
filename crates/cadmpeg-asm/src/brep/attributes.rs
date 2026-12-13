@@ -184,9 +184,11 @@ fn attribute_value(token: &Token, format: IdFormat) -> Option<AttributeValue> {
         Token::Str(value) => AttributeValue::String(value.to_owned()),
         Token::True => AttributeValue::Boolean(true),
         Token::False => AttributeValue::Boolean(false),
-        Token::Ref(value) => {
-            AttributeValue::Reference(brep_id!(format, Identity, "entity", value).into_string())
-        }
+        Token::Ref(value) => AttributeValue::Reference(
+            brep_id!(format, Identity, "entity", value)
+                .as_str()
+                .to_owned(),
+        ),
         Token::SubtypeOpen => AttributeValue::String("subtype_open".into()),
         Token::SubtypeClose => AttributeValue::String("subtype_close".into()),
         Token::Position(value) | Token::Vector3(value) => AttributeValue::vector(*value)?,

@@ -135,7 +135,7 @@ fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scal
                             .decode(
                                 &mut Cursor::new(&document),
                                 &DecodeOptions {
-                                    depth,
+                                    demand: depth.into(),
                                     ..DecodeOptions::default()
                                 },
                             )
@@ -230,7 +230,7 @@ fn legacy_units_are_replaced_by_the_complete_unit_detail() {
                     .decode(
                         &mut Cursor::new(&document),
                         &DecodeOptions {
-                            depth,
+                            demand: depth.into(),
                             ..DecodeOptions::default()
                         },
                     )

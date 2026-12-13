@@ -33,8 +33,8 @@ fn state(changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
             changes: changes
                 .into_iter()
                 .map(|kind| AsmEntityChange {
-                    id: String::new(),
-                    parent: String::new(),
+                    id: String::new().into(),
+                    parent: String::new().into(),
                     byte_offset: 0,
                     kind,
                 })

@@ -121,7 +121,7 @@ struct BindingSite {
 }
 
 fn insert_component_naming_space(
-    by_component: &mut ComponentBindings,
+    state: (&mut ComponentBindings, &mut usize),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
@@ -129,6 +129,7 @@ fn insert_component_naming_space(
     context_uuid_offset: usize,
     name: Option<(String, usize)>,
 ) -> Result<(), CodecError> {
+    let (by_component, reference_contexts) = state;
     let BindingSite { marker, record } = site;
     let name_offset = name
         .as_ref()
@@ -157,9 +158,16 @@ fn insert_component_naming_space(
         }
         return Ok(());
     }
-    // A component definition stored as revisions, in different records that
-    // repeat one record index and each carry the component's name, binds one
-    // context UUID in each. Any other second UUID conflicts.
+    if name.is_some() {
+        *reference_contexts += bindings
+            .iter()
+            .filter(|(binding, _)| binding.name.is_none())
+            .count();
+        bindings.retain(|(binding, _)| binding.name.is_some());
+    } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
+        *reference_contexts += 1;
+        return Ok(());
+    }
     let new_name = name.as_ref().map(|(name, _)| name);
     let revision = |binding: &(DesignComponentNamingSpace, Option<(usize, u32)>)| {
         binding.0.name.as_ref() == new_name
@@ -312,6 +320,7 @@ pub(crate) fn unindexed_record_run(
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
     pub(crate) unbound: usize,
+    pub(crate) reference_contexts: usize,
 }
 
 /// Return whether a type-table row registers component naming-space entities.
@@ -330,6 +339,7 @@ pub(crate) fn decode_component_naming_spaces(
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
     let mut unbound = 0;
+    let mut reference_contexts = 0;
     for meta_entry in scan
         .entries
         .iter()
@@ -386,7 +396,7 @@ pub(crate) fn decode_component_naming_spaces(
                     continue;
                 };
                 insert_component_naming_space(
-                    &mut by_component,
+                    (&mut by_component, &mut reference_contexts),
                     bulk_name,
                     BindingSite {
                         marker,
@@ -435,7 +445,7 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             insert_component_naming_space(
-                &mut by_component,
+                (&mut by_component, &mut reference_contexts),
                 bulk_name,
                 BindingSite {
                     marker,
@@ -492,7 +502,7 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             insert_component_naming_space(
-                &mut by_component,
+                (&mut by_component, &mut reference_contexts),
                 bulk_name,
                 BindingSite {
                     marker,
@@ -514,6 +524,7 @@ pub(crate) fn decode_component_naming_spaces(
     Ok(DecodedComponentNamingSpaces {
         spaces: out,
         unbound,
+        reference_contexts,
     })
 }
 
@@ -533,6 +544,53 @@ pub(crate) fn metadata_for_bulk_stream(
         return Ok(None);
     };
     scan.parsed_metastream(&meta_entry.name).map(Some)
+}
+
+/// The type GUID of `AssetSettings`.
+pub(crate) const ASSET_SETTINGS_TYPE_GUID: &str = "23FD63FB-4EBE-4c85-A42B-5D9809AA3499";
+
+/// Where the type table of a stream registers `AssetSettings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssetSettingsRegistration {
+    /// The one type-table row of `AssetSettings` registers one record.
+    Record(u32),
+    /// The stream has no type table, or no row of `AssetSettings` that
+    /// registers one record.
+    Unregistered,
+}
+
+/// The registration of `AssetSettings` in the `MetaStream` paired with the
+/// design `BulkStream` `bulk_entry_name`.
+pub(crate) fn asset_settings_registration(
+    scan: &ContainerScan,
+    bulk_entry_name: &str,
+) -> AssetSettingsRegistration {
+    match metadata_for_bulk_stream(scan, bulk_entry_name) {
+        Ok(Some(meta)) => registered_asset_settings(&meta),
+        _ => AssetSettingsRegistration::Unregistered,
+    }
+}
+
+/// The registration of `AssetSettings` in the type table of `meta`.
+pub(crate) fn registered_asset_settings(
+    meta: &crate::metastream::MetaStream,
+) -> AssetSettingsRegistration {
+    let mut rows = meta.types.iter().filter(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
+    });
+    match (rows.next(), rows.next()) {
+        (Some(row), None) => row
+            .entities
+            .values_array::<1>()
+            .and_then(|[record]| u32::try_from(*record).ok())
+            .map_or(
+                AssetSettingsRegistration::Unregistered,
+                AssetSettingsRegistration::Record,
+            ),
+        _ => AssetSettingsRegistration::Unregistered,
+    }
 }
 
 /// One live Design record selected by the primary index and resolved through

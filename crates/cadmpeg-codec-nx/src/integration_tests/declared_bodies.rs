@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! End-to-end contracts for BODY nodes whose first use declares the 34-,
-//! 35-, or 36-field list.
+//! End-to-end contracts for BODY nodes whose first use declares the 33-,
+//! 34-, 35-, or 36-field list.
 
 use std::io::Cursor;
 
@@ -43,7 +43,7 @@ fn refused_bodies(result: &DecodeResult) -> Vec<&str> {
 
 #[test]
 fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
-    for form in [34, 35, 36] {
+    for form in [33, 34, 35, 36] {
         for (set, expected) in [
             (&[][..], &[][..]),
             (
@@ -55,7 +55,7 @@ fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
                 &["parasolid#0 BODY 2 stores lattice, lowest_node_id with no projected role; the values are not transferred."][..],
             ),
         ] {
-            if form == 34 && set.iter().any(|(name, _)| *name == "lattice") {
+            if form <= 34 && set.iter().any(|(name, _)| *name == "lattice") {
                 continue;
             }
             let stream = primary_terminated_declared_body_stream(form, set);
@@ -74,5 +74,27 @@ fn ctc_03_reads_its_partition_body() {
     let result = decode(bytes);
     let refused = refused_bodies(&result);
     assert!(!refused.iter().any(|stream| stream.ends_with(":partition")));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+}
+
+#[test]
+fn ctc_03_reads_its_child_bodies_as_the_parts_of_their_regions() {
+    let bytes = include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt");
+    let result = decode(bytes);
+    assert!(refused_bodies(&result).is_empty());
+    let assumed: Vec<&str> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::TopologyBodyChildPartsAssumed.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(
+        assumed,
+        vec![
+            "parasolid#2 BODY 2 lists child BODY 12, 447, 446; the decoder reads each as the \
+             part of BODY 2 in the REGION that names it as owner and projects no child body."
+        ]
+    );
     assert_eq!(result.ir().geometry.bodies.len(), 1);
 }

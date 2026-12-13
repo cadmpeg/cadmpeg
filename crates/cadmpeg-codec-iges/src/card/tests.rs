@@ -203,7 +203,7 @@ fn decode_retains_post_terminate_physical_record() {
 
     assert_eq!(
         result.ir().native.namespace("iges").unwrap().arenas()["cards"].len(),
-        8
+        5
     );
 }
 
@@ -236,7 +236,7 @@ fn terminate_card_remainder_is_retained_after_terminate() {
 
     assert_eq!(
         result.ir().native.namespace("iges").unwrap().arenas()["cards"].len(),
-        8
+        5
     );
 }
 

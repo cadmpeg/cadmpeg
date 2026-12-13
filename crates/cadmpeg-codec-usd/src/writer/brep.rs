@@ -54,8 +54,8 @@ fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3))
     }
 }
 
-/// The tessellation limits of a body: a chord of a fixed share of its
-/// vertex-and-carrier box diagonal, and pcurves to half the model tolerance.
+/// The display tessellation limits of a body: a chord of a fixed share of
+/// its vertex-and-carrier box diagonal, with no derived pcurves.
 pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
     let query = StandardIndex;
     let mut low = [f64::INFINITY; 3];
@@ -108,8 +108,21 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
     cadmpeg_tessellate::Options {
         chord,
         angle: MESH_ANGLE,
-        pcurve_tolerance: Some(tolerance / 2.0),
+        pcurve_tolerance: None,
         max_vertices: MESH_MAX_VERTICES,
+    }
+}
+
+/// The tessellation limits of a body whose B-rep is exported: its display
+/// limits `display` of [`mesh_options`], and pcurves derived to half the
+/// model tolerance.
+pub(super) fn pcurve_options(
+    index: &ModelIndex<'_>,
+    display: cadmpeg_tessellate::Options,
+) -> cadmpeg_tessellate::Options {
+    cadmpeg_tessellate::Options {
+        pcurve_tolerance: Some(index.ir().tolerances.linear.get() / 2.0),
+        ..display
     }
 }
 
@@ -131,6 +144,7 @@ pub(super) fn mesh(
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
     let mut unmeshed = Vec::new();
+    let mut renumbered = Vec::new();
     let mut kept = std::collections::BTreeSet::new();
     let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
     let mut fresh = Vec::new().into_iter();
@@ -156,20 +170,22 @@ pub(super) fn mesh(
         };
         let first = triangles.len();
         // Points in the order the triangles first reach them.
-        let mut renumbered = std::collections::BTreeMap::new();
+        renumbered.clear();
+        renumbered.resize(mesh.positions.len(), None);
         for corners in &mesh.triangles {
             let mut triangle = [0_u32; 3];
             for (slot, corner) in triangle.iter_mut().zip(corners) {
-                let next = positions.len();
-                let index = *renumbered.entry(*corner).or_insert(next);
-                if index == next {
-                    positions.push(mesh.positions[*corner]);
-                    normals.push(mesh.normals[*corner]);
+                if let Some(index) = renumbered[*corner] {
+                    *slot = index;
+                    continue;
                 }
-                let Ok(index) = u32::try_from(index) else {
+                let Ok(index) = u32::try_from(positions.len()) else {
                     unmeshed.push(format!("{face}: the mesh exceeds the u32 index range"));
                     return (None, unmeshed);
                 };
+                renumbered[*corner] = Some(index);
+                positions.push(mesh.positions[*corner]);
+                normals.push(mesh.normals[*corner]);
                 *slot = index;
             }
             triangles.push(triangle);

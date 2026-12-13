@@ -2,6 +2,7 @@ use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::{fillet_end_len, geo_frame, short_block_behind};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A declaration of a class.
 const OBJECT: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
@@ -145,4 +146,52 @@ fn a_geometry_trailer_before_the_end_of_the_stream_needs_an_object_or_six_zero_b
     assert_eq!(geometry_end(&bytes), None);
     let bytes = geometry_trailer(4, OBJECT);
     assert_eq!(geometry_end(&bytes), Some(bytes.len() - OBJECT.len()));
+}
+
+/// The class a trailer's lists tag: `suObList` at index 3.
+fn trailer_classes() -> HashMap<u32, Arc<str>> {
+    HashMap::from([(3, Arc::<str>::from("suObList"))])
+}
+
+/// A geometry trailer behind the box: f64 `1`'s head, kind `2`, `-1`, an identifier, a word, two lists of
+/// one empty `suObList` each and `after`.
+fn hop_list_trailer(after: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0];
+    bytes.extend([2, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    bytes.extend(7_u32.to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes.extend([1, 0, 3, 0x80, 0, 0]);
+    bytes.extend([1, 0, 3, 0x80, 0, 0]);
+    bytes.extend(after);
+    bytes
+}
+
+/// The reader's position after `geo_frame` over `bytes` as a part of `swVersion` 10000, or `None` where it
+/// refuses.
+fn hop_list_end(bytes: &[u8]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, trailer_classes(), 20, Some(10000));
+    geo_frame(&mut reader, 700).ok().map(|()| reader.p)
+}
+
+#[test]
+fn a_geometry_trailer_ends_its_lists_at_the_next_object_or_at_four_zero_bytes() {
+    let next = [3, 0x80, 0, 0];
+    let at_once = hop_list_trailer(&next);
+    assert_eq!(hop_list_end(&at_once), Some(at_once.len() - next.len()));
+    let mut zeros = vec![0; 4];
+    zeros.extend(next);
+    let with_zeros = hop_list_trailer(&zeros);
+    assert_eq!(
+        hop_list_end(&with_zeros),
+        Some(with_zeros.len() - next.len())
+    );
+}
+
+#[test]
+fn a_geometry_trailer_with_neither_four_zero_bytes_nor_an_object_is_refused() {
+    let bytes = hop_list_trailer(&[0, 0, 9, 9]);
+    assert_eq!(hop_list_end(&bytes), None);
 }

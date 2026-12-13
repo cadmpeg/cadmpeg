@@ -2,7 +2,7 @@
 
 use super::{keep_faces_and_carriers, walk_reachable_topology, TopologyContext};
 use crate::brep::records::WireMembers;
-use crate::brep::{AsmBrep, Carriers, DecodePurpose, Reachable};
+use crate::brep::{AsmBrep, Carriers, DecodePurpose, FastMap, FastSet, Reachable};
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
@@ -123,7 +123,7 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         &mut reach,
     )
     .expect("shared loop is within resource limits");
-    assert_eq!(reach.loops, HashSet::from([as_ref(shared)]));
+    assert_eq!(reach.loops, FastSet::from_iter([as_ref(shared)]));
     assert_eq!(reach.coedges.len(), COEDGES);
 
     let owner = super::loop_chain(&records[0], &by_index, &reach.loops, format);
@@ -151,9 +151,9 @@ fn a_face_chain_lists_only_the_faces_its_shell_owns() {
         ref_record(3, "face", &[-1, -1, -1, -1, -1, 0]),
     ];
     let by_index = index_records(&records);
-    let kept = HashSet::from([2, 3]);
+    let kept = FastSet::from_iter([2, 3]);
     let format = crate::asm_format!("f3d");
-    let subshells = std::collections::HashMap::new();
+    let subshells = FastMap::default();
     assert_eq!(
         super::shell_faces(&records[0], &by_index, &subshells, &kept, format).len(),
         2
@@ -615,7 +615,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
     let table = nurbs::toks::SubtypeTable::from_records(&records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
-        faces: HashSet::from([0]),
+        faces: FastSet::from_iter([0]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -707,7 +707,7 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
         let mut out = AsmBrep::default();
         let mut carriers = Carriers::default();
         let mut reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Default::default()
         };
         if wire {
@@ -803,7 +803,7 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
             let mut out = AsmBrep::default();
             let mut carriers = Carriers::default();
             let mut reach = Reachable {
-                faces: HashSet::from([0]),
+                faces: FastSet::from_iter([0]),
                 ..Default::default()
             };
             if wire {
@@ -827,6 +827,89 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
             assert_eq!(out.stats.helix_axes_assumed, assumed);
             assert!(out.stats.procedural_curve_kinds.is_empty());
         }
+    }
+}
+
+#[test]
+fn referenced_solved_surface_keeps_a_typed_face_carrier() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut cache = vec![
+        Token::SubtypeOpen,
+        Token::Ident("spl_sur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Long(2),
+    ];
+    for _ in 0..2 {
+        cache.extend([
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+    }
+    for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
+        cache.extend(point.map(Token::Double));
+    }
+    cache.extend([Token::Double(0.025), Token::SubtypeClose]);
+    for named in [false, true] {
+        let mut reference = vec![Token::SubtypeOpen];
+        if named {
+            reference.push(Token::Ident("ref".into()));
+        }
+        reference.extend([Token::Long(0), Token::SubtypeClose]);
+        let mut definition = ref_record(0, "spline", &[]);
+        definition.tokens = cache.clone().into();
+        let mut surface = ref_record(1, "spline", &[]);
+        surface.tokens = reference.into();
+        let records = [
+            definition,
+            surface,
+            ref_record(2, "face", &[-1, -1, -1, -1, -1, 3, -1, 1]),
+        ];
+        let by_index = records
+            .iter()
+            .map(|record| (i64::try_from(record.index).expect("record index"), record))
+            .collect();
+        let table = nurbs::toks::SubtypeTable::from_records(&records);
+        let mut out = AsmBrep::default();
+        let mut carriers = Carriers::default();
+        let mut reach = Reachable::default();
+        keep_faces_and_carriers(
+            TopologyContext {
+                ctx: &ctx,
+                by_index: &by_index,
+                token_table: &table,
+                shared: None,
+                purpose: DecodePurpose::Model,
+                format: crate::asm_format!("f3d"),
+            },
+            &mut out,
+            &records,
+            &mut carriers,
+            &mut reach,
+        )
+        .unwrap();
+        assert!(matches!(
+            carriers.surface_geo.get(&1),
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
+        ));
+        assert!(reach.surfaces.contains(&1));
+        assert!(reach.unknown_surface_records.is_empty());
+        assert_eq!(out.stats.nurbs_surfaces, 1);
+        assert!(reach.cached_unknown_procedural_surfaces.contains_key(&1));
     }
 }
 
@@ -865,7 +948,7 @@ fn walked_pcurve(
     let table = nurbs::toks::SubtypeTable::from_records(records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
-        faces: faces.iter().copied().collect::<HashSet<_>>(),
+        faces: faces.iter().copied().collect::<FastSet<_>>(),
         ..Reachable::default()
     };
     walk_reachable_topology(
@@ -926,35 +1009,49 @@ fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
     ];
     pcurve_tokens.extend([0.5, 0.25, 1.5, 0.75].map(Token::Double));
     pcurve_tokens.push(Token::SubtypeClose);
-    let records = [
-        face(0, -1),
-        face(1, plane),
-        lp(2, 0),
-        lp(3, 1),
-        coedge(4, 2),
-        coedge(5, 3),
-        token_record(6, "pcurve", pcurve_tokens),
-        token_record(
-            7,
-            "plane",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([0.0, 0.0, 0.0]),
-                Token::Vector3([0.0, 0.0, 1.0]),
-                Token::Vector3([2.0, 0.0, 0.0]),
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False,
-            ],
-        ),
-    ];
-    let later = walked_pcurve(&records, &[1], pcurve);
-    assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
-    for _ in 0..16 {
-        assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+    for name in ["exp_par_cur", "exppc"] {
+        pcurve_tokens[6] = Token::Ident(name.into());
+        let mut records = vec![
+            face(0, -1),
+            face(1, plane),
+            lp(2, 0),
+            lp(3, 1),
+            coedge(4, 2),
+            coedge(5, 3),
+            token_record(6, "pcurve", pcurve_tokens.clone()),
+            token_record(
+                7,
+                "plane",
+                vec![
+                    Token::Ref(-1),
+                    Token::Long(-1),
+                    Token::Ref(-1),
+                    Token::Position([0.0, 0.0, 0.0]),
+                    Token::Vector3([0.0, 0.0, 1.0]),
+                    Token::Vector3([2.0, 0.0, 0.0]),
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                ],
+            ),
+        ];
+        let later = walked_pcurve(&records, &[1], pcurve);
+        assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
+        for _ in 0..16 {
+            assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+        }
+        records.push(token_record(8, "pcurve", pcurve_tokens.clone()));
+        for reference in [
+            vec![Token::Long(0)],
+            vec![Token::Ident("ref".into()), Token::Long(0)],
+        ] {
+            let mut wrapper = pcurve_tokens[..6].to_vec();
+            wrapper.extend(reference);
+            wrapper.push(Token::SubtypeClose);
+            records[6] = token_record(6, "pcurve", wrapper);
+            assert_eq!(walked_pcurve(&records, &[1], pcurve), later);
+        }
     }
 }

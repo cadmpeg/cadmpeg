@@ -405,7 +405,31 @@ fn written_chart_reaches_the_point_of_a_signed_carrier() {
     let center = Point3::new(1.0, -2.0, 3.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let reference = Vector3::new(1.0, 0.0, 0.0);
+    let reversed = |minor: f64| {
+        let torus = TorusSurface::try_new(center, axis, reference, 6.0, minor).unwrap();
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        ))
+    };
     let cases = [
+        (
+            reversed(2.0),
+            SolvedSurfaceGeometry::Torus(
+                TorusSurface::try_new(center, axis, reference, 6.0, 2.0).unwrap(),
+            ),
+            true,
+        ),
+        (
+            reversed(-2.0),
+            SolvedSurfaceGeometry::Torus(
+                TorusSurface::try_new(center, axis, reference, 6.0, 2.0).unwrap(),
+            ),
+            true,
+        ),
         (
             SolvedSurfaceGeometry::Torus(
                 TorusSurface::try_new(center, axis, reference, 6.0, -2.0).unwrap(),

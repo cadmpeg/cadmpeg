@@ -49,14 +49,18 @@ const ASSEMBLY_ACTIVE: usize = 26;
 const INCLUSION_ARITY: usize = 15;
 /// The attribute of `DESIGNINCLUSION` that holds the GUID of the occurrence.
 const INCLUSION_GUID: usize = 9;
+/// The attribute of `DESIGNINCLUSION` that states a flexible subassembly.
+const INCLUSION_FLEXIBLE: usize = 10;
+/// The attribute of `DESIGNASSEMBLYCONFIGURATION` that lists the flexible
+/// inclusions of the configuration.
+const CONFIGURATION_FLEXIBLE: usize = 27;
 /// Attributes whose non-default value the occurrence does not carry, with the
 /// value each holds in every specimen.
-const INCLUSION_UNMAPPED: [(usize, Usual); 8] = [
+const INCLUSION_UNMAPPED: [(usize, Usual); 7] = [
     (0, Usual::EmptyList),
     (4, Usual::Null),
     (6, Usual::Null),
     (8, Usual::Null),
-    (10, Usual::False),
     (11, Usual::EmptyProfile),
     (12, Usual::Zero),
     (13, Usual::Null),
@@ -67,7 +71,6 @@ const INCLUSION_UNMAPPED: [(usize, Usual); 8] = [
 enum Usual {
     EmptyList,
     Null,
-    False,
     Zero,
     /// A reference to a `PROFILE` that lists nothing, as every specimen
     /// inclusion states. A reference to another entity, or to a profile with
@@ -80,7 +83,6 @@ impl Usual {
         match self {
             Self::EmptyList => value.as_list().is_some_and(<[Value]>::is_empty),
             Self::Null => *value == Value::Null,
-            Self::False => value.as_logical() == Some(false),
             Self::Zero => value.as_int() == Some(0),
             Self::EmptyProfile => value
                 .as_ref()
@@ -221,6 +223,9 @@ pub(crate) struct Inclusion {
     pub(crate) placement: Option<Placement>,
     /// Whether the occurrence is anchored.
     pub(crate) anchored: bool,
+    /// Whether the subassembly that the occurrence places is flexible
+    /// (attribute 10).
+    pub(crate) flexible: bool,
     /// The configuration of the component that the occurrence uses.
     pub(crate) configuration: Option<String>,
     pub(crate) members: Vec<Member>,
@@ -243,6 +248,9 @@ pub(crate) struct Configuration {
     pub(crate) suppressed: BTreeSet<u32>,
     /// The hidden members.
     pub(crate) hidden: BTreeSet<u32>,
+    /// The flexible inclusions (attribute 27), or `None` where the entity
+    /// has no such list.
+    pub(crate) flexible: Option<BTreeSet<u32>>,
 }
 
 /// The kinds of mate operation that the reader maps, each named by its entity
@@ -461,6 +469,15 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
         .map(|(index, _)| *index)
         .chain(INCLUSION_ARITY..record.args.len())
         .collect::<Vec<_>>();
+    // A flexible flag that is no logical is lost; the inclusion reads rigid.
+    let flexible = match record.arg(INCLUSION_FLEXIBLE).map(Value::as_logical) {
+        Some(Some(flag)) => flag,
+        Some(None) => {
+            unmapped.push(INCLUSION_FLEXIBLE);
+            false
+        }
+        None => false,
+    };
     let guid = record
         .arg(INCLUSION_GUID)
         .and_then(Value::as_str)
@@ -484,6 +501,7 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
             .and_then(Value::as_ref)
             .and_then(|id| placement(part, id)),
         anchored: record.arg(7)?.as_logical()?,
+        flexible,
         configuration: record
             .arg(14)
             .and_then(Value::as_str)
@@ -509,6 +527,7 @@ fn configuration(part: &Part21, id: u32) -> Option<Configuration> {
             .and_then(|position| u32::try_from(position).ok()),
         suppressed: set(8)?,
         hidden: set(9)?,
+        flexible: set(CONFIGURATION_FLEXIBLE),
     })
 }
 
@@ -837,6 +856,25 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
              the occurrences carry no suppressed state"
                 .to_owned(),
         );
+    }
+    if let Some(active) = assembly.active_configuration() {
+        // The occurrence states attribute 10; the list of the active
+        // configuration must agree with it.
+        if let Some(listed) = &active.flexible {
+            let odd = assembly
+                .inclusions
+                .iter()
+                .filter(|inclusion| inclusion.flexible != listed.contains(&inclusion.id))
+                .map(|inclusion| format!("#{}", inclusion.id))
+                .collect::<Vec<_>>();
+            if !odd.is_empty() {
+                assembly.unreadable.push(format!(
+                    "the flexible flag (attribute 10) of inclusion(s) {} disagrees with the flexible list \
+                     (attribute 27) of the active configuration; the occurrence states the flag",
+                    odd.join(", ")
+                ));
+            }
+        }
     }
     for inclusion in &assembly.inclusions {
         if inclusion.unreadable_members > 0 {

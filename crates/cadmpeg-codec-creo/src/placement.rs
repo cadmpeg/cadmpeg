@@ -722,6 +722,29 @@ fn apply_section_orientation(
     transform
 }
 
+/// Read the complete section-to-model frame without replaying reference flips.
+fn complete_section_frame(
+    definition: &FeatureDefinition,
+    section: &crate::feature::definitions::FeatureSection3d,
+) -> Option<FeatureSectionTransform> {
+    let [u_axis, v_axis, normal, origin] =
+        local_system_lanes(section_location_frame(definition)?.get());
+    let frame = FeatureSectionTransform::new(
+        definition.identity.id(),
+        definition.identity.owner_feature_id(),
+        origin,
+        u_axis,
+        v_axis,
+        section.offset,
+    )?;
+    frame
+        .normal()
+        .into_iter()
+        .zip(normal)
+        .all(|(derived, stored)| (derived - stored).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY)
+        .then_some(frame)
+}
+
 fn definition_local_frame_transform(
     definition: &FeatureDefinition,
     section: &crate::feature::definitions::FeatureSection3d,
@@ -1159,8 +1182,7 @@ fn circular_profile_aligned_origin(
     ))
 }
 
-/// Resolve feature frames whose sketch and orientation references reduce to
-/// two perpendicular model-space datum planes.
+/// Resolve section placement from a complete saved frame or plane references.
 pub(crate) fn resolve(
     definitions: &[FeatureDefinition],
     sources: &PlacementSources<'_>,
@@ -1174,6 +1196,10 @@ pub(crate) fn resolve(
         let Some(sketch_id) = section.sketch_plane_entity_id else {
             continue;
         };
+        if let Some(transform) = complete_section_frame(definition, section) {
+            result.push(transform);
+            continue;
+        }
         let carrier_transform =
             match generated_cylinder_section_transform(definition, sources, entity_tables) {
                 Some(transform) => Some(transform),

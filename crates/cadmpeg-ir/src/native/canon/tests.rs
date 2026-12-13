@@ -296,20 +296,28 @@ fn raw_json_values_use_the_same_canonical_native_admission() {
         assert_eq!(namespace, before);
     }
 
-    let ordinary = cadmpeg_core::json!({"$serde_json::private::RawValue": "null"});
-    namespace
-        .set_arena(
-            &crate::native::test_ctx(),
-            "records",
-            &[cadmpeg_core::json!({
-                "id": "test:native:record#ordinary", "value": ordinary.clone(),
-            })],
-        )
-        .expect("an ordinary map is not the RawValue struct protocol");
-    assert_eq!(
-        namespace.arenas()["records"][0].field("value"),
-        Some(ordinary)
-    );
+    let before = namespace.clone();
+    for key in [
+        "$serde_json::private::RawValue",
+        "$serde_json::private::RawValueSuffix",
+    ] {
+        let error = namespace
+            .set_arena(
+                &crate::native::test_ctx(),
+                "records",
+                &[cadmpeg_core::json!({
+                    "id": "test:native:record#ordinary", "value": {key: "null"},
+                })],
+            )
+            .expect_err("serde_json refuses raw text that holds the protocol key");
+        assert!(
+            error
+                .to_string()
+                .contains("reserved RawValue protocol name"),
+            "{error}"
+        );
+        assert_eq!(namespace, before);
+    }
 }
 
 /// The canonical serializer recurses one frame per container of the record it

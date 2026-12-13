@@ -56,7 +56,7 @@ fn the_source_image_is_untyped_model_content_while_it_holds_undecoded_geometry()
                 .decode(
                     &mut Cursor::new(point_file()),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -118,7 +118,7 @@ fn the_source_image_is_untyped_model_content_while_it_holds_an_undecoded_copious
                 .decode(
                     &mut Cursor::new(bytes),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -192,7 +192,7 @@ fn container_and_semantic_decode_retain_an_unknown_flag_three_name_without_geome
             .decode(
                 &mut Cursor::new(bytes.clone()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -355,7 +355,7 @@ fn decode_enforces_each_iges_session_resource_dimension() {
         "iges_geometry_primitives",
     );
     let mut options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_entities = 1;

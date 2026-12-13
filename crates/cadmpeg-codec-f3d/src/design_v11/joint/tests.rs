@@ -182,6 +182,8 @@ fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> 
             .map(|&value| Located { value, offset: 0 })
             .collect(),
         entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: lanes,
     }
 }
@@ -753,6 +755,9 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
         "{}",
         loss.message
     );
+    assert!(loss
+        .message
+        .contains("only one distinct rigid-group member resolves"));
 }
 
 /// A feature keeps its component where the connector paths do not start
@@ -1540,4 +1545,42 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
         F3dLossCode::AssemblyDesignJointUnprojected.kind()
     );
     assert!(losses[0].message.contains(features[0].id.as_str()));
+}
+
+#[test]
+fn a_group_root_member_names_the_owning_definition() {
+    let stored = joint(
+        "own-root",
+        96,
+        fixed(),
+        [
+            connector(
+                Operand::root(
+                    "00000000-0000-0000-0000-000000000000".to_owned(),
+                    Vec::new(),
+                ),
+                STORED,
+            ),
+            connector(on("c"), TURNED),
+        ],
+    );
+    let mut features = [unresolved("own-root", &stored)];
+    features[0].component = Some(definition("part-a"));
+    let losses = restate(
+        &mut features,
+        &[stored],
+        &[(
+            96,
+            Source {
+                group: true,
+                ..Source::default()
+            },
+        )],
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
+        panic!("rigid group")
+    };
+    assert_eq!(group.members, [path(&[]), path(&["c"])].into());
+    assert_eq!(features[0].component, Some(definition("part-a")));
 }

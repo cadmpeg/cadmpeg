@@ -239,6 +239,37 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
+fn the_usd_demand_keeps_joint_output_without_history_or_native_records() {
+    use cadmpeg_core::decode::{DecodeDepth, NativeDemand, Product};
+    use cadmpeg_ir::codec::write::EncoderBackend;
+
+    let demand = crate::UsdCodec::DEMAND;
+    assert_eq!(demand.depth(), DecodeDepth::Design);
+    assert_eq!(demand.native(), NativeDemand::None);
+    assert!(!demand.wants(Product::ModelingHistory));
+    assert!(!demand.wants(Product::StoredStates));
+
+    let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
+    let (full, _) = encode(source.ir());
+    assert!(full.contains("PhysicsRevoluteJoint"));
+    let mut partial = source.ir().clone();
+    partial.native = cadmpeg_ir::native::Native::default();
+    partial.omitted_mut().insert(Product::ModelingHistory);
+    partial.omitted_mut().insert(Product::StoredStates);
+    let (written, report) = encode(&partial);
+    assert_eq!(written, full);
+    assert_eq!(
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "product.omitted"
+                && loss.severity == cadmpeg_ir::report::Severity::Warning)
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn an_unnamed_joint_takes_no_name_from_its_native_record() {
     let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
     let mut ir = source.ir().clone();
@@ -683,10 +714,89 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         omitted,
         [
             "the USD write omits 2 native record(s) of `sat` arena `entities` which the USD \
-             writer does not write: sat:test:entity#0, sat:test:entity#1"
+             writer does not write"
         ],
         "{:?}",
         report.losses
+    );
+}
+
+#[test]
+fn occurrence_material_and_strength_round_trip() {
+    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    let source = decode(&format!(
+        r#"#usda 1.0
+def Mesh "Part" {{
+    {MESH}
+    rel material:binding = </Red> (bindMaterialAs = "strongerThanDescendants")
+}}
+def Material "Red" {{
+    token outputs:surface.connect = </Red/S.outputs:surface>
+    def Shader "S" {{
+        uniform token info:id = "UsdPreviewSurface"
+    }}
+}}
+"#
+    ));
+    let (text, report) = encode(source.ir());
+    assert!(
+        text.contains("bindMaterialAs = \"strongerThanDescendants\""),
+        "{text}"
+    );
+    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+    let round = decode(&text);
+    let binding = round
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| matches!(binding.target.entity, AppearanceTarget::Occurrence(_)))
+        .unwrap();
+    assert_eq!(binding.precedence, Some(AppearancePrecedence::Outer));
+    assert_eq!(
+        round
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.id == binding.appearance)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Red")
+    );
+}
+
+#[test]
+fn a_binding_inside_an_instance_prototype_is_written_and_not_a_loss() {
+    let source = decode(&format!(
+        r#"#usda 1.0
+class "Proto" {{
+    def Mesh "Part" {{
+        {MESH}
+        rel material:binding = </Proto/Blue>
+    }}
+    def Material "Blue" {{
+        token outputs:surface.connect = </Proto/Blue/S.outputs:surface>
+        def Shader "S" {{
+            uniform token info:id = "UsdPreviewSurface"
+        }}
+    }}
+}}
+def "I1" (instanceable = true; references = </Proto>) {{
+}}
+def "I2" (instanceable = true; references = </Proto>) {{
+}}
+"#
+    ));
+    let (text, report) = encode(source.ir());
+    assert!(
+        !has_loss(&report, UsdLossCode::ExportAppearanceReduced),
+        "{text}"
+    );
+    assert!(
+        text.contains("rel material:binding = </Looks/Blue>"),
+        "{text}"
     );
 }
 

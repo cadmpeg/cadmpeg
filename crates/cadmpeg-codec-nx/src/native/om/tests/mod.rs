@@ -64,7 +64,7 @@ fn om_offset_store_values_precede_unique_product_anchor() {
             leading_value: Some(
                 crate::om::control_leading_value::ControlLeadingValue::from_wire(2, 0).unwrap()
             ),
-            values: crate::om::nonempty::NonEmpty::new([7, 0x1020]).unwrap(),
+            values: cadmpeg_core::nonempty::NonEmpty::new([7, 0x1020]).unwrap(),
         })
     );
 
@@ -78,7 +78,7 @@ fn om_offset_store_values_precede_unique_product_anchor() {
                 crate::om::control_leading_value::ControlLeadingValue::from_wire(3, 0x1234)
                     .unwrap()
             ),
-            values: crate::om::nonempty::NonEmpty::new([7]).unwrap(),
+            values: cadmpeg_core::nonempty::NonEmpty::new([7]).unwrap(),
         })
     );
 

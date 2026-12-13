@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{InputRole, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{InputRole, PlaneValue, PostStep, Relation, Subject};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceMeeting,
     Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -189,29 +189,33 @@ pub(super) fn draft(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let input = |relation, property: &str| ConstructionInput {
+    let input = |relation, selection: &ReadSelection| ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,
             relation,
         }),
-        reference: Some(InputReference::Picks(unread(
-            Some(property),
-            &stating.anchor,
-        ))),
+        reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
         value: None,
         reversed: None,
     };
+    let neutral_resolved = read.neutral_plane.and_then(|(origin, normal)| {
+        Some(PlaneValue {
+            origin,
+            normal,
+            x_axis: super::across(normal)?,
+        })
+    });
     let neutral = Construction::<kinds::Plane> {
         inputs: vec![input(Relation::Coincident, &read.neutral)],
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved: None,
+        resolved: neutral_resolved,
         resolved_in: BTreeMap::new(),
     };
     let (relation, source) = match &read.pull_source {
-        ReadPullSource::NeutralPlane => (Relation::Perpendicular, read.neutral.as_str()),
-        ReadPullSource::Link(property) => (Relation::Parallel, property.as_str()),
+        ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
+        ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
     let pull = Construction::<kinds::Direction> {
         inputs: vec![input(relation, source)],

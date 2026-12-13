@@ -34,6 +34,7 @@ pub(crate) struct Eval<'a, 'ir> {
 
 impl Eval<'_, '_> {
     /// Charge `units` of work to the item slice.
+    #[inline]
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
         self.work.charge(units)
     }

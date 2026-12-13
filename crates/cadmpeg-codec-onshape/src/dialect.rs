@@ -19,6 +19,15 @@ pub(super) fn layers(schema: Option<&str>) -> DialectLayers {
         None => matched,
     })
 }
+/// The identification of an intact format 1 bundle that the reader refuses.
+/// `schema` is the manifest's stored schema string, when the manifest was read.
+pub(super) fn refused(schema: Option<&str>) -> DialectLayers {
+    let refused = DialectMatch::refused(ONSHAPE_BUNDLE_1);
+    DialectLayers::of(match schema {
+        Some(schema) => refused.with_declared_entry(schema_key(), schema),
+        None => refused,
+    })
+}
 pub(super) fn validate(manifest: &Value) -> Result<(), CodecError> {
     let schema = manifest.get("schema").and_then(Value::as_str);
     if crate::archive::is_schema_1(&manifest["schema"]) {
