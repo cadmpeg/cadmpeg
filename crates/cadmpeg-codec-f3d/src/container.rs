@@ -246,6 +246,7 @@ pub(crate) struct BrepFacts {
     pub(crate) uncompressed_len: u64,
     /// Parsed ASM or ACIS framing, when either header matched.
     pub(crate) kernel: Option<KernelFraming>,
+    pub(crate) empty_history: bool,
     /// SHA-256 (lowercase hex) of the decompressed stream.
     pub(crate) sha256: Sha256Digest,
 }
@@ -481,7 +482,9 @@ impl<'a> ContainerScan<'a> {
     }
 
     pub(crate) fn has_entry(&self, name: &str) -> bool {
-        self.inflated_entries.contains_key(name) || self.deferred_members.contains_key(name)
+        self.inflated_entries.contains_key(name)
+            || self.deferred_members.contains_key(name)
+            || self.breps.iter().any(|brep| brep.name == name)
     }
 
     /// Gives up the archive entry `name`, whose payload opened and then
@@ -862,6 +865,7 @@ pub(crate) struct ProjectionBuffers<'design, 'history> {
     pub(crate) design: &'design DecodeArena,
     pub(crate) history: &'history DecodeArena,
     pub(crate) breps: BTreeMap<String, &'history [u8]>,
+    pub(crate) solved: BTreeMap<String, Box<[u8]>>,
 }
 
 pub(crate) fn scan_for_projection<'a, 'h: 'a>(
@@ -879,7 +883,26 @@ pub(crate) fn scan_for_projection<'a, 'h: 'a>(
     )
 }
 
-fn inspect_brep(buf: &[u8]) -> (Option<KernelFraming>, Sha256Digest) {
+/// The bare EOF delta-state identifier: an empty history partition.
+const EMPTY_HISTORY_TAIL: &[u8; 13] = b"\x0d\x0bdelta_state";
+
+struct InspectedBrep {
+    kernel: Option<KernelFraming>,
+    sha: Sha256Digest,
+    empty_history: bool,
+}
+
+impl InspectedBrep {
+    fn solved<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
+        self.kernel
+            .as_ref()
+            .and_then(KernelFraming::solved_record_limit)
+            .and_then(|limit| bytes.get(..limit))
+            .unwrap_or(bytes)
+    }
+}
+
+fn inspect_brep(buf: &[u8]) -> InspectedBrep {
     let kernel = if asm_header::has_asm_magic(buf) {
         asm_header::parse(buf).map(|header| KernelFraming::Asm {
             solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
@@ -890,7 +913,16 @@ fn inspect_brep(buf: &[u8]) -> (Option<KernelFraming>, Sha256Digest) {
     };
     let sha = cadmpeg_ir::hash::digest::Sha256Digest::digest(buf);
 
-    (kernel, sha)
+    let empty_history = kernel
+        .as_ref()
+        .and_then(KernelFraming::solved_record_limit)
+        .and_then(|limit| buf.get(limit..))
+        == Some(EMPTY_HISTORY_TAIL.as_slice());
+    InspectedBrep {
+        kernel,
+        sha,
+        empty_history,
+    }
 }
 
 fn stored_payload<'a>(
@@ -936,6 +968,15 @@ fn scan_in<'a, 'h: 'a>(
     let mut given_up = Vec::new();
     let mut stored_ranges = BTreeMap::new();
 
+    let geometry = buffers.is_some()
+        && !defer_members
+        && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry
+        && !ctx.wants_native("f3d");
+    let skip = |role, name: &str| {
+        geometry
+            && matches!(role, ContainerRole::Preview | ContainerRole::OgsCache)
+            && scan_only(role, name)
+    };
     let files = archive.entries();
     let workers = if buffers.is_some() && !defer_members {
         workers
@@ -951,8 +992,12 @@ fn scan_in<'a, 'h: 'a>(
             files,
             |file| file.compressed_size,
             |local, file| {
-                let view = archive.open(local, &file.name).ok()?;
                 let role = classify(&file.name);
+                if skip(role, &file.name) {
+                    stored_payload(source_image, file).ok()?;
+                    return Some((local.take_trace(), Payload::Discard, None));
+                }
+                let view = archive.open(local, &file.name).ok()?;
                 let framing = matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb)
                     .then(|| inspect_brep(view.window()));
                 let payload = if scan_only(role, &file.name) {
@@ -960,7 +1005,12 @@ fn scan_in<'a, 'h: 'a>(
                 } else if file.compression == cadmpeg_container::ZipCompression::Stored {
                     Payload::Stored(stored_payload(source_image, file).ok()?.window())
                 } else {
-                    Payload::Expanded(view.window().into())
+                    let bytes = view.window();
+                    let bytes = match &framing {
+                        Some(facts) if geometry => facts.solved(bytes),
+                        _ => bytes,
+                    };
+                    Payload::Expanded(bytes.into())
                 };
                 // The view stays in the fork's arena. Replay its space allocation at
                 // the directory position where the owned payload gets its new view.
@@ -1012,6 +1062,7 @@ fn scan_in<'a, 'h: 'a>(
             }
         });
         let mut framing = None;
+        let mut solved = None;
         let opened =
             if let (Some((payload, facts)), Some(buffers)) = (staged, buffers.as_deref_mut()) {
                 framing = facts;
@@ -1022,6 +1073,10 @@ fn scan_in<'a, 'h: 'a>(
                             buffers.breps.insert(name.clone(), bytes);
                         }
                         Some(bytes)
+                    }
+                    Payload::Expanded(bytes) if is_brep && geometry => {
+                        solved = Some(bytes);
+                        None
                     }
                     Payload::Expanded(bytes) if is_brep => {
                         let stored = buffers.history.alloc(bytes);
@@ -1044,7 +1099,20 @@ fn scan_in<'a, 'h: 'a>(
                 Ok(view)
             } else {
                 ctx.run_part(|| {
-                    if deferred || discard {
+                    if skip(role, &name) {
+                        stored_payload(source_image, file).map(|_| None)
+                    } else if geometry
+                        && is_brep
+                        && compression != cadmpeg_container::ZipCompression::Stored
+                    {
+                        ctx.with_arena(&temporary, |local| {
+                            let view = archive.open(local, &name)?;
+                            let facts = inspect_brep(view.window());
+                            solved = Some(facts.solved(view.window()).into());
+                            framing = Some(facts);
+                            Ok(None)
+                        })
+                    } else if deferred || discard {
                         ctx.with_arena(&temporary, |local| {
                             archive.open(local, &file.name).map(|_| None)
                         })
@@ -1116,9 +1184,15 @@ fn scan_in<'a, 'h: 'a>(
             }
             Err(error) => return Err(error),
         };
-        let buf = view.map_or(&[][..], |view| view.window());
-        if is_brep && view.is_some() {
-            let (kernel, sha) = framing.unwrap_or_else(|| inspect_brep(buf));
+        if let Some(buf) = solved
+            .as_deref()
+            .or_else(|| view.filter(|_| is_brep).map(View::window))
+        {
+            let InspectedBrep {
+                kernel,
+                sha,
+                empty_history,
+            } = framing.unwrap_or_else(|| inspect_brep(buf));
             let solved_record_limit = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
             attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
             if let Some(h) = kernel.as_ref().and_then(KernelFraming::asm_header) {
@@ -1170,7 +1244,12 @@ fn scan_in<'a, 'h: 'a>(
                 uncompressed_len: uncompressed_size,
                 kernel,
                 sha256: sha,
+                empty_history,
             });
+            if let (Some(bytes), Some(buffers)) = (solved, buffers.as_deref_mut()) {
+                scanned_names.push(name.clone());
+                buffers.solved.insert(name.clone(), bytes);
+            }
         }
 
         let declared_storage = if file.encrypted {
@@ -1584,6 +1663,7 @@ mod tests {
                 design: &design,
                 history: &history,
                 breps: std::collections::BTreeMap::default(),
+                solved: std::collections::BTreeMap::new(),
             };
             match super::scan_in(
                 &ctx,
