@@ -260,7 +260,7 @@ fn bad_side_keeps_the_feature_unresolved() {
     let result = base_tab(0.002, 3.0, None);
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
-        FeatureOperation::Native { native_options, .. }
+        FeatureOperation::Unresolved { native_options, .. }
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"sheet-metal.base-tab-unread".to_owned()));
