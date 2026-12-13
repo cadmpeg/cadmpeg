@@ -1153,6 +1153,10 @@
             "measure": {
               "description": "Whether `amount` is the extent of each side or the total.",
               "$ref": "#/$defs/SymmetricMeasure"
+            },
+            "limit": {
+              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "$ref": "#/$defs/AngleLimit"
             }
           },
           "additionalProperties": false,
@@ -23286,7 +23290,7 @@
       ]
     },
     "HemForm": {
-      "description": "The form of a hem. `length` runs parallel to the face from the fold's outer\napex to the hem's free end.",
+      "description": "The form of a hem. `length_basis` states how `length` is measured on\n`Flat`, `Open`, and `FlatOrOpen`; `Teardrop`'s `length` runs parallel to\nthe face from the fold's outer apex to the hem's free end.",
       "oneOf": [
         {
           "description": "A fold through 180° to an inner radius of half the gap, returning\nparallel to the face at the gap.",
@@ -23302,6 +23306,10 @@
                 "length": {
                   "description": "The length.",
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                },
+                "length_basis": {
+                  "description": "How `length` is measured. `None` does not state it.",
+                  "$ref": "#/$defs/HemLengthBasis"
                 },
                 "gap": {
                   "description": "The tight gap the source stores, where it stores one.",
@@ -23332,9 +23340,46 @@
                   "description": "The length.",
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 },
+                "length_basis": {
+                  "description": "How `length` is measured. `None` does not state it.",
+                  "$ref": "#/$defs/HemLengthBasis"
+                },
                 "gap": {
                   "description": "The gap.",
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A fold through 180° whose `gap` and `length` are stated while the\nchoice between `Flat` and `Open` is unresolved.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flat_or_open"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "The length.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                },
+                "length_basis": {
+                  "description": "How `length` is measured. `None` does not state it.",
+                  "$ref": "#/$defs/HemLengthBasis"
+                },
+                "gap": {
+                  "description": "The gap.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false
@@ -23425,6 +23470,21 @@
             "value"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "HemLengthBasis": {
+      "description": "How a flat, open, or flat-or-open hem's `length` is measured.",
+      "oneOf": [
+        {
+          "description": "Parallel to the face from the fold's outer apex to the hem's free end.",
+          "type": "string",
+          "const": "outer_apex"
+        },
+        {
+          "description": "The developed sheet length of the hem.",
+          "type": "string",
+          "const": "developed"
         }
       ]
     },
@@ -23950,6 +24010,50 @@
               "items": {
                 "$ref": "#/$defs/PointConstruction"
               }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Both picked locations and separately stated placement constructions.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "points_and_placed"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "description": "The picks.",
+                  "$ref": "#/$defs/OrderedSelection"
+                },
+                "centers": {
+                  "description": "Which geometry of a whole-sketch pick yields positions.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/CenterSource"
+                  }
+                },
+                "placed": {
+                  "description": "One construction per position that relates it to references with\ndimensions. A construction states no `Coincident` input for the\nstart face.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/PointConstruction"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "points",
+                "placed"
+              ]
             }
           },
           "required": [
@@ -28156,6 +28260,10 @@
             "measure": {
               "description": "Whether `amount` is the extent of each side or the total.",
               "$ref": "#/$defs/SymmetricMeasure"
+            },
+            "limit": {
+              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "$ref": "#/$defs/LengthLimit"
             }
           },
           "additionalProperties": false,

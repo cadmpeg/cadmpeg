@@ -1807,8 +1807,21 @@ pub enum HemSide {
     OppositeFace,
 }
 
-/// The form of a hem. `length` runs parallel to the face from the fold's outer
-/// apex to the hem's free end.
+/// How a flat, open, or flat-or-open hem's `length` is measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum HemLengthBasis {
+    /// Parallel to the face from the fold's outer apex to the hem's free end.
+    OuterApex,
+    /// The developed sheet length of the hem.
+    Developed,
+}
+
+/// The form of a hem. `length_basis` states how `length` is measured on
+/// `Flat`, `Open`, and `FlatOrOpen`; `Teardrop`'s `length` runs parallel to
+/// the face from the fold's outer apex to the hem's free end.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -1829,6 +1842,13 @@ pub enum HemForm {
             deserialize_with = "deserialize_length"
         )]
         length: Option<Dimension<PositiveLength>>,
+        /// How `length` is measured. `None` does not state it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length_basis"
+        )]
+        length_basis: Option<HemLengthBasis>,
         /// The tight gap the source stores, where it stores one.
         #[serde(
             default,
@@ -1847,6 +1867,13 @@ pub enum HemForm {
             deserialize_with = "deserialize_length"
         )]
         length: Option<Dimension<PositiveLength>>,
+        /// How `length` is measured. `None` does not state it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length_basis"
+        )]
+        length_basis: Option<HemLengthBasis>,
         /// The gap.
         #[serde(
             default,
@@ -1854,6 +1881,31 @@ pub enum HemForm {
             deserialize_with = "deserialize_gap"
         )]
         gap: Option<Dimension<PositiveLength>>,
+    },
+    /// A fold through 180° whose `gap` and `length` are stated while the
+    /// choice between `Flat` and `Open` is unresolved.
+    FlatOrOpen {
+        /// The length.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
+        /// How `length` is measured. `None` does not state it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length_basis"
+        )]
+        length_basis: Option<HemLengthBasis>,
+        /// The gap.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<NonNegativeLength>>,
     },
     /// A fold to an inner radius of `radius` beyond 180°, with a straight
     /// return tangent to the fold whose inner face ends `gap` from the face.
@@ -1947,6 +1999,7 @@ cadmpeg_core::named_optional_field!(deserialize_size<T>, T, "size");
 cadmpeg_core::named_optional_field!(deserialize_diameter<T>, T, "diameter");
 cadmpeg_core::named_optional_field!(deserialize_wall_angle<T>, T, "wall_angle");
 cadmpeg_core::named_optional_field!(deserialize_length<T>, T, "length");
+cadmpeg_core::named_optional_field!(deserialize_length_basis, HemLengthBasis, "length_basis");
 cadmpeg_core::named_optional_field!(deserialize_flap_angle<T>, T, "flap_angle");
 cadmpeg_core::named_optional_field!(deserialize_section_radius<T>, T, "section_radius");
 cadmpeg_core::named_optional_field!(deserialize_end_radius<T>, T, "end_radius");

@@ -1234,6 +1234,7 @@ fn generated_revolve_preserves_spans() {
             Span::Symmetric {
                 amount: Some(amount.clone()),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             },
             "-(a)",
             None,

@@ -251,14 +251,31 @@ impl Walk for Hem {
 impl Walk for HemForm {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::Flat { length, gap } => {
+            Self::Flat {
+                length,
+                length_basis: _,
+                gap,
+            } => {
                 into.operand(length.as_ref(), "HemForm::Flat.length")?;
                 gap.walk(into)?;
                 Ok(())
             }
-            Self::Open { length, gap } => {
+            Self::Open {
+                length,
+                length_basis: _,
+                gap,
+            } => {
                 into.operand(length.as_ref(), "HemForm::Open.length")?;
                 into.operand(gap.as_ref(), "HemForm::Open.gap")?;
+                Ok(())
+            }
+            Self::FlatOrOpen {
+                length,
+                length_basis: _,
+                gap,
+            } => {
+                into.operand(length.as_ref(), "HemForm::FlatOrOpen.length")?;
+                into.operand(gap.as_ref(), "HemForm::FlatOrOpen.gap")?;
                 Ok(())
             }
             Self::Teardrop {

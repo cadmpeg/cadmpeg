@@ -1276,6 +1276,14 @@ impl WireWalk for HolePositions {
             Self::Placed(v0) => {
                 v0.walk_wire(owner, out);
             }
+            Self::PointsAndPlaced {
+                points,
+                centers: _,
+                placed,
+            } => {
+                points.walk_wire(owner, out);
+                placed.walk_wire(owner, out);
+            }
         }
     }
 }
@@ -2570,7 +2578,8 @@ impl<Q> WireWalk for Span<Q> {
             Self::Symmetric {
                 measure: _,
                 amount: _,
-            } => {}
+                limit,
+            } => limit.walk_wire(owner, out),
         }
     }
 }

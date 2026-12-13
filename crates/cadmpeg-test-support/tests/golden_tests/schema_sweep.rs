@@ -371,6 +371,67 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             "turning limits and a neutral process expression",
             process_limits_document(),
         ),
+        (
+            "hole with points centers",
+            design_document(
+                "features",
+                json!({
+                    "definition": {
+                        "operation": {
+                            "kind": "hole",
+                            "value": {
+                                "native_options": {},
+                                "positions": {
+                                    "kind": "points",
+                                    "value": {
+                                        "centers": ["points", "circles"],
+                                        "points": {
+                                            "at": {"kind": "input"},
+                                            "picks": {"kind": "unread"},
+                                        },
+                                    },
+                                },
+                                "series": [],
+                                "shape": {"kind": "bore"},
+                                "source_settings": {},
+                            },
+                        },
+                    },
+                    "id": "test:sweep:feature#0",
+                }),
+            ),
+        ),
+        (
+            "hole with points_and_placed centers",
+            design_document(
+                "features",
+                json!({
+                    "definition": {
+                        "operation": {
+                            "kind": "hole",
+                            "value": {
+                                "native_options": {},
+                                "positions": {
+                                    "kind": "points_and_placed",
+                                    "value": {
+                                        "centers": ["points", "circles"],
+                                        "placed": [],
+                                        "points": {
+                                            "at": {"kind": "input"},
+                                            "picks": {"kind": "unread"},
+                                        },
+                                    },
+                                },
+                                "series": [],
+                                "shape": {"kind": "bore"},
+                                "source_settings": {},
+                            },
+                        },
+                    },
+                    "id": "test:sweep:feature#0",
+                }),
+            ),
+        ),
     ]
 }
 

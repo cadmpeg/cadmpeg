@@ -262,7 +262,8 @@ fn symmetric_extrude_keeps_total_travel() {
         value.span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(length(6.0))),
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
@@ -1915,6 +1916,7 @@ fn symmetric_revolve_uses_the_stored_total_angle() {
                 cadmpeg_ir::scalar::Angle::new(1.2).expect("angle")
             )),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }

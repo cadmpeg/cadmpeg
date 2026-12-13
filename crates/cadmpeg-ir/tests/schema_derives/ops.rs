@@ -363,6 +363,7 @@ mod sheet_metal {
         generates::<DoubleBend>(&mut generator);
         generates::<Hem>(&mut generator);
         generates::<HemSide>(&mut generator);
+        generates::<HemLengthBasis>(&mut generator);
         generates::<HemForm>(&mut generator);
     }
 }
