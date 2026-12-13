@@ -27,6 +27,7 @@ pub(crate) struct Producer<'a> {
     /// The derived base scopes that are one feature, in record-index order.
     pub(crate) group: Option<Vec<&'a DesignParameterScope>>,
     pub(crate) results: Option<Vec<BodyId>>,
+    pub(crate) history_bindings: Option<Vec<&'a DesignBodyBinding>>,
 }
 
 /// The producer of each scope that `ordinals` positions, in the order of
@@ -35,7 +36,7 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
     ordinals: &ScopeOrder<'_>,
-    bindings: &[DesignBodyBinding],
+    bindings: &'a [DesignBodyBinding],
 ) -> Vec<Producer<'a>> {
     let items = timeline_items(timelines);
     scopes
@@ -53,6 +54,7 @@ pub(crate) fn read<'a>(
                 scope,
                 id: neutral_feature_id(scope),
                 results: results(scope, group.as_deref(), bindings),
+                history_bindings: history_bindings(scope, bindings),
                 group,
             }
         })
@@ -109,6 +111,20 @@ fn results(
         }
         _ => None,
     }
+}
+
+pub(crate) fn history_bindings<'a>(
+    scope: &DesignParameterScope,
+    bindings: &'a [DesignBodyBinding],
+) -> Option<Vec<&'a DesignBodyBinding>> {
+    let construction = scope.base_feature_construction()?;
+    let rows = construction
+        .body_entity_suffixes()
+        .map(|suffix| scope_binding(scope, bindings, suffix))
+        .collect::<Option<Vec<_>>>()?;
+    rows.iter()
+        .any(|row| row.history_only && row.body.is_none())
+        .then_some(rows)
 }
 
 /// The result body that each scope of a derived base group names.
