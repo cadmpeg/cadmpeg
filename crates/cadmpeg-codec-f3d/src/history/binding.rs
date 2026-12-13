@@ -159,9 +159,9 @@ pub(super) fn bind_with_views(
     let parallel = workers > 1 && states.len() >= 16 && bytes.len() >= 4 << 20;
     let upper = states
         .len()
-        .saturating_mul(work_units(archive.0.len()))
-        .saturating_mul(2);
-    if states.len() > 1 && (parallel || upper > work.remaining()) {
+        .checked_mul(work_units(archive.0.len()))
+        .and_then(|units| units.checked_mul(2));
+    if states.len() > 1 && (parallel || upper.is_none_or(|units| units > work.remaining())) {
         let env = ParallelBindEnv {
             archive,
             active_count,
