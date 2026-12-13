@@ -39,7 +39,7 @@ fn traversal_decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodeResul
         &mut Cursor::new(bytes),
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     )?;
     let session = F3dCodec.open_archive(&ctx, root)?;
     let result = session
@@ -234,7 +234,7 @@ fn archive_session_depth_and_strict_policy_match_direct_traversal() {
     ] {
         for pinned in [false, true] {
             let options = DecodeOptions {
-                depth,
+                demand: depth.into(),
                 strictness: cadmpeg_ir::report::strictness::Strictness {
                     pinned,
                     ..Default::default()

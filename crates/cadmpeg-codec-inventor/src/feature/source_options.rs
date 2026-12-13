@@ -29,6 +29,7 @@ pub(crate) fn controls<'a>(
     use super::{PmDcFeatureEnumFamily, PmDcFeaturePropertyKind};
     let slots: &[usize] = match operation {
         Operation::Extrude { .. } => &[20, 22],
+        Operation::CornerSeam { .. } => &[7, 8, 10, 14, 15],
         Operation::Thread { .. } => &[1, 2, 6],
         Operation::Fillet { .. } => &[2, 3, 4, 5, 8],
         Operation::Chamfer { .. } => &[6, 9],
@@ -53,6 +54,76 @@ pub(crate) fn controls<'a>(
             if let Some(key) = CodecName::new(&cadmpeg_core::codec_id!("inventor"), &name) {
                 options.insert(key, NativeOption::Bool(Dimension::Literal(*value)));
             }
+        }
+    }
+    if matches!(operation, Operation::CornerSeam { .. }) {
+        for (slot, key) in [
+            (0, cadmpeg_ir::codec_name!("inventor:seam_option")),
+            (13, cadmpeg_ir::codec_name!("inventor:relief_shape")),
+        ] {
+            if let Some(PmDcFeaturePropertyKind::SheetMetal {
+                definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+            }) = at(slot)
+            {
+                options.insert(
+                    key,
+                    NativeOption::Integer(Dimension::Literal(i64::from(*value))),
+                );
+            }
+        }
+        if let Some(PmDcFeaturePropertyKind::SheetMetal {
+            definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+        }) = at(0)
+        {
+            options.insert(
+                cadmpeg_ir::codec_name!("inventor:gap_measure"),
+                NativeOption::Integer(Dimension::Literal(i64::from(*value))),
+            );
+        }
+        for (slot, key, mapping) in [
+            (
+                0,
+                cadmpeg_ir::codec_name!("inventor:seam_option"),
+                &[(0, "no_overlap"), (3, "no_overlap"), (6, "overlap")][..],
+            ),
+            (
+                0,
+                cadmpeg_ir::codec_name!("inventor:gap_measure"),
+                &[
+                    (0, "face_edge_distance"),
+                    (3, "maximum_gap"),
+                    (6, "maximum_gap"),
+                ][..],
+            ),
+            (
+                13,
+                cadmpeg_ir::codec_name!("inventor:relief_shape"),
+                &[
+                    (100, "round"),
+                    (101, "square"),
+                    (102, "tear"),
+                    (103, "trim_to_bend"),
+                    (4, "linear_weld"),
+                    (5, "arc_weld"),
+                ][..],
+            ),
+        ] {
+            if let Some(PmDcFeaturePropertyKind::SheetMetal {
+                definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+            }) = at(slot)
+            {
+                if let Some((_, name)) = mapping.iter().find(|(code, _)| code == value) {
+                    if let Some(text) = NonBlankString::new(*name) {
+                        options.insert(key, NativeOption::Text(Dimension::Literal(text)));
+                    }
+                }
+            }
+        }
+        if let Some(PmDcFeaturePropertyKind::Boolean { value, .. }) = at(1) {
+            options.insert(
+                cadmpeg_ir::codec_name!("inventor:overlap_side"),
+                NativeOption::Bool(Dimension::Literal(*value)),
+            );
         }
     }
     if matches!(operation, Operation::Hole(_))

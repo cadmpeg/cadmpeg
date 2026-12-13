@@ -1214,11 +1214,11 @@ fn encode_declares_topology_preferences_and_hierarchy_consistently() {
             .decode(&mut Cursor::new(written), &DecodeOptions::default())
             .expect("generated IGES decodes")
     };
-    let parameter = |ir: &CadIr, entity_type: i64, index: usize| {
-        ir.native.namespace("iges").unwrap().arenas()["entities"]
+    let parameter = |result: &cadmpeg_ir::codec::DecodeResult, entity_type: i64, index: usize| {
+        result.ir().native.namespace("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|entity| entity.field("entity_type") == Some(entity_type.into()))
-            .and_then(|entity| entity.field("parameters"))
+            .map(|entity| crate::test_support::native_parameters(result, entity))
             .and_then(|parameters| parameters.as_array().cloned())
             .and_then(|parameters| parameters.get(index).cloned())
             .and_then(|parameter| parameter["value"]["value"].as_i64())
@@ -1226,11 +1226,11 @@ fn encode_declares_topology_preferences_and_hierarchy_consistently() {
     };
 
     let bounded = regenerate(parametrically_bounded_plane_file());
-    assert_eq!(parameter(bounded.ir(), 141, 2), 1);
+    assert_eq!(parameter(&bounded, 141, 2), 1);
 
     let trimmed = regenerate(trimmed_plane_file());
-    assert_eq!(parameter(trimmed.ir(), 142, 1), 0);
-    assert_eq!(parameter(trimmed.ir(), 142, 5), 2);
+    assert_eq!(parameter(&trimmed, 142, 1), 0);
+    assert_eq!(parameter(&trimmed, 142, 5), 2);
 
     let brep = regenerate(explicit_tetrahedron_solid_file());
     let edge_list = brep.ir().native.namespace("iges").unwrap().arenas()["entities"]
@@ -1930,7 +1930,7 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         .iter()
         .filter(|entity| entity.field("entity_type") == Some(510.into()))
         .find_map(|entity| {
-            let parameters = entity.field("parameters")?;
+            let parameters = crate::test_support::native_parameters(&round_trip, entity);
             let values = parameters.as_array()?;
             (values.get(2)?["value"]["value"].as_i64() == Some(2)).then_some(parameters)
         })

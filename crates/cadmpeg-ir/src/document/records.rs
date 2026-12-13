@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Arena records that a pretty JSON walk renders on worker threads.
+//!
+//! An arena serializes as the JSON array of its records. Inside a walk of
+//! `cadmpeg_core::finite_json::write_pretty_json_erased` without struct
+//! callbacks, a large arena's records render in chunks on worker threads
+//! (`render_pretty_at`, at the indentation the walk writes them at) and the
+//! walk writes each chunk as raw text: the bytes the walk writes itself.
+//!
+//! The walk passes each chunk to [`crate::bounds::Measure`] as whole records
+//! (`note_records`), which it reads only where a record could pass a bound.
+//!
+//! The walk writes a chunk's records itself, at the chunk's position, where
+//! a worker refuses one, where a record notes an expression past its bound
+//! (`crate::bounds`), or where the walk's admission would refuse the depth
+//! of a record. Any refusal, and what a measure of the text finds, is then
+//! the walk's own.
+
+use cadmpeg_core::finite_json::{render_pretty_at, CurrentWalkView, JsonFloats};
+use cadmpeg_core::parallelism::{stream, Window};
+use serde::ser::{SerializeSeq, Serializer};
+use serde::Serialize;
+
+#[cfg(test)]
+mod tests;
+
+/// The fewest records an arena holds before its records render on workers.
+const PARALLEL_RECORDS: usize = 256;
+
+/// The records one worker renders into one chunk of text.
+const CHUNK_RECORDS: usize = 64;
+
+/// The most bytes of rendered text that wait for the walk.
+const WAITING_BYTES: usize = 64 << 20;
+
+/// Serializes `records` as the JSON array of its records, as `collect_seq`
+/// does, rendering a large arena on worker threads inside a pretty walk.
+pub(super) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+where
+    V: AsRef<[T]> + ?Sized,
+    T: Serialize + Sync,
+    S: Serializer,
+{
+    records_on(records.as_ref(), serializer, cadmpeg_core::parallelism())
+}
+
+/// [`records`] on up to `workers` threads.
+fn records_on<T, S>(records: &[T], serializer: S, workers: usize) -> Result<S::Ok, S::Error>
+where
+    T: Serialize + Sync,
+    S: Serializer,
+{
+    let walk = (records.len() >= PARALLEL_RECORDS && workers > 1)
+        .then(cadmpeg_core::finite_json::current_walk)
+        .flatten();
+    let Some(walk) = walk else {
+        return serializer.collect_seq(records);
+    };
+    let entered = walk.depth();
+    let mut seq = serializer.serialize_seq(Some(records.len()))?;
+    if walk.depth() != entered + 1 {
+        // Another serializer, inside a value of the walk, opened the array.
+        for record in records {
+            seq.serialize_element(record)?;
+        }
+        return seq.end();
+    }
+    let level = walk.level();
+    let floats = walk.floats();
+    let chunk =
+        |at: usize| &records[at * CHUNK_RECORDS..records.len().min((at + 1) * CHUNK_RECORDS)];
+    let mut written = Ok(());
+    stream(
+        records.len().div_ceil(CHUNK_RECORDS),
+        workers,
+        Window {
+            items: 4 * workers,
+            weight: WAITING_BYTES,
+        },
+        |at| render(chunk(at), level, floats),
+        |rendered| rendered.as_ref().map_or(0, |rendered| rendered.text.len()),
+        |at, rendered| {
+            written = write(&mut seq, &walk, chunk(at), rendered);
+            written.is_ok()
+        },
+    );
+    written?;
+    seq.end()
+}
+
+/// A chunk of records as pretty JSON text, and the deepest nesting of one of
+/// them.
+struct Rendered {
+    text: String,
+    nesting: usize,
+}
+
+/// Renders `records` as the elements of an array written at `level`,
+/// separated as the walk separates them. `None` where a record does not
+/// render, or notes an expression past its bound.
+fn render<T: Serialize>(records: &[T], level: usize, floats: JsonFloats) -> Option<Rendered> {
+    crate::bounds::take_expression_past();
+    let mut text = Vec::new();
+    let mut nesting = 0;
+    for (at, record) in records.iter().enumerate() {
+        if at > 0 {
+            text.extend_from_slice(b",\n");
+            text.resize(text.len() + 2 * level, b' ');
+        }
+        let deepest = render_pretty_at(level, floats, &mut text, &|serializer| {
+            record.serialize(serializer)
+        })
+        .ok()?;
+        if crate::bounds::take_expression_past() {
+            return None;
+        }
+        nesting = nesting.max(deepest);
+    }
+    Some(Rendered {
+        text: String::from_utf8(text).ok()?,
+        nesting,
+    })
+}
+
+/// Writes one chunk: its rendered text where the walk admits its depth, and
+/// its records one by one otherwise.
+fn write<Q: SerializeSeq, T: Serialize>(
+    seq: &mut Q,
+    walk: &CurrentWalkView,
+    records: &[T],
+    rendered: Option<Rendered>,
+) -> Result<(), Q::Error> {
+    match rendered {
+        // Raw text enters two levels (its struct and its string); a record
+        // that nests less is written by the walk.
+        Some(rendered) if rendered.nesting >= 2 && walk.admits(rendered.nesting) => {
+            walk.charge_next(rendered.nesting - 1);
+            crate::bounds::note_records(rendered.text.len(), rendered.nesting, records.len());
+            let written = seq.serialize_element(&crate::hash::RawJsonChunk(&rendered.text));
+            crate::bounds::clear_balanced();
+            written
+        }
+        _ => records
+            .iter()
+            .try_for_each(|record| seq.serialize_element(record)),
+    }
+}

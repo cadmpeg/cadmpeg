@@ -10,6 +10,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::decode::Scan;
 
+mod assembly_children;
 pub(crate) use attach::expressions::expression_parameter_id;
 
 pub(crate) mod assembly_placement;

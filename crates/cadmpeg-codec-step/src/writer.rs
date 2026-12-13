@@ -6,8 +6,11 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::rc::Rc;
+
+use cadmpeg_ir::index::FastBuildHasher;
+use hashbrown::HashTable;
 
 use crate::options::StepSchema;
 
@@ -60,8 +63,10 @@ pub(crate) struct Emitter {
     /// The record [`Self::write_for`] names for the instances emitted next.
     record: Option<Rc<str>>,
     counts: BTreeMap<&'static str, usize>,
-    /// Leaf instances keyed by encoded type and parameters.
-    interned: HashMap<String, Ref>,
+    /// Hash and instance name for each interned leaf.
+    interned: HashTable<(u64, Ref)>,
+    /// The buffer an [`Self::emit_interned`] key is written into.
+    key: String,
     /// The index in `lines` of each instance that holds a non-finite number,
     /// in emission order, with whether a [`Self::take_non_finite_since`]
     /// caller answered for it.
@@ -84,7 +89,8 @@ impl Emitter {
             records: Vec::new(),
             record: None,
             counts: BTreeMap::new(),
-            interned: HashMap::new(),
+            interned: HashTable::new(),
+            key: String::new(),
             non_finite: Vec::new(),
             discarded: Vec::new(),
         }
@@ -108,7 +114,16 @@ impl Emitter {
     /// out of the section with every instance that references it
     /// ([`Self::drop_non_finite`]).
     pub(crate) fn real(v: f64) -> String {
-        part21_real(v).unwrap_or_else(|| NON_FINITE.to_owned())
+        let mut text = String::new();
+        Self::push_real(&mut text, v);
+        text
+    }
+
+    /// Append [`Self::real`] of `v` to `out`.
+    pub(crate) fn push_real(out: &mut String, v: f64) {
+        if !push_part21_real(out, v) {
+            out.push_str(NON_FINITE);
+        }
     }
 
     /// Names `record` as the document record the instances emitted next are
@@ -161,7 +176,17 @@ impl Emitter {
     /// keyword as the key.
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
         let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(type_, format!("#{id} = {type_}({params});"))
+        let mut integer = itoa::Buffer::new();
+        let id = integer.format(id);
+        let mut line = String::with_capacity(id.len() + type_.len() + params.len() + 7);
+        line.push('#');
+        line.push_str(id);
+        line.push_str(" = ");
+        line.push_str(type_);
+        line.push('(');
+        line.push_str(params);
+        line.push_str(");");
+        self.push(type_, line)
     }
 
     /// Append a preformatted entity or complex-instance body.
@@ -169,7 +194,15 @@ impl Emitter {
     /// `tally` supplies its entity-count key.
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {
         let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(tally, format!("#{id} = {body};"))
+        let mut integer = itoa::Buffer::new();
+        let id = integer.format(id);
+        let mut line = String::with_capacity(id.len() + body.len() + 5);
+        line.push('#');
+        line.push_str(id);
+        line.push_str(" = ");
+        line.push_str(body);
+        line.push(';');
+        self.push(tally, line)
     }
 
     /// Emit a value-like leaf or reuse an identical encoded instance. A leaf
@@ -178,12 +211,39 @@ impl Emitter {
         if params.contains(NON_FINITE) {
             return self.emit(type_, params);
         }
-        let key = format!("{type_}|{params}");
-        if let Some(r) = self.interned.get(&key) {
-            return *r;
-        }
-        let r = self.emit(type_, params);
-        self.interned.insert(key, r);
+        let mut key = std::mem::take(&mut self.key);
+        key.clear();
+        push_intern_key(&mut key, type_, params);
+        let hash = FastBuildHasher::default().hash_one(key.as_str());
+        let r = match self.interned.find(hash, |&(_, reference)| {
+            let Some(index) = usize::try_from(reference.0)
+                .ok()
+                .and_then(|id| id.checked_sub(1))
+            else {
+                return false;
+            };
+            self.lines
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|(line, tally)| {
+                    *tally == type_
+                        && line
+                            .split_once(" = ")
+                            .and_then(|(_, body)| body.strip_prefix(type_))
+                            .and_then(|body| body.strip_prefix('('))
+                            .and_then(|body| body.strip_suffix(");"))
+                            == Some(params)
+                })
+        }) {
+            Some(&(_, r)) => r,
+            None => {
+                let r = self.emit(type_, params);
+                self.interned
+                    .insert_unique(hash, (hash, r), |entry| entry.0);
+                r
+            }
+        };
+        self.key = key;
         r
     }
 
@@ -211,16 +271,25 @@ impl Emitter {
             }
             format!("{entity}({}{rest}", string(name))
         };
-        let interned = self
-            .interned
-            .iter()
-            .find(|(_, interned)| **interned == reference)
-            .map(|(key, _)| key.clone());
-        if let Some(key) = interned {
+        // An interned instance is `tally(parameters)` under the key that
+        // `emit_interned` gave it.
+        let interned = body
+            .strip_prefix(tally)
+            .and_then(|rest| rest.strip_prefix('('))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(|parameters| {
+                let mut key = String::new();
+                push_intern_key(&mut key, tally, parameters);
+                FastBuildHasher::default().hash_one(key.as_str())
+            })
+            .filter(|&hash| self.interned.find(hash, |&(_, r)| r == reference).is_some());
+        if let Some(hash) = interned {
             if index + 1 < self.lines.len() {
                 return Some(self.emit_raw(tally, &named));
             }
-            self.interned.remove(&key);
+            if let Ok(entry) = self.interned.find_entry(hash, |&(_, r)| r == reference) {
+                entry.remove();
+            }
         }
         let id = reference.0;
         self.lines[index] = Some((format!("#{id} = {named};"), tally));
@@ -516,36 +585,33 @@ fn instance_references(line: &str) -> Vec<usize> {
     out
 }
 
-/// Format a finite `f64` as a Part 21 real literal, or `None` for a
-/// non-finite one.
+/// The key under which [`Emitter::emit_interned`] holds an instance.
+fn push_intern_key(key: &mut String, type_: &str, params: &str) {
+    key.push_str(type_);
+    key.push('|');
+    key.push_str(params);
+}
+
+/// Appends the Part 21 real literal of a finite `v` to `out`, or returns
+/// false and appends nothing for a non-finite `v`.
 ///
-/// The result always contains a decimal point, including scientific notation.
-fn part21_real(v: f64) -> Option<String> {
+/// The literal is the shortest round-tripping decimal, which `Display` never
+/// writes in scientific notation, with a decimal point always present.
+fn push_part21_real(out: &mut String, v: f64) -> bool {
+    use std::fmt::Write as _;
     if !v.is_finite() {
-        return None;
+        return false;
     }
-    // Shortest round-tripping decimal, then normalize to Part 21 lexical rules.
-    let mut s = format!("{v}");
-    if let Some(e_pos) = s.find(['e', 'E']) {
-        // Scientific: ensure the mantissa has a decimal point and use uppercase E.
-        let (mantissa, exp) = s.split_at(e_pos);
-        let exp = &exp[1..];
-        let mantissa = if mantissa.contains('.') {
-            mantissa.to_string()
-        } else {
-            format!("{mantissa}.")
-        };
-        let exp = if let Some(rest) = exp.strip_prefix('-') {
-            format!("-{rest}")
-        } else {
-            exp.strip_prefix('+').unwrap_or(exp).to_string()
-        };
-        return Some(format!("{mantissa}E{exp}"));
+    let start = out.len();
+    if write!(out, "{v}").is_err() {
+        // Writing to a `String` cannot fail.
+        out.truncate(start);
+        return false;
     }
-    if !s.contains('.') {
-        s.push('.');
+    if !out[start..].contains('.') {
+        out.push('.');
     }
-    Some(s)
+    true
 }
 
 /// Encode a Rust string as a Part 21 single-quoted string literal.

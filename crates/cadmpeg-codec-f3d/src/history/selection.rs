@@ -461,14 +461,21 @@ pub(super) fn bind_face_selection(
             continue;
         }
         let previous_candidates = &operand.preceding_candidate_faces;
-        let candidate = match previous_candidates.as_slice() {
-            [face] => face,
-            _ => {
-                let [face] = operand.changed_candidate_faces.as_slice() else {
-                    return;
-                };
-                face
+        let candidate = match (
+            previous_candidates.as_slice(),
+            operand.changed_candidate_faces.as_slice(),
+        ) {
+            ([face], _) | (_, [face]) => face,
+            _ if !operand.resolved_face_slots.is_empty() => {
+                for slot in &operand.resolved_face_slots {
+                    let resolved = crate::ids::brep_face_id(*slot);
+                    if !faces.contains(&resolved) {
+                        faces.push(resolved);
+                    }
+                }
+                continue;
             }
+            _ => return,
         };
         if termination {
             let referenced: HashSet<_> = operand
@@ -1010,7 +1017,7 @@ pub(crate) fn bind_entity_selection_history(
         let selections =
             std::iter::once((0, primary)).chain(secondary.map(|secondary| (1, secondary)));
         operand.historical_edge_candidates =
-            entity_selection_edge_candidates(selections, previous_state_id, &identities, topology);
+            entity_selection_edge_candidates(selections, previous_state_id, &identities, &topology);
         operand.resolved_edge_slot =
             unique_entity_selection_edge(&operand.historical_edge_candidates);
     }
@@ -1187,7 +1194,7 @@ pub(super) fn historical_pattern_identity_axes_for_selection(
             return Vec::new();
         };
         let state_axes =
-            historical_pattern_identity_axis_candidates(Some((kind, entity_ref)), topology)
+            historical_pattern_identity_axis_candidates(Some((kind, entity_ref)), &topology)
                 .into_iter()
                 .filter_map(|(origin, direction)| design_axis(origin, direction))
                 .collect::<Vec<_>>();
@@ -1745,12 +1752,12 @@ fn historical_mirror_plane_in_state(
     let topology = history.topology(state)?;
     match candidate.historical.kind {
         AsmHistoricalEntityKind::Coedge => {
-            historical_mirror_coedge_plane(candidate.historical.entity_ref, topology)
+            historical_mirror_coedge_plane(candidate.historical.entity_ref, &topology)
         }
         AsmHistoricalEntityKind::Loop => {
-            historical_loop_plane(candidate.historical.entity_ref, topology)
+            historical_loop_plane(candidate.historical.entity_ref, &topology)
         }
-        _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, topology),
+        _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, &topology),
     }
 }
 
@@ -1768,7 +1775,7 @@ fn historical_mirror_plane_for_face_slot(
         return None;
     }
     let topology = history.topology(state)?;
-    historical_mirror_plane_for_face_slot_in_topology(face_slot, topology)
+    historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
 fn historical_mirror_plane_for_face_slot_in_topology(
@@ -2002,7 +2009,7 @@ pub(super) fn entity_selection_face_candidates(
         .collect::<Vec<_>>();
     entity_selection_face_candidates_from_refs(local_id, &refs, |_, history, index, identity| {
         let topology = history.topology(history.states().get(index)?)?;
-        unique_identity_face(identity, topology)
+        unique_identity_face(identity, &topology)
     })
 }
 
@@ -2327,7 +2334,8 @@ pub(crate) fn bind_edge_identity_history(
             let Some(previous_state) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous_state) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous_state) else {
                 return;
             };
             let previous_state_id = previous_state.state_id;
@@ -2356,7 +2364,7 @@ pub(crate) fn bind_edge_identity_history(
                         let key = (history.id.clone(), current_state_id, previous_state_id);
                         if !treatment_candidates_by_transition.contains_key(&key) {
                             if let Some(result) =
-                                current_state.and_then(|state| history.topology(state))
+                                current_state.and_then(|state| held.topology(history, state))
                             {
                                 let mut preceding_faces = HashSet::new();
                                 for face in &topology.faces {
@@ -2811,12 +2819,15 @@ fn historical_identity_edges(
     candidates
 }
 
+/// Refs of historical entities, in a set with the fast deterministic hasher.
+type HistoricalRefs = HashSet<i64, cadmpeg_ir::index::FastBuildHasher>;
+
 fn historical_identity_faces(
     kind: AsmHistoricalEntityKind,
     entity_ref: i64,
     topology: &AsmHistoricalTopology,
-) -> HashSet<i64> {
-    let mut carriers = HashSet::new();
+) -> HistoricalRefs {
+    let mut carriers = HistoricalRefs::default();
     match kind {
         AsmHistoricalEntityKind::Face => {
             carriers.insert(entity_ref);
@@ -2836,7 +2847,7 @@ fn historical_identity_faces(
             }
         }
         AsmHistoricalEntityKind::Pcurve => {
-            let mut coedges = HashSet::new();
+            let mut coedges = HistoricalRefs::default();
             for coedge in topology
                 .coedge_pcurves
                 .iter()
@@ -2876,9 +2887,9 @@ fn historical_identity_faces(
         | AsmHistoricalEntityKind::Edge
         | AsmHistoricalEntityKind::Vertex
         | AsmHistoricalEntityKind::Point
-        | AsmHistoricalEntityKind::Curve => return HashSet::new(),
+        | AsmHistoricalEntityKind::Curve => return HistoricalRefs::default(),
     }
-    let mut faces = HashSet::new();
+    let mut faces = HistoricalRefs::default();
     for face in topology
         .face_loops
         .iter()
@@ -2894,3 +2905,6 @@ fn historical_identity_faces(
     }
     faces
 }
+
+#[cfg(test)]
+mod tests;

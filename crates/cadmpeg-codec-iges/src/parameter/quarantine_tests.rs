@@ -97,14 +97,14 @@ fn an_unreadable_literal_retains_the_other_fields_and_refuses_required_geometry(
         .unwrap()
         .is_empty());
     assert_eq!(
-        entity.fields().unwrap()["parameters"]
+        crate::test_support::native_parameters(&result, entity)
             .as_array()
             .unwrap()
             .len(),
         5
     );
     assert_eq!(
-        entity.fields().unwrap()["parameters"][3]["value"]["kind"],
+        crate::test_support::native_parameters(&result, entity)[3]["value"]["kind"],
         "unreadable"
     );
     no_quarantine_part(&result);
@@ -411,7 +411,7 @@ fn a_quarantined_parameter_record_refuses_strict_and_survives_container_only() {
         .decode(
             &mut Cursor::new(bytes.clone()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

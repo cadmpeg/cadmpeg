@@ -899,7 +899,8 @@ fn changed_display_semantics_do_not_replay_an_unchanged_source_member() {
         &cadmpeg_core::decode::DecodePolicy::desktop(),
     )
     .unwrap();
-    let baseline = crate::decode::decode(&ctx, root).unwrap();
+    let mut baseline = crate::decode::decode_without_digests(&ctx, root).unwrap();
+    crate::decode::record_digests(&ctx, &mut baseline).unwrap();
     let scan = crate::container::scan(&ctx, root).unwrap();
     let retained =
         crate::writer::retained_display_sections(decoded.ir(), Some(&baseline), Some(&scan))

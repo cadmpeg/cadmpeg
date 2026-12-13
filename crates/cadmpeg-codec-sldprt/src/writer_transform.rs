@@ -337,12 +337,14 @@ fn transform_surface(
                 *torus_surface.frame(),
                 "TorusSurface.axis/ref_direction must form an orthonormal frame",
             )?;
-            *torus_surface = cadmpeg_ir::geometry::analytic::TorusSurface::new(
-                center,
-                frame,
-                torus_surface.major_radius(),
-                torus_surface.minor_radius(),
-            );
+            *torus_surface =
+                cadmpeg_ir::geometry::analytic::TorusSurface::with_parameter_frame_reversed(
+                    center,
+                    frame,
+                    torus_surface.major_radius(),
+                    torus_surface.minor_radius(),
+                    torus_surface.parameter_frame_reversed(),
+                );
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
             nurbs
@@ -596,6 +598,57 @@ mod tests {
         let error = transform_curve(&mut curve, maximum_translation())
             .expect_err("the admitted transform composition overflows");
         assert!(matches!(error, CodecError::NotImplemented(_)));
+    }
+
+    #[test]
+    fn a_placed_torus_keeps_its_reversed_parameter_frame() {
+        use cadmpeg_ir::eval::admission::EvaluationAdmission;
+        use cadmpeg_ir::eval::decode::surface_point;
+        use cadmpeg_ir::geometry::analytic::TorusSurface;
+
+        let standard = TorusSurface::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            6.0,
+            2.0,
+        )
+        .unwrap();
+        let source = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                standard.center(),
+                *standard.frame(),
+                standard.major_radius(),
+                standard.minor_radius(),
+                true,
+            ),
+        ));
+        let rotation = Transform::affine([
+            [0.0, 0.0, 1.0, 4.0],
+            [0.0, 1.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0, 2.0],
+        ])
+        .unwrap();
+        let mut placed = source.clone();
+        transform_surface(&mut placed, rotation).unwrap();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) = &placed else {
+            panic!("the placed carrier is a torus");
+        };
+        assert!(torus.parameter_frame_reversed());
+        for (u, v) in [(0.0, 0.0), (0.7, 1.9), (-2.5, 4.0)] {
+            let expected = rotation
+                .apply_point(
+                    surface_point(EvaluationAdmission::Standard, &source, u, v)
+                        .unwrap()
+                        .get(),
+                )
+                .unwrap()
+                .get();
+            let actual = surface_point(EvaluationAdmission::Standard, &placed, u, v)
+                .unwrap()
+                .get();
+            assert!(actual.distance(expected) <= 1e-12, "({u}, {v})");
+        }
     }
 
     #[test]

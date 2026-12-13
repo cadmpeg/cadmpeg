@@ -36,7 +36,7 @@ fn surface_normals_follow_the_winding_without_losing_their_direction() {
         fixed: BTreeSet::new(),
         anisotropy: [1.0, 1.0],
     };
-    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0);
+    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0, false);
     for normal in result.normals {
         assert!((normal.x + 0.6).abs() < 1e-12);
         assert!((normal.z - 0.8).abs() < 1e-12);
@@ -73,7 +73,7 @@ fn a_triangle_on_one_parameter_line_is_left_out() {
         fixed: BTreeSet::new(),
         anisotropy: [1.0, 1.0],
     };
-    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0);
+    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0, false);
     assert_eq!(result.triangles, vec![[0, 2, 3]]);
 }
 
@@ -105,6 +105,6 @@ fn a_triangle_on_a_diagonal_parameter_line_stays() {
         fixed: BTreeSet::new(),
         anisotropy: [1.0, 1.0],
     };
-    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0);
+    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0, false);
     assert_eq!(result.triangles, vec![[0, 1, 2]]);
 }

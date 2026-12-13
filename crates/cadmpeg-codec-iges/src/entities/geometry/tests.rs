@@ -511,7 +511,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
                     form: 0,
                     label: "DEFINER".into(),
                     status: "00000000",
-                    parameters: "100,0,0,0,1,0,0,1;".into(),
+                    parameters: "100,0,0,0,1,0,1,0;".into(),
                 },
             ])),
             &DecodeOptions::default(),
@@ -631,6 +631,104 @@ fn type125_form0_without_defining_entity_reports_display_loss() {
     }));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
+}
+
+fn flash_form0_display_losses(targets: &[(i64, i64, &str)]) -> (usize, bool, bool) {
+    let mut entities = vec![OwnedTestEntity {
+        entity_type: 125,
+        form: 0,
+        label: "FLASH".into(),
+        status: "00000000",
+        parameters: "125,1,2,0,0,0,3;".into(),
+    }];
+    entities.extend(
+        targets
+            .iter()
+            .map(|(entity_type, form, parameters)| OwnedTestEntity {
+                entity_type: *entity_type,
+                form: *form,
+                label: "TARGET".into(),
+                status: "00000000",
+                parameters: (*parameters).into(),
+            }),
+    );
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == IgesLossCode::DisplayDataNotProjected.kind()
+                && loss.message.contains("Type 125 Form 0")
+        })
+        .count();
+    let point_kept = result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .any(|point| point.id.as_str() == "iges:model:point#D1");
+    let flashes = &result.ir().native.namespace("iges").unwrap().arenas()["flashes"];
+    let reference_kept =
+        flashes[0].fields().unwrap()["reference_entity"] == "iges:entity:directory#3";
+    (losses, point_kept, reference_kept)
+}
+
+#[test]
+fn type125_form0_line_target_reports_display_loss_and_keeps_reference_point() {
+    assert_eq!(
+        flash_form0_display_losses(&[(110, 0, "110,1,2,0,3,4,0;")]),
+        (1, true, true)
+    );
+}
+
+#[test]
+fn type125_form0_open_arc_target_reports_display_loss() {
+    assert_eq!(
+        flash_form0_display_losses(&[(100, 0, "100,0,0,0,1,0,0,1;")]),
+        (1, true, true)
+    );
+}
+
+#[test]
+fn type125_form0_closed_curve_targets_report_no_display_loss() {
+    for targets in [
+        vec![(100, 0, "100,0,0,0,1,0,1,0;")],
+        vec![(106, 11, "106,1,4,0,0,0,1,0,1,1,0,0;")],
+        vec![
+            (102, 0, "102,2,5,7;"),
+            (110, 0, "110,0,0,0,1,0,0;"),
+            (110, 0, "110,1,0,0,0,0,0;"),
+        ],
+        vec![(
+            126,
+            0,
+            "126,3,1,1,1,0,0,0,0,1,2,3,3,1,1,1,1,0,0,0,1,0,0,1,1,0,0,0,0,0,3,0,0,1;",
+        )],
+    ] {
+        assert_eq!(
+            flash_form0_display_losses(&targets),
+            (0, true, true),
+            "{targets:?}"
+        );
+    }
+}
+
+#[test]
+fn type125_form0_open_spline_target_reports_display_loss() {
+    assert_eq!(
+        flash_form0_display_losses(&[(
+            126,
+            0,
+            "126,3,1,1,0,0,0,0,0,1,2,3,3,1,1,1,1,0,0,0,1,0,0,1,1,0,2,0,0,0,3,0,0,1;",
+        )]),
+        (1, true, true)
+    );
 }
 
 #[test]
@@ -1473,4 +1571,39 @@ fn consumed_support_includes_a_referenced_transform() {
         super::consumed_support_sequences(&directory, &records),
         [1].into()
     );
+}
+
+#[test]
+fn flash_shape_domains_follow_the_defined_dimensions() {
+    let valid = super::flash_shape_valid;
+    assert!(valid(0, None, None, None));
+    for (form, length, width, angle) in [
+        (1, 4.0, 0.0, 0.0),
+        (2, 4.0, 2.0, -0.5),
+        (3, 4.0, 2.0, 0.0),
+        (4, 4.0, 2.0, 0.5),
+        (4, 2.0, 2.0, 0.0),
+    ] {
+        assert!(valid(form, Some(length), Some(width), Some(angle)));
+    }
+    for (form, length, width, angle) in [
+        (1, 0.0, 0.0, 0.0),
+        (1, 4.0, 1.0, 0.0),
+        (1, 4.0, 0.0, 1.0),
+        (2, 4.0, 0.0, 0.0),
+        (3, 2.0, 2.0, 0.0),
+        (3, 4.0, 2.0, 1.0),
+        (4, 1.0, 2.0, 0.0),
+        (5, 4.0, 2.0, 0.0),
+        (2, f64::INFINITY, 2.0, 0.0),
+        (2, 4.0, f64::NAN, 0.0),
+        (2, 4.0, 2.0, f64::INFINITY),
+    ] {
+        assert!(!valid(form, Some(length), Some(width), Some(angle)));
+    }
+    for form in 1..=4 {
+        assert!(!valid(form, None, Some(2.0), Some(0.0)));
+        assert!(!valid(form, Some(4.0), None, Some(0.0)));
+        assert!(!valid(form, Some(4.0), Some(2.0), None));
+    }
 }

@@ -149,10 +149,19 @@ fn generated_candidate(record: &Record) -> bool {
             .any(|token| matches!(token, Token::SubIdent(name) if name == "NMx_Brep_Name_tag"))
 }
 
+/// Whether a record keeps the name of the history-section wrapper of an ASM
+/// or ACIS construction-history archive.
+pub(super) fn history_section(name: &str) -> bool {
+    matches!(
+        name,
+        "End-of-ASM-History-Section" | "End-of-ACIS-History-Section"
+    )
+}
+
 /// The leading class of an `NMx` naming attribute in a schema-38, 40, 41, or 42
-/// carrier, for an active record or an `End-of-ASM-History-Section` snapshot.
+/// carrier, for an active record or a history-section snapshot.
 pub(super) fn legacy_family(record: &Record) -> Option<&str> {
-    if record.name == "End-of-ASM-History-Section" {
+    if history_section(&record.name) {
         match record.tokens.first()? {
             Token::SubIdent(family) => Some(family.as_str()),
             _ => None,
@@ -255,7 +264,7 @@ struct Selector {
 /// Whether the direct edge selector of a `PmDc` segment major version stores
 /// the qualifier word between its topology and naming-form words.
 pub(super) const fn selector_has_qualifier(version: u8) -> bool {
-    !matches!(version, 19..=21)
+    !matches!(version, 16 | 19..=21)
 }
 
 #[cfg(test)]
@@ -298,7 +307,7 @@ pub(super) fn values(record: &Record) -> Vec<&Token> {
 
 fn custom(record: &Record) -> bool {
     record.name == "ATTRIB_CUSTOM-attrib"
-        || (record.name == "End-of-ASM-History-Section"
+        || (history_section(&record.name)
             && matches!(record.tokens.as_ref(), [Token::SubIdent(family), Token::Ident(base), ..]
                 if family == "ATTRIB_CUSTOM" && base == "attrib"))
 }
@@ -434,7 +443,7 @@ fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
 
 fn is_edge(record: &Record) -> bool {
     matches!(record.head(), "edge" | "tedge")
-        || (record.name == "End-of-ASM-History-Section"
+        || (history_section(&record.name)
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
 }
 
@@ -1012,6 +1021,7 @@ pub(crate) fn native_losses(
     let mut losses = empty_item_losses(inventory, nodes);
     losses.extend(empty_set_losses(inventory, operations));
     losses.extend(historical::native_losses(operations));
+    losses.extend(historical::input_state_losses(operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::generator_losses(inventory, operations));
     losses.extend(historical::secondary_losses(inventory, operations));

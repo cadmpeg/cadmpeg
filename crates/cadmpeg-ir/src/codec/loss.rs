@@ -4,12 +4,13 @@
 //! These codes belong to no codec: the wrapper charges them by comparing the
 //! content classes the requested depth names with the classes the document
 //! holds, for a class a decoder states the source holds beyond the delivered
-//! depth, for the records its normalizer gave up, for an id a decoder
+//! depth, for a product a decoder skipped because the caller's demand does
+//! not read it, for the records its normalizer gave up, for an id a decoder
 //! emitted twice with different content, for the vertex tolerances it
 //! widened or could not measure, and for what the session's XML parses left
 //! unread from a DOCTYPE, so every codec reports them under one namespace.
 
-use cadmpeg_core::decode::ArenaClass;
+use cadmpeg_core::decode::{ArenaClass, Product};
 
 use crate::report::{
     loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
@@ -26,6 +27,12 @@ pub(crate) enum DecodeLossCode {
     DepthNotDelivered {
         /// The class the document does not hold.
         class: ArenaClass,
+    },
+    /// The decoder skipped a product the source holds, which the caller's
+    /// demand does not read.
+    DemandNotDelivered {
+        /// The product the document does not hold.
+        product: Product,
     },
     /// A decoder emitted one id more than once in an arena, and the copies
     /// differ. The wrapper states no copy and gives the id up as a part.
@@ -61,6 +68,7 @@ impl DecodeLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::DepthNotDelivered { .. } => "depth.not-delivered",
+            Self::DemandNotDelivered { .. } => "demand.not-delivered",
             Self::IdRepeated => "id.repeated",
             Self::NormalizeIncomplete => "normalize.incomplete",
             Self::RecordDroppedWith => "record.dropped-with",
@@ -75,6 +83,7 @@ impl DecodeLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::DepthNotDelivered { .. } => Severity::Error,
+            Self::DemandNotDelivered { .. } => Severity::Info,
             Self::IdRepeated => Severity::Error,
             Self::NormalizeIncomplete => Severity::Warning,
             Self::RecordDroppedWith => Severity::Info,
@@ -95,7 +104,8 @@ impl DecodeLossCode {
             } => LossTaxonomy::GeometryNotTransferred,
             Self::DepthNotDelivered {
                 class: ArenaClass::Design | ArenaClass::Process,
-            } => LossTaxonomy::ParametricRecordOmitted,
+            }
+            | Self::DemandNotDelivered { .. } => LossTaxonomy::ParametricRecordOmitted,
             Self::IdRepeated
             | Self::NormalizeIncomplete
             | Self::RecordDroppedWith
@@ -112,6 +122,7 @@ impl DecodeLossCode {
         match self {
             Self::IdRepeated => Some(Severity::Error),
             Self::DepthNotDelivered { .. }
+            | Self::DemandNotDelivered { .. }
             | Self::NormalizeIncomplete
             | Self::RecordDroppedWith
             | Self::VertexToleranceWidened

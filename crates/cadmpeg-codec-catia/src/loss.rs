@@ -68,12 +68,26 @@ pub(crate) enum CatiaLossCode {
     SourceCatalogScanBounded,
     /// Consolidated allocation journal stepped backward on signed header tokens.
     SourceAllocationBackwardDeltaInferred,
+    /// Governing sheet geometry uses an inferred allocation-reference reading.
+    SourceAllocationReferenceReadingInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
     GeometryRollingSheetExtended,
+    /// A ruled sheet fit extends its stored V window to recover shared edges.
+    GeometryRuledSheetExtended,
     /// A stated result V window differs from the retained rolling-ball chart.
     GeometryRollingResultWindowInferred,
+    /// A rolling chart uses a reference-closed eight-reference construction.
+    GeometryRollingConstructionReadingInferred,
+    /// Native rolling result rails select the offset sign at each support layer.
+    GeometryRollingOffsetReadingInferred,
+    /// A padded single-span pcurve carries an unassigned terminal control.
+    GeometryPcurveTerminalReadingInferred,
+    /// A corroborated shared vertex replaces an indirect reflected-circle station.
+    GeometrySphericalStationReadingInferred,
+    /// A primary spline station meets an indirectly selected mapped endpoint.
+    GeometrySplineEndpointReadingInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
     /// A planar shared-edge lift uses a native parameter-map fit tolerance.
@@ -156,6 +170,8 @@ pub(crate) enum CatiaLossCode {
     TopologyOwnedPatchSenseInferred,
     /// An endpoint station admits both first-scalar and final-scalar tag readings.
     TopologyEndpointStationReadingInferred,
+    /// Filled a scalar trim record's varying interval from carrier bounds.
+    TopologyTrimIntervalFromCarrierBounds,
     /// Disagreeing native shared boundaries were reconciled for sheet transfer.
     TopologySharedBoundaryReconciled,
     /// Two-edge pcurve binding and face sense use inferred relations.
@@ -268,9 +284,28 @@ impl CatiaLossCode {
             Self::SourceAllocationBackwardDeltaInferred => {
                 "source.allocation-backward-delta-inferred"
             }
+            Self::SourceAllocationReferenceReadingInferred => {
+                "source.allocation-reference-reading-inferred"
+            }
             Self::GeometryCarrierSummary => "geometry.carrier-summary",
+            Self::GeometryRuledSheetExtended => "geometry.ruled-sheet-extended",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
             Self::GeometryRollingResultWindowInferred => "geometry.rolling-result-window-inferred",
+            Self::GeometryRollingConstructionReadingInferred => {
+                "geometry.rolling-construction-reading-inferred"
+            }
+            Self::GeometryRollingOffsetReadingInferred => {
+                "geometry.rolling-offset-reading-inferred"
+            }
+            Self::GeometryPcurveTerminalReadingInferred => {
+                "geometry.pcurve-terminal-reading-inferred"
+            }
+            Self::GeometrySphericalStationReadingInferred => {
+                "geometry.spherical-station-reading-inferred"
+            }
+            Self::GeometrySplineEndpointReadingInferred => {
+                "geometry.spline-endpoint-reading-inferred"
+            }
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
             Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
@@ -327,6 +362,9 @@ impl CatiaLossCode {
                 "topology.endpoint-station-reading-inferred"
             }
             Self::TopologySharedBoundaryReconciled => "topology.shared-boundary-reconciled",
+            Self::TopologyTrimIntervalFromCarrierBounds => {
+                "topology.trim-interval-from-carrier-bounds"
+            }
             Self::TopologyTwoEdgeBindingInferred => "topology.two-edge-binding-inferred",
             Self::TopologySheetPatchSearchBounded => "topology.sheet-patch-search-bounded",
             Self::TopologyB5FacesWithheld => "topology.b5-faces-withheld",
@@ -419,11 +457,18 @@ impl CatiaLossCode {
             | Self::SourceCatalogScanBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationBackwardDeltaInferred
+            | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
-            | Self::GeometryRollingResultWindowInferred => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryRollingResultWindowInferred
+            | Self::GeometryRollingConstructionReadingInferred
+            | Self::GeometryRollingOffsetReadingInferred
+            | Self::GeometrySplineEndpointReadingInferred
+            | Self::GeometrySphericalStationReadingInferred
+            | Self::GeometryPcurveTerminalReadingInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
+            | Self::GeometryRuledSheetExtended
             | Self::GeometryParameterMapAccuracyInferred
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometryPlanePcurveProjected
@@ -472,6 +517,7 @@ impl CatiaLossCode {
             | Self::TopologyAffineVertexReconciled
             | Self::TopologyOwnedPatchSenseInferred
             | Self::TopologyEndpointStationReadingInferred
+            | Self::TopologyTrimIntervalFromCarrierBounds
             | Self::TopologySharedBoundaryReconciled
             | Self::TopologyTwoEdgeBindingInferred
             | Self::TopologyClosedShellSolidInferred
@@ -556,9 +602,16 @@ mod tests {
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
                 "source.allocation-backward-delta-inferred",
+                "source.allocation-reference-reading-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
+                "geometry.ruled-sheet-extended",
                 "geometry.rolling-result-window-inferred",
+                "geometry.rolling-construction-reading-inferred",
+                "geometry.rolling-offset-reading-inferred",
+                "geometry.pcurve-terminal-reading-inferred",
+                "geometry.spherical-station-reading-inferred",
+                "geometry.spline-endpoint-reading-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",
                 "geometry.surface-parameters-not-transferred",
@@ -600,6 +653,7 @@ mod tests {
                 "topology.body-selection-unresolved",
                 "topology.owned-patch-sense-inferred",
                 "topology.endpoint-station-reading-inferred",
+                "topology.trim-interval-from-carrier-bounds",
                 "topology.shared-boundary-reconciled",
                 "topology.two-edge-binding-inferred",
                 "topology.sheet-patch-search-bounded",

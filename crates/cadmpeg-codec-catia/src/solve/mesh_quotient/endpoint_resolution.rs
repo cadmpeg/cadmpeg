@@ -561,14 +561,20 @@ fn select_unique_singleton_face_assignments(
 ) -> Result<SingletonFaceSelection, CodecError> {
     let mut selected = Vec::with_capacity(assignments.len());
     let mut endpoint_labelled_directions = Vec::with_capacity(assignments.len());
+    let quotient = match quotient {
+        Some((quotient, budget)) => {
+            Some((quotient.assignment_option_search(edge_candidates)?, budget))
+        }
+        None => None,
+    };
 
     for face in assignments {
         let mut seen = HashSet::new();
         let mut first = None;
         let mut any_quotient_viable = false;
         for assignment in face {
-            if let Some((quotient, budget)) = quotient {
-                if !quotient.assignment_has_option(assignment, edge_candidates, Some(budget))? {
+            if let Some((search, budget)) = &quotient {
+                if !search.has_option(assignment, Some(budget))? {
                     if budget.exhausted() {
                         return Ok(SingletonFaceSelection::Exhausted);
                     }
@@ -904,10 +910,11 @@ pub(super) fn resolve_standard_mesh_endpoint_candidates(
     let Some(quotient) = quotient else {
         return Ok(MeshSolve::Failed(MeshCandidateFailure::Rejected(())));
     };
+    let search = quotient.assignment_option_search(&edge_candidates)?;
     for face in &mut assignments {
         let mut retained = Vec::new();
         for assignment in std::mem::take(face) {
-            if quotient.assignment_has_option(&assignment, &edge_candidates, Some(budget))? {
+            if search.has_option(&assignment, Some(budget))? {
                 retained.push(assignment);
             }
         }

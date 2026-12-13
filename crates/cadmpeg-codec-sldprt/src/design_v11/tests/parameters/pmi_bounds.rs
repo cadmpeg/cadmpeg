@@ -22,6 +22,23 @@ fn parameters_with_manager(
     Vec<cadmpeg_ir::design::parameter::DesignParameter>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    parameters_with_records(keywords, manager, &[], confirmed, pmi, contested, places)
+}
+
+/// [`parameters_with_manager`], where the object stream also states the
+/// metres of `exact` (feature, dimension, metres) for dimensions.
+pub(super) fn parameters_with_records(
+    keywords: &[u8],
+    manager: &[(&str, &str, f64)],
+    exact: &[(&str, &str, f64)],
+    confirmed: bool,
+    pmi: &[(&str, &str)],
+    contested: &[(&str, &str)],
+    places: Option<u32>,
+) -> (
+    Vec<cadmpeg_ir::design::parameter::DesignParameter>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design_read::parameters::{Pmi, PmiDimensionSubtype};
 
     let ir = part_with_history(keywords, &[]);
@@ -59,6 +76,10 @@ fn parameters_with_manager(
         .iter()
         .map(|(feature, name, metres)| (read[position(feature, name)].id.clone(), *metres))
         .collect::<std::collections::HashMap<_, _>>();
+    let exact = exact
+        .iter()
+        .map(|(feature, name, metres)| (read[position(feature, name)].id.clone(), *metres))
+        .collect::<std::collections::HashMap<_, _>>();
     let confirmed = if confirmed {
         manager.keys().cloned().collect()
     } else {
@@ -93,13 +114,14 @@ fn parameters_with_manager(
             driven: std::collections::HashSet::new(),
             manager,
             confirmed,
+            exact,
         },
     );
     (parameters, notes)
 }
 
 /// The kind and number of the parameter named `name` among `parameters`.
-fn kind_and_number(
+pub(super) fn kind_and_number(
     parameters: &[cadmpeg_ir::design::parameter::DesignParameter],
     name: &str,
 ) -> (Option<cadmpeg_ir::design::units::ValueKind>, Option<f64>) {

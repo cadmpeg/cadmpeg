@@ -80,7 +80,7 @@ pub(super) fn bodies_touching(
         .collect::<Vec<_>>();
     queried.sort_unstable();
     let mut touched = vec![BTreeSet::new(); queries.len()];
-    walk_body_closures(topology, |body, entity| {
+    walk_body_closures(topology, &topology.bodies, |body, entity| {
         let start = queried.partition_point(|&(queried, _)| queried < entity);
         for &(_, query) in queried[start..]
             .iter()
@@ -92,11 +92,12 @@ pub(super) fn bodies_touching(
     Some(touched)
 }
 
-/// Visit every entity of each body's topological closure, one body after
-/// another. `None` when the closure reads a relation or carrier the topology
-/// lacks.
+/// Visit every entity of the topological closure of each of `bodies`, one
+/// body after another. `None` when the closure reads a relation or carrier
+/// the topology lacks.
 pub(super) fn walk_body_closures(
     topology: &AsmHistoricalTopology,
+    bodies: &[i64],
     mut reach: impl FnMut(i64, i64),
 ) -> Option<()> {
     let body_regions = KeyedRows::new(&topology.body_regions);
@@ -114,7 +115,7 @@ pub(super) fn walk_body_closures(
     let vertex_points = KeyedRows::new(&topology.vertex_points);
     let mut shell_edges = ShellRanks::new(&edges);
     let mut shell_vertices = ShellRanks::new(&vertex_points);
-    for &body in &topology.bodies {
+    for &body in bodies {
         reach(body, body);
         for &region in body_regions.members(body)? {
             reach(body, region);

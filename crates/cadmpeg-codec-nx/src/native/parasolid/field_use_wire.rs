@@ -3,8 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::parasolid::attribute_field::AttributeField;
-use crate::parasolid::entity_references::FieldPosition;
+use cadmpeg_parasolid::xt::attribute::AttributeField;
+use cadmpeg_parasolid::xt::attribute::FieldPosition;
 
 use super::{ParasolidAttributeFieldUse, ParasolidAttributeFieldValueKind};
 

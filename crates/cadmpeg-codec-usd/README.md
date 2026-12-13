@@ -49,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Face `GeomSubset` | Tessellation triangle group |
 | `BasisCurves`, `NurbsCurves` | Wire body (NURBS curves, edges, vertices) |
 | `NurbsPatch` | Sheet body (NURBS faces with trim loops or domain bounds) |
-| Constant `primvars:displayColor` | Body color |
+| `primvars:displayColor`, `primvars:displayOpacity` | Mesh colors per vertex, corner, or triangle; body color and opacity when constant |
 | `UsdPreviewSurface` material | Appearance bound to tessellation |
 | `metersPerUnit`, `defaultPrim` | Source attributes (lengths scaled to millimetres) |
 | `upAxis` | `CadIr.up_axis` (`Y` when absent) |
@@ -60,7 +60,7 @@ Constructs without a neutral equivalent report `usd/*` losses.
 
 `UsdCodec` writes USDA, USDC 0.8.0, or USDZ in metres (or in the units and up axis configured through `EncodeInput::scene`). Each root occurrence becomes a root prim; occurrences emit `Xform` prims with `matrix4d` transforms, and shared or unplaced non-root definitions emit once under an abstract `Prototypes` prim.
 
-Tessellations emit `Mesh` prims, untessellated NURBS faces emit `NurbsPatch` prims with trim curves, wire edges and free curves emit `NurbsCurves` prims, and appearances emit `UsdPreviewSurface` materials. Unsupported content reports `usd/export.*` losses.
+Tessellations emit `Mesh` prims that carry their colors as `primvars:displayColor` and `primvars:displayOpacity` primvars, or the effective display color of their body when they store no colors. Untessellated NURBS faces emit `NurbsPatch` prims with trim curves, wire edges and free curves emit `NurbsCurves` prims, and appearances emit `UsdPreviewSurface` materials. Unsupported content reports `usd/export.*` losses.
 
 ## Documentation
 

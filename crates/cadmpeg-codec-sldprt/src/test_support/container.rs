@@ -5,7 +5,9 @@ use std::io::Write;
 
 use crate::container::MARKER;
 
-use super::parasolid::{owned_triangle, parasolid_payload, parasolid_with_body};
+use super::parasolid::{
+    owned_triangle_with_kind, parasolid_payload, parasolid_with_body, triangle_sheet,
+};
 
 /// Whether `image` is a compound-file part rather than a block container.
 pub(crate) fn is_compound_file(image: &[u8]) -> bool {
@@ -103,7 +105,11 @@ pub(crate) fn sldprt_with_body(body: &[u8]) -> Vec<u8> {
     f.extend_from_slice(&make_block(
         0x20,
         "Contents/Config-0-Partition",
-        &parasolid_with_body("partition body", "SCH_SW_33103_11000", body),
+        &parasolid_with_body(
+            super::parasolid::PARTITION_DESCRIPTION,
+            super::parasolid::BODY_SCHEMA,
+            body,
+        ),
     ));
     f
 }
@@ -162,34 +168,40 @@ pub(crate) fn sldprt_with_body_and_envelope(body: &[u8]) -> Vec<u8> {
 
 pub(crate) fn sldprt_with_partition_and_deltas(partition: &[u8], deltas: &[u8]) -> Vec<u8> {
     let mut f = outer_header();
-    let mut payload = parasolid_with_body("partition body", "SCH_SW_33103_11000", partition);
+    let mut payload = parasolid_with_body(
+        super::parasolid::PARTITION_DESCRIPTION,
+        super::parasolid::BODY_SCHEMA,
+        partition,
+    );
     payload.extend(parasolid_with_body(
-        "deltas body",
-        "SCH_SW_33103_11000",
+        super::parasolid::DELTAS_DESCRIPTION,
+        super::parasolid::BODY_SCHEMA,
         deltas,
     ));
     f.extend_from_slice(&make_block(0x20, "Contents/Config-0-Partition", &payload));
     f
 }
 
+/// Two configuration sites whose partitions each hold one open triangle, a
+/// sheet body (`body_type` 3, `parasolid.md` BODY).
 pub(crate) fn sldprt_with_colliding_sites() -> Vec<u8> {
     let mut f = outer_header();
     f.extend(make_block(
         0x20,
         "Contents/Config-0-Partition",
         &parasolid_with_body(
-            "partition body",
-            "SCH_SW_33103_11000",
-            &owned_triangle(0, 700, 0.0),
+            super::parasolid::PARTITION_DESCRIPTION,
+            super::parasolid::BODY_SCHEMA,
+            &triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 3)]).stream_body(),
         ),
     ));
     f.extend(make_block(
         0x21,
         "Contents/Config-1-Partition",
         &parasolid_with_body(
-            "partition body",
-            "SCH_SW_33103_11000",
-            &owned_triangle(0, 701, 10.0),
+            super::parasolid::PARTITION_DESCRIPTION,
+            super::parasolid::BODY_SCHEMA,
+            &triangle_sheet(&[owned_triangle_with_kind(0, 701, 10.0, 3)]).stream_body(),
         ),
     ));
     f
@@ -215,7 +227,10 @@ pub(crate) fn synthetic_sldprt() -> Vec<u8> {
     f.extend_from_slice(&make_block(
         0x20,
         "Contents/Config-0-Partition",
-        &parasolid_payload("partition body", "SCH_SW_33103_11000"),
+        &parasolid_payload(
+            super::parasolid::PARTITION_DESCRIPTION,
+            super::parasolid::BODY_SCHEMA,
+        ),
     ));
     f.extend_from_slice(&anchored_cache_cell(100, 9, "Contents/DisplayLists", 0));
     f.extend_from_slice(&make_directory_entry(0x30, 2, "[Content_Types].xml"));

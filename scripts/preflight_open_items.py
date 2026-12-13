@@ -7,6 +7,12 @@ text conflict and leave two items with one ID. The check compares the items
 a branch adds with the upstream tip and with the rest of the file, and names
 the next free number for each collision.
 
+An open-items document may keep its items as one file each, under the folder
+named by the document without `.md` (`sldprt-open-items/<section>/<ID>.md`).
+Such a file holds exactly one item, whose ID is the file name. Those items count
+as items of the document, and a new item file whose ID upstream already uses in
+another file of the folder collides.
+
 Run as a program, it checks every open-items document of the tree for a repeated
 ID and reads no Git history. CI runs this form on each PR merge commit and
 on main. Two pull requests that take one ID both pass and merge, and the
@@ -18,14 +24,15 @@ from __future__ import annotations
 import re
 import sys
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 NAME = "open-items"
 ORDER = 30
 
 ROOT = Path(__file__).resolve().parent.parent
 OPEN_ITEMS_GLOB = "docs/formats/*-open-items.md"
-OPEN_ITEMS = re.compile(r"^docs/formats/[^/]+-open-items\.md$")
+OPEN_ITEMS = re.compile(r"^docs/formats/[^/]+-open-items(?:\.md|/.+\.md)$")
+ITEM_FILE = re.compile(r"^(docs/formats/[^/]+-open-items)/.+\.md$")
 ITEM = re.compile(r"^#{2,4} ([A-Z]{1,4})-(\d+)([A-Z]?)\.\s*(.*?)\s*$")
 RENUMBER = ("fix: renumber the new item and every reference to it (spec text, loss "
             "messages, code and test comments: git grep -n '<old ID>')")
@@ -61,13 +68,66 @@ def duplicates(path: str, found: list[tuple[str, str, int]],
             for identifier, _, line in found if counts[identifier] > 1]
 
 
+def item_files(document: Path) -> list[Path]:
+    """The one-item files of an open-items document, under the folder of its name."""
+    folder = document.with_suffix("")
+    return sorted(folder.rglob("*.md")) if folder.is_dir() else []
+
+
+def file_findings(path: str, found: list[tuple[str, str, int]]) -> list[str]:
+    """An item file holds exactly one item, and the file is named by its ID."""
+    stem = PurePosixPath(path).stem
+    identifiers = [identifier for identifier, _, _ in found]
+    if identifiers == [stem]:
+        return []
+    return [f"{path}: an item file holds one item whose ID is its name ({stem}); "
+            f"found {', '.join(identifiers) or 'none'}"]
+
+
 def tree_findings(root: Path) -> list[str]:
-    """Repeated IDs in every open-items document of a tree."""
+    """Repeated IDs in every open-items document of a tree, its item files included."""
     findings = []
     for file in sorted(root.glob(OPEN_ITEMS_GLOB)):
-        findings += duplicates(file.relative_to(root).as_posix(),
-                               items(file.read_text(encoding="utf-8")))
+        located = [(identifier, title, line, file.relative_to(root).as_posix())
+                   for identifier, title, line in items(file.read_text(encoding="utf-8"))]
+        for part in item_files(file):
+            label = part.relative_to(root).as_posix()
+            found = items(part.read_text(encoding="utf-8"))
+            findings += file_findings(label, found)
+            located += [(identifier, title, line, label) for identifier, title, line in found]
+        counts = Counter(identifier for identifier, _, _, _ in located)
+        every = [(identifier, title, line) for identifier, title, line, _ in located]
+        findings += [f"{label}:{line}: {identifier} appears {counts[identifier]} times; "
+                     f"next free is {next_free(identifier.split('-')[0], every)}"
+                     for identifier, _, line, label in located if counts[identifier] > 1]
     return findings
+
+
+def item_file_problems(context, path: str) -> list[str]:
+    """Name and collision findings for one changed item file."""
+    text = context.read(path)
+    if text is None:
+        return []
+    new = items(text)
+    problems = file_findings(path, new)
+    if problems:
+        return problems
+    identifier, title, line = new[0]
+    folder = ITEM_FILE.match(path).group(1)
+    listed = context.git("ls-tree", "-r", "--name-only", context.upstream, f"{folder}/").stdout
+    upstream = [entry for entry in listed.split("\n") if entry.endswith(".md")]
+    taken = [(PurePosixPath(entry).stem, "", 0) for entry in upstream]
+    taken += items(context.read_upstream(f"{folder}.md"))
+    others = [entry for entry in upstream
+              if entry != path and PurePosixPath(entry).stem == identifier]
+    same = items(context.read_upstream(path))
+    if not others and context.read_base(path) is None and same and same[0][1] != title:
+        others = [path]
+    if not others:
+        return []
+    free = next_free(identifier.split("-")[0], new, taken)
+    return [f"{path}:{line}: {identifier} \"{title}\" collides with upstream's {others[0]}; "
+            f"next free is {free}"]
 
 
 def run(context):
@@ -76,6 +136,12 @@ def run(context):
         return context.passed("no open-items document changed")
     results = []
     for path in paths:
+        if ITEM_FILE.match(path):
+            problems = item_file_problems(context, path)
+            if problems:
+                results.append(context.failed(f"open-item ID collision in {path}", *problems,
+                                              RENUMBER))
+            continue
         new = items(context.read(path))
         base_ids = {identifier for identifier, _, _ in items(context.read_base(path))}
         upstream = items(context.read_upstream(path))

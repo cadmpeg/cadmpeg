@@ -6,7 +6,7 @@ use crate::codec::write::{ArenaCoverage, EncodeInput, Encoder, EncoderBackend, E
 use crate::codec::FormatId;
 use crate::report::loss::LossNote;
 use crate::CadIr;
-use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::decode::{DecodeDemand, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
@@ -15,7 +15,7 @@ struct NativeEncoder(NativeDispositions);
 impl EncoderBackend for NativeEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -158,9 +158,9 @@ fn an_arena_with_drops_of_several_reasons_is_one_loss_that_states_each() {
     assert_eq!(
         messages(native),
         [
-            "the test write omits 2 native record(s) of `f3d` arena `history`: \
-             f3d:test:history#0, f3d:test:history#1; that name an omitted body: \
-             f3d:test:history#1; which the test format cannot hold: f3d:test:history#0",
+            "the test write omits 2 native record(s) of `f3d` arena `history`: that name an \
+             omitted body: f3d:test:history#1; which the test format cannot hold: \
+             f3d:test:history#0",
             "the test write omits 1 native record(s) of `nx` arena `records` which the test \
              format cannot hold: nx:test:record#0",
         ]

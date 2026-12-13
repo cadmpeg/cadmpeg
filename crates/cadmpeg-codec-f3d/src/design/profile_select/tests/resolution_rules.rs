@@ -1014,6 +1014,7 @@ fn unresolved_explicit_region_fixture(
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         });
     }
     let sketch = make_sketch(
@@ -1303,6 +1304,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 planar_z_noise: None,
                 tail_marker: None,
                 construction: None,
+                fixed: None,
             });
         }
         // Loop 0: outer triangle [100, 101, 102]; Loop 1: inner circle [200].

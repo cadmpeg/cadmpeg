@@ -176,7 +176,8 @@ pub(crate) fn root() -> crate::design::scope::PmDcModelRoot {
             identifier: String::new(),
             name: String::new(),
             members: crate::pmdc::PmDcReferenceList::new(2, None, vec![]).expect("empty list"),
-            values: [0; 15],
+            values: vec![0; 15],
+            identifiers: Vec::new(),
             parameter_table: crate::pmdc::PmDcReference::from_packed(0),
             brep_segment: "model".into(),
             scale: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite"),
@@ -245,7 +246,7 @@ pub(crate) fn carrier() -> ActiveCarrierRecord {
         carrier_offset: 0,
         carrier_sha256: String::new(),
         selected_key: 0x8000_0001,
-        enabled: true,
+        enabled: Some(true),
         delta_state: 0,
         history_reference: 0,
     }

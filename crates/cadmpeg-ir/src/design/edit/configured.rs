@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Resolvers of a scope's parameters, feature states, and occurrence states
+//! under one named configuration (§5.11, Resolution).
+//!
+//! A value is the nearest statement of it, searched in this order: the
+//! arrangements in force in the configuration, in the order of
+//! [`Design::arrangements_in_force`]; then the configuration; then its
+//! parent, and so on to the root of the parent chain; then the base's own
+//! value (§5.11, Arrangements in force). A field an override does not state
+//! keeps the value of the next level.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::history::History;
+use super::EditError;
+use crate::design::configuration::{Arrangement, DesignConfiguration, Overrides, Stated};
+use crate::design::dimension::Dimension;
+use crate::design::expr::Expression;
+use crate::design::feature::FeatureDefinition;
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::parameter::{ParameterDefinition, ParameterValue};
+use crate::design::refs::{ConfigurationRef, Member};
+use crate::design::selection::OccurrencePath;
+use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::products::{NestedOverride, Occurrence, RepresentationRef};
+use crate::transform::Transform;
+use crate::CadIr;
+
+#[cfg(test)]
+mod tests;
+
+/// A parameter's expression and cache in a configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfiguredParameter {
+    /// The nearest expression an override states, else the parameter's own
+    /// expression. `None` where the parameter is driven, assigned, or unset.
+    pub expression: Option<Expression>,
+    /// The cache that [`CadIr::parameter_cache`] reads, with the
+    /// arrangements in force applied.
+    pub value: Option<ParameterValue>,
+}
+
+/// A feature's state in a configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfiguredFeature {
+    /// Whether the feature is suppressed.
+    pub suppressed: bool,
+    /// The definition that the nearest override states. `None` where no
+    /// override states one and the feature's own definition applies.
+    pub definition: Option<FeatureDefinition>,
+}
+
+/// An occurrence's state in a configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfiguredOccurrence {
+    /// Whether the occurrence is suppressed. `None` where no level states it.
+    pub suppressed: Option<bool>,
+    /// Whether the occurrence is visible. `None` where no level states it.
+    pub visible: Option<bool>,
+    /// The content of its prototype that the occurrence shows.
+    pub representation: Option<RepresentationRef>,
+    /// The occurrence's placement in its owning definition's frame.
+    pub transform: Option<Transform>,
+    /// The configuration of its prototype that the occurrence uses.
+    pub configuration: Option<ConfigurationRef>,
+    /// The occurrence's prototype.
+    pub prototype: ProductDefinitionId,
+    /// Whether the occurrence is grounded.
+    pub grounded: Option<bool>,
+    /// Whether the occurrence is flexible.
+    pub flexible: Option<bool>,
+    /// The overrides of the occurrences below this one, one entry for each
+    /// path, with each field resolved over the levels and the occurrence's
+    /// own list.
+    pub nested: Vec<NestedOverride>,
+}
+
+/// The levels a configuration of a scope resolves through.
+struct Levels<'a> {
+    /// The arrangements in force.
+    arrangements: Vec<&'a Arrangement>,
+    /// The configuration and its ancestors, nearest first.
+    chain: Vec<&'a DesignConfiguration>,
+}
+
+impl<'a> Levels<'a> {
+    /// The overrides of each level, nearest first.
+    fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
+        let arranged = self.arrangements.iter().map(|level| &level.overrides);
+        arranged.chain(self.chain.iter().map(|level| &level.overrides))
+    }
+
+    fn stated(&self) -> Stated {
+        Stated {
+            anything: self.overrides().any(|level| *level != Overrides::default())
+                || self.chain.iter().any(|level| !level.states_nothing()),
+            occurrences: self.overrides().any(|level| !level.occurrences.is_empty()),
+        }
+    }
+}
+
+impl CadIr {
+    /// Every parameter of the scope, with its expression and cache in the
+    /// configuration (§5.11, §5.13).
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::configured_feature_states`].
+    pub fn configured_parameters(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: &ConfigurationId,
+    ) -> Result<BTreeMap<ParameterId, ConfiguredParameter>, EditError> {
+        let levels = self.configured_levels(scope, configuration)?;
+        let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
+        let stated = levels.stated();
+        Ok(self
+            .design
+            .parameters
+            .iter()
+            .filter(|record| &record.scope == scope)
+            .map(|record| {
+                let expression = parameters
+                    .iter()
+                    .find_map(|level| level.get(&record.id)?.expression.clone())
+                    .or_else(|| match &record.definition {
+                        ParameterDefinition::Expression(expression) => Some(expression.clone()),
+                        _ => None,
+                    });
+                let value = self.cache_over(record, &parameters, stated).cloned();
+                (record.id.clone(), ConfiguredParameter { expression, value })
+            })
+            .collect())
+    }
+
+    /// Every feature of the scope, with its suppression and definition in the
+    /// configuration (§5.11). A suppression bound to a parameter reads that
+    /// parameter's cache in the configuration; a cache that is not a Boolean
+    /// leaves the feature unsuppressed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownScope`] for a definition with no design
+    /// scope, [`EditError::ConfigurationNotInScope`] for a configuration the
+    /// design does not hold or one of another scope,
+    /// [`EditError::ConfigurationCycle`] where the configuration's parents
+    /// form a cycle, [`EditError::UnknownConfiguration`] for a parent the
+    /// design does not hold, [`EditError::ParentInOtherScope`] for a parent of
+    /// another scope, [`EditError::OverrideTargetMissing`] for an override of
+    /// a configuration in the chain whose parameter, feature, or occurrence
+    /// the scope does not hold, and [`EditError::Unstated`] where the scope,
+    /// a configuration in the chain, or an arrangement in force is marked.
+    pub fn configured_feature_states(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: &ConfigurationId,
+    ) -> Result<BTreeMap<FeatureId, ConfiguredFeature>, EditError> {
+        let levels = self.configured_levels(scope, configuration)?;
+        let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
+        let stated = levels.stated();
+        let mut states = BTreeMap::new();
+        for id in self.scope_features(scope) {
+            let record = self.design_feature(&id)?;
+            let entries: Vec<_> = levels
+                .overrides()
+                .filter_map(|level| level.features.get(&id))
+                .collect();
+            let suppressed = match entries.iter().find_map(|entry| entry.suppressed) {
+                Some(suppressed) => suppressed,
+                None => match &record.suppressed {
+                    None => false,
+                    Some(Dimension::Literal(value)) => *value,
+                    Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
+                        let negated = matches!(record.suppressed, Some(Dimension::Negated(_)));
+                        let cache =
+                            self.cache_over(self.design_parameter(parameter)?, &parameters, stated);
+                        match cache {
+                            Some(ParameterValue::Boolean(value)) => *value != negated,
+                            _ => false,
+                        }
+                    }
+                },
+            };
+            let definition = entries.iter().find_map(|entry| entry.definition.clone());
+            states.insert(
+                id,
+                ConfiguredFeature {
+                    suppressed,
+                    definition,
+                },
+            );
+        }
+        Ok(states)
+    }
+
+    /// Every occurrence of the definitions the scope spans, with its state in
+    /// the configuration (§5.11): each field is the nearest level's that
+    /// states it, else the occurrence's own value (`Occurrence`, §8.1;
+    /// `OccurrenceDesign`, §5.1).
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::configured_feature_states`].
+    pub fn configured_occurrence_states(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: &ConfigurationId,
+    ) -> Result<BTreeMap<OccurrenceId, ConfiguredOccurrence>, EditError> {
+        let levels = self.configured_levels(scope, configuration)?;
+        let design = self.design.design_scope(scope);
+        let mut states = BTreeMap::new();
+        for id in self.spanned_occurrences(scope) {
+            let Some(record) = self.model.occurrences.iter().find(|record| record.id == id) else {
+                continue;
+            };
+            let entries: Vec<_> = levels
+                .overrides()
+                .filter_map(|level| level.occurrences.get(&id))
+                .collect();
+            let own = design.and_then(|design| design.occurrences.get(&id));
+            let state = ConfiguredOccurrence {
+                suppressed: entries
+                    .iter()
+                    .find_map(|entry| entry.suppressed)
+                    .or(record.suppressed),
+                visible: entries
+                    .iter()
+                    .find_map(|entry| entry.visible)
+                    .or(record.visible),
+                representation: entries
+                    .iter()
+                    .find_map(|entry| entry.representation.clone())
+                    .or_else(|| record.representation.clone()),
+                transform: entries
+                    .iter()
+                    .find_map(|entry| entry.transform)
+                    .or(record.transform),
+                configuration: entries
+                    .iter()
+                    .find_map(|entry| entry.configuration.clone())
+                    .or_else(|| own.and_then(|own| own.configuration.clone())),
+                prototype: entries
+                    .iter()
+                    .find_map(|entry| entry.prototype.clone())
+                    .unwrap_or_else(|| record.prototype.clone()),
+                grounded: entries
+                    .iter()
+                    .find_map(|entry| entry.grounded)
+                    .or_else(|| own.and_then(|own| own.grounded)),
+                flexible: entries
+                    .iter()
+                    .find_map(|entry| entry.flexible)
+                    .or_else(|| own.and_then(|own| own.flexible)),
+                nested: resolve_nested(
+                    entries.iter().flat_map(|entry| entry.nested.iter()),
+                    record,
+                ),
+            };
+            states.insert(id, state);
+        }
+        Ok(states)
+    }
+
+    /// The levels `configuration` of `scope` resolves through, after the
+    /// checks the three resolvers share.
+    fn configured_levels(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: &ConfigurationId,
+    ) -> Result<Levels<'_>, EditError> {
+        if self.design.design_scope(scope).is_none() {
+            return Err(EditError::UnknownScope(scope.clone()));
+        }
+        let not_in_scope = || EditError::ConfigurationNotInScope {
+            configuration: configuration.clone(),
+            scope: scope.clone(),
+        };
+        let own = self
+            .design
+            .configurations
+            .iter()
+            .find(|candidate| &candidate.id == configuration)
+            .ok_or_else(not_in_scope)?;
+        if &own.scope != scope {
+            return Err(not_in_scope());
+        }
+        let chain = self.design.configuration_chain(configuration)?;
+        for level in &chain {
+            if &level.scope != scope {
+                return Err(EditError::ParentInOtherScope {
+                    configuration: configuration.clone(),
+                    parent: level.id.clone(),
+                });
+            }
+        }
+        let features: BTreeSet<FeatureId> = self.scope_features(scope).into_iter().collect();
+        let occurrences: BTreeSet<OccurrenceId> = self.spanned_occurrences(scope).collect();
+        for level in &chain {
+            let missing = level
+                .overrides
+                .parameters
+                .keys()
+                .find(|id| {
+                    !self
+                        .design
+                        .parameters
+                        .iter()
+                        .any(|record| &record.id == *id && &record.scope == scope)
+                })
+                .map(|id| id.as_str().to_owned())
+                .or_else(|| {
+                    level
+                        .overrides
+                        .features
+                        .keys()
+                        .find(|id| !features.contains(*id))
+                        .map(|id| id.as_str().to_owned())
+                })
+                .or_else(|| {
+                    level
+                        .overrides
+                        .occurrences
+                        .keys()
+                        .find(|id| !occurrences.contains(*id))
+                        .map(|id| id.as_str().to_owned())
+                });
+            if let Some(target) = missing {
+                return Err(EditError::OverrideTargetMissing {
+                    configuration: level.id.clone(),
+                    target,
+                });
+            }
+        }
+        let arrangements = self
+            .design
+            .arrangements_in_force(scope, Some(configuration))?;
+        Ok(Levels {
+            arrangements,
+            chain,
+        })
+    }
+
+    /// The features of a scope's containers.
+    fn scope_features(&self, scope: &ProductDefinitionId) -> Vec<FeatureId> {
+        let history = History::new(&self.design);
+        self.design
+            .features
+            .iter()
+            .filter(|feature| history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope))
+            .map(|feature| feature.id.clone())
+            .collect()
+    }
+
+    /// The occurrences that the definitions a scope spans list.
+    fn spanned_occurrences<'a>(
+        &'a self,
+        scope: &ProductDefinitionId,
+    ) -> impl Iterator<Item = OccurrenceId> + 'a {
+        let spanned = self.spanned_definitions(scope);
+        self.model
+            .product_definitions
+            .iter()
+            .filter(move |definition| spanned.contains(definition.id.as_str()))
+            .flat_map(|definition| definition.occurrences.iter().cloned())
+    }
+}
+
+/// One entry for each path of the nested overrides that the levels state,
+/// nearest first, then the occurrence's own list: per field, the first entry
+/// that states it.
+fn resolve_nested<'a>(
+    levels: impl Iterator<Item = &'a NestedOverride>,
+    record: &'a Occurrence,
+) -> Vec<NestedOverride> {
+    let mut merged: Vec<NestedOverride> = Vec::new();
+    let mut seen: BTreeSet<&OccurrencePath> = BTreeSet::new();
+    for entry in levels.chain(record.overrides.iter()) {
+        if seen.insert(&entry.path) {
+            merged.push(entry.clone());
+            continue;
+        }
+        let Some(held) = merged.iter_mut().find(|held| held.path == entry.path) else {
+            continue;
+        };
+        held.transform = held.transform.or(entry.transform);
+        held.suppressed = held.suppressed.or(entry.suppressed);
+        held.visible = held.visible.or(entry.visible);
+        if held.representation.is_none() {
+            held.representation.clone_from(&entry.representation);
+        }
+    }
+    merged
+}

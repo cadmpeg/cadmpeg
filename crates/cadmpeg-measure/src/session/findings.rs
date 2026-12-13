@@ -26,14 +26,13 @@
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
-use super::{faces_by_inverted_boundary, Measurer};
+use super::{faces_by_inverted_boundary, measured_in_order, Measurer};
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
@@ -41,7 +40,6 @@ use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceResult, Verdict};
 use crate::failure::Outcome;
-use crate::parallel::in_parallel;
 use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
 use crate::traversal::{traverse_counted, TraversalError};
@@ -562,77 +560,6 @@ impl<'ir> CombinedPass<'_, 'ir> {
             .map(|body| bodies.row(body))
             .collect()
     }
-}
-
-/// One item measured on a worker thread: its result, whether its slice ran
-/// out, the work the slice used, and the decode operations to apply in item
-/// order.
-struct Measured<T> {
-    result: T,
-    slice_exhausted: bool,
-    used: usize,
-    trace: DecodeTrace,
-}
-
-/// `measure` of every item in order, each under the slice of `kind` it
-/// draws from `pass`, with whether that slice ran out.
-///
-/// While the work committed before an item leaves at least a full slice in
-/// the pass, the item's slice is full and its result does not depend on the
-/// items before it. Up to `workers` threads therefore measure the items
-/// under copies of the pass and stop once their total work leaves less than
-/// a full slice; the results commit in item order until the context refuses
-/// a trace, and the items after the committed ones are measured in order on
-/// this thread.
-fn measured_in_order<'i, I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    pass: &PassAllowance,
-    kind: ItemKind,
-    workers: usize,
-    items: &'i [I],
-    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
-) -> Result<Vec<(T, bool)>, ResourceLimit> {
-    let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
-        let slice = pass.item_slice(kind);
-        let result = measure(ctx, &slice, item)?;
-        Ok((result, slice.exhausted()))
-    };
-    let mut measured = Vec::with_capacity(items.len());
-    let remaining = pass.remaining();
-    if let Some(spare) = remaining.checked_sub(pass.limit(kind)) {
-        let checkpoint = ctx.checkpoint();
-        let used = AtomicUsize::new(0);
-        let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
-        let parallel = in_parallel(workers, items, |item| {
-            let arena = DecodeArena::new();
-            let local_ctx = checkpoint.resume(&arena);
-            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
-            let (result, slice_exhausted) = in_slice(&local_ctx, &local_pass, item).ok()?;
-            let item_used = local_pass.used();
-            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                total.checked_add(item_used).filter(|total| *total <= spare)
-            })
-            .ok()?;
-            Some(Measured {
-                result,
-                slice_exhausted,
-                used: item_used,
-                trace: local_ctx.take_trace(),
-            })
-        });
-        for item in parallel.into_iter().flatten() {
-            if !ctx.accept_trace(&item.trace) {
-                break;
-            }
-            // discarded-value: the workers left at least a full slice of the pass.
-            let _ = pass.charge_committed(item.used);
-            measured.push((item.result, item.slice_exhausted));
-        }
-    }
-    for item in &items[measured.len()..] {
-        measured.push(in_slice(ctx, pass, item)?);
-    }
-    Ok(measured)
 }
 
 impl<'ir> Measurer<'ir> {

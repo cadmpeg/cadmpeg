@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared neutral, fidelity, native, and measurement validators.
 use crate::InputCatalog;
-use cadmpeg_core::{
-    decode::{DecodeArena, DecodeContext},
-    CodecError,
-};
+use std::collections::BTreeMap;
+
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::validate::{
     validate_neutral_for_decode, validate_neutral_with_source_fidelity_for_decode,
 };
@@ -68,90 +67,52 @@ pub fn check_with_context(
         .descriptors()
         .filter_map(|descriptor| descriptor.codec())
         .any(|codec| document.native.namespace(codec.id().as_str()).is_some());
-    let has_measure = geometry.measures(document);
-    let run_parallel = has_native || has_measure;
-    if !run_parallel {
-        let mut report = match source {
-            Some(source) => validate_neutral_with_source_fidelity_for_decode(ctx, document, source),
-            None => validate_neutral_for_decode(ctx, document),
-        }?;
-        report
-            .findings
-            .extend(validate_native(ctx, inputs, document, source)?);
-        report
-            .findings
-            .extend(geometry.run(ctx, document, options)?);
-        return Ok(report);
-    }
-
-    let checkpoint = ctx.checkpoint();
-    let (neutral_outcome, native_outcome, measure_outcome) = std::thread::scope(|scope| {
-        let neutral_handle = {
-            let cp = checkpoint.clone();
-            scope.spawn(move || {
-                let arena = DecodeArena::new();
-                let local_ctx = cp.resume(&arena);
-                let res = match source {
-                    Some(source) => validate_neutral_with_source_fidelity_for_decode(
-                        &local_ctx, document, source,
-                    ),
-                    None => validate_neutral_for_decode(&local_ctx, document),
-                };
-                (res, local_ctx.take_trace())
-            })
-        };
-        let measure_handle = has_measure.then(|| {
-            let cp = checkpoint.clone();
-            let options = options.clone();
-            scope.spawn(move || {
-                let arena = DecodeArena::new();
-                let local_ctx = cp.resume(&arena);
-                let res = geometry.run(&local_ctx, document, options);
-                (res, local_ctx.take_trace())
-            })
-        });
-        let native = has_native.then(|| {
-            let arena = DecodeArena::new();
-            let local_ctx = checkpoint.resume(&arena);
-            let res = validate_native(&local_ctx, inputs, document, source);
-            (res, local_ctx.take_trace())
-        });
-        let neutral = neutral_handle.join().ok();
-        let measure = measure_handle.map(|handle| handle.join().ok());
-        (neutral, native, measure)
-    });
-
-    let mut report = match neutral_outcome {
-        Some((Ok(report), trace)) if ctx.accept_trace(&trace) => report,
-        _ => match source {
-            Some(source) => {
-                validate_neutral_with_source_fidelity_for_decode(ctx, document, source)?
-            }
-            None => validate_neutral_for_decode(ctx, document)?,
-        },
+    let workers = if has_native || geometry.measures(document) {
+        cadmpeg_core::parallelism()
+    } else {
+        1
     };
-    match native_outcome {
-        Some((Ok(findings), trace)) if ctx.accept_trace(&trace) => {
-            report.findings.extend(findings);
-        }
-        Some(_) => {
-            report
-                .findings
-                .extend(validate_native(ctx, inputs, document, source)?);
-        }
-        None => {}
-    }
-    match measure_outcome {
-        Some(Some((Ok(findings), trace))) if ctx.accept_trace(&trace) => {
-            report.findings.extend(findings);
-        }
-        Some(_) | None => {
-            report
-                .findings
-                .extend(geometry.run(ctx, document, options)?);
-        }
-    }
+    let neutral = |ctx: &DecodeContext<'_>| match source {
+        Some(source) => validate_neutral_with_source_fidelity_for_decode(ctx, document, source),
+        None => validate_neutral_for_decode(ctx, document),
+    };
+    let native = |ctx: &DecodeContext<'_>| validate_native(ctx, inputs, document, source);
+    let measured = |ctx: &DecodeContext<'_>| geometry.run(ctx, document, options.clone());
+    // The codecs are not `Sync`: native validation runs on this thread.
+    let remote = [Remote::Neutral, Remote::Geometry];
+    let (forked, native_fork) = ctx.fork_each_beside(
+        workers,
+        &remote,
+        |ctx, validator| match validator {
+            Remote::Neutral => neutral(ctx).ok(),
+            Remote::Geometry => measured(ctx).ok().map(|findings| ValidationReport {
+                entity_counts: BTreeMap::new(),
+                findings,
+            }),
+        },
+        Some(|ctx: &DecodeContext<'_>| native(ctx).ok()),
+    );
+    let mut forked = forked.into_iter();
+    let (neutral_fork, geometry_fork) = (forked.next(), forked.next());
+    let mut report = match neutral_fork {
+        Some(fork) if ctx.commit_fork(&fork) => fork.value,
+        _ => neutral(ctx)?,
+    };
+    report.findings.extend(match native_fork {
+        Some(fork) if ctx.commit_fork(&fork) => fork.value,
+        _ => native(ctx)?,
+    });
+    report.findings.extend(match geometry_fork {
+        Some(fork) if ctx.commit_fork(&fork) => fork.value.findings,
+        _ => measured(ctx)?,
+    });
     Ok(report)
+}
+
+/// The validators of a document check that run on worker threads.
+enum Remote {
+    Neutral,
+    Geometry,
 }
 
 /// Run the validator for each registered native namespace present in the document.

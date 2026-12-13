@@ -6,17 +6,27 @@ use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, sldprt_with_body};
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::{
-    owned_triangle_with_kind, parasolid_with_body, triangle_body,
+    owned_triangle_with_kind, parasolid_with_body, triangle_body, triangle_sheet,
 };
 
 #[test]
 fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
     let description = ": TRANSMIT FILE created by modeller version 2400000";
     let schema = "SCH_2400000_20000_13006";
-    let solid = owned_triangle_with_kind(0, 700, 0.0, 1);
-    let sheet = owned_triangle_with_kind(0, 700, 0.0, 3);
+    let solid = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 1)]).stream_body();
+    let sheet = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 3)]).stream_body();
     let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
-    payload.extend(parasolid_with_body(description, schema, &solid));
+    payload.extend(
+        cadmpeg_parasolid::xt::encode::write_described_transmit_stream(
+            &cadmpeg_ir::examples::unit_cube().unwrap(),
+            &crate::writer::emitter_profile(
+                cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
+                0.001,
+            ),
+            description,
+        )
+        .unwrap(),
+    );
     payload.extend(parasolid_with_body(description, schema, &sheet));
     for active_body in [solid.as_slice(), &[]] {
         let baseline = decode(sldprt_with_body(active_body));
@@ -84,8 +94,8 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
 fn stock_body_partition_retains_inputs_and_current_partition_membership() {
     let description = ": TRANSMIT FILE (partition) created by modeller version 2400000";
     let schema = "SCH_2400000_20000_13006";
-    let current = owned_triangle_with_kind(0, 700, 0.0, 1);
-    let stock = owned_triangle_with_kind(0, 900, 10.0, 1);
+    let current = triangle_sheet(&[owned_triangle_with_kind(0, 700, 0.0, 1)]).stream_body();
+    let stock = triangle_sheet(&[owned_triangle_with_kind(0, 900, 10.0, 1)]).stream_body();
     let payload = parasolid_with_body(description, schema, &stock);
     for current_body in [current.as_slice(), &[]] {
         let baseline = decode(sldprt_with_body(current_body));

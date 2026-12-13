@@ -1618,6 +1618,43 @@ fn signed_analytic_radius_normalization_is_reported() {
 }
 
 #[test]
+fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let torus = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        6.0,
+        2.0,
+    )
+    .unwrap();
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+        TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        ),
+    ));
+
+    let mut buf = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut buf,
+        StepSchema::Ap214,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+
+    assert!(report.losses.iter().any(|loss| {
+        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
+            && loss.message.contains("normalized to positive STEP radii")
+    }));
+}
+
+#[test]
 fn elliptical_cone_reduction_is_reported() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(

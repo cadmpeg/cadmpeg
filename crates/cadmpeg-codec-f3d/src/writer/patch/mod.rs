@@ -79,6 +79,15 @@ pub(crate) fn write_semantic(
         super::RetainedArchive::read(ctx, source_image)
     })?;
     let baseline = &source.decoded;
+    let mut projected_target =
+        (baseline.ir().geometry.points != target.geometry.points).then(|| target.clone());
+    if let Some(target) = &mut projected_target {
+        let mut projection_notes = Vec::new();
+        crate::decode::geometry_admission::project_line_endpoints(target, &mut projection_notes)?;
+        losses.extend(projection_notes.iter().map(|note| note.loss(note.record())));
+    }
+    let target = projected_target.as_ref().unwrap_or(target);
+
     let mut table_losses = Vec::new();
     if baseline.report().losses.iter().any(|loss| {
         [

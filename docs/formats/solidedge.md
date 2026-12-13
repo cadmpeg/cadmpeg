@@ -222,12 +222,16 @@ A declaration has this layout:
 | 0 | 16-byte class GUID |
 | 16 | `u32` declaration index, from `0` through `N` − 1 |
 | 20 | `u16` `1` |
-| 22 | `u16` `0xFFFF` |
+| 22 | `u16` relation word |
 | 24 | `u32` metadata word |
 | 28 | `u16` class-name byte count `n` |
 | 30 | ASCII class name of `n` bytes, ending with one zero byte |
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
+
+The relation word is `0xFFFF` or a finite code. It has the same suffix
+boundaries in both forms. The meaning of a finite code is open (DR-1258);
+the decoder reads the declaration and charges `feature.type-relation-unread`.
 
 The next declaration starts at offset 32 + `n` + `m`. The second section
 starts after the last declaration. It holds `K` compact records of 26 bytes,
@@ -261,7 +265,7 @@ little-endian `u32` values.
 | constant block | 68 bytes |
 | four words | `0`, `0`, `1`, `1` |
 | owner | identifier of the `CLSID_JMPartOwner` object, or `0` in a document without features |
-| last feature | identifier of the last listed feature |
+| last feature | identifier of the last feature that the rollback position builds (§4.3) |
 | entry count | `M` |
 | entries | `M` pairs of `0` and an object identifier |
 | final word | |
@@ -312,6 +316,36 @@ byte. The function names are:
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
+### 4.3 Feature state and folders
+
+The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
+Bit `0x10` set states that the feature is suppressed.
+
+The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
+state. The value `1` states that the feature is suppressed and the value `0`
+states that it is not.
+
+The last-feature identifier of the navigator (§4.1) is the rollback
+position. The features up to and including that feature are built. The
+listed features after it are rolled back. When the identifier is the last
+listed feature, no feature is rolled back. The `CLSID_JMPartOwner` object
+stores the same position: after the ASCII text
+`JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
+60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built
+feature, or `0` when no feature is rolled back.
+
+A `CLSID_JMFeatureGroup` object lists the features of one folder. The `u32`
+at object offset 8 is the member count `c`. `c` pairs follow it, each the
+`u32` value `1` and a member object identifier, in feature-tree order. The
+navigator lists the folder entry immediately before its first member, and
+lists each member as an entry of its own.
+
+The stream `PartsLiteData` stores the name of each feature-tree item. A name
+record is a `u32` count `n`, then `n` UTF-16LE code units whose last unit is
+zero, then the `u32` identifier of the object that the name belongs to. The
+name of a folder is the name of the record that carries the identifier of its
+`CLSID_JMFeatureGroup` object. A folder that has not been renamed stores its default name.
+
 ## 5. Sketches
 
 ### 5.1 Profile objects
@@ -332,8 +366,7 @@ A `CLSID_JProfile` object stores the sketch frame:
 | 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
 
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
-point origin + x·`B` + y·(`A` × `B`). The plane is a `ReferencePlaneObject`.
-The origin, `A` and `B` of the profile equal those of its plane.
+point origin + x·`B` + y·(`A` × `B`).
 
 A `CLSID_JProfile2d` object lists the profile members. The `u32` at object
 offset 8 is the member count `n`, and `n` `u32` member identifiers follow
@@ -425,10 +458,21 @@ An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
 
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
+
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
+
 ### 6.2 Extent kind and side
 
-The extent kind is a `Double Value Object`. Value `13` is a finite extent
-and value `16` is an extent through all material.
+The extent kind is a `Double Value Object`. Value `13` is a finite extent,
+value `14` ends at the next face, value `15` runs between two limiting
+planes, and value `16` is an extent through all material. A feature of kind
+`15` names no side and no depth object; the decoder does not read its
+limiting planes and charges `feature.extent-unread`.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -446,7 +490,8 @@ not change the extent, the side or the geometry of the feature.
 The depth of a finite extruded feature is a `CLSID_JDim` or a
 `Double Value Object`. A one-sided feature extends by the depth from the
 profile plane. A feature extended to both sides extends by half the depth to
-each side. A feature through all material stores no depth.
+each side. A feature of kind `14` or `16` keeps the depth object of its
+last finite state; the extent does not use it.
 
 ### 6.4 Revolve axis and angle
 
@@ -678,7 +723,7 @@ A `CLSID_JAsmReference` object stores:
 
 | Offset | Field |
 | ---: | --- |
-| 16 | `u32` state word; bit `0x04` set states that the occurrence is suppressed |
+| 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |
 | 113 | `u32` identifier of the `CLSID_JSite` object of the referenced document |
 | 125 | nine `f64`: the rotation `R`, row-major |
 | 197 | three `f64`: the translation `t`, in metres |
@@ -686,9 +731,8 @@ A `CLSID_JAsmReference` object stores:
 
 Row `i` of `R` is the direction of the referenced document's axis `i` in the
 assembly. A point `p` of the referenced document, as a row vector, is at
-`p` `R` + `t` in the assembly. The state word is `2` for an occurrence that
-is not suppressed. Occurrences of one document name one `CLSID_JSite`
-object.
+`p` `R` + `t` in the assembly. Occurrences of one document name one
+`CLSID_JSite` object.
 
 ### 9.3 Referenced document
 
@@ -705,11 +749,46 @@ header, then a file moniker at offset 12:
 | 22 + `n` | `u16` `0xFFFF` |
 | 24 + `n` | `u16` `0xDEAD` |
 
+The ANSI path is the short (8.3) form of the path where a component of the
+long path exceeds eight characters. A Unicode extension follows the word
+`0xDEAD`:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | 20 reserved bytes |
+| 20 | `u32` size `s` of the remaining extension, `0` when the moniker stores no Unicode path |
+| 24 | `u32` byte count `m` of the Unicode path; `s` is `m` + 6 |
+| 28 | `u16` key value |
+| 30 | `m` bytes of UTF-16LE path |
+
+The offsets count from the first byte after `0xDEAD`. The Unicode path is the
+long form of the ANSI path. Its last character may be a zero code unit. A
+reader states the Unicode path when the extension is present and the ANSI path
+otherwise.
+
 A second file moniker of the same layout follows in the stream. Its up-level
 count is `1` and its path is relative to the folder of the assembly
-document.
+document. It carries the Unicode extension by the same rule.
 
-### 9.4 Occurrence visibility
+### 9.4 Occurrence structure list
+
+The stream `Preview/Structure/IOT` lists the occurrences that take part in
+the assembly. A 20-byte header holds a `u32` entry count `n` at offset 16.
+`n` entries of 20 bytes follow, so the stream is 20 + 20·`n` bytes long. An
+entry stores:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence |
+| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
+
+An occurrence that the references collection (§9.1) lists and the stream
+does not list is suppressed. Its `CLSID_JAsmReference` object and the
+references collection are the same as for an active occurrence. A hidden
+occurrence keeps its entry. The entry also holds a `u32` at offset 4,
+`u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
+
+### 9.5 Occurrence visibility
 
 The stream `IOT/Default` of an assembly states which occurrences are hidden.
 It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
@@ -724,14 +803,9 @@ offset 104. `m` records of 12 bytes follow, from offset 108:
 
 An occurrence is hidden if and only if a record names its object. The records
 are in the order of the occurrence list (§9.1). An assembly with no hidden
-occurrence has `m` `0`. The stream `Preview/Structure/IOT` has the header of
-16 bytes, a `u32` occurrence count at offset 16, and from offset 20 one record of
-20 bytes per occurrence: a `u32` flag word, a `u32`, the `u32` identifier of
-the `CLSID_JAsmReference` object at offset 8, `u32` `0x80000027`, and a `u32`
-sequence number. Bit `0x02` of the flag word is set for a hidden occurrence and
-clear for a shown one. Hiding an occurrence does not change its
-`CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` or `PSMroots`. The
-stream `JVisibleData` does not state visibility.
+occurrence has `m` `0`. Hiding an occurrence leaves its
+`CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
+unchanged. The stream `JVisibleData` states no visibility.
 
 ## 10. Kernel stream map
 
@@ -772,7 +846,11 @@ The decoder gives up a primary partition (CADIR §3.3) whose stream does not
 open, whose text header or binary signature is absent, or whose node framing
 does not read, with `record.unreadable`. It gives up a partition whose header
 names a schema version that it does not read, or whose projected topology does
-not validate, with `record.undecoded`.
+not validate, with `record.undecoded`. A direct schema token whose schema has
+no established field lists frames with the field lists that open item "Field
+lists of a direct schema without established lists" in
+[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
+charges `kernel.schema-fields-assumed`.
 
 ## 12. Geometry
 
@@ -783,7 +861,7 @@ schema named in the binary header. Kernel model-space lengths are in metres.
 Direction vectors are dimensionless. A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
-tolerances follow [`parasolid.md`](parasolid.md) §4 over
+tolerances follow [`parasolid.md`](parasolid.md) §8 over
 the bodies of every primary partition.
 
 A REGION node has a `type` character, `S` for a solid region or `V` for a

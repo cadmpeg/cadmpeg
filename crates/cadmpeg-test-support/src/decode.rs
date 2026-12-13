@@ -27,6 +27,7 @@ pub fn at_depth(
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     ctx.finish_session()?;
     result

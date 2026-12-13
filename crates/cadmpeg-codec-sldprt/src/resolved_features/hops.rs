@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::View;
 
 use super::is_class_token;
-use super::parameter_classes::{only_assignments, DECLARATION_PREFIX};
+use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
 
@@ -44,7 +44,8 @@ const CLASSES: [(&str, u32, usize); 10] = [
 /// `FACE_ID_2001` list of the face it names. The first hop of a face's vector
 /// is the face, and the hops after it are the faces beside it. A null entry, a
 /// wrapping hop and a hop whose class is not established have no list, and the
-/// vector that needs it is not listed.
+/// vector that needs it is not listed. The second result names tags whose
+/// fallback classes contradict their face-list candidates.
 ///
 /// `declared` are the identity classes that the lane's `Config-N` declares,
 /// in stream order, and `faces` the `FACE_ID_2001` lists of the part.
@@ -52,11 +53,11 @@ pub(crate) fn selection_hops<'a>(
     lane: &'a FeatureInputLane,
     declared: impl Iterator<Item = &'a str>,
     faces: impl Iterator<Item = &'a [u32]>,
-) -> HashMap<u64, Vec<Vec<u32>>> {
+) -> (HashMap<u64, Vec<Vec<u32>>>, Vec<u16>) {
     let Some(vectors) = Vectors::new(lane) else {
-        return HashMap::new();
+        return (HashMap::new(), Vec::new());
     };
-    let classes = vectors.classes(declared, faces);
+    let (classes, contradicted) = vectors.classes(declared, faces);
     let edges = lane.edge_selections.iter().filter_map(|edge| {
         let marker = usize::try_from(edge.offset).ok()?;
         Some((edge.offset, vectors.lists(marker, &classes)?))
@@ -67,7 +68,7 @@ pub(crate) fn selection_hops<'a>(
         let (list, _) = vectors.list(entries(marker)?, &classes)?;
         Some((face.offset, vec![list]))
     });
-    edges.chain(faces).collect()
+    (edges.chain(faces).collect(), contradicted)
 }
 
 /// The `FACE_ID_2001` lists that `values` holds end to end, each of a class
@@ -219,12 +220,13 @@ impl<'a> Vectors<'a> {
     /// order, each declared before the tag's first use, and a tag that a join
     /// with a face names takes that class. A tag to which every such
     /// assignment gives one class has that class; any other has the class of
-    /// its join, where it has one.
+    /// its join, where it has one. If no assignment exists, only singleton
+    /// joins constrain the declaration-order assignment.
     fn classes<'c>(
         &self,
         declared: impl Iterator<Item = &'c str>,
         faces: impl Iterator<Item = &'c [u32]>,
-    ) -> HashMap<u16, &'c str>
+    ) -> (HashMap<u16, &'c str>, Vec<u16>)
     where
         'a: 'c,
     {
@@ -248,29 +250,48 @@ impl<'a> Vectors<'a> {
             .filter(|(_, name)| seen.insert(*name))
             .collect::<Vec<_>>();
         let joined = self.joined(&hops, faces);
-        let only = only_assignments(tokens.len(), declarations.len(), |token, declaration| {
+        let fits = |token: usize, declaration: usize, singleton: bool| {
             let (tag, first_use) = tokens[token];
             let (at, name) = declarations[declaration];
             at.is_none_or(|at| at < first_use)
-                && joined.get(&tag).is_none_or(|joined| *joined == name)
+                && joined
+                    .get(&tag)
+                    .is_none_or(|joined| (singleton && joined.len() != 1) || joined.contains(name))
+        };
+        let fallback = !has_assignment(tokens.len(), declarations.len(), |t, d| fits(t, d, false));
+        let only = only_assignments(tokens.len(), declarations.len(), |t, d| {
+            fits(t, d, fallback)
         });
-        let mut classes = joined;
+        let mut contradicted = Vec::new();
+        let mut classes = joined
+            .iter()
+            .filter_map(|(&tag, names)| {
+                let mut names = names.iter();
+                let name = *names.next()?;
+                names.next().is_none().then_some((tag, name))
+            })
+            .collect::<HashMap<_, _>>();
         for ((tag, _), only) in tokens.into_iter().zip(only) {
             if let Some((_, name)) = only.and_then(|declaration| declarations.get(declaration)) {
+                if fallback && joined.get(&tag).is_some_and(|names| !names.contains(name)) {
+                    contradicted.push(tag);
+                }
                 classes.insert(tag, name);
             }
         }
-        classes
+        (classes, contradicted)
     }
 
-    /// The class of each tag whose hops join faces of one class: a hop joins
-    /// a `FACE_ID_2001` list of its producer and time stamp whose fields are
-    /// the hop's own words.
+    /// The classes that each tag can name by the faces its hops join: a hop
+    /// joins a `FACE_ID_2001` list of its producer and time stamp whose
+    /// fields are the hop's own words. A tag's classes are those of the lists
+    /// that every one of its joining hops joins; a tag whose hops share no
+    /// list has none.
     fn joined<'f>(
         &self,
         hops: &BTreeMap<usize, Hop<'a>>,
         faces: impl Iterator<Item = &'f [u32]>,
-    ) -> HashMap<u16, &'static str> {
+    ) -> HashMap<u16, BTreeSet<&'static str>> {
         let mut by_stamp = HashMap::<(u32, u32), Vec<(&'static str, &[u32])>>::new();
         for list in faces {
             let &[code, producer, timestamp, 0, ref fields @ ..] = list else {
@@ -305,14 +326,8 @@ impl<'a> Vectors<'a> {
                     .or_insert(names);
             }
         }
+        votes.retain(|_, names| !names.is_empty());
         votes
-            .into_iter()
-            .filter_map(|(tag, names)| {
-                let mut names = names.into_iter();
-                let name = names.next()?;
-                names.next().is_none().then_some((tag, name))
-            })
-            .collect()
     }
 
     fn words(&self, at: usize, count: usize) -> Option<Vec<u32>> {

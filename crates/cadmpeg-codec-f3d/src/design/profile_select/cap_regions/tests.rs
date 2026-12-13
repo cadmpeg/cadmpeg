@@ -19,8 +19,9 @@ use crate::history_records::{
 };
 
 use super::{
-    changed_planes, face_cap, face_cap_reading, face_outlines_cover_caps, outlines_agree,
-    polygon_area, sample_regions, trimmed_selection, Agreement, PlaneFrame, Sampled,
+    changed_planes, face_cap, face_cap_reading, face_outlines_cover_caps, oriented_loops,
+    oriented_loops_indexed, outlines_agree, polygon_area, sample_regions, trimmed_selection,
+    Agreement, HistoricalTopologyIndex, PlaneFrame, Sampled,
 };
 use crate::design::profile_select::ResolvedProfileSelection;
 use crate::design::profiles::SketchProfileRegion;
@@ -158,6 +159,50 @@ fn a_loop_that_does_not_close_proves_no_cap() {
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
     straight_carriers(&mut topology);
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
+}
+
+#[test]
+fn the_indexed_loops_of_a_face_are_the_loops_its_rows_give() {
+    let square = || loop_topology(&unit_square_corners(), &[(1, 0), (1, 2), (2, 3), (3, 0)]);
+    let open = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
+    let mut two_points = square();
+    two_points.vertex_points.push(AsmHistoricalCarrierBinding {
+        entity: 502,
+        carrier: 601,
+    });
+    let mut two_positions = square();
+    two_positions.point_positions.push(AsmHistoricalPoint {
+        point: 603,
+        position: Point3::new(0.0, 1.0, 2.0),
+    });
+    let mut two_loop_rows = square();
+    two_loop_rows.face_loops.push(AsmHistoricalRelation {
+        owner_ref: CAP,
+        member_refs: vec![200],
+    });
+    let mut two_edge_rows = square();
+    two_edge_rows.edge_vertices.push(AsmHistoricalEdge {
+        edge: 402,
+        start_vertex: 502,
+        end_vertex: 503,
+    });
+    for topology in [
+        square(),
+        open,
+        two_points,
+        two_positions,
+        two_loop_rows,
+        two_edge_rows,
+    ] {
+        let index = HistoricalTopologyIndex::new(&topology);
+        for face in [CAP, CAP + 1] {
+            assert_eq!(
+                oriented_loops_indexed(&index, face),
+                oriented_loops(&topology, face)
+            );
+        }
+    }
+    assert!(oriented_loops(&square(), CAP).is_some());
 }
 
 /// The unit square cap with edge 2, from corner 2 to corner 3, stripped of

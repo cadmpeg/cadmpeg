@@ -16,6 +16,7 @@ use crate::test_support::container::sldprt_with_partition_and_deltas;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
 
 #[test]
@@ -253,7 +254,7 @@ fn decode_does_not_infer_a_source_header_for_unresolved_partition_sites() {
         &parasolid_with_body(
             "first partition header",
             "SCH_SW_33103_11000",
-            &owned_triangle(0, 700, 0.0),
+            &triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body(),
         ),
     ));
     source.extend(make_block(
@@ -262,7 +263,7 @@ fn decode_does_not_infer_a_source_header_for_unresolved_partition_sites() {
         &parasolid_with_body(
             "second partition header",
             "SCH_SW_33104_12000",
-            &owned_triangle(0, 701, 10_000.0),
+            &triangle_sheet(&[owned_triangle(0, 701, 10_000.0)]).stream_body(),
         ),
     ));
 
@@ -472,18 +473,28 @@ fn a_single_saved_inactive_manifest_does_not_become_active_from_body_count() {
 /// A `Config-<configuration>-FeatureBodies/LocalBodies` block with one
 /// Imported feature per plain stream body (spec §3.3).
 fn local_bodies_block(configuration: usize, bodies: &[Vec<u8>]) -> Vec<u8> {
-    let mut payload = u32::try_from(bodies.len()).unwrap().to_le_bytes().to_vec();
-    for (index, body) in bodies.iter().enumerate() {
+    let streams = bodies
+        .iter()
+        .map(|body| {
+            parasolid_with_body(
+                ": TRANSMIT FILE created by modeller version 3500125",
+                "SCH_SW_33103_11000",
+                body,
+            )
+        })
+        .collect::<Vec<_>>();
+    local_streams_block(configuration, &streams)
+}
+
+/// The [`local_bodies_block`] of complete transmit `streams`.
+fn local_streams_block(configuration: usize, streams: &[Vec<u8>]) -> Vec<u8> {
+    let mut payload = u32::try_from(streams.len()).unwrap().to_le_bytes().to_vec();
+    for (index, stream) in streams.iter().enumerate() {
         let name: Vec<u16> = format!("Imported{}", index + 1).encode_utf16().collect();
         payload.extend([0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()]);
         payload.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
         payload.extend(0u32.to_le_bytes());
         payload.extend(1u32.to_le_bytes());
-        let stream = parasolid_with_body(
-            ": TRANSMIT FILE created by modeller version 3500125",
-            "SCH_SW_33103_11000",
-            body,
-        );
         payload.extend([0; 5]);
         payload.extend(u32::try_from(stream.len() + 5).unwrap().to_le_bytes());
         payload.push(0);
@@ -551,13 +562,45 @@ fn an_empty_partition_records_the_tolerance_of_its_imported_bodies_for_the_write
 }
 
 #[test]
-fn an_imported_body_whose_faces_store_a_tolerance_decodes() {
+fn an_empty_partition_without_deltas_takes_the_bodies_of_its_imported_features() {
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &parasolid_with_body("partition body", "SCH_SW_33103_11000", &[]),
+    ));
+    let alone = decode(source.clone());
+    assert!(!alone.report().geometry_transferred());
+    source.extend(local_bodies_block(0, &[triangle_body()]));
+
+    let decoded = decode(source);
+
+    assert!(decoded.report().geometry_transferred());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
+}
+
+/// The [`triangle_body`] whose FACE 10 stores `tolerance` metres in place of
+/// the missing-tolerance sentinel. The FACE tolerance follows the type, the
+/// unchanged-schema byte, the index, the node id, and the attribute list.
+fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
     let mut body = triangle_body();
-    let sentinel = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
-    let at = (0..body.len() - 18)
-        .find(|&at| body[at..at + 2] == [0x00, 0x0e] && body[at + 10..at + 18] == sentinel)
+    let face = body
+        .windows(3)
+        .position(|head| head == [0x00, 0x0e, 0xff])
         .unwrap();
-    body[at + 10..at + 18].copy_from_slice(&1.0e-8f64.to_be_bytes());
+    let at = face + 11;
+    assert_eq!(
+        body[at..at + 8],
+        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_be_bytes()
+    );
+    body[at..at + 8].copy_from_slice(&tolerance.to_be_bytes());
+    body
+}
+
+#[test]
+fn an_imported_body_whose_faces_store_a_tolerance_decodes() {
+    let body = triangle_body_with_face_tolerance(1.0e-8);
     let mut source = sldprt_with_partition_and_deltas(&[], &[]);
     source.extend(local_bodies_block(0, &[body]));
 
@@ -569,10 +612,7 @@ fn an_imported_body_whose_faces_store_a_tolerance_decodes() {
 
 #[test]
 fn a_partition_face_with_a_stored_tolerance_decodes() {
-    let mut body = triangle_body();
-    let face = body.windows(2).position(|tag| tag == [0, 0x0e]).unwrap();
-    let tolerance = face + 2 + crate::layout::face_bare::TOLERANCE;
-    body[tolerance..tolerance + 8].copy_from_slice(&1.0e-8_f64.to_be_bytes());
+    let body = triangle_body_with_face_tolerance(1.0e-8);
     let decoded = decode(sldprt_with_body(&body));
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -780,12 +820,17 @@ fn untaken_imported_bodies_of_the_active_configuration_are_an_error() {
 #[test]
 fn imported_body_topology_preserves_wide_node_references() {
     for base in [0x7ff0, 0xffe0, 0x17ee0, 0x17f00, 0x17fe0, 0x12b00, 0x12d00] {
-        let body = crate::test_support::parasolid::wide::triangle(base);
+        let stream = crate::test_support::parasolid::wide::triangle(base);
         let mut source = sldprt_with_partition_and_deltas(&[], &[]);
-        source.extend(local_bodies_block(0, &[body]));
+        source.extend(local_streams_block(0, &[stream]));
         let decoded = decode(source);
         let geometry = &decoded.ir().geometry;
-        assert_eq!(geometry.bodies.len(), 1);
+        assert_eq!(
+            geometry.bodies.len(),
+            1,
+            "{base:#x}: {:?}",
+            decoded.report().losses
+        );
         assert_eq!(geometry.faces.len(), 1);
         assert_eq!(geometry.loops.len(), 1);
         assert_eq!(geometry.coedges.len(), 3);

@@ -407,6 +407,23 @@ fn explicit_reference_axis_requires_redundant_collinear_witnesses() {
 }
 
 #[test]
+fn explicit_reference_axis_ignores_shifted_window_of_axis_along_z() {
+    // A line from the origin along +Z: the zeros around the scalars let a window one scalar
+    // later read a second unit-direction frame along +Y. Only the first agrees with its
+    // parameters, which are the end-point coordinates along the direction.
+    let mut payload = vec![0xaa; 24];
+    for value in [
+        0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.01, -0.0, 0.01, 0.0, 0.0, 1.0, 0.0, 0.0,
+    ] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(
+        explicit_reference_axis_frame(&payload),
+        Some((Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)))
+    );
+}
+
+#[test]
 fn explicit_reference_axis_does_not_rank_unanchored_candidates() {
     let frame = |origin_x: f64, first_scalar: f64, second_scalar: f64| {
         let mut record = vec![0; 88];
@@ -1581,3 +1598,33 @@ fn ranges_overlap_orders_ends_past_usize_max_beyond_every_offset() {
 mod coordinate_systems;
 mod offset_planes;
 mod plane_frames;
+
+#[test]
+fn profile_face_plane_requires_a_unique_valid_tagged_frame() {
+    use super::profile_face_plane_frame;
+    let mut payload = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c".to_vec();
+    let body = payload.len();
+    payload.resize(body + fixed_plane::LEN, 0);
+    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
+        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[body + fixed_plane::FRAME_MARKER] = 1;
+    let expected = Some((
+        Point3::new(0.0, 20.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    ));
+    assert_eq!(profile_face_plane_frame(&payload), expected);
+    assert_eq!(
+        profile_face_plane_frame(&payload[..payload.len() - 1]),
+        None
+    );
+    let valid = payload.clone();
+    payload[body + fixed_plane::FRAME_MARKER] = 0;
+    assert_eq!(profile_face_plane_frame(&payload), None);
+    payload = valid.clone();
+    payload.extend(&valid);
+    assert_eq!(profile_face_plane_frame(&payload), expected);
+    payload[body + 8..body + 16].copy_from_slice(&0.03_f64.to_le_bytes());
+    assert_eq!(profile_face_plane_frame(&payload), None);
+}

@@ -102,11 +102,10 @@ fn preserve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<Preservation, CodecError> {
-    let Some((fidelity, record)) = input.fidelity.and_then(|sidecar| {
-        sidecar
-            .retained_record(ids::FILE_SOURCE_IMAGE_ID)
-            .map(|record| (sidecar, record))
-    }) else {
+    let Some(record) = input
+        .fidelity
+        .and_then(|sidecar| sidecar.retained_record(ids::FILE_SOURCE_IMAGE_ID))
+    else {
         return Ok(Preservation::SourceImageUnavailable);
     };
     let Some(data) = record.data() else {
@@ -116,7 +115,7 @@ fn preserve(
     let (write_path, dropped) = F3dCodec::write_preserved_bytes(
         ctx,
         input.ir,
-        fidelity,
+        input.edited(ctx)?,
         data,
         &mut bytes,
         &mut notes,

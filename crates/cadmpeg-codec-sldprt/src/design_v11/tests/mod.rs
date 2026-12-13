@@ -41,7 +41,7 @@ fn decode(source: &[u8]) -> CadIr {
         .clone()
 }
 
-fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
+pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     decode(&with_history(
         sldprt_with_body(&triangle_body()),
         keywords,
@@ -466,24 +466,12 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
 /// The triangle body whose face carries the `FACE_ID_2001` list `face` and
 /// whose body carries the `ATOM_ID_2001` list `[body]`.
 fn identified_triangle(face: &[u32], body: u32) -> Vec<u8> {
-    use crate::test_support::parasolid::int_list_attribute;
+    use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
 
-    let mut bytes = triangle_body();
-    bytes.extend(int_list_attribute(
-        "FACE_ID_2001",
-        &[9, 9, 1, 1],
-        1100,
-        10,
-        face,
-    ));
-    bytes.extend(int_list_attribute(
-        "ATOM_ID_2001",
-        &[9, 1],
-        1110,
-        900,
-        &[body],
-    ));
-    bytes
+    let mut nodes = triangle_nodes();
+    int_list_attribute(&mut nodes, "FACE_ID_2001", &[9, 9, 1, 1], 1100, 10, face);
+    int_list_attribute(&mut nodes, "ATOM_ID_2001", &[9, 1], 1110, 900, &[body]);
+    nodes.stream_body()
 }
 
 fn native_name(values: &[i64]) -> NativeName {
@@ -580,13 +568,18 @@ fn face_names_state_the_role_and_index_their_class_stores() {
         ))
     };
     for (face, role, index) in [
-        // A side swept from a sketch entity: the entity's id is an
-        // allocation, not an index.
-        (&[74, 7, STAMP, 0, 5][..], Some(GenerationRole::Side), None),
+        // A side swept from a sketch entity whose generator does not
+        // resolve keeps the entity's local id, so distinct sides stay
+        // distinct.
+        (
+            &[74, 7, STAMP, 0, 5][..],
+            Some(GenerationRole::Side),
+            Some(5),
+        ),
         (
             &[83, 7, STAMP, 0, 5, u32::MAX, 1][..],
             Some(GenerationRole::Side),
-            None,
+            Some(5),
         ),
         // A cap: its end is the role, its region the index, zero included.
         (
@@ -794,13 +787,19 @@ fn sketch_and_extrude_from(
     crate::native::SldprtNative,
     crate::design_read::DesignRead,
 ) {
+    let mut keywords = keywords.to_vec();
+    let root_end = keywords.iter().position(|byte| *byte == b'>').unwrap() + 1;
+    keywords.splice(
+        root_end..root_end,
+        br#"<Configuration Name="Default" id="0"/>"#.iter().copied(),
+    );
     let ir = part_with_history(
-        keywords,
+        &keywords,
         &[
+            ("moOriginProfileFeature_c", "Origin", 106),
             ("moRefPlane_c", "Front", 2),
             ("moRefPlane_c", "Top", 3),
             ("moRefPlane_c", "Right", 4),
-            ("moOriginProfileFeature_c", "Origin", 106),
             ("moProfileFeature_c", "Sketch1", 8),
             ("moExtrusion_c", "Boss", 7),
         ],
@@ -888,6 +887,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -998,6 +998,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     for parameter in &parameters {
@@ -1078,6 +1079,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1191,7 +1193,7 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             &crate::resolved_features::datums::Datums::default(),
-            Hops::read(lanes, None, no_ids(), active),
+            Hops::read(lanes, None, no_ids(), active, &mut Vec::new()),
             objects,
             ir.tolerances.angular.get(),
         ),
@@ -1205,6 +1207,7 @@ fn typed_timeline_with_read<'a>(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1267,6 +1270,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     let diameter = parameters
@@ -1366,6 +1370,13 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
     );
+    assert!(typed.sketch_notes.iter().any(|note| {
+        note.code == SldprtLossCode::DesignSketchEntityNative.kind()
+            && note.message.contains("sldprt:sketch-text")
+            && note
+                .message
+                .contains("stored geometry has no resolved planar curve")
+    }));
     let text = typed
         .sketches
         .entities
@@ -1492,6 +1503,7 @@ fn assert_sketch_stated(
             driven: typed.references.clone(),
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     parameters.extend(typed.sketches.driven.iter().cloned());
@@ -1592,7 +1604,8 @@ fn members_follow_the_features_they_pick() {
         </Keywords>"#,
     );
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Sketch1"));
+    // Construction order already places the sketch before the extrude that picks it.
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
     let boss = picks(&timeline, "Boss", "Sketch1");
     let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
@@ -1630,6 +1643,7 @@ fn members_follow_the_features_they_pick() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1641,6 +1655,24 @@ fn members_follow_the_features_they_pick() {
         "{:#?}",
         boss.definition.operation
     );
+}
+
+#[test]
+fn picked_sketch_precedes_its_consumer_when_marks_reverse_them() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let dependency = picks(&timeline, "Boss", "Sketch1");
+    let id = |name| {
+        timeline.features[member_position(&timeline, name)]
+            .id
+            .clone()
+    };
+    let marked = [id("Boss"), id("Sketch1"), id("Fillet1"), id("Odd")];
+    super::order::regeneration_order(&mut timeline, &dependency, [&marked[..]]);
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
+    assert!(member_position(&timeline, "Fillet1") < member_position(&timeline, "Odd"));
+    assert_eq!(timeline.features.len(), 5);
 }
 
 #[test]

@@ -108,6 +108,11 @@ pub(crate) fn project_local_components_with_types(
     for scope in sources.scopes {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
         let relation_only = scope.assembly_alignment().is_some_and(|alignment| {
+            if scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                && !super::assembly::rigid_as_built_scope(scope)
+            {
+                return true;
+            }
             let compact_as_built = super::assembly::compact_placement_as_built_scope(scope);
             if !compact_as_built && alignment.frame_sense.is_none() {
                 return false;
@@ -152,9 +157,7 @@ pub(crate) fn project_local_components_with_types(
                     .as_str()
                     .to_owned();
                 let unplaced = !projector.occurrences.contains_key(&occurrence_key);
-                let pose = projector
-                    .root_contained_pose(root)
-                    .filter(|_| unplaced && super::assembly::rigid_as_built_scope(scope));
+                let pose = projector.root_contained_pose(root).filter(|_| unplaced);
                 if unplaced {
                     qualifier_placed.insert(occurrence_key.clone());
                 }
@@ -1063,6 +1066,9 @@ impl<'a> Projector<'a> {
                     &carrier.occurrence_guid,
                 );
                 if let Some((occurrence, _)) = self.occurrences.remove(id.as_str()) {
+                    if !self.path_poses.operation_placed.contains(id.as_str()) {
+                        continue;
+                    }
                     operation_placements.insert(
                         carrier.id.as_str(),
                         occurrence.transform.unwrap_or_default(),
@@ -1993,7 +1999,7 @@ impl<'a> Projector<'a> {
         }
         if fallback_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerFallback.note(format!(
-                "{fallback_owners} solved body binding(s) keep their stored frames in uninstanced definitions because their Body-container component ownership is unadmitted."
+                "{fallback_owners} solved body binding(s) keep their stored frames because their Body-container component ownership is unadmitted."
             )));
         }
         if native_poses != 0 {

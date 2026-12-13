@@ -41,6 +41,11 @@ const HOLE_RADIUS: f64 = 3.0;
 const CONE_INNER_RADIUS: f64 = 5.0;
 const CONE_OUTER_RADIUS: f64 = 15.0;
 const CONE_HEIGHT: f64 = 10.0;
+/// The volume of the box of the variable-radius fillet specimens after the
+/// fillet, in cubic millimetres, as the Alibre API states it for both.
+const VARIABLE_FILLET_VOLUME: f64 = 5990.82;
+/// Allowance of that stated volume, which the API rounds to two places.
+const VARIABLE_FILLET_VOLUME_TOLERANCE: f64 = 0.02;
 const LOFT_HALF_WIDTH: f64 = 10.0;
 const LOFT_HEIGHT: f64 = 20.0;
 /// The volume of the loft in cubic millimetres, as the STEP twin's faces
@@ -54,7 +59,11 @@ const BOX_HOLE: &[u8] = include_bytes!("../../../corpus/alibre/box_hole.AD_PRT")
 const CONE: &[u8] = include_bytes!("../../../corpus/alibre/cone.AD_PRT");
 const CYLINDER: &[u8] = include_bytes!("../../../corpus/alibre/cylinder.AD_PRT");
 const CYLINDER_FILLET: &[u8] = include_bytes!("../../../corpus/alibre/cylinder_fillet.AD_PRT");
+const P04D: &[u8] = include_bytes!("../../../corpus/alibre/P04d.AD_PRT");
+const P04E: &[u8] = include_bytes!("../../../corpus/alibre/P04e.AD_PRT");
 const LOFT: &[u8] = include_bytes!("../../../corpus/alibre/loft.AD_PRT");
+const P10A: &[u8] = include_bytes!("../../../corpus/alibre/P10a.AD_PRT");
+const P10B: &[u8] = include_bytes!("../../../corpus/alibre/P10b.AD_PRT");
 const SMP_BOX: &[u8] = include_bytes!("../../../corpus/alibre/smp_box.AD_SMP");
 const T01A: &[u8] = include_bytes!("../../../corpus/alibre/T01a.AD_PRT");
 const T02A: &[u8] = include_bytes!("../../../corpus/alibre/T02a.AD_PRT");
@@ -67,7 +76,7 @@ const T05B: &[u8] = include_bytes!("../../../corpus/alibre/T05b.AD_PRT");
 const T05C: &[u8] = include_bytes!("../../../corpus/alibre/T05c.AD_PRT");
 const LOFT_TWIN: &[u8] = include_bytes!("../../../corpus/alibre/loft.stp");
 
-pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 16] {
+pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 20] {
     [
         ("box", BOX),
         ("box_hole", BOX_HOLE),
@@ -75,6 +84,10 @@ pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 16] {
         ("cylinder", CYLINDER),
         ("cylinder_fillet", CYLINDER_FILLET),
         ("loft", LOFT),
+        ("P04d", P04D),
+        ("P04e", P04E),
+        ("P10a", P10A),
+        ("P10b", P10B),
         ("smp_box", SMP_BOX),
         ("T01a", T01A),
         ("T02a", T02A),
@@ -323,6 +336,39 @@ fn a_top_edge_fillet_is_a_torus_that_removes_its_corner_ring() {
     assert_volume(&body, cylinder - removed);
 }
 
+/// A box of 20 x 30 x 10 mm whose vertical edge at x = 10, y = 15 carries a
+/// variable-radius fillet. Alibre stores the blend as one cone face, so the
+/// box keeps seven faces, and the two boundary curves of the cone on the side
+/// faces are lines whose edge parameter runs along a direction that is scaled
+/// by the slope of the cone.
+#[test]
+fn a_variable_radius_fillet_is_one_cone_face_that_removes_its_corner() {
+    for (name, bytes) in [("P04d", P04D), ("P04e", P04E)] {
+        let result = decode(bytes);
+        assert_eq!(result.ir().geometry.faces.len(), 7, "{name}");
+        let body = measured_body(result.ir());
+        assert_eq!(kind_count(&body, SurfaceKind::Cone), 1, "{name}");
+        assert_eq!(kind_count(&body, SurfaceKind::Plane), 6, "{name}");
+        let volume = body
+            .volume()
+            .as_ref()
+            .and_then(Quantity::measured)
+            .expect("volume is measured")
+            .value()
+            .value
+            .get();
+        assert!(
+            (volume - VARIABLE_FILLET_VOLUME).abs() <= VARIABLE_FILLET_VOLUME_TOLERANCE,
+            "{name}: volume {volume}"
+        );
+        assert_box(
+            &body,
+            [-BOX_HALF_X, -BOX_HALF_Y, 0.0],
+            [BOX_HALF_X, BOX_HALF_Y, BOX_HEIGHT],
+        );
+    }
+}
+
 #[test]
 fn a_revolved_triangle_is_a_cone_frustum_ring() {
     let body = measured_body(decode(CONE).ir());
@@ -489,6 +535,7 @@ fn a_loft_exports_a_closed_step_shell_with_every_face() {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     ctx.finish_session().unwrap();
     let (ir, _, fidelity) = decoded.unwrap().into_parts();

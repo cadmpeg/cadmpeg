@@ -8,6 +8,7 @@ use crate::{CodecError, ReadSeek};
 
 use super::arena::DecodeArena;
 use super::budget::{DecodeBudget, DepthGuard};
+use super::demand::{DecodeDemand, Product};
 use super::depth::DecodeDepth;
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::policy::DecodePolicy;
@@ -30,7 +31,7 @@ const RESERVE_CLAMP: usize = 8 * 1024 * 1024;
 #[derive(Debug)]
 pub struct DecodeContext<'a> {
     pub(super) arena: &'a DecodeArena,
-    depth: DecodeDepth,
+    demand: DecodeDemand,
     pub(super) budget: DecodeBudget,
     pub(super) derived_spaces: Cell<usize>,
     pub(super) companions: Option<&'a dyn super::companion::Companions>,
@@ -39,10 +40,14 @@ pub struct DecodeContext<'a> {
 
 impl<'a> DecodeContext<'a> {
     /// Creates one session before input acquisition and detection.
-    pub fn new(arena: &'a DecodeArena, policy: &DecodePolicy, depth: DecodeDepth) -> Self {
+    pub fn new(
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        demand: impl Into<DecodeDemand>,
+    ) -> Self {
         Self {
             arena,
-            depth,
+            demand: demand.into(),
             budget: DecodeBudget::new(*policy, 0),
             derived_spaces: Cell::new(0),
             companions: None,
@@ -72,12 +77,12 @@ impl<'a> DecodeContext<'a> {
         reader: &mut dyn ReadSeek,
         arena: &'a DecodeArena,
         policy: &DecodePolicy,
-        depth: DecodeDepth,
+        demand: impl Into<DecodeDemand>,
     ) -> Result<(Self, View<'a>), CodecError> {
         if reader.seek(SeekFrom::End(0)).is_ok() {
             reader.rewind().map_err(CodecError::Io)?;
         }
-        let ctx = Self::new(arena, policy, depth);
+        let ctx = Self::new(arena, policy, demand);
         let mut buffer = Vec::new();
         ctx.complete_input(reader, &mut buffer)?;
         let bytes = arena.alloc(buffer.into_boxed_slice());
@@ -94,14 +99,14 @@ impl<'a> DecodeContext<'a> {
         Self::from_root_bytes_at(bytes, arena, policy, DecodeDepth::Design)
     }
 
-    /// Builds a context over caller-owned root bytes that requests `depth`.
+    /// Builds a context over caller-owned root bytes that requests `demand`.
     pub fn from_root_bytes_at(
         bytes: &'a [u8],
         arena: &'a DecodeArena,
         policy: &DecodePolicy,
-        depth: DecodeDepth,
+        demand: impl Into<DecodeDemand>,
     ) -> Result<(Self, View<'a>), CodecError> {
-        Self::from_bytes_limit(bytes, arena, policy, depth).map_err(Into::into)
+        Self::from_bytes_limit(bytes, arena, policy, demand.into()).map_err(Into::into)
     }
 
     /// Builds a full-depth root context with a resource-only refusal channel.
@@ -110,14 +115,14 @@ impl<'a> DecodeContext<'a> {
         arena: &'a DecodeArena,
         policy: &DecodePolicy,
     ) -> Result<(Self, View<'a>), ResourceLimit> {
-        Self::from_bytes_limit(bytes, arena, policy, DecodeDepth::Design)
+        Self::from_bytes_limit(bytes, arena, policy, DecodeDemand::everything())
     }
 
     fn from_bytes_limit(
         bytes: &'a [u8],
         arena: &'a DecodeArena,
         policy: &DecodePolicy,
-        depth: DecodeDepth,
+        demand: DecodeDemand,
     ) -> Result<(Self, View<'a>), ResourceLimit> {
         let length = u64_from_index(bytes.len());
         if length > policy.limits.max_input_bytes {
@@ -129,7 +134,7 @@ impl<'a> DecodeContext<'a> {
         }
         let ctx = DecodeContext {
             arena,
-            depth,
+            demand,
             budget: DecodeBudget::new(*policy, length),
             derived_spaces: Cell::new(0),
             companions: None,
@@ -143,14 +148,24 @@ impl<'a> DecodeContext<'a> {
         self.budget.policy()
     }
 
+    /// Returns what the caller reads.
+    pub fn demand(&self) -> DecodeDemand {
+        self.demand
+    }
+
     /// Returns the depth the caller requested.
     pub fn depth(&self) -> DecodeDepth {
-        self.depth
+        self.demand.depth()
+    }
+
+    /// Returns whether the caller reads `product`.
+    pub fn wants(&self, product: Product) -> bool {
+        self.demand.wants(product)
     }
 
     /// Returns whether the caller requested only the container layer.
     pub fn container_only(&self) -> bool {
-        self.depth == DecodeDepth::Container
+        self.depth() == DecodeDepth::Container
     }
 
     fn decompression_allowance(&self) -> u64 {
@@ -323,6 +338,12 @@ impl<'a> DecodeContext<'a> {
     /// Enters one recursive nesting level until the returned guard is dropped.
     pub fn enter_nested(&self, operation: &'static str) -> Result<DepthGuard<'_>, CodecError> {
         self.enter_nested_limit(operation).map_err(Into::into)
+    }
+
+    /// The nesting levels [`Self::enter_nested`] admits below the current
+    /// depth before it refuses. Reading it charges nothing.
+    pub fn nesting_headroom(&self) -> u64 {
+        self.budget.nesting_headroom()
     }
 
     /// Enters one nesting level with a resource-only refusal.

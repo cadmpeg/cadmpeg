@@ -72,9 +72,12 @@ mod deltas_source;
 mod dialect;
 mod enlarge;
 mod extract_face;
+mod intersection;
+mod nurbs;
 mod part_tolerances;
 mod swp104;
 mod symbolic_thread;
+mod topology;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
@@ -106,6 +109,7 @@ fn one_preview_summary_scan() -> crate::decode::Scan<'static> {
             compressed: true,
             inflated: Vec::new(),
             body: crate::parasolid::StreamBody::Preview,
+            mesh_file: None,
         }],
         untyped: std::cell::RefCell::default(),
     }
@@ -407,7 +411,7 @@ fn swept_surface_face_rests_on_a_linear_sweep_of_its_section() {
         panic!("a swept surface is a linear sweep");
     };
     let direction = sweep.direction().get();
-    assert_eq!((direction.x, direction.y, direction.z), (0.0, 0.0, 20.0));
+    assert_eq!((direction.x, direction.y, direction.z), (0.0, 0.0, 1.0));
     let section = geometry
         .curves
         .iter()

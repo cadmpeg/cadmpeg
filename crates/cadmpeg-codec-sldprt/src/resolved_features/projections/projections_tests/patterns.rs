@@ -117,3 +117,37 @@ fn surface_provenance_does_not_invent_linear_or_mirror_seeds() {
         );
     }
 }
+
+#[test]
+fn mirror_compact_plane_source_selects_one_datum() {
+    let (mut history, mut lane) = pattern_fixture();
+    history.features[0].input_class = Some("moRefPlane_c".into());
+    history.features[1].input_class = Some("moMirrorPattern_c".into());
+    let mut bytes = vec![0; 138];
+    bytes[0..4].copy_from_slice(&10u32.to_le_bytes());
+    bytes[14] = 1;
+    for offset in [15, 47, 79] {
+        bytes[offset..offset + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    }
+    bytes[122..126].copy_from_slice(&4u32.to_le_bytes());
+    bytes[126..130].fill(0xff);
+    lane.native_payload = bytes.into();
+    let histories = [history.clone()];
+    let patterns = crate::resolved_features::patterns::pattern_operands(
+        &histories,
+        std::slice::from_ref(&lane),
+    )
+    .expect("pattern operands");
+    assert_eq!(
+        patterns["pattern-native"].plane_sources,
+        [&histories[0].features[0]]
+    );
+    let mut duplicate = history.features[0].clone();
+    duplicate.id = "other-plane".into();
+    history.features.push(duplicate);
+    let histories = [history];
+    let lanes = [lane];
+    let patterns = crate::resolved_features::patterns::pattern_operands(&histories, &lanes)
+        .expect("pattern operands");
+    assert!(patterns["pattern-native"].plane_sources.is_empty());
+}

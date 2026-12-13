@@ -588,7 +588,7 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
         .unwrap()
         .is_empty());
     assert_eq!(
-        source.fields().unwrap()["parameters"]
+        crate::test_support::native_parameters(&result, source)
             .as_array()
             .unwrap()
             .len(),

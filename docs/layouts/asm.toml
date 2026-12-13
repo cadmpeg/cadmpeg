@@ -314,6 +314,30 @@ type = "u32"
 source = "spec"
 anchor = "`27..31` | little-endian u32 flags; bit 0 is set iff the stream carries a history partition (§3)"
 
+[[record]]
+name = "acis_untagged_naming_block"
+dialects = ["acis:save-format-binary-other"]
+kind = "byte"
+section = "2.5"
+anchor = "An ACIS-branch stream of save format 21100 can store an untagged 20-byte naming block at an item position"
+size = 20
+note = "Untagged; the block is not a token and the next item starts at byte 20."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "little-endian u32 zero"
+value = 0
+
+[[record.field]]
+name = "class_id"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "class identifier `08 ac 26 ae 33 cd d3 11 b5 89 00 90 27 07 c6 f2`"
+
 # --- §5.2 ASM topology records (BinaryFile8) ------------------------
 
 [[record]]
@@ -939,7 +963,7 @@ kind = "slot"
 section = "6.3"
 anchor = "**`straight` (115 B)**: base point + direction vector"
 size = 115
-note = "Curve range is unbounded; the owning edge's `t_start`/`t_end` clip it. The direction's magnitude is the line's parameter scale and is not necessarily 1."
+note = "Curve range is unbounded; the owning edge's `t_start`/`t_end` clip it. The direction vector may be followed by an explicit parameter scale. The line's parameter scale is the direction's magnitude times the explicit scale, or the direction's magnitude where no explicit scale is stored, and is not necessarily 1. A present range bound is a `True` token before its value, so a double that directly follows the direction is the explicit scale."
 
 [[record.field]]
 name = "base_point"

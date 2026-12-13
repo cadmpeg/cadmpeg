@@ -140,22 +140,22 @@ fn reference_edge_refuses_truncation_disagreement_and_ambiguous_windows() {
         let bytes = operation(1, 2, false, false, false);
         let mut view = View::over_retained(&bytes);
         view.skip(21).expect("prologue");
-        assert!(candidate(view, &scope, &HashMap::new(), false, false).is_some());
+        assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_some());
         for end in 21..bytes.len() {
             let mut view = View::over_retained(&bytes[..end]);
             view.skip(21).expect("bounded prologue");
-            assert!(candidate(view, &scope, &HashMap::new(), false, false).is_none());
+            assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_none());
         }
         let mut invalid = bytes.clone();
         invalid[25..29].copy_from_slice(&u32::MAX.to_le_bytes());
         let mut view = View::over_retained(&invalid);
         view.skip(21).expect("prologue");
-        assert!(candidate(view, &scope, &HashMap::new(), false, false).is_none());
+        assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_none());
         invalid = bytes.clone();
         invalid[30..38].copy_from_slice(&999_u64.to_le_bytes());
         let mut view = View::over_retained(&invalid);
         view.skip(21).expect("prologue");
-        assert!(candidate(view, &scope, &HashMap::new(), false, false).is_none());
+        assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_none());
         let mut duplicate = bytes.clone();
         duplicate.extend(bytes);
         duplicate.resize(4096, 0);
@@ -181,7 +181,7 @@ fn reference_edge_requires_its_registered_operation_family_and_version() {
         for types in [
             HashMap::new(),
             HashMap::from([(10, (OPERATION_GUID, 3))]),
-            HashMap::from([(10, (OPERATION_GUID, 7))]),
+            HashMap::from([(10, (OPERATION_GUID, 8))]),
             HashMap::from([(10, ("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", 4))]),
         ] {
             let mut scopes = [scope()];
@@ -239,4 +239,31 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
         &edge
     )
     .is_none());
+}
+
+#[test]
+fn reference_edge_version_seven_reads_ordered_group_slots() {
+    with_decode_context(|ctx| {
+        let mut scopes = [scope()];
+        let mut bytes = operation(2, 2, true, false, false);
+        let radius_end = 21 + prologue::LEN + 5 * 11 + 4 + wide_side::RADIUS_CONTROL + 8;
+        bytes.splice(
+            radius_end..radius_end,
+            v7_side::RADIUS_CONTROL_CODE_VALUE.to_le_bytes(),
+        );
+        bytes.resize(4096, 0);
+        let records = IndexedRecordOffsets::build(&bytes);
+        let types = HashMap::from([(10, (OPERATION_GUID, 7))]);
+        bind(ctx, &bytes, &records, &types, &mut scopes).expect("bounded native read");
+        let parsed = scopes[0].edge_flange_construction().expect("operation");
+        assert!(parsed.valid_for_scope(&scopes[0]));
+        assert_eq!(
+            parsed
+                .edges
+                .iter()
+                .map(|edge| edge.group.as_ref().expect("group").value)
+                .collect::<Vec<_>>(),
+            [70, 71]
+        );
+    });
 }

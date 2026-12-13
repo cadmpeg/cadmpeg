@@ -73,6 +73,7 @@ pub(super) fn retire(
     losses: &mut Vec<LossNote>,
 ) {
     annotate_state_records(ir, annotations);
+    place_attributes_in_states(ir, retired, |configuration| Some(configuration));
     remove(
         ir,
         configurations,
@@ -190,6 +191,10 @@ pub(super) fn drop_unstated(
         .into_iter()
         .filter_map(|(id, position)| Some((id, leaving.get(position)?.1.clone())))
         .collect::<BTreeMap<_, _>>();
+    place_attributes_in_states(ir, &gone, |owner| match owner {
+        Owner::Configuration(configuration) => Some(configuration),
+        Owner::Partition(_) => None,
+    });
     remove(
         ir,
         configurations,
@@ -302,6 +307,70 @@ fn remove<V: Ord>(
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     builder.retain_exactness(keep);
     *annotations = builder.build();
+}
+
+/// Targets each attribute on a `retired` record at the state of the
+/// evaluation, based on `Empty`, of the configuration that `configuration`
+/// gives for the record's owner.
+fn place_attributes_in_states<V>(
+    ir: &mut CadIr,
+    retired: &BTreeMap<String, V>,
+    configuration: impl Fn(&V) -> Option<&ConfigurationId>,
+) {
+    use cadmpeg_ir::design::refs::StateRef;
+    let states = ir
+        .design
+        .evaluations
+        .iter()
+        .filter(|evaluation| {
+            evaluation
+                .content
+                .as_ref()
+                .is_some_and(|content| content.base == StateBase::Empty)
+        })
+        .filter_map(|evaluation| {
+            let configuration = evaluation.configuration.clone()?;
+            Some((
+                configuration.clone(),
+                StateRef {
+                    configuration: Some(configuration),
+                    of: evaluation.of.clone(),
+                },
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    for attribute in &mut ir.model.attributes {
+        if attribute.target.state.is_some() || attribute.target.path.is_some() {
+            continue;
+        }
+        let Some(state) = attribute_target_id(&attribute.target.entity)
+            .and_then(|id| retired.get(id))
+            .and_then(&configuration)
+            .and_then(|configuration| states.get(configuration))
+        else {
+            continue;
+        };
+        attribute.target.state = Some(state.clone());
+    }
+}
+
+/// The id of the geometry record an attribute target names.
+fn attribute_target_id(target: &cadmpeg_ir::attributes::AttributeTarget) -> Option<&str> {
+    use cadmpeg_ir::attributes::AttributeTarget;
+    match target {
+        AttributeTarget::Body(id) => Some(id.as_str()),
+        AttributeTarget::Face(id) => Some(id.as_str()),
+        AttributeTarget::Shell(id) => Some(id.as_str()),
+        AttributeTarget::Loop(id) => Some(id.as_str()),
+        AttributeTarget::Coedge(id) => Some(id.as_str()),
+        AttributeTarget::Edge(id) => Some(id.as_str()),
+        AttributeTarget::Vertex(id) => Some(id.as_str()),
+        AttributeTarget::Region(id) => Some(id.as_str()),
+        AttributeTarget::Surface(id) => Some(id.as_str()),
+        AttributeTarget::Curve(id) => Some(id.as_str()),
+        AttributeTarget::Point(id) => Some(id.as_str()),
+        _ => None,
+    }
 }
 
 /// The id of the geometry record an appearance target names.

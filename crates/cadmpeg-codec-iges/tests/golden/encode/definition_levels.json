@@ -57,7 +57,7 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 4 native record(s) of `iges` arena `cards`: iges:physical:card#1, iges:physical:card#4, iges:physical:card#5, iges:physical:card#8; that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1; that are properties of a form the semantic writer does not encode: iges:physical:card#4, iges:physical:card#5, iges:physical:card#8",
+        "message": "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start section cards, whose text the semantic writer replaces with its own: iges:physical:card#1",
         "severity": "warning"
       },
       {
@@ -81,7 +81,7 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 2 native record(s) of `iges` arena `display_attributes`: iges:presentation:display-attributes#D1, iges:presentation:display-attributes#D3; that are Directory line font, level, view, or line weight fields the semantic writer writes with its own values: iges:presentation:display-attributes#D3; that are properties of a form the semantic writer does not encode: iges:presentation:display-attributes#D1",
+        "message": "the IGES write omits 2 native record(s) of `iges` arena `display_attributes`: that are Directory line font, level, view, or line weight fields the semantic writer writes with its own values: iges:presentation:display-attributes#D3; that are properties of a form the semantic writer does not encode: iges:presentation:display-attributes#D1",
         "severity": "warning"
       },
       {

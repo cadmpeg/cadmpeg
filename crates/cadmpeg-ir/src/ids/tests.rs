@@ -140,7 +140,7 @@ fn fallible_conversions_enforce_entity_identity_grammar() {
     let value = "test:model:body#1";
     let id = BodyId::try_from(value.to_owned()).unwrap();
     assert_eq!(id.as_str(), value);
-    assert_eq!(id.into_string(), value);
+    assert_eq!(crate::ids::Identity::from(id).as_str(), value);
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn arena_identity_types_enforce_the_entity_identity_grammar() {
                 cadmpeg_core::serde_erase::json::to_string(&id).unwrap(),
                 cadmpeg_core::serde_erase::json::to_string($valid).unwrap()
             );
-            assert_eq!(crate::ids::Identity::from(id).into_string(), $valid);
+            assert_eq!(crate::ids::Identity::from(id).as_str(), $valid);
         }};
     }
 
@@ -480,7 +480,7 @@ fn identity_grammar_admits_only_three_components_and_one_key() {
         let result = super::Identity::admit_text(text.to_owned());
         assert_eq!(result.is_ok(), valid, "{text:?}");
         assert_eq!(
-            result.map_or_else(|text| text, super::Identity::into_string),
+            result.map_or_else(|text| text, |id| id.as_str().to_owned()),
             text
         );
     }
@@ -526,4 +526,20 @@ fn inline_identity_keys_match_owned_and_borrowed_across_operations() {
     assert_eq!(inline, owned);
     assert_eq!(hash_of(&borrowed), hash_of(&inline));
     assert_eq!(hash_of(&inline), hash_of(&owned));
+}
+
+#[test]
+fn identities_read_together_share_one_text_and_compare_by_value_otherwise() {
+    let wire = r#"["test:model:body#1","test:model:body#1","test:model:body#2"]"#;
+    let shared: Vec<super::Identity> =
+        super::sharing_read_text(|| serde_json::from_str(wire)).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&shared[0].0, &shared[1].0));
+    assert_ne!(shared[0], shared[2]);
+
+    let separate: Vec<super::Identity> = serde_json::from_str(wire).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&separate[0].0, &separate[1].0));
+    assert_eq!(separate[0], separate[1]);
+    assert_eq!(separate[0], shared[0]);
+    assert_eq!(separate[0].cmp(&shared[1]), std::cmp::Ordering::Equal);
+    assert!(separate[1] < shared[2]);
 }

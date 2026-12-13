@@ -92,6 +92,7 @@ pub(in crate::design_v11) fn project_from_read(
             witnessed: super::witnessed(),
             datums: &crate::resolved_features::datums::Datums::default(),
             configuration_datums: &[],
+            sheet_allowances: &[],
             configuration_maps: &maps,
             bodies,
             persistent: super::super::Persistent {
@@ -110,7 +111,7 @@ pub(in crate::design_v11) fn project_from_read(
             given_up_configurations: &BTreeSet::new(),
             scan: None,
             marks: &crate::rollback::StoredMarks::new(),
-            solves: &crate::brep::replay_solves::ReplaySolves::default(),
+            solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         },
         &mut losses,
     )

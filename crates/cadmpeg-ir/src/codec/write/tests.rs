@@ -22,7 +22,7 @@ use crate::schema::{EntityKind, EntitySchema};
 use crate::source_fidelity::SourceFidelity;
 use crate::validate::validate_neutral;
 use crate::CadIr;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
 mod dropped_records;
@@ -301,7 +301,7 @@ struct NeutralEncoder;
 impl EncoderBackend for NeutralEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -366,7 +366,7 @@ struct CatalogEncoder;
 impl EncoderBackend for CatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Geometry;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
@@ -410,6 +410,39 @@ fn the_wrapper_stamps_the_resolved_target_on_a_catalog_plan() {
         Some(&cadmpeg_core::dialect_id!("test:new"))
     );
     assert_eq!(plan.report().notes, vec!["resolved test:new".to_owned()]);
+}
+
+/// A writer plans from a document that omits a product, and notes each
+/// omitted name its demand reads or that it does not know (§2.1, §3.4).
+#[test]
+fn a_plan_notes_the_omitted_products_its_demand_reads() {
+    let mut ir = CadIr::empty();
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Product::StoredStates);
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Omitted::Unknown(
+            cadmpeg_core::text::NonBlankString::new("display_meshes").unwrap(),
+        ));
+    let omits = |notes: &[String]| -> Vec<String> {
+        notes
+            .iter()
+            .filter(|note| note.starts_with("the document omits"))
+            .cloned()
+            .collect()
+    };
+    let design = NeutralEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert_eq!(
+        omits(&design.report().notes),
+        [
+            "the document omits display_meshes, stored_states; the cadir writer plans from what \
+          it holds"
+        ]
+    );
+    let geometry = CatalogEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert_eq!(
+        omits(&geometry.report().notes),
+        ["the document omits display_meshes; the test writer plans from what it holds"]
+    );
 }
 
 /// A displaced write is written and reported under a pinned strictness:
@@ -493,7 +526,7 @@ fn a_geometry_request_encoder_plans_a_container_document_with_a_note() {
 
 #[test]
 fn the_cadir_encoder_writes_the_depth_a_document_records() {
-    assert_eq!(CadirEncoder.request(), DecodeDepth::Design);
+    assert_eq!(CadirEncoder.demand(), DecodeDemand::everything());
     for depth in [
         DecodeDepth::Container,
         DecodeDepth::Geometry,
@@ -600,7 +633,7 @@ struct CoverageEncoder(ArenaCoverage);
 impl EncoderBackend for CoverageEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -980,7 +1013,7 @@ struct F3dCoverageEncoder(ArenaCoverage);
 impl EncoderBackend for F3dCoverageEncoder {
     const FORMAT: FormatId = FormatId::new("f3d");
     const NAME: &'static str = "F3D";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1207,7 +1240,7 @@ struct LossyEncoder(Vec<crate::report::loss::LossNote>);
 impl EncoderBackend for LossyEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1376,7 +1409,7 @@ struct LimitsEncoder(std::cell::Cell<Option<cadmpeg_core::decode::ResourceLimits
 impl EncoderBackend for LimitsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1414,7 +1447,7 @@ struct NestingEncoder;
 impl EncoderBackend for NestingEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1464,7 +1497,7 @@ struct ReusingEncoder {
 impl EncoderBackend for ReusingEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1544,7 +1577,7 @@ struct ReusingCatalogEncoder;
 impl EncoderBackend for ReusingCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
@@ -1621,7 +1654,7 @@ struct ScratchFailureEncoder;
 impl EncoderBackend for ScratchFailureEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

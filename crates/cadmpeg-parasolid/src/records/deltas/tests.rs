@@ -5,7 +5,7 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn all_documented_body_plans_share_first_and_ordinary_field_boundaries() {
-    for form in [27, 29, 34, 35, 36] {
+    for form in [27, 29, 33, 34, 35, 36] {
         let (declaration, ordinary, fields) = owned_deltas::body(form);
         let mut bytes = test_pmarks::prefix(1);
         let first_start = bytes.len();
@@ -765,4 +765,73 @@ fn schema_edit_counts_and_variable_count_overflow_rollback_first_use_state() {
     bytes.extend([0, 8, b'W']);
     let bytes = test_pmarks::complete(bytes);
     assert_stop(&bytes, start, StopReason::InvalidInstance, 0, 2);
+}
+
+#[test]
+fn a_numeric_base_other_than_13006_retains_the_stream_and_reports_the_base() {
+    let mut bytes = owned_deltas::body_stream(36);
+    let at = bytes
+        .windows(5)
+        .position(|window| window == b"13006")
+        .expect("the fixture names base 13006");
+    bytes[at..at + 5].copy_from_slice(b"12006");
+    let body_offset = test_pmarks::header().len();
+    with_decode_context(|_ctx| {
+        let owner = DeltasRecords::read(&bytes).unwrap();
+        assert!(owner.events().is_empty());
+        assert_eq!(owner.suffix(), 0..bytes.len());
+        assert_eq!(
+            owner.unestablished_base(),
+            Some(super::UnestablishedBase {
+                base: 12006,
+                offset: body_offset,
+                embedded: true,
+            })
+        );
+        assert_eq!(
+            owner.end(),
+            &DeltasEnd::Stopped {
+                offset: 0,
+                reason: StopReason::UnsupportedBase,
+            }
+        );
+    });
+
+    let unchanged = owned_deltas::body_stream(36);
+    with_decode_context(|_ctx| {
+        let owner = DeltasRecords::read(&unchanged).unwrap();
+        assert_eq!(owner.unestablished_base(), None);
+    });
+}
+
+#[test]
+fn a_direct_schema_token_records_its_unestablished_base() {
+    let description = b"Transmit (deltas)";
+    let schema = b"SCH_3501171_12006";
+    let mut bytes = b"PS".to_vec();
+    for text in [description.as_slice(), schema.as_slice()] {
+        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(text);
+    }
+    bytes.extend_from_slice(&0u32.to_be_bytes());
+    let body_offset = bytes.len();
+    with_decode_context(|_ctx| {
+        let owner = DeltasRecords::read(&bytes).unwrap();
+        assert!(owner.events().is_empty());
+        assert_eq!(
+            owner.unestablished_base(),
+            Some(super::UnestablishedBase {
+                base: 12006,
+                offset: body_offset,
+                embedded: false,
+            })
+        );
+        assert_eq!(
+            owner.end(),
+            &DeltasEnd::Stopped {
+                offset: 0,
+                reason: StopReason::UnsupportedBase,
+            }
+        );
+    });
 }

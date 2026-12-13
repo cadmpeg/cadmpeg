@@ -206,6 +206,76 @@ impl ElementMapNodes {
         }
     }
 
+    /// Resolve the mapped native name for 1-based `(indexed_name, source_index)`
+    /// from the root map, walking child-map descriptors where present.
+    pub(crate) fn resolve_name(&self, indexed_name: &str, source_index: usize) -> Option<String> {
+        let root = self.0.len().checked_sub(1)?;
+        self.resolve_in_node(root, indexed_name, source_index, 0)
+    }
+
+    fn resolve_in_node(
+        &self,
+        node_index: usize,
+        indexed_name: &str,
+        source_index: usize,
+        depth: usize,
+    ) -> Option<String> {
+        if depth > self.0.len() || source_index == 0 {
+            return None;
+        }
+        let group = self
+            .0
+            .get(node_index)?
+            .groups
+            .iter()
+            .find(|group| group.indexed_name == indexed_name)?;
+        if let Some(name) = group
+            .names
+            .get(source_index)
+            .and_then(|entries| entries.first())
+            .map(|entry| entry.resolved.as_deref().unwrap_or(entry.encoded.as_str()))
+            .filter(|name| !name.is_empty())
+        {
+            return Some(name.to_owned());
+        }
+        for descriptor in &group.children {
+            let mut fields = descriptor.split_ascii_whitespace();
+            let [Some(index), Some(offset), Some(count), Some(_tag), Some(map_index), Some(postfix), Some(_string_ids)] =
+                std::array::from_fn(|_| fields.next())
+            else {
+                continue;
+            };
+            let (Ok(index), Ok(offset), Ok(count), Ok(map_index)) = (
+                index.parse::<usize>(),
+                offset.parse::<usize>(),
+                count.parse::<usize>(),
+                map_index.parse::<usize>(),
+            ) else {
+                continue;
+            };
+            let Some(end) = offset.checked_add(count) else {
+                continue;
+            };
+            if count == 0 || source_index <= offset || source_index > end {
+                continue;
+            }
+            let Some(child_index) = source_index
+                .checked_sub(offset)
+                .and_then(|value| value.checked_sub(1))
+                .and_then(|value| value.checked_add(index))
+            else {
+                continue;
+            };
+            let suffix = if postfix == "0" { "" } else { postfix };
+            if map_index == 0 {
+                return Some(format!("{indexed_name}{child_index}{suffix}"));
+            }
+            let base = self.resolve_in_node(map_index - 1, indexed_name, child_index, depth + 1)?;
+            return Some(format!("{base}{suffix}"));
+        }
+        None
+    }
+
     /// Returns nodes in serialized order.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, ElementMapNode> {
         self.0.iter()

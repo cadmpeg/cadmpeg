@@ -168,6 +168,21 @@ impl<'ir> Owners<'ir> {
             .collect()
     }
 
+    /// The fit tolerance a procedural curve's solved cache states.
+    pub(crate) fn curve_cache_fit(&self, curve: &Curve) -> Option<f64> {
+        let cadmpeg_ir::geometry::CurveGeometry::Procedural {
+            construction,
+            cache: Some(_),
+        } = &curve.geometry
+        else {
+            return None;
+        };
+        self.index
+            .procedural_curves(construction.as_str(), StandardIndex)
+            .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance)
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+    }
+
     /// The body-local position of a vertex.
     pub(crate) fn vertex_position(&self, id: &str) -> Option<Point3> {
         let vertex = self.vertex(id)?;

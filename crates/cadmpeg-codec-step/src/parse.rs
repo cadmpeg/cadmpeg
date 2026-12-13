@@ -36,6 +36,7 @@ mod short_names;
 
 use self::parameters::{ParameterValues, RecordParameters};
 pub(crate) use self::records::Records;
+use self::records::{DataRecords, RecordTable};
 
 /// One parsed Part 21 parameter value.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +79,8 @@ pub(crate) enum Value {
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Text(Box<str>);
 
+// A parsed value is three words on a 64-bit target.
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Value>() == 24);
 
 impl Text {
@@ -1367,8 +1370,7 @@ impl Parser<'_, '_, '_> {
             self.punct(&TokenKind::Semicolon)?;
         }
         let mut data: Vec<DataSection> = Vec::new();
-        let mut records = BTreeMap::new();
-        let mut stated = BTreeSet::new();
+        let mut data_records = DataRecords::default();
 
         let mut data_section_names = BTreeSet::new();
         while self.peek_name("DATA") {
@@ -1410,9 +1412,9 @@ impl Parser<'_, '_, '_> {
             self.defer_lexical_errors = true;
             self.punct(&TokenKind::Semicolon)?;
             let record_start = self.current_offset();
-            self.parse_data_ranges(&mut records, &mut stated);
+            self.parse_data_ranges(&mut data_records);
             while !self.peek_name("ENDSEC") && self.current.is_some() {
-                self.recover_data_record(&mut records, &mut stated, &mut omitted_spans)?;
+                self.recover_data_record(&mut data_records, &mut omitted_spans)?;
             }
             let record_end = self.current_offset();
             self.defer_lexical_errors = false;
@@ -1486,12 +1488,16 @@ impl Parser<'_, '_, '_> {
         if self.current.is_some() {
             return self.err("tokens after exchange terminator");
         }
-        if records.keys().any(|id| external_reference_ids.contains(id)) {
+        let mut records = data_records.finish(self.budget)?;
+        if records
+            .keys()
+            .any(|id| external_reference_ids.contains(&id))
+        {
             return self.err("external reference instance collides with a DATA instance");
         }
         if records
             .keys()
-            .any(|id| external_value_reference_ids.contains(id))
+            .any(|id| external_value_reference_ids.contains(&id))
         {
             return self.err("external value instance collides with a DATA instance");
         }
@@ -1519,7 +1525,7 @@ impl Parser<'_, '_, '_> {
                     bounded.anchors.insert(anchor.name.clone(), bound);
                 }
             }
-            for (&id, record) in &mut records {
+            for (id, record) in records.iter_mut() {
                 let offset = record.span.start;
                 if let Some(bound) = resolver
                     .resolve_item(record.values_mut())
@@ -1575,7 +1581,7 @@ impl Parser<'_, '_, '_> {
             &mut omitted_spans,
             &mut omissions,
         );
-        for (&id, record) in &mut records {
+        for (id, record) in records.iter_mut() {
             if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
                 let parameters = &mut record.partials[0].parameters;
 
@@ -1637,7 +1643,7 @@ impl Parser<'_, '_, '_> {
             references(&anchor.value, &mut refs, &mut value_refs, self.budget)?;
             if refs
                 .iter()
-                .any(|id| !records.contains_key(id) && !external_reference_ids.contains(id))
+                .any(|id| !records.contains_key(*id) && !external_reference_ids.contains(id))
             {
                 return self.err("unresolved instance reference in anchor binding");
             }
@@ -1653,7 +1659,7 @@ impl Parser<'_, '_, '_> {
                 references(&tag.value, &mut refs, &mut value_refs, self.budget)?;
                 if refs
                     .iter()
-                    .any(|id| !records.contains_key(id) && !external_reference_ids.contains(id))
+                    .any(|id| !records.contains_key(*id) && !external_reference_ids.contains(id))
                 {
                     return self.err("unresolved instance reference in anchor tag");
                 }
@@ -1708,7 +1714,7 @@ impl Parser<'_, '_, '_> {
         reference_entries.shrink_to_fit();
         data.shrink_to_fit();
         signatures.shrink_to_fit();
-        let records = Records::new(records, self.budget)?;
+        let records = records.into_records(self.budget)?;
         let entity_ids = EntityIndex::build(&records);
         Ok((
             Exchange {
@@ -3533,7 +3539,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
 /// whose expansion passed the value-node or payload limit.
 fn resolve_local_references(
     anchors: &mut [AnchorEntry],
-    records: &mut BTreeMap<u64, RawRecord>,
+    records: &mut RecordTable,
     references: &[ReferenceEntry],
     omitted_anchors: &BTreeSet<String>,
     payload_limit: u64,
@@ -3564,7 +3570,7 @@ fn resolve_local_references(
             bounded.anchors.insert(anchor.name.clone(), bound);
         }
     }
-    for (&id, record) in records.iter_mut() {
+    for (id, record) in records.iter_mut() {
         let offset = record.span.start;
         if let Some(bound) = resolver
             .resolve_item(record.values_mut())
