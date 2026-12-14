@@ -50,7 +50,7 @@ pub(crate) struct HistoryArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Print the query envelope instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Product definition: exact id, label, source name, or unique id suffix.

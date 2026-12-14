@@ -27,7 +27,7 @@ pub(crate) struct LoweringArgs {
     /// Print one row per freeze boundary instead of one row per source feature.
     #[arg(long, conflicts_with = "json")]
     freeze_boundaries: bool,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }

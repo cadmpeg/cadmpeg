@@ -29,7 +29,7 @@ pub(crate) struct DependentsArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Print the query envelope instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Parameter seed: exact id, name, `owner.name`, or unique id suffix.

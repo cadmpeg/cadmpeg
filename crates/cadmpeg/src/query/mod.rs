@@ -266,7 +266,7 @@ pub(crate) enum AggregateView {
 pub(crate) struct QueryArgs {
     /// JSON file, or `-` for standard input.
     file: PathBuf,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
@@ -276,7 +276,7 @@ pub(crate) struct QueryArgs {
 pub(crate) struct CadirQueryArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Native decode selection.

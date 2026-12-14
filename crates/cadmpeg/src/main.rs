@@ -349,7 +349,7 @@ enum Command {
         /// suffix, or one unique configuration name.
         #[arg(
             long,
-            value_name = "CONFIG",
+            value_name = "ID",
             required_unless_present = "set",
             conflicts_with = "set"
         )]
@@ -357,12 +357,7 @@ enum Command {
         /// The product definition of `--config`. The value is an id, one
         /// unique id suffix, the source name, or the label. One design scope
         /// selects that scope.
-        #[arg(
-            long,
-            value_name = "SCOPE",
-            requires = "config",
-            conflicts_with = "set"
-        )]
+        #[arg(long, value_name = "ID", requires = "config", conflicts_with = "set")]
         scope: Option<String>,
         #[command(flatten)]
         input_args: InputArgs,
@@ -375,7 +370,7 @@ enum Command {
         after_help = "Examples:\n  cadmpeg formats\n  cadmpeg formats --json"
     )]
     Formats {
-        /// Write the versioned JSON report.
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
     },
@@ -391,7 +386,7 @@ enum Command {
     Dialects {
         /// Show only this format's rows.
         format: Option<String>,
-        /// Write the versioned JSON report.
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
     },
@@ -484,7 +479,7 @@ enum Command {
         fragment: bool,
         #[command(flatten)]
         file: inspect::FileArg,
-        /// Write JSON to standard output.
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
         #[command(flatten)]
@@ -517,7 +512,7 @@ enum Command {
         selection: measure::SelectionArgs,
         #[command(flatten)]
         history: measure::HistoryArgs,
-        /// Write JSON to standard output.
+        /// Write the JSON command report to standard output.
         #[arg(long, conflicts_with = "tsv")]
         json: bool,
         /// Write one tab-separated table to standard output.
@@ -583,7 +578,7 @@ enum Command {
             value_parser = crate::input_format::input_format_parser()
         )]
         from_b: Option<ForcedInput>,
-        /// Write JSON to standard output.
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
         /// Measure every body of both models in model space and compare

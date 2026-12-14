@@ -37,7 +37,8 @@ pub(crate) struct FidelityArgs {
     /// Stream the extracted bytes to stdout even though they are binary.
     #[arg(long, requires = "stream")]
     binary_stdout: bool,
-    /// Print the projected table as JSON (record metadata, not the bytes).
+    /// Write the JSON command report to standard output.
+    /// The report holds the record metadata, not the bytes.
     #[arg(long, conflicts_with = "stream")]
     json: bool,
 }

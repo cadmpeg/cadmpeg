@@ -31,7 +31,7 @@ use crate::LimitProfile;
 pub(crate) struct FeaturesArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Write the scan as JSON.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(super) json: bool,
     /// Resource-limit profile of the read and of the scan.

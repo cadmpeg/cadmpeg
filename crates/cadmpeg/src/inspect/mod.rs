@@ -48,7 +48,7 @@ pub(crate) enum InspectArgs {
 pub(crate) struct SummaryArgs {
     #[command(flatten)]
     pub(crate) file: FileArg,
-    /// Write JSON to standard output.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(crate) json: bool,
     #[command(flatten)]
@@ -319,7 +319,7 @@ pub(crate) struct FindArgs {
     /// Bytes of context dumped before and after each hit; 0 prints none.
     #[arg(long, default_value = "0", value_parser = parse_offset)]
     context: u64,
-    /// Print the hits as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long, conflicts_with = "context")]
     json: bool,
 }
@@ -457,7 +457,7 @@ pub(crate) struct StructArgs {
 pub(crate) struct ContainerArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Print the entries as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Resource-limit profile applied while reading the central directory.
@@ -504,7 +504,7 @@ pub(crate) struct CmpArgs {
     /// Bytes of context dumped around the first difference, per member for containers.
     #[arg(long, default_value = "32", value_parser = parse_offset)]
     context: u64,
-    /// Print the comparison as a JSON command report.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Resource-limit profile applied while reading both files.

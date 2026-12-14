@@ -41,7 +41,7 @@ pub(crate) struct GroupArgs {
     /// Keep records where PATH equals VALUE. Same predicates as `query item`.
     #[arg(long = "where", value_name = "PATH=VALUE")]
     where_clauses: Vec<WhereClause>,
-    /// Wrap the result in the JSON envelope.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Native decode selection.
