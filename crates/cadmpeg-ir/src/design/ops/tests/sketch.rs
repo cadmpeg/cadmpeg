@@ -39,6 +39,7 @@ use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
 use crate::test_support::nurbs;
 use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform2;
 use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
 
@@ -466,11 +467,29 @@ fn block_instances() -> Vec<BlockInstance> {
             block: id("sketch", 9),
             angle: Some(lit(angle(0.75))),
             scale: Some(lit(real(2.0))),
+            placement: Some(
+                Transform2::affine([[0.0, -2.0, 10.0], [2.0, 0.0, 20.0]]).expect("finite map"),
+            ),
         },
         BlockInstance {
             block: id("sketch", 9),
             angle: None,
             scale: None,
+            placement: None,
+        },
+        BlockInstance {
+            block: id("sketch", 9),
+            angle: None,
+            scale: None,
+            placement: Some(Transform2::identity()),
+        },
+        BlockInstance {
+            block: id("sketch", 9),
+            angle: None,
+            scale: None,
+            placement: Some(
+                Transform2::affine([[2.0, 0.5, 4.0], [0.0, -3.0, -5.0]]).expect("finite map"),
+            ),
         },
     ]
 }
@@ -1220,4 +1239,70 @@ fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
         }
     }
     assert_eq!(ordered.major_first(), ordered);
+}
+
+#[test]
+fn block_instance_placement_distinguishes_identity_from_unresolved_and_reads_strictly() {
+    use crate::one_zero::OneZero;
+
+    let unresolved = BlockInstance {
+        block: id("sketch", 9),
+        angle: None,
+        scale: None,
+        placement: None,
+    };
+    let unresolved_json = to_value(&unresolved);
+    assert_eq!(unresolved_json, json!({"block": "test:design:sketch#9"}));
+
+    let identity = BlockInstance {
+        block: id("sketch", 9),
+        angle: None,
+        scale: None,
+        placement: Some(Transform2::identity()),
+    };
+    let identity_json = to_value(&identity);
+    assert_eq!(
+        identity_json,
+        json!({
+            "block": "test:design:sketch#9",
+            "placement": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        })
+    );
+    assert_ne!(unresolved_json, identity_json);
+
+    let legacy_read: BlockInstance =
+        serde_json::from_str(r#"{"block":"test:design:sketch#9"}"#).expect("legacy reads");
+    assert_eq!(legacy_read, unresolved);
+    let identity_read: BlockInstance =
+        cadmpeg_core::serde_erase::json::from_value(identity_json.clone()).expect("identity reads");
+    assert_eq!(identity_read, identity);
+    assert_ne!(legacy_read, identity_read);
+
+    let mut nulled = identity_json.clone();
+    nulled["placement"] = serde_json::Value::Null;
+    let message = refuses::<BlockInstance>(&nulled.to_string());
+    assert!(message.contains("placement"), "{message}");
+
+    refuses::<BlockInstance>(
+        r#"{"block":"test:design:sketch#9","placement":[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]]}"#,
+    );
+    refuses::<BlockInstance>(
+        r#"{"block":"test:design:sketch#9","placement":[[1.0,0.0,0.0],[0.0,null,0.0]]}"#,
+    );
+
+    let mut neg_zero = BlockInstance {
+        block: id("sketch", 9),
+        angle: None,
+        scale: None,
+        placement: Some(
+            Transform2::affine([[1.0, -0.0, -0.0], [-0.0, 1.0, -0.0]]).expect("finite map"),
+        ),
+    };
+    neg_zero.one_zero();
+    let rows = neg_zero.placement.expect("placement").affine_rows();
+    for value in rows.into_iter().flatten() {
+        if value == 0.0 {
+            assert_eq!(value.to_bits(), 0);
+        }
+    }
 }
