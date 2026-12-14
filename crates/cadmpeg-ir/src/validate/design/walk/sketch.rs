@@ -27,6 +27,7 @@ impl Walk for BlockInstance {
             block,
             angle,
             scale,
+            placement: _,
         } = self;
         block.walk(into)?;
         angle.walk(into)?;

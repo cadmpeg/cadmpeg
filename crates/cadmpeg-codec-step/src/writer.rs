@@ -15,6 +15,7 @@ use hashbrown::HashTable;
 
 use crate::options::StepSchema;
 
+pub(crate) mod local;
 pub(crate) mod target;
 
 /// A STEP instance name such as `#42`.
@@ -30,7 +31,7 @@ impl std::fmt::Display for Ref {
 /// The text [`Emitter::real`] writes for a non-finite number. No Part 21
 /// token holds a NUL character (strings write control characters as `\X\`
 /// escapes), so a line that contains it holds a value Part 21 cannot state.
-const NON_FINITE: &str = "\0";
+pub(super) const NON_FINITE: &str = "\0";
 
 /// A DATA instance [`Emitter::drop_non_finite`] left out of the section.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,9 +55,38 @@ pub(crate) struct NonFiniteMark {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct CoordinateKey {
-    direction: bool,
-    bits: [u64; 3],
+pub(super) struct CoordinateKey {
+    pub(super) direction: bool,
+    pub(super) bits: [u64; 3],
+}
+
+/// Sink for Part 21 DATA instances, implemented by both the global [`Emitter`]
+/// and the thread-local symbolic [`local::LocalEmitter`].
+pub(crate) trait StepEmit {
+    fn operator_2d_entity(&self) -> &'static str;
+    fn supports_operator_3d(&self) -> bool;
+    fn non_finite_mark(&self) -> NonFiniteMark;
+    fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool;
+    fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref;
+    fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
+        self.emit_with(type_, |out| {
+            out.push_str(type_);
+            out.push('(');
+            out.push_str(params);
+            out.push(')');
+        })
+    }
+    fn emit_entity(&mut self, type_: &'static str, params: impl FnOnce(&mut String)) -> Ref {
+        self.emit_with(type_, |out| {
+            out.push_str(type_);
+            out.push('(');
+            params(out);
+            out.push(')');
+        })
+    }
+    fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref;
+    fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref;
+    fn pcurve_context(&mut self) -> Ref;
 }
 
 type Line = Option<(Range<usize>, &'static str)>;
@@ -86,6 +116,8 @@ pub(crate) struct Emitter {
     /// The index ranges in `lines` of the instances emitted for a carrier
     /// that a [`Self::take_non_finite_since`] caller discarded.
     discarded: Vec<std::ops::Range<usize>>,
+    /// The shared 2D parametric representation context for pcurves.
+    pcurve_context: Option<Ref>,
 }
 
 impl Emitter {
@@ -108,7 +140,20 @@ impl Emitter {
             key: String::new(),
             non_finite: Vec::new(),
             discarded: Vec::new(),
+            pcurve_context: None,
         }
+    }
+
+    pub(crate) fn pcurve_context(&mut self) -> Ref {
+        if let Some(context) = self.pcurve_context {
+            return context;
+        }
+        let context = self.emit_raw(
+            "GEOMETRIC_REPRESENTATION_CONTEXT",
+            "( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('uv','2D') )",
+        );
+        self.pcurve_context = Some(context);
+        context
     }
 
     pub(crate) fn operator_2d_entity(&self) -> &'static str {
@@ -281,7 +326,43 @@ impl Emitter {
         self.key = key;
         r
     }
+}
 
+impl StepEmit for Emitter {
+    fn operator_2d_entity(&self) -> &'static str {
+        self.operator_2d_entity()
+    }
+
+    fn supports_operator_3d(&self) -> bool {
+        self.supports_operator_3d()
+    }
+
+    fn non_finite_mark(&self) -> NonFiniteMark {
+        self.non_finite_mark()
+    }
+
+    fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool {
+        self.take_non_finite_since(mark)
+    }
+
+    fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
+        self.emit_with(tally, body)
+    }
+
+    fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
+        self.coordinates(direction, values)
+    }
+
+    fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref {
+        self.emit_interned(type_, params)
+    }
+
+    fn pcurve_context(&mut self) -> Ref {
+        self.pcurve_context()
+    }
+}
+
+impl Emitter {
     /// The instance `reference` with the representation item name `name`,
     /// or `None` when its name is not the unset `''`. An interned instance
     /// that an instance after it can use keeps its name and the named one is
@@ -667,7 +748,7 @@ fn push_intern_key(key: &mut String, type_: &str, params: &str) {
 ///
 /// The literal is the shortest round-tripping decimal, which `Display` never
 /// writes in scientific notation, with a decimal point always present.
-fn push_part21_real(out: &mut String, v: f64) -> bool {
+pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
     use std::fmt::Write as _;
     if !v.is_finite() {
         return false;
@@ -708,6 +789,11 @@ pub(crate) fn refs(items: &[Ref]) -> String {
     let mut out = String::new();
     push_refs(&mut out, items);
     out
+}
+
+pub(crate) fn push_ref(out: &mut String, r: Ref) {
+    out.push('#');
+    out.push_str(itoa::Buffer::new().format(r.0));
 }
 
 pub(crate) fn push_refs(out: &mut String, items: &[Ref]) {

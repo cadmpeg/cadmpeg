@@ -1,29 +1,46 @@
 # CADIR next version: assembly constraint sets on existing occurrences
 
-Add an assembly operation that applies several relations to existing occurrences as one feature. Keep CADIR v11 unchanged.
+Add an assembly operation to the next version of CADIR that applies multiple relations to existing occurrences as a single feature, leaving CADIR v11 unchanged.
 
-## Existing types
+## Problem statement
 
-`design::ops::shared::Joint` represents one relation between two connectors. `JointConnector::Entity` accepts face selections. `JointKind::Coincident { offset }`, `Concentric`, and `Angle { angle, limits }` provide the leaf relations needed for planar, coaxial, and angular constraints. CADIR v11 has these leaf types; the missing type is a constraint-set operation.
+`design::ops::shared::Joint` models a single relation between two connectors (`JointConnector::Entity` accepts face selections), and `JointKind::Coincident { offset }`, `Concentric`, and `Angle { angle, limits }` already cover planar, coaxial, and angular constraints. However, `FeatureDefinition.operation` accepts only one `FeatureOperation`, and CADIR v11 has no operation that groups multiple relations on existing occurrences into a single feature.
 
-`FeatureDefinition.operation` holds one operation. `FeatureOperation::Joint` holds one `Joint`. The assembly operation that holds `Vec<Joint>` is `Place.constraints`. `Place` places an occurrence and participates in occurrence creation. It cannot represent a later constraint feature on two existing occurrences without changing that feature's meaning. `RigidGroup` fixes all relative motion; planar and cylindrical constraints leave motion free. `AssemblyContext` selects participants and effects; it holds no relations.
+## Existing assembly operations
 
-A container holds features with separate results or an ordered cumulative history. It does not make several joint operations one feature with one suppression state and one solved result.
+| Operation | Behavior | Why it cannot represent a constraint set |
+| --- | --- | --- |
+| `Joint` (`FeatureOperation::Joint`) | Applies one `Joint` relation. | Cannot group multiple relations into a single feature. |
+| `Place` (`Place.constraints`) | Stores `Vec<Joint>` when creating and placing an occurrence. | Participates in occurrence creation, so reusing it for a later constraint feature between two existing occurrences alters feature semantics. |
+| `RigidGroup` | Fixes all relative motion between participants. | Eliminates degrees of freedom that planar and cylindrical constraints leave open. |
+| `AssemblyContext` | Selects participants and affected scopes. | Contains no geometric relations. |
 
-## Required source semantics
+Grouping separate `Joint` features inside a container also fails: a container produces separate feature results or an ordered cumulative history rather than one feature with a single suppression state and a single solved result.
 
-An F3D `GeometricRelationship` scope holds one to three constraints on two operands. Its operation tables identify the moved operand and store one absolute world pose after all constraints in the scope. Each constraint has its own scalar owner and face selections. Linear code 5 relates planar faces; code 3 relates cylindrical faces. Angular relations store radians. Linear offsets use centimetres. The operand pick order does not identify the moved operand.
+## Required F3D source semantics
 
-Mapping only one relation omits decoded constraints. Mapping the scope to a rigid joint removes freedoms. Mapping it to `Place` changes occurrence placement and creation semantics. Splitting it into independent timeline features introduces source feature identities and intermediate solve boundaries that the scope does not store.
+An F3D `GeometricRelationship` scope imposes the following requirements:
+
+- **Cardinality and operands:** Each scope defines one to three constraints across two operands.
+- **Moved operand:** Operation tables identify which operand moves independent of operand pick order, and record a single absolute world pose after all constraints in the scope are applied.
+- **Per-constraint bindings:** Each constraint has its own scalar owner and face selections.
+- **Units and linear codes:** Linear code `5` relates planar faces, linear code `3` relates cylindrical faces, linear offsets use centimetres, and angular relations use radians.
+- **Why lossy alternatives fail:** Mapping only one relation drops decoded constraints; mapping to a rigid joint removes degrees of freedom; mapping to `Place` alters occurrence creation semantics; and splitting into independent timeline features invents source feature identities and intermediate solve boundaries absent from the scope.
 
 ## Proposed next-version operation
 
-Add `FeatureOperation::ConstraintSet` with a nonempty ordered collection of `Joint` relations. Reuse the existing connector, selection, alignment, dimension, and native-option types. Keep feature identity, suppression, and rollback at the set boundary. Identify the moved occurrence by an occurrence path. Store its solved absolute world pose in the evaluation state at that boundary, using the existing pose map rather than a second pose representation.
+Add `FeatureOperation::ConstraintSet` containing a nonempty ordered collection of `Joint` relations, reusing existing connector, selection, alignment, dimension, and native-option types:
 
-Define offset sign and connector order explicitly. A planar offset uses the normal of the stationary operand, with the stored flip applied. Settle the cylindrical nonzero-offset interpretation before selecting `Concentric`: that variant carries no offset. Preserve unsupported relation forms as native data with a codec loss.
+- Keep feature identity, suppression, and rollback at the set boundary.
+- Identify the moved occurrence by an occurrence path, and store its solved absolute world pose at the set boundary in the existing evaluation pose map rather than adding a second pose representation.
+- Define offset sign and connector order explicitly: a planar offset uses the stationary operand's normal with the stored flip applied.
+- Settle the nonzero-offset interpretation for cylindrical constraints before choosing `Concentric`, because `Concentric` has no offset field.
+- Preserve unsupported relation forms as native data and report a codec loss.
 
-## Acceptance
+## Acceptance criteria
 
-Use synthetic records to verify single and multiple planar, cylindrical, and angular constraints; both moved-operand positions; flip states; scalar bindings; face contexts; and one solved pose after the complete set. Verify suppression and rollback act on the set as one feature. Keep unknown forms native and report each omitted neutral relation.
+- Verify with synthetic records covering single and multiple planar, cylindrical, and angular constraints, both moved-operand positions, flip states, scalar bindings, face contexts, and a single solved pose after the complete set.
+- Verify that suppression and rollback act on the set as one feature.
+- Preserve unknown relation forms as native data and report each omitted neutral relation.
 
-The current F3D native payload remains the lossless carrier for the decoded constraint set. This proposal adds no v11 fields and changes no decoder behavior.
+The current F3D native payload remains the lossless carrier for the decoded constraint set; this proposal adds no v11 fields and changes no decoder behavior.
