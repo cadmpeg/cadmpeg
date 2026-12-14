@@ -65,6 +65,7 @@ fn sketched(
     ir.tolerances.linear = PositiveLength::new(LINEAR).unwrap();
     ir.tolerances.angular = PositiveAngle::new(ANGULAR).unwrap();
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: id("sketch", "profile"),
         owner: id("feature", "extrude"),
         name: None,

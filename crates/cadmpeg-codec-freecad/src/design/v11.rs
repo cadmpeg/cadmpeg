@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, PostStep};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
@@ -218,6 +218,26 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let design_scope = |current| DesignScope {
+        definition,
+        roots,
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: joints.grounded,
+        current,
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    };
+    if !ctx.wants(Product::ModelingHistory) {
+        if features.is_empty() && parameters.is_empty() {
+            return Ok(());
+        }
+        ir.design.containers = containers;
+        ir.design.features = features;
+        ir.design.parameters = parameters;
+        ir.design.scopes.push(design_scope(current));
+        return Ok(());
+    }
     let bodies = objects
         .iter()
         .filter(|object| super::is_body(&object.type_name))
@@ -368,16 +388,7 @@ pub(crate) fn project(
             native_ref: native_record_id(read.object.clone()),
         });
     }
-    ir.design.scopes.push(DesignScope {
-        definition,
-        roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: joints.grounded,
-        current,
-        unproduced: BTreeSet::new(),
-        unstated: None,
-    });
+    ir.design.scopes.push(design_scope(current));
     Ok(())
 }
 

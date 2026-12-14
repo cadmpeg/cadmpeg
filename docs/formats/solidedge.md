@@ -426,10 +426,6 @@ A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
 
-A protrusion adds material to the part body and a cutout removes material
-from it. The feature stores no target body. A protrusion that is the first
-function or pattern feature in the feature order (§4) creates the part body.
-
 ### 6.2 Extent kind and side
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
@@ -575,9 +571,9 @@ direction. The unit normal of a planar face points out of the material.
 
 ### 7.6 Thin walls
 
-A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores the
-`CLSID_JMTopologyProxy` of the open face 124 bytes after the end of its
-function name.
+A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores a
+`CLSID_JMTopologyProxy` of its open faces after the end of its function name.
+DR-1021 records the position of the proxy and the faces after the first.
 
 ## 8. Patterns and mirrors
 
@@ -898,8 +894,15 @@ does not resolve charges `record.undecoded`: the node can lie past the stop.
 A swept surface (type 67) is the linear extrusion of its `section` curve
 along its unit `sweep` direction. The surface does not store the extent along
 the sweep; the face loops bound it. A null `scale` makes the sweep parameter
-the distance along the direction. Open item DR-1053 holds the role of a
-stated `scale`.
+the distance along the direction. When `scale` is finite and non-null, the
+decoder reads the same linear extrusion along `sweep` and charges
+`surface.swept-scale-assumed` (DR-1053; [`parasolid.md`](parasolid.md) §6.1).
+A swept surface with a non-finite or unreadable `scale` keeps an unknown
+carrier with `surface.swept-scale-unsupported`; one with a missing,
+unresolved, or unsupported `section` curve keeps an unknown carrier with
+`surface.swept-section-unsupported`; one with an unreadable, non-unit, or
+degenerate `sweep` vector keeps an unknown carrier with
+`surface.swept-vector-unsupported`.
 
 An intersection record references two support surfaces, a chart, and start
 and end limits. A chart carries a counted array of model-space points, a

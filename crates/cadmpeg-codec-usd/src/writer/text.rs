@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::text::grammar::STORED;
-use crate::text::syntax::{Number, Packing, Value};
+use crate::text::syntax::{Numbers, Packed, Value};
 
 /// Spaces per nesting level.
 const INDENT: usize = 4;
@@ -48,6 +48,7 @@ struct Block {
 #[derive(Debug, Default)]
 pub(super) struct Finished {
     pub(super) text: String,
+    pub(super) has_physx_placeholders: bool,
     /// The paths of the prims left out because their geometry holds a
     /// point past the binary32 range.
     pub(super) prims: Vec<String>,
@@ -98,6 +99,58 @@ impl Emitter {
         }
     }
 
+    pub(super) fn holds_arrays(&self) -> bool {
+        self.stored.is_some()
+    }
+
+    /// Prepare numeric properties at relative indentation. Properties
+    /// outside the binary32 range need the enclosing prim to record losses.
+    pub(super) fn properties(holding: bool, write: impl FnOnce(&mut Self)) -> Option<Finished> {
+        let mut out = if holding {
+            Self::holding()
+        } else {
+            Self::default()
+        };
+        write(&mut out);
+        let mut finished = out.finish();
+        if !finished.values.is_empty() {
+            return None;
+        }
+        if holding {
+            crate::usdc::write::compress_indices(&mut finished.stored);
+        }
+        Some(finished)
+    }
+
+    /// Append prepared properties at the current depth, numbering held
+    /// arrays after all properties already emitted in scene order.
+    pub(super) fn append(&mut self, properties: Finished) {
+        if let Some(block) = self.blocks.last_mut() {
+            block.rounded += properties.rounded;
+        }
+        let mut next = self.stored.as_ref().map_or(0, Vec::len);
+        for line in properties.text.split_terminator('\n') {
+            if self.stored.is_some() {
+                if let Some((before, after)) = line.split_once(STORED) {
+                    let tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
+                    self.raw_line(&format!("{before}{STORED}{next}{tail}"));
+                    next += 1;
+                    continue;
+                }
+            }
+            self.raw_line(line);
+        }
+        if let Some(stored) = &mut self.stored {
+            stored.extend(properties.stored);
+            debug_assert_eq!(stored.len(), next);
+        }
+    }
+
+    pub(super) fn begin_layer(&mut self, header: &str) {
+        debug_assert!(self.text.is_empty());
+        self.text.push_str(header);
+    }
+
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
         Finished {
@@ -113,6 +166,7 @@ impl Emitter {
             self.skipping = content != ")";
             return;
         }
+        self.left_out.has_physx_placeholders |= content.contains(super::physx::MARK);
         if content.contains(PAST_RANGE_POINT) {
             if let Some((_, _, head)) = &mut self.pending {
                 *head = true;
@@ -131,9 +185,25 @@ impl Emitter {
             self.leave_out(content);
             return;
         }
-        for _ in 0..self.depth * INDENT {
-            self.text.push(' ');
+        self.raw_line(content);
+    }
+
+    fn reserve(&mut self, additional: usize) {
+        const STEP: usize = 16 << 20;
+        if self.text.len() >= 2 * STEP && self.text.capacity() - self.text.len() < additional {
+            self.text.reserve_exact(STEP.max(additional));
         }
+    }
+
+    fn raw_line(&mut self, content: &str) {
+        const SPACES: &str = "                                                                ";
+        let mut indent = self.depth * INDENT;
+        self.reserve(indent + content.len() + 1);
+        while indent >= SPACES.len() {
+            self.text.push_str(SPACES);
+            indent -= SPACES.len();
+        }
+        self.text.push_str(&SPACES[..indent]);
         self.text.push_str(content);
         self.text.push('\n');
     }
@@ -166,6 +236,7 @@ impl Emitter {
     }
 
     pub(crate) fn blank(&mut self) {
+        self.reserve(1);
         self.text.push('\n');
     }
 
@@ -264,7 +335,11 @@ impl Emitter {
         format: &impl Format<T>,
     ) {
         if let Some(stored) = &mut self.stored {
-            if let Some(value) = packed(items, format) {
+            if let Some(numbers) = (!items.is_empty()).then(|| format.pack(items)).flatten() {
+                let value = Value::Packed(Packed {
+                    numbers,
+                    width: format.width(),
+                });
                 let line = format!("{head} = {STORED}{}{tail}", stored.len());
                 stored.push(value);
                 self.line(&line);
@@ -297,6 +372,33 @@ impl Emitter {
                 out.push(',');
             }
         };
+        if format.threes() && !self.skipping {
+            let mut line = " ".repeat(self.depth * INDENT);
+            line.push_str("3, 3, 3, 3, 3, 3, 3, 3,\n");
+            let lines = (4096 / line.len()).max(1).min(last);
+            let block = line.repeat(lines);
+            for _ in 0..last / lines {
+                self.reserve(block.len());
+                self.text.push_str(&block);
+            }
+            let rest = &block[..last % lines * line.len()];
+            self.reserve(rest.len());
+            self.text.push_str(rest);
+            line.clear();
+            joined(&mut line, &items[last * VALUES_PER_LINE..]);
+            self.raw_line(&line);
+            self.outdent();
+            self.line(&format!("]{tail}"));
+            return;
+        }
+        let checked = format.may_mark() || self.skipping;
+        let mut emit = |line: &str| {
+            if checked {
+                self.line(line);
+            } else {
+                self.raw_line(line);
+            }
+        };
         let workers = cadmpeg_core::parallelism().min(FORMAT_WINDOW);
         if workers > 1 && items.len() >= FORMAT_WINDOW * VALUES_PER_CHUNK {
             cadmpeg_core::parallelism::stream(
@@ -319,7 +421,7 @@ impl Emitter {
                 String::capacity,
                 |_, text| {
                     for line in text.lines() {
-                        self.line(line);
+                        emit(line);
                     }
                     true
                 },
@@ -329,7 +431,7 @@ impl Emitter {
             for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
                 line.clear();
                 append(&mut line, index, values);
-                self.line(&line);
+                emit(&line);
             }
         }
         self.outdent();
@@ -337,47 +439,47 @@ impl Emitter {
     }
 }
 
-/// The packed numbers of `items` as `format` states them, or `None` for no
-/// item or an item that states no number.
-fn packed<T: Copy>(items: &[T], format: &impl Format<T>) -> Option<Value> {
-    if items.is_empty() {
-        return None;
-    }
-    let mut numbers = Packing::default();
-    for item in items {
-        if !format.numbers(*item, &mut numbers) {
-            return None;
-        }
-    }
-    let width = numbers.len() / items.len();
-    Some(Value::Packed(numbers.finish(width)))
-}
-
-/// How [`Emitter::values`] writes one array item: its text, one number or
-/// tuple, and the numbers that text reads as.
 pub(crate) trait Format<T>: Sync {
-    /// Appends the text of `value`, without a line break.
     fn text(&self, out: &mut String, value: T);
-
-    /// Pushes the numbers the text of `value` reads as, or returns `false`
-    /// when the text holds a value that is not a finite number in range.
-    fn numbers(&self, value: T, out: &mut Packing) -> bool;
+    fn pack(&self, items: &[T]) -> Option<Numbers>;
+    fn width(&self) -> usize {
+        1
+    }
+    fn may_mark(&self) -> bool {
+        false
+    }
+    fn threes(&self) -> bool {
+        false
+    }
 }
+
+const PAIRS:&[u8;200]=b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
 
 /// Integers in decimal digits, and tuples of them.
 pub(crate) struct Integers;
 
 impl Format<u32> for Integers {
     fn text(&self, out: &mut String, value: u32) {
-        push_formatted(out, format_args!("{value}"));
+        let mut digits = [0; 10];
+        let mut start = digits.len();
+        let mut v = value;
+        loop {
+            let pair = usize::try_from(v % 100).unwrap_or_default() * 2;
+            start -= 2;
+            digits[start..start + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+            if v < 100 {
+                start += usize::from(v < 10);
+                break;
+            }
+            v /= 100;
+        }
+        if let Ok(text) = std::str::from_utf8(&digits[start..]) {
+            out.push_str(text);
+        }
     }
 
-    fn numbers(&self, value: u32, out: &mut Packing) -> bool {
-        out.push(Number {
-            float: f64::from(value),
-            integer: Some(i128::from(value)),
-        });
-        true
+    fn pack(&self, items: &[u32]) -> Option<Numbers> {
+        Some(Numbers::DirectU32(items.to_vec()))
     }
 }
 
@@ -393,8 +495,11 @@ impl<const N: usize> Format<[u32; N]> for Integers {
         out.push(')');
     }
 
-    fn numbers(&self, value: [u32; N], out: &mut Packing) -> bool {
-        value.into_iter().all(|value| self.numbers(value, out))
+    fn width(&self) -> usize {
+        N
+    }
+    fn pack(&self, items: &[[u32; N]]) -> Option<Numbers> {
+        Some(Numbers::DirectU32(items.as_flattened().to_vec()))
     }
 }
 
@@ -406,8 +511,14 @@ impl<T> Format<T> for Constant {
         Integers.text(out, self.0);
     }
 
-    fn numbers(&self, _: T, out: &mut Packing) -> bool {
-        Integers.numbers(self.0, out)
+    fn pack(&self, items: &[T]) -> Option<Numbers> {
+        Some(Numbers::DirectConstU32 {
+            value: self.0,
+            len: items.len(),
+        })
+    }
+    fn threes(&self) -> bool {
+        self.0 == 3
     }
 }
 
@@ -420,12 +531,12 @@ impl Format<f64> for Reals {
         push_real(out, unsigned_zero(value));
     }
 
-    fn numbers(&self, value: f64, out: &mut Packing) -> bool {
-        let value = unsigned_zero(value);
-        value.is_finite() && {
-            out.push(literal(value, value.abs()));
-            true
-        }
+    fn pack(&self, items: &[f64]) -> Option<Numbers> {
+        items
+            .iter()
+            .map(|&v| v.is_finite().then(|| unsigned_zero(v)))
+            .collect::<Option<Vec<_>>>()
+            .map(Numbers::DirectF64)
     }
 }
 
@@ -434,8 +545,11 @@ impl<const N: usize> Format<[f64; N]> for Reals {
         push_tuple(out, &value.map(unsigned_zero));
     }
 
-    fn numbers(&self, value: [f64; N], out: &mut Packing) -> bool {
-        value.into_iter().all(|value| self.numbers(value, out))
+    fn width(&self) -> usize {
+        N
+    }
+    fn pack(&self, items: &[[f64; N]]) -> Option<Numbers> {
+        self.pack(items.as_flattened())
     }
 }
 
@@ -456,18 +570,22 @@ impl<const N: usize> Format<[f64; N]> for Binary32 {
         push_binary32_tuple(out, &value, self.0);
     }
 
-    /// Each component is the binary32 value [`round_f32`] gives, which the
-    /// shortest text of that value reads as under a `float` type.
-    ///
-    /// [`round_f32`]: crate::text::value::round_f32
-    fn numbers(&self, value: [f64; N], out: &mut Packing) -> bool {
-        value.into_iter().all(|value| {
-            let rounded = crate::text::value::round_f32(value);
-            rounded.is_finite() && {
-                out.push(literal(f64::from(rounded), f64::from(rounded.abs())));
-                true
-            }
-        })
+    fn may_mark(&self) -> bool {
+        true
+    }
+    fn width(&self) -> usize {
+        N
+    }
+    fn pack(&self, items: &[[f64; N]]) -> Option<Numbers> {
+        items
+            .as_flattened()
+            .iter()
+            .map(|&v| {
+                let rounded = crate::text::value::round_f32(v);
+                rounded.is_finite().then_some(rounded)
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(Numbers::DirectF32)
     }
 }
 
@@ -477,19 +595,6 @@ fn unsigned_zero(value: f64) -> f64 {
         0.0
     } else {
         value
-    }
-}
-
-/// The number literal that the text of the finite `value` of `magnitude`
-/// reads as: digits only, so an exact integer, where the value is integral
-/// and written without an exponent.
-fn literal(value: f64, magnitude: f64) -> Number {
-    let plain = magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude);
-    Number {
-        float: value,
-        integer: (plain && value.fract() == 0.0)
-            .then(|| cadmpeg_core::convert::truncate_f64_to_i128(value))
-            .flatten(),
     }
 }
 
@@ -783,7 +888,7 @@ pub(super) fn identifier(name: &str) -> String {
 }
 
 /// Unique sibling names.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Names {
     taken: BTreeSet<String>,
     /// Per base, the least suffix that [`Self::unique`] has not found taken.
