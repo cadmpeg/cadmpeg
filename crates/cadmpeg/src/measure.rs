@@ -121,7 +121,9 @@ pub(crate) fn measure(
             Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
         )?;
         if let Some(report) = command.report.and_then(ReportDestination::file) {
-            report.check(command.path)?;
+            report
+                .check(command.path)
+                .map_err(crate::commands::report_destination_refused)?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
             return Err(

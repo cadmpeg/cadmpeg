@@ -992,3 +992,36 @@ fn unreadable_and_repeated_records_reach_the_dump_report() {
         assert_eq!(report_codes(&report["decode_report"]), [expected]);
     }
 }
+
+#[test]
+fn reporting_commands_write_a_failed_report_for_an_operational_error() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.cadir.json");
+    let missing = missing.to_str().unwrap();
+    for command in ["check", "measure", "diff"] {
+        let report = dir.path().join(format!("{command}-report.json"));
+        let mut arguments = vec![command, missing];
+        if command == "diff" {
+            arguments.push(missing);
+        }
+        arguments.extend(["--json", "--report", report.to_str().unwrap()]);
+        let output = Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(&arguments)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}");
+        let stdout: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+        assert_eq!(stdout["command"], command);
+        assert_eq!(stdout["status"], "failed");
+        assert!(stdout["refusal"].is_null(), "{command}");
+        assert!(
+            stdout["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("missing.cadir.json")),
+            "{command}: {stdout}"
+        );
+        let written: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        assert_eq!(written, stdout, "{command}");
+    }
+}

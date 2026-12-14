@@ -104,10 +104,10 @@ fn write_refusal<P: reporting::ReportBody>(
     }
 }
 
-/// Report any refusal returned by a command, including early admission and
-/// resource failures. A command that writes an artifact also reports an
-/// operational failure, except a refusal of the report's own destination.
-/// Report I/O cannot replace the original exit status.
+/// Report any refusal or operational failure returned by a command,
+/// including early admission and resource failures, except a refusal of the
+/// report's own destination. Report I/O cannot replace the original exit
+/// status.
 ///
 /// `dry_run` records `"dry_run": true` on a failed `--dry-run`.
 pub(crate) fn report_failure<T>(
@@ -121,10 +121,9 @@ pub(crate) fn report_failure<T>(
     result.inspect_err(|error| {
         let Some(refusal) = error.refusal() else {
             if let ApplicationError::Operational(operational) = error {
-                if matches!(command, "dump" | "convert" | "edit")
-                    && operational
-                        .downcast_ref::<ReportDestinationRefused>()
-                        .is_none()
+                if operational
+                    .downcast_ref::<ReportDestinationRefused>()
+                    .is_none()
                 {
                     let message = format!("{operational:#}");
                     write_refusal(
@@ -541,6 +540,11 @@ pub(crate) fn check_cmd(
 ) -> CommandResult<()> {
     let result = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
+        if let Some(report_file) = report_path.and_then(ReportDestination::file) {
+            report_file
+                .check(path)
+                .map_err(report_destination_refused)?;
+        }
         let loaded = loader::load_artifact_spooled(
             inputs,
             path,
@@ -799,8 +803,12 @@ pub(crate) fn diff(
     let result = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
-            report_file.check(a.path)?;
-            report_file.check(b.path)?;
+            report_file
+                .check(a.path)
+                .map_err(report_destination_refused)?;
+            report_file
+                .check(b.path)
+                .map_err(report_destination_refused)?;
         }
         let left = loader::load_artifact(inputs, a.path, &args.options(), a.forced)?;
         let right = loader::load_artifact(inputs, b.path, &args.options(), b.forced)?;
