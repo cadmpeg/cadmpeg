@@ -18,7 +18,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
+use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -67,6 +67,18 @@ impl Legacy {
     }
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct DependencyIdentities {
+    pub(super) feature_ids: Vec<String>,
+    pub(super) operation_ids: Vec<String>,
+}
+
+impl DependencyIdentities {
+    pub(super) fn is_empty(&self) -> bool {
+        self.feature_ids.is_empty() && self.operation_ids.is_empty()
+    }
+}
+
 /// One feature record, with its quantities evaluated in the preceding
 /// variable environment.
 #[derive(Debug)]
@@ -85,6 +97,7 @@ pub(super) struct Source<'a> {
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
     pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
+    pub(super) dependency_identities: DependencyIdentities,
     pub(super) derived: Option<super::derived::Captured>,
 }
 
@@ -94,6 +107,10 @@ pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
     /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
+    /// Variable names that became ambiguous at a given timeline slot.
+    pub(super) ambiguous_variables: BTreeMap<String, Option<usize>>,
+    /// External Variable Studios registered for `RefTarget::External`.
+    pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
 
 impl<'a> Source<'a> {
@@ -128,6 +145,7 @@ impl<'a> Source<'a> {
             legacy: None,
             parameters: Vec::new(),
             dependencies: BTreeMap::new(),
+            dependency_identities: DependencyIdentities::default(),
             derived: None,
         };
         for &(key, _, dimension) in quantity_roles(record) {
@@ -742,6 +760,8 @@ pub(super) fn project<'a>(
         );
         let unstated =
             sketched.unread.contains(&feature) || typed_operation && source.usage.unread();
+        let mut operation = operation;
+        attach_dependency_identities(&mut operation, &source.dependency_identities);
         designed.push(Feature {
             unstated: unstated.then_some(Unstated::Members),
             id: feature,
@@ -758,6 +778,16 @@ pub(super) fn project<'a>(
             driven_by: None,
             native_ref: None,
         });
+    }
+    for (source, feature) in sources.features.iter().zip(&designed) {
+        if let FeatureOperation::Sketch(sketch_id) = &feature.definition.operation {
+            if let Some(sketch) = ir.design.sketches.iter_mut().find(|s| s.id == *sketch_id) {
+                write_dependency_identities(
+                    &mut sketch.source_settings,
+                    &source.dependency_identities,
+                );
+            }
+        }
     }
     ir.design.features.extend(designed);
     ctx.charge_entities(
@@ -802,6 +832,26 @@ pub(super) fn project<'a>(
                 document_id: NonBlankString::new(document),
                 version: NonBlankString::new(version),
                 object: NonBlankString::new(element),
+                ..ExternalDocument::default()
+            }),
+        ));
+    }
+    for ext in &sources.external_variable_studios {
+        if ir
+            .model
+            .product_definitions
+            .iter()
+            .any(|definition| definition.id == ext.definition)
+        {
+            continue;
+        }
+        ctx.charge_entities(1, "Onshape linked variable studio")?;
+        ir.model.product_definitions.push(ProductDefinition::new(
+            ext.definition.clone(),
+            Storage::External(ExternalDocument {
+                document_id: NonBlankString::new(ext.document_id.clone()),
+                version: NonBlankString::new(ext.version_id.clone()),
+                object: NonBlankString::new(ext.element_id.clone()),
                 ..ExternalDocument::default()
             }),
         ));
@@ -864,6 +914,77 @@ pub(super) fn external_definition_id(
         &format!("{document}/{version}/{element}"),
     ))
     .map_err(|_| "the pinned Part Studio identity is invalid".into())
+}
+
+fn attach_dependency_identities(
+    operation: &mut FeatureOperation,
+    identities: &DependencyIdentities,
+) {
+    if identities.is_empty() {
+        return;
+    }
+    let settings = match operation {
+        FeatureOperation::Datum(op) => &mut op.source_settings,
+        FeatureOperation::Extrude(op) => &mut op.source_settings,
+        FeatureOperation::Revolve(op) => &mut op.source_settings,
+        FeatureOperation::Sweep(op) => &mut op.source_settings,
+        FeatureOperation::HelicalSweep(op) => &mut op.source_settings,
+        FeatureOperation::Loft(op) => &mut op.source_settings,
+        FeatureOperation::Fillet(op) => &mut op.source_settings,
+        FeatureOperation::Chamfer(op) => &mut op.source_settings,
+        FeatureOperation::Shell(op) => &mut op.source_settings,
+        FeatureOperation::Draft(op) => &mut op.source_settings,
+        FeatureOperation::Thicken(op) => &mut op.source_settings,
+        FeatureOperation::Offset(op) => &mut op.source_settings,
+        FeatureOperation::Hole(op) => &mut op.source_settings,
+        FeatureOperation::Pattern(op) => &mut op.source_settings,
+        FeatureOperation::Combine(op) => &mut op.source_settings,
+        FeatureOperation::Split(op) => &mut op.source_settings,
+        FeatureOperation::DeleteBodies(op) => &mut op.source_settings,
+        FeatureOperation::TransformBodies(op) => &mut op.source_settings,
+        FeatureOperation::MoveFaces(op) => &mut op.source_settings,
+        FeatureOperation::DeleteFaces(op) => &mut op.source_settings,
+        FeatureOperation::Extend(op) => &mut op.source_settings,
+        FeatureOperation::SheetMetal(op) => &mut op.source_settings,
+        FeatureOperation::Stored {
+            source_settings, ..
+        }
+        | FeatureOperation::Unresolved {
+            source_settings, ..
+        }
+        | FeatureOperation::Native {
+            source_settings, ..
+        } => source_settings,
+        _ => return,
+    };
+    write_dependency_identities(settings, identities);
+}
+
+fn write_dependency_identities(settings: &mut NativeOptions, identities: &DependencyIdentities) {
+    if identities.is_empty() {
+        return;
+    }
+    let text_list = |items: &[String]| -> NativeOption {
+        NativeOption::List(
+            items
+                .iter()
+                .filter_map(|item| NonBlankString::new(item.clone()))
+                .map(|text| NativeOption::Text(Dimension::Literal(text)))
+                .collect(),
+        )
+    };
+    if !identities.feature_ids.is_empty() {
+        settings.insert(
+            cadmpeg_ir::codec_name!("onshape:dependency_feature_ids"),
+            text_list(&identities.feature_ids),
+        );
+    }
+    if !identities.operation_ids.is_empty() {
+        settings.insert(
+            cadmpeg_ir::codec_name!("onshape:dependency_operation_ids"),
+            text_list(&identities.operation_ids),
+        );
+    }
 }
 
 /// Name each body that one typed feature of the first `current` timeline
@@ -1072,7 +1193,7 @@ mod tests {
         }];
         let single_sources = Sources {
             features: vec![feature_source("single", vec![body_a.clone()])],
-            unidentified: Vec::new(),
+            ..Sources::default()
         };
         single_ir.design.features = vec![unresolved_feature("single")];
         let container_id: ContainerId = id("container", "timeline").try_into().unwrap();
@@ -1167,7 +1288,7 @@ mod tests {
                 feature_source("extrude-a", vec![body_a]),
                 feature_source("extrude-b", vec![body_b]),
             ],
-            unidentified: Vec::new(),
+            ..Sources::default()
         };
 
         assign_feature_components(&mut multi_ir, &multi_sources, &root_id);
