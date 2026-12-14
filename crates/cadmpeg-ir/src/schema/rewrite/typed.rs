@@ -74,6 +74,9 @@ pub struct IdentityMap<'ctx> {
     resource_refusal: Option<ResourceLimit>,
 }
 
+/// The injective replacements of one [`IdentityMap`] that refused nothing.
+pub struct IdentityReplacements(HashMap<String, crate::ids::Identity, FastBuildHasher>);
+
 impl<'ctx> IdentityMap<'ctx> {
     /// Create the identity cache.
     pub fn new(map: impl FnMut(&str) -> Result<String, CodecError> + 'ctx) -> Self {
@@ -140,6 +143,36 @@ impl<'ctx> IdentityMap<'ctx> {
             }
         }
         result
+    }
+
+    /// The replacements this cache made, or `None` where it refused.
+    pub fn into_replacements(self) -> Option<IdentityReplacements> {
+        (self.refused.is_none() && self.resource_refusal.is_none())
+            .then_some(IdentityReplacements(self.targets))
+    }
+
+    /// Add `other`, made by the same mapping, to this cache. Returns false,
+    /// changing nothing, where a target of `other` is the target of another
+    /// source in this cache.
+    pub fn merge(&mut self, other: IdentityReplacements) -> bool {
+        let collides =
+            other
+                .0
+                .iter()
+                .any(|(source, target)| match self.targets.get(source.as_str()) {
+                    Some(known) => known != target,
+                    None => self.occupied.contains(target),
+                });
+        if collides {
+            return false;
+        }
+        for (source, target) in other.0 {
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.targets.entry(source) {
+                self.occupied.insert(target.clone());
+                entry.insert(target);
+            }
+        }
+        true
     }
 
     fn replace_identity(&mut self, source: &str) -> Result<crate::ids::Identity, CodecError> {

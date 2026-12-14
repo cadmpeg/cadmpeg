@@ -857,8 +857,51 @@ pub(super) fn project<'a>(
         ));
     }
     let current = install_scope(ir, bar, &definition).map_err(malformed)?;
+    assign_feature_components(ir, sources, &definition);
     name_bodies(ir, sources, current);
     Ok(thin_refused)
+}
+
+/// Names each feature's owning definition where the Part Studio scope spans
+/// several definitions (§5.1).
+fn assign_feature_components(
+    ir: &mut CadIr,
+    sources: &Sources<'_>,
+    root_definition: &cadmpeg_ir::ids::ProductDefinitionId,
+) {
+    let spanned: BTreeSet<String> = ir
+        .spanned_definitions(root_definition)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    if spanned.len() < 2 {
+        return;
+    }
+    let mut body_owners: BTreeMap<BodyId, cadmpeg_ir::ids::ProductDefinitionId> = BTreeMap::new();
+    for definition in &ir.model.product_definitions {
+        if spanned.contains(definition.id.as_str()) {
+            for body in &definition.bodies {
+                body_owners.insert(body.clone(), definition.id.clone());
+            }
+        }
+    }
+    for (source, feature) in sources.features.iter().zip(&mut ir.design.features) {
+        let mut owners = source
+            .outputs
+            .iter()
+            .filter_map(|body| body_owners.get(body))
+            .cloned();
+        let component = if let Some(first) = owners.next() {
+            if owners.all(|other| other == first) {
+                first
+            } else {
+                root_definition.clone()
+            }
+        } else {
+            root_definition.clone()
+        };
+        feature.component = Some(component);
+    }
 }
 
 pub(super) fn external_definition_id(
@@ -1079,4 +1122,188 @@ fn owner(
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
     Ok(stated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+    use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+    use cadmpeg_ir::design::feature::{
+        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
+    };
+    use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+    use cadmpeg_ir::design::refs::{Member, Position};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::products::{
+        ExternalDocument, ProductDefinition, ProductDefinitionKind, Storage,
+    };
+    use cadmpeg_ir::report::Severity;
+
+    fn feature_source(native: &str, outputs: Vec<BodyId>) -> Source<'static> {
+        let record = Box::leak(Box::new(cadmpeg_core::json!({
+            "featureId": native,
+            "featureType": "extrude",
+            "parameters": []
+        })));
+        let mut source = Source::read(
+            id("feature", native),
+            native,
+            record,
+            0,
+            ParameterUsage::new(record),
+            &History::default(),
+        );
+        source.outputs = outputs;
+        source
+    }
+
+    fn unresolved_feature(native: &str) -> Feature {
+        Feature {
+            id: FeatureId::mint(id("feature", native)).unwrap(),
+            name: Some(native.to_owned()),
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::Unresolved {
+                    family: OperationFamily::Extrude,
+                    native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+                    source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+                },
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: None,
+        }
+    }
+
+    #[test]
+    fn feature_component_assigns_owning_definitions_only_when_scope_spans_several() {
+        let mut single_ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let root_id: ProductDefinitionId = id("definition", "root").try_into().unwrap();
+        let body_a = single_ir.geometry.bodies[0].id.clone();
+        single_ir.model.product_definitions = vec![ProductDefinition {
+            bodies: vec![body_a.clone()],
+            ..ProductDefinition::root(root_id.clone(), ExternalDocument::default())
+        }];
+        let single_sources = Sources {
+            features: vec![feature_source("single", vec![body_a.clone()])],
+            ..Sources::default()
+        };
+        single_ir.design.features = vec![unresolved_feature("single")];
+        let container_id: ContainerId = id("container", "timeline").try_into().unwrap();
+        single_ir.design.containers.push(Container::Ordered {
+            id: container_id.clone(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(single_ir.design.features[0].id.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        single_ir.design.scopes.push(DesignScope {
+            definition: root_id.clone(),
+            roots: vec![container_id.clone()],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: vec![CurrentState {
+                at: Position::After(Member::Feature(single_ir.design.features[0].id.clone())),
+                bodies: vec![body_a.clone()],
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            }],
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+
+        assign_feature_components(&mut single_ir, &single_sources, &root_id);
+        assert_eq!(single_ir.design.features[0].component, None);
+        single_ir.finalize();
+        let single_report = cadmpeg_ir::validate::validate_neutral(&single_ir).unwrap();
+        assert!(
+            !single_report
+                .findings
+                .iter()
+                .any(|f| f.severity == Severity::Error),
+            "{:#?}",
+            single_report.findings
+        );
+
+        let mut multi_ir = single_ir.clone();
+        let mut second_body = multi_ir.geometry.bodies[0].clone();
+        second_body.id = id("body", "second").try_into().unwrap();
+        let body_b = second_body.id.clone();
+        multi_ir.geometry.bodies.push(second_body);
+        let part_a: ProductDefinitionId = id("definition", "part-a").try_into().unwrap();
+        let part_b: ProductDefinitionId = id("definition", "part-b").try_into().unwrap();
+        multi_ir.model.product_definitions = vec![
+            ProductDefinition::root(root_id.clone(), ExternalDocument::default()),
+            ProductDefinition {
+                kind: Some(ProductDefinitionKind::Part),
+                bodies: vec![body_a.clone()],
+                ..ProductDefinition::new(part_a.clone(), Storage::Embedded)
+            },
+            ProductDefinition {
+                kind: Some(ProductDefinitionKind::Part),
+                bodies: vec![body_b.clone()],
+                ..ProductDefinition::new(part_b.clone(), Storage::Embedded)
+            },
+        ];
+        multi_ir.design.features = vec![
+            unresolved_feature("sketch"),
+            unresolved_feature("extrude-a"),
+            unresolved_feature("extrude-b"),
+        ];
+        multi_ir.design.containers[0] = Container::Ordered {
+            id: container_id,
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: multi_ir
+                .design
+                .features
+                .iter()
+                .map(|f| Member::Feature(f.id.clone()))
+                .collect(),
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        };
+        multi_ir.design.scopes[0].current[0] = CurrentState {
+            at: Position::After(Member::Feature(multi_ir.design.features[2].id.clone())),
+            bodies: vec![body_a.clone(), body_b.clone()],
+            poses: BTreeMap::new(),
+            status: EvaluationStatus::Current,
+            native_ref: None,
+        };
+        let multi_sources = Sources {
+            features: vec![
+                feature_source("sketch", Vec::new()),
+                feature_source("extrude-a", vec![body_a]),
+                feature_source("extrude-b", vec![body_b]),
+            ],
+            ..Sources::default()
+        };
+
+        assign_feature_components(&mut multi_ir, &multi_sources, &root_id);
+        assert_eq!(multi_ir.design.features[0].component, Some(root_id));
+        assert_eq!(multi_ir.design.features[1].component, Some(part_a));
+        assert_eq!(multi_ir.design.features[2].component, Some(part_b));
+        multi_ir.finalize();
+        let multi_report = cadmpeg_ir::validate::validate_neutral(&multi_ir).unwrap();
+        assert!(
+            !multi_report
+                .findings
+                .iter()
+                .any(|f| f.severity == Severity::Error),
+            "{:#?}",
+            multi_report.findings
+        );
+    }
 }

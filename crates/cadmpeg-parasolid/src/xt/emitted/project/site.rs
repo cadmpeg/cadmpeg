@@ -1743,7 +1743,7 @@ fn solve_blend_faces(
                     None => return Ok((None, Some(unsolved(sections)))),
                 }
             };
-            let allowed = branch.min(edge_allowance + fitted);
+            let allowed = branch.min(edge_allowance + fitted).min(1.0e-4);
             covered.extend_from_slice(&vertices);
             let issue = if ReplaySolves::covers(solves, ctx, &cache, spine, &covered, allowed)?
                 == Some(false)

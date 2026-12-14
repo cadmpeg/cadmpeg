@@ -1,16 +1,18 @@
 # jq recipes for CADIR documents
 
-Use `cadmpeg query` first:
+Prefer `cadmpeg query` before dropping down to `jq`; see the [CLI README](../crates/cadmpeg/README.md) for full usage details.
 
-- `query summary FILE`: identifies the artifact kind.
-- `query counts FILE`: lists present arenas.
-- `query item FILE ARENA [ID...] [--where PATH=VALUE ...] [--head N] [--fields a,b.c]`: fetches records or projects TSV columns. `--where` is typed equality and runs before `--head`. A missing field matches nothing, including `null`.
-- `query group FILE ARENA --by PATH [--where PATH=VALUE ...]`: counts records by the value at `PATH`.
-- `query schema file FILE ARENA`: prints inferred paths (`relation=ref|refs` marks `--follow` paths and join keys).
-- `query graph FILE ARENA [ID...] [--hops N] [--follow PATH,...] [--reverse]`: traverses ID references.
-- `query join FILE LEFT RIGHT --left-key PATH --right-key PATH`: joins two arenas.
+| Subcommand | Purpose | Notes |
+| --- | --- | --- |
+| `query summary FILE` | Identifies the artifact kind | Summarizes a document, report, or sidecar. |
+| `query counts FILE` | Lists present arenas | Reports entity counts per arena. |
+| `query item FILE ARENA [ID...] [--where PATH=VALUE ...] [--head N] [--fields a,b.c]` | Fetches records or projects TSV columns | `--where` uses typed equality and runs before `--head`; missing fields match nothing, including `null`. |
+| `query group FILE ARENA --by PATH [--where PATH=VALUE ...]` | Counts records by the value at `PATH` | Supports `--where` filtering. |
+| `query schema file FILE ARENA` | Prints inferred paths | Marks `--follow` paths and join keys with `relation=ref\|refs`. |
+| `query graph FILE ARENA [ID...] [--hops N] [--follow PATH,...] [--reverse]` | Traverses ID references | Walks forward or reverse across arenas. |
+| `query join FILE LEFT RIGHT --left-key PATH --right-key PATH` | Joins two arenas | Matches records on `PATH` keys. |
 
-Use `jq` for comparisons other than equality and for aggregations `query group` does not cover.
+Use `jq` for comparisons other than equality and for aggregations that `query group` does not cover.
 
 ## Common `cadmpeg query` commands
 
@@ -42,7 +44,7 @@ cadmpeg query graph doc.json geometry.faces FACE_ID --reverse --hops 1
 
 ## jq ground rules
 
-- Optional fields are omitted when unset; lists, maps, and sets are always present (even when empty). Guard optional fields with `(.name // "")` or `(.ends.start // empty)`.
+- Optional fields are omitted when unset, whereas lists, maps, and sets are always present (even when empty). Guard optional fields with `(.name // "")` or `(.ends.start // empty)`.
 - `|` binds looser than `,`. Parenthesize piped expressions inside arrays or objects: `[(.faces | length), (.edges | length)]`.
 - Bind the root document early (`. as $doc`); inside `select(...)` or nested streams, `.` changes scope.
 - Put multi-line programs in a file and run `jq -f prog.jq doc.json` to avoid shell quoting bugs.
@@ -65,7 +67,7 @@ jq -f face-surfaces.jq doc.json
 | @tsv
 ```
 
-`INDEX(stream; key_expr)` builds `{key: record}` in one pass; `// "absent"` keeps dangling IDs visible.
+`INDEX(stream; key_expr)` builds `{key: record}` in one pass; `// "absent"` leaves dangling IDs visible.
 
 ## Recipe: group children under a parent
 
