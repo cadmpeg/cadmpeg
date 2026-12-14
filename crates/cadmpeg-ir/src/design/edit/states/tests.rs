@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::strings::string_values;
-use super::{ids, reached};
+use super::{ids, reach_in_blocks, reached};
 use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::schema::ArenaRecord;
@@ -348,11 +348,13 @@ fn the_typed_reach_is_the_reach_through_string_values() {
         let mut sets: Vec<Vec<BodyId>> = bodies.iter().map(|body| vec![body.clone()]).collect();
         sets.extend([Vec::new(), bodies.clone()]);
         for set in sets {
-            assert_eq!(
-                reached(topology, &set).unwrap(),
-                string_reach(topology, &set),
-                "{set:?}"
-            );
+            let expected = string_reach(topology, &set);
+            assert_eq!(reached(topology, &set).unwrap(), expected, "{set:?}");
+            for block in [1, 2, 3] {
+                let reach = reach_in_blocks(topology, &set, block).unwrap();
+                let held: BTreeSet<String> = reach.held.iter().map(|id| (*id).to_owned()).collect();
+                assert_eq!(held, expected, "{set:?} in blocks of {block}");
+            }
             compared += 1;
         }
     }

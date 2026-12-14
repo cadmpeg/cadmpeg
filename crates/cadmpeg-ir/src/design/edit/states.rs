@@ -306,8 +306,18 @@ reaching!(
 /// its typed reference fields hold other than its own; of several records
 /// of one id, the last in arena order names for it.
 fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, EditError> {
+    reach_in_blocks(topology, bodies, REACH_BLOCK)
+}
+
+/// [`reach`], reading the names of `block` records in each task.
+fn reach_in_blocks<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+    block: usize,
+) -> Result<Reach<'t>, EditError> {
     struct Indexed<'t> {
-        record: &'t dyn Reaching,
+        id: &'t str,
+        record: &'t (dyn Reaching + Sync),
         parent: Option<&'t str>,
     }
     let mut count = 0;
@@ -317,22 +327,29 @@ fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, Edi
         };
     }
     topology_arenas!(count);
-    let mut records: HashMap<&str, Indexed<'t>, FastBuildHasher> =
+    let mut slots: HashMap<&str, usize, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
+    let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
     // The parent pointers of records that a later record of the same id
-    // replaced in `records`.
+    // replaced in `slots`.
     let mut replaced: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
-    let mut index = |id: &'t str, record: &'t dyn Reaching| {
-        if let Some(Indexed {
-            parent: Some(old), ..
-        }) = records.insert(
+    let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| {
+        let entry = Indexed {
             id,
-            Indexed {
-                record,
-                parent: record.parent(),
-            },
-        ) {
-            replaced.insert((id, old));
+            record,
+            parent: record.parent(),
+        };
+        match slots.entry(id) {
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                let old = std::mem::replace(&mut indexed[*slot.get()], entry);
+                if let Some(old) = old.parent {
+                    replaced.insert((id, old));
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(indexed.len());
+                indexed.push(entry);
+            }
         }
     };
     macro_rules! index {
@@ -359,14 +376,53 @@ fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, Edi
     adopt!(faces, shell);
     adopt!(loops, face);
     adopt!(coedges, owner_loop);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default())
-            .map_err(malformed)?;
+    let blocks = indexed.chunks(block).collect::<Vec<_>>();
+    let named = |block: &[Indexed<'t>]| -> Named<'t> {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let session = || DecodeContext::from_root_bytes(&[], &arena, &policy).map(|(ctx, _)| ctx);
+        let mut ctx = session()?;
+        let mut ends = Vec::with_capacity(block.len());
+        let mut names = Vec::new();
+        let mut failed = Vec::new();
+        for (at, Indexed { id, record, parent }) in block.iter().enumerate() {
+            let visited = record.names(&ctx, &mut |text| {
+                if let Some((&named, _)) = slots.get_key_value(text) {
+                    if *parent != Some(named) && !replaced.contains(&(*id, named)) {
+                        names.push(named);
+                    }
+                }
+                Ok(())
+            });
+            if let Err(error) = visited {
+                failed.push((at, error));
+                // A refusal fuses the session; the next record reads in a new one.
+                ctx = session()?;
+            }
+            ends.push(names.len());
+        }
+        Ok(NamedBlock {
+            ends,
+            names,
+            failed,
+        })
+    };
+    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+        blocks.len(),
+        |at| named(blocks[at]),
+        || Some(()),
+        |(), at| named(blocks[at]),
+    );
+    let named = ordered
+        .serial
+        .into_iter()
+        .chain(ordered.parallel)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(malformed)?;
     let mut held = HashSet::with_capacity_and_hasher(count, FastBuildHasher::default());
     let mut stack: Vec<&str> = bodies
         .iter()
-        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
+        .filter_map(|body| slots.get_key_value(body.as_str()).map(|(id, _)| *id))
         .collect();
     while let Some(id) = stack.pop() {
         if !held.insert(id) {
@@ -375,23 +431,33 @@ fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, Edi
         if let Some(items) = children.get(id) {
             stack.extend(items);
         }
-        let Indexed { record, parent } = &records[id];
-        record
-            .names(&ctx, &mut |text| {
-                if let Some((&named, _)) = records.get_key_value(text) {
-                    if *parent != Some(named) && !replaced.contains(&(id, named)) {
-                        stack.push(named);
-                    }
-                }
-                Ok(())
-            })
-            .map_err(malformed)?;
+        let slot = slots[id];
+        let (names, at) = (&named[slot / block], slot % block);
+        if let Some((_, error)) = names.failed.iter().find(|(failed, _)| *failed == at) {
+            return Err(malformed(error));
+        }
+        let start = at.checked_sub(1).map_or(0, |before| names.ends[before]);
+        stack.extend(&names.names[start..names.ends[at]]);
     }
     Ok(Reach {
-        whole: held.len() == records.len(),
+        whole: held.len() == slots.len(),
         held,
     })
 }
+
+/// Records of the reach index whose names one task reads.
+const REACH_BLOCK: usize = 4096;
+
+/// The ids each record of one block of the reach index names, in record
+/// order: the names of record `at` end at `ends[at]`. `failed` holds the
+/// records whose names could not be read.
+struct NamedBlock<'t> {
+    ends: Vec<usize>,
+    names: Vec<&'t str>,
+    failed: Vec<(usize, CodecError)>,
+}
+
+type Named<'t> = Result<NamedBlock<'t>, CodecError>;
 
 /// The ids some bodies reach.
 struct Reach<'t> {
