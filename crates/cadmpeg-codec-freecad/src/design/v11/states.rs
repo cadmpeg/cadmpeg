@@ -1148,10 +1148,10 @@ impl Base {
             .scopes
             .first()
             .ok_or_else(|| CodecError::malformed("missing design scope"))?;
-        let state = ir
-            .resolved_current_state(&scope.definition, &at)
-            .map_err(CodecError::malformed)?;
-        let mut records = state.records().clone();
+        let mut records = ir
+            .resolved_current_state_view(&scope.definition, &at)
+            .map_err(CodecError::malformed)?
+            .into_records();
         records.finalize();
         Ok(Self {
             reference: StateBase::Current(at),

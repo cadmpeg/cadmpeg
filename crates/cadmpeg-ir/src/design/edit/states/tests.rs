@@ -242,3 +242,119 @@ fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() 
     );
     assert_eq!(reached(&topology, &[cube, copy]).unwrap(), ids(&topology));
 }
+
+/// The ids `bodies` reach where a record names each string value of its
+/// JSON rendering that is another record's id, other than a reference to
+/// its parent.
+fn string_reach(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
+    use cadmpeg_core::serde_erase::ErasedSerialize;
+    use std::collections::{HashMap, HashSet};
+
+    let mut records: HashMap<&str, &dyn ErasedSerialize> = HashMap::new();
+    macro_rules! index {
+        ($($field:ident $arm:ident),*) => {
+            $(for record in &topology.$field {
+                records.insert(record.record_identity(), record);
+            })*
+        };
+    }
+    topology_arenas!(index);
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut parents: HashSet<(&str, &str)> = HashSet::new();
+    macro_rules! adopt {
+        ($arena:ident, $parent:ident) => {
+            for record in &topology.$arena {
+                children
+                    .entry(record.$parent.as_str())
+                    .or_default()
+                    .push(record.id.as_str());
+                parents.insert((record.id.as_str(), record.$parent.as_str()));
+            }
+        };
+    }
+    adopt!(regions, body);
+    adopt!(shells, region);
+    adopt!(faces, shell);
+    adopt!(loops, face);
+    adopt!(coedges, owner_loop);
+    let mut held = BTreeSet::new();
+    let mut stack: Vec<&str> = bodies
+        .iter()
+        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
+        .collect();
+    while let Some(id) = stack.pop() {
+        if !held.insert(id.to_owned()) {
+            continue;
+        }
+        if let Some(items) = children.get(id) {
+            stack.extend(items);
+        }
+        string_values(records[id], &mut |text| {
+            if text != id {
+                if let Some((&named, _)) = records.get_key_value(text) {
+                    if !parents.contains(&(id, named)) {
+                        stack.push(named);
+                    }
+                }
+            }
+        })
+        .unwrap();
+    }
+    held
+}
+
+/// `topology` with every id that `rename` maps rewritten, through the JSON
+/// rendering.
+fn renamed(topology: &Topology, rename: impl Fn(&str) -> Option<String>) -> Topology {
+    let mut text = serde_json::to_string(topology).unwrap();
+    for id in ids(topology) {
+        if let Some(to) = rename(&id) {
+            let quoted = serde_json::to_string(&id).unwrap();
+            text = text.replace(&quoted, &serde_json::to_string(&to).unwrap());
+        }
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn the_typed_reach_is_the_reach_through_string_values() {
+    let (mut crossed, _) = two_cubes();
+    let named = crossed.coedges[0].clone();
+    let partner = copied(named.id.as_str());
+    crossed
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id.as_str() == partner)
+        .unwrap()
+        .radial_next = named.id.clone();
+    // A coedge of the cube shares its id with a face of the copy and its
+    // loop with the copy's shell: the last record of an id names for it,
+    // and each record of an id keeps its parent pointer out of the walk.
+    let (shared, _) = two_cubes();
+    let face = copied(shared.faces[0].id.as_str());
+    let shell = copied(shared.shells[0].id.as_str());
+    let coedge = shared.coedges[0].id.as_str().to_owned();
+    let owner_loop = shared.coedges[0].owner_loop.as_str().to_owned();
+    let shared = renamed(&shared, |id| {
+        (id == face)
+            .then(|| coedge.clone())
+            .or_else(|| (id == shell).then(|| owner_loop.clone()))
+    });
+    let mut topologies = examples();
+    topologies.extend([crossed, shared]);
+    let mut compared = 0;
+    for topology in &topologies {
+        let bodies: Vec<BodyId> = topology.bodies.iter().map(|body| body.id.clone()).collect();
+        let mut sets: Vec<Vec<BodyId>> = bodies.iter().map(|body| vec![body.clone()]).collect();
+        sets.extend([Vec::new(), bodies.clone()]);
+        for set in sets {
+            assert_eq!(
+                reached(topology, &set).unwrap(),
+                string_reach(topology, &set),
+                "{set:?}"
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared >= 8);
+}
