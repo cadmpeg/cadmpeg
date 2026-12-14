@@ -46,7 +46,7 @@ pub(super) fn type_family(guid: &str) -> Family {
 pub(super) fn family(kind: &Kind) -> Family {
     let family = match kind {
         Kind::Sketch => OperationFamily::Sketch,
-        Kind::Assemble | Kind::AsBuilt => OperationFamily::Joint,
+        Kind::Assemble | Kind::AsBuilt | Kind::GeometricRelationship => OperationFamily::Joint,
         Kind::ComponentInsert | Kind::DerivedInstance => OperationFamily::Place,
         Kind::Extrude => OperationFamily::Extrude,
         Kind::Revolve => OperationFamily::Revolve,
@@ -106,7 +106,6 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Modify
         | Kind::OffsetFaces
         | Kind::MotionLink
-        | Kind::GeometricRelationship
         | Kind::CopyPaste
         | Kind::CopyPasteBodies
         | Kind::BaseFeature

@@ -13,14 +13,17 @@
 use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
-use crate::canonical::column::Column;
+use crate::canonical::column::{span_basis_table, Column, SpanBasis};
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
-use crate::quadrature::{integrate, Target};
+use crate::quadrature::{
+    gauss_kronrod_nodes, integrate, integrate_gk7, integrate_gk7_panels, integrate_panels,
+    nodes_gk7, Target, NODES, NODES_GK7,
+};
 use crate::reason::UnavailableReason;
 use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
-use crate::tolerance::QUADRATURE_ACCEPTANCE_RELATIVE;
+use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, QUADRATURE_ACCEPTANCE_RELATIVE};
 
 /// An area and its quadrature error estimate.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +63,35 @@ pub(crate) fn loop_integral(
         return generic_loop_integral(eval, chart, resolved, base, scale);
     }
     cut_loop_integral(eval, chart, resolved, base, None, scale)
+}
+
+/// Loop integral for sign and non-degeneracy classification only. Uses a
+/// certified coarse G3/K7 pass on generic charts and falls back to exact
+/// [`loop_integral`] whenever the result is uncertain. Returns `(integral, exact)`.
+pub(crate) fn loop_integral_for_classification(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedLoop<'_>,
+    base: f64,
+    scale: f64,
+) -> Measure<(LoopIntegral, bool)> {
+    if matches!(
+        chart,
+        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
+    ) || chart.elliptic()
+    {
+        if let Some(coarse) = generic_loop_integral_coarse(eval, chart, resolved, base, scale)? {
+            return Ok((coarse, false));
+        }
+        return Ok((
+            generic_loop_integral(eval, chart, resolved, base, scale)?,
+            true,
+        ));
+    }
+    Ok((
+        cut_loop_integral(eval, chart, resolved, base, None, scale)?,
+        true,
+    ))
 }
 
 /// A loop's cut: the period its pieces' `v` is taken modulo, from `base`,
@@ -297,6 +329,66 @@ fn accept(error: f64, scale: f64) -> Measure<()> {
     Ok(())
 }
 
+fn chart_span_bases(chart: &Chart<'_>, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
+    let Chart::Nurbs(nurbs) = chart else {
+        return None;
+    };
+    if nurbs.evaluation.is_some() || nurbs.column_offset.is_some() {
+        return None;
+    }
+    if along_u {
+        let degree = usize::try_from(nurbs.surface.u_degree()).ok()?;
+        span_basis_table(
+            nurbs.surface.u_knots().as_slice(),
+            degree,
+            nurbs.surface.u_count(),
+        )
+    } else {
+        let degree = usize::try_from(nurbs.surface.v_degree()).ok()?;
+        span_basis_table(
+            nurbs.surface.v_knots().as_slice(),
+            degree,
+            nurbs.surface.v_count(),
+        )
+    }
+}
+
+fn eval_gk15_normals(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    a: f64,
+    b: f64,
+) -> Measure<[[f64; 1]; NODES]> {
+    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
+    let xs = gauss_kronrod_nodes(a, b);
+    if let Some(norms) = column.sample_span_normals_norm::<NODES>(eval, &xs)? {
+        return Ok(norms.map(|n| [n]));
+    }
+    let mut out = [[0.0; 1]; NODES];
+    for idx in FALLBACK_ORDER {
+        out[idx] = [column.normal(eval, xs[idx])?.norm()];
+    }
+    Ok(out)
+}
+
+fn eval_gk7_normals(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    a: f64,
+    b: f64,
+) -> Measure<[[f64; 1]; NODES_GK7]> {
+    const FALLBACK_ORDER: [usize; NODES_GK7] = [3, 0, 6, 1, 5, 2, 4];
+    let xs = nodes_gk7(a, b);
+    if let Some(norms) = column.sample_span_normals_norm::<NODES_GK7>(eval, &xs)? {
+        return Ok(norms.map(|n| [n]));
+    }
+    let mut out = [[0.0; 1]; NODES_GK7];
+    for idx in FALLBACK_ORDER {
+        out[idx] = [column.normal(eval, xs[idx])?.norm()];
+    }
+    Ok(out)
+}
+
 /// `∫_from^to |N(u, s)| ds` along a `v`-isoline and its error estimate.
 fn inner(
     eval: &Eval<'_, '_>,
@@ -304,8 +396,9 @@ fn inner(
     u: f64,
     [from, to]: [f64; 2],
     scale: f64,
+    span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<(f64, f64)> {
-    let column = Column::new(eval, chart, u)?;
+    let column = Column::new_with_bases(eval, chart, u, span_bases)?;
     if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok((value, error));
     }
@@ -314,10 +407,10 @@ fn inner(
         _ => (Vec::new(), 1.0),
     };
     let mut charge = |units| eval.charge(units);
-    let mut density = |s: f64| -> Measure<[f64; 1]> { Ok([column.normal(eval, s)?.norm()]) };
-    let integral = integrate(
+    let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, &column, a, b);
+    let integral = integrate_panels(
         &mut charge,
-        &mut density,
+        &mut eval_panel,
         from,
         to,
         &breaks,
@@ -341,8 +434,9 @@ fn inner_across(
     v: f64,
     [from, to]: [f64; 2],
     scale: f64,
+    span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<(f64, f64)> {
-    let row = Column::across(eval, chart, v)?;
+    let row = Column::across_with_bases(eval, chart, v, span_bases)?;
     if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok((value, error));
     }
@@ -351,10 +445,10 @@ fn inner_across(
         _ => (Vec::new(), 1.0),
     };
     let mut charge = |units| eval.charge(units);
-    let mut density = |s: f64| -> Measure<[f64; 1]> { Ok([row.normal(eval, s)?.norm()]) };
-    let integral = integrate(
+    let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, &row, a, b);
+    let integral = integrate_panels(
         &mut charge,
-        &mut density,
+        &mut eval_panel,
         from,
         to,
         &breaks,
@@ -382,6 +476,8 @@ fn generic_loop_integral(
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
+    let span_bases = chart_span_bases(chart, along_u.is_some());
+    let bases = span_bases.as_deref();
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
     let mut swept = 0.0_f64;
@@ -394,14 +490,20 @@ fn generic_loop_integral(
                     return Ok([0.0, 0.0, swept]);
                 }
                 let (row, row_error) =
-                    inner_across(eval, chart, sample.uv[1], [u0, sample.uv[0]], scale)?;
+                    inner_across(eval, chart, sample.uv[1], [u0, sample.uv[0]], scale, bases)?;
                 return Ok([row * sample.duv[1], row_error * sample.duv[1].abs(), swept]);
             }
             if sample.duv[0] == 0.0 {
                 return Ok([0.0, 0.0, swept]);
             }
-            let (column, column_error) =
-                inner(eval, chart, sample.uv[0], [base, sample.uv[1]], scale)?;
+            let (column, column_error) = inner(
+                eval,
+                chart,
+                sample.uv[0],
+                [base, sample.uv[1]],
+                scale,
+                bases,
+            )?;
             Ok([
                 -column * sample.duv[0],
                 column_error * sample.duv[0].abs(),
@@ -430,10 +532,10 @@ fn generic_loop_integral(
             + crease_shift(eval, chart, piece, |t| density(t).map(|[value, ..]| value))?
             + match along_u {
                 Some(u0) => bridge.ends(1, |[u, v]| {
-                    inner_across(eval, chart, v, [u0, u], scale).map(|(row, _)| row)
+                    inner_across(eval, chart, v, [u0, u], scale, bases).map(|(row, _)| row)
                 })?,
                 None => bridge.ends(0, |[u, v]| {
-                    inner(eval, chart, u, [base, v], scale).map(|(column, _)| column)
+                    inner(eval, chart, u, [base, v], scale, bases).map(|(column, _)| column)
                 })?,
             };
     }
@@ -443,6 +545,202 @@ fn generic_loop_integral(
         error: error + settled(swept)?,
         base,
     })
+}
+
+const COARSE_OUTER_PANELS: usize = 32;
+const COARSE_INNER_PANELS: usize = 32;
+const COARSE_OUTER_RELATIVE: f64 = 1.0e-2;
+const COARSE_INNER_RELATIVE: f64 = 1.0e-3;
+
+fn inner_coarse(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    u: f64,
+    [from, to]: [f64; 2],
+    scale: f64,
+    span_bases: Option<&[Option<SpanBasis>]>,
+) -> Measure<Option<(f64, f64)>> {
+    let column = Column::new_with_bases(eval, chart, u, span_bases)?;
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok(Some((value, error)));
+    }
+    let (breaks, width) = match chart {
+        Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
+        _ => (Vec::new(), 1.0),
+    };
+    let mut charge = |units| eval.charge(units);
+    let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, &column, a, b);
+    let integral = integrate_gk7_panels(
+        &mut charge,
+        &mut eval_panel,
+        from,
+        to,
+        &breaks,
+        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
+        COARSE_INNER_PANELS,
+    )?;
+    Ok(integral
+        .converged
+        .then_some((integral.value[0], integral.error[0])))
+}
+
+fn inner_across_coarse(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    v: f64,
+    [from, to]: [f64; 2],
+    scale: f64,
+    span_bases: Option<&[Option<SpanBasis>]>,
+) -> Measure<Option<(f64, f64)>> {
+    let row = Column::across_with_bases(eval, chart, v, span_bases)?;
+    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok(Some((value, error)));
+    }
+    let (breaks, width) = match chart {
+        Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
+        _ => (Vec::new(), 1.0),
+    };
+    let mut charge = |units| eval.charge(units);
+    let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, &row, a, b);
+    let integral = integrate_gk7_panels(
+        &mut charge,
+        &mut eval_panel,
+        from,
+        to,
+        &breaks,
+        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
+        COARSE_INNER_PANELS,
+    )?;
+    Ok(integral
+        .converged
+        .then_some((integral.value[0], integral.error[0])))
+}
+
+fn generic_loop_integral_coarse(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedLoop<'_>,
+    base: f64,
+    scale: f64,
+) -> Measure<Option<LoopIntegral>> {
+    let target = Target::outer([scale * scale; 3])
+        .with_relative(COARSE_OUTER_RELATIVE)
+        .with_active([true, true, false]);
+    let along_u = match chart {
+        Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
+        _ => None,
+    };
+    let span_bases = chart_span_bases(chart, along_u.is_some());
+    let bases = span_bases.as_deref();
+    let mut value = 0.0_f64;
+    let mut error = 0.0_f64;
+    let mut swept = 0.0_f64;
+    for (position, piece) in resolved.pieces.iter().enumerate() {
+        let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
+        let uncertain = std::cell::Cell::new(false);
+        let node = |t: f64, sample: Sample| -> Measure<[f64; 3]> {
+            if uncertain.get() {
+                return Ok([0.0; 3]);
+            }
+            let swept = bridge.swept(eval, chart, t, sample.uv, sample.swept)?;
+            if let Some(u0) = along_u {
+                if sample.duv[1] == 0.0 {
+                    return Ok([0.0, 0.0, swept]);
+                }
+                let Some((row, row_error)) = inner_across_coarse(
+                    eval,
+                    chart,
+                    sample.uv[1],
+                    [u0, sample.uv[0]],
+                    scale,
+                    bases,
+                )?
+                else {
+                    uncertain.set(true);
+                    return Ok([0.0; 3]);
+                };
+                return Ok([row * sample.duv[1], row_error * sample.duv[1].abs(), swept]);
+            }
+            if sample.duv[0] == 0.0 {
+                return Ok([0.0, 0.0, swept]);
+            }
+            let Some((column, column_error)) = inner_coarse(
+                eval,
+                chart,
+                sample.uv[0],
+                [base, sample.uv[1]],
+                scale,
+                bases,
+            )?
+            else {
+                uncertain.set(true);
+                return Ok([0.0; 3]);
+            };
+            Ok([
+                -column * sample.duv[0],
+                column_error * sample.duv[0].abs(),
+                swept,
+            ])
+        };
+        let breaks = crate::flux::outer_breaks(eval, chart, piece)?;
+        if breaks.len() >= COARSE_OUTER_PANELS {
+            return Ok(None);
+        }
+        let mut charge = |units| eval.charge(units);
+        let mut integrand = |t: f64| node(t, piece.sample(eval, chart, t)?);
+        let integral = integrate_gk7(
+            &mut charge,
+            &mut integrand,
+            piece.t0,
+            piece.t1,
+            &breaks,
+            target,
+            COARSE_OUTER_PANELS,
+        )?;
+        if uncertain.get() || !integral.converged {
+            return Ok(None);
+        }
+        let shift = crease_shift(eval, chart, piece, |t| {
+            node(t, piece.sample(eval, chart, t)?).map(|[v, ..]| v)
+        })?;
+        if uncertain.get() {
+            return Ok(None);
+        }
+        let ends = match along_u {
+            Some(u0) => bridge.ends(1, |[u, v]| {
+                let Some((row, row_err)) =
+                    inner_across_coarse(eval, chart, v, [u0, u], scale, bases)?
+                else {
+                    uncertain.set(true);
+                    return Ok(0.0);
+                };
+                Ok(row.abs() + row_err)
+            })?,
+            None => bridge.ends(0, |[u, v]| {
+                let Some((col, col_err)) = inner_coarse(eval, chart, u, [base, v], scale, bases)?
+                else {
+                    uncertain.set(true);
+                    return Ok(0.0);
+                };
+                Ok(col.abs() + col_err)
+            })?,
+        };
+        if uncertain.get() {
+            return Ok(None);
+        }
+        value += integral.value[0];
+        error += integral.error[0] + integral.value[1].abs();
+        swept += integral.value[2].abs() + shift + ends;
+    }
+    let total_error = error + swept;
+    let threshold = LOOP_DEGENERATE_RELATIVE_AREA * scale * scale;
+    let certified =
+        value.is_finite() && total_error.is_finite() && value.abs() > 4.0 * total_error + threshold;
+    Ok(certified.then_some(LoopIntegral {
+        value,
+        error: total_error,
+        base,
+    }))
 }
 
 /// The area of a chart's whole domain, `∫∫ |N| du dv`: closed forms on a
@@ -462,9 +760,11 @@ pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) ->
         ));
     };
     let [[u0, u1], v] = nurbs.domain;
+    let span_bases = chart_span_bases(chart, false);
+    let bases = span_bases.as_deref();
     let mut charge = |units| eval.charge(units);
     let mut integrand = |u: f64| -> Measure<[f64; 2]> {
-        let (column, column_error) = inner(eval, chart, u, v, scale)?;
+        let (column, column_error) = inner(eval, chart, u, v, scale, bases)?;
         Ok([column, column_error])
     };
     let integral = integrate(
@@ -514,6 +814,7 @@ pub(crate) fn region_area(
             Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
         ) || chart.elliptic())
             && resolved.net_shift[0] != 0
+            || !shape.integral_exact
         {
             loop_integral(eval, chart, resolved, region.base, scale)?
         } else {
@@ -656,5 +957,170 @@ mod tests {
         // The ellipse perimeter is 8 E(3/4), with E the complete elliptic integral.
         let expected = 3.0 * 9.688_448_220_547_675;
         assert!((area.value - expected).abs() <= area.error + 1.0e-9);
+    }
+
+    #[test]
+    fn loop_integral_for_classification_matches_exact_sign_and_degeneracy() {
+        use super::loop_integral_for_classification;
+        use crate::canonical::placement::Placement;
+        use crate::canonical::surface::NurbsChart;
+        use crate::test_support::builders::Builder;
+        use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        let mut builder = Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        let x = f64::from(i) * 2.0;
+                        let y = f64::from(j) * 2.0;
+                        let z = 0.8 * (x * 0.7).sin() * (y * 0.5).cos();
+                        ([x, y, z], 1.0 + 0.1 * f64::from((i + j) % 3))
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = builder.nurbs(
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        builder.face(&patch, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("a NURBS surface");
+        };
+        let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).expect("chart"));
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 28);
+        let work = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &work,
+        };
+
+        let make_loop = |corners: &[[f64; 2]]| ResolvedLoop {
+            kind: LoopKind::Ring,
+            pieces: (0..corners.len())
+                .map(|i| {
+                    Piece::segment(
+                        corners[i],
+                        corners[(i + 1) % corners.len()],
+                        Point3::new(0.0, 0.0, 0.0),
+                        false,
+                    )
+                })
+                .collect(),
+            net_shift: [0, 0],
+            max_gap: 0.0,
+            off_surface: 0.0,
+            deviations: Vec::new(),
+            directed: true,
+            pcurve_order: Vec::new(),
+        };
+
+        let degenerate =
+            |val: f64, diag: f64| val.abs() <= LOOP_DEGENERATE_RELATIVE_AREA * diag * diag;
+
+        // 1. CCW and CW smooth loops: coarse certifies without exact fallback.
+        let ccw = make_loop(&[[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]);
+        let cw = make_loop(&[[0.1, 0.1], [0.1, 0.9], [0.9, 0.9], [0.9, 0.1]]);
+        for (lp, expect_pos) in [(&ccw, true), (&cw, false)] {
+            let scale = 8.0;
+            let exact = loop_integral(&eval, &chart, lp, 0.1, scale).expect("exact");
+            let (cls, used_exact) =
+                loop_integral_for_classification(&eval, &chart, lp, 0.1, scale).expect("cls");
+            assert!(
+                !used_exact,
+                "smooth non-degenerate loop should certify coarse"
+            );
+            assert_eq!(cls.value > 0.0, expect_pos);
+            assert_eq!(cls.value > 0.0, exact.value > 0.0);
+            assert_eq!(degenerate(cls.value, scale), degenerate(exact.value, scale));
+        }
+
+        // 2. Near-degenerate sliver loops (~1e-13 * diag^2 and ~1e-11 * diag^2):
+        //    below threshold must fall back to exact; above threshold matches sign and non-degeneracy.
+        let sliver_below = make_loop(&[
+            [0.2, 0.2],
+            [0.8, 0.2],
+            [0.8, 0.2 + 1.0e-13],
+            [0.2, 0.2 + 1.0e-13],
+        ]);
+        let exact_below = loop_integral(&eval, &chart, &sliver_below, 0.2, 6.0).expect("exact");
+        let (cls_below, used_exact_below) =
+            loop_integral_for_classification(&eval, &chart, &sliver_below, 0.2, 6.0).expect("cls");
+        assert!(
+            used_exact_below,
+            "below-threshold sliver must fall back to exact"
+        );
+        assert_eq!(cls_below.value.to_bits(), exact_below.value.to_bits());
+        assert!(degenerate(cls_below.value, 6.0));
+
+        let sliver_above = make_loop(&[
+            [0.2, 0.2],
+            [0.8, 0.2],
+            [0.8, 0.2 + 1.0e-11],
+            [0.2, 0.2 + 1.0e-11],
+        ]);
+        let exact_above = loop_integral(&eval, &chart, &sliver_above, 0.2, 6.0).expect("exact");
+        let (cls_above, used_exact_above) =
+            loop_integral_for_classification(&eval, &chart, &sliver_above, 0.2, 6.0).expect("cls");
+        assert_eq!(cls_above.value > 0.0, exact_above.value > 0.0);
+        assert_eq!(
+            degenerate(cls_above.value, 6.0),
+            degenerate(exact_above.value, 6.0)
+        );
+        if used_exact_above {
+            assert_eq!(cls_above.value.to_bits(), exact_above.value.to_bits());
+        }
+
+        // 3. Symmetric self-intersecting bowtie on a flat NURBS surface: exact cancellation
+        //    must fail the coarse certificate and fall back to exact.
+        let mut flat_builder = Builder::new();
+        let flat_rows: Vec<Vec<([f64; 3], f64)>> = (0..2)
+            .map(|i| {
+                (0..2)
+                    .map(|j| ([f64::from(i) * 6.0, f64::from(j) * 6.0, 0.0], 1.0))
+                    .collect()
+            })
+            .collect();
+        let flat_patch = flat_builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &flat_rows,
+        );
+        flat_builder.face(&flat_patch, Sense::Forward, &[], false);
+        let flat_ir = flat_builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(flat_surf)) =
+            &flat_ir.geometry.surfaces[0].geometry
+        else {
+            panic!("flat nurbs");
+        };
+        let flat_chart =
+            Chart::Nurbs(NurbsChart::new(flat_surf, Placement::identity()).expect("flat chart"));
+        let flat_index = cadmpeg_ir::index::ModelIndex::new_model_only(&flat_ir);
+        let flat_eval = Eval {
+            ctx: &ctx,
+            index: &flat_index,
+            work: &work,
+        };
+        let bowtie = make_loop(&[[0.2, 0.2], [0.8, 0.8], [0.8, 0.2], [0.2, 0.8]]);
+        let exact_bow = loop_integral(&flat_eval, &flat_chart, &bowtie, 0.2, 6.0).expect("exact");
+        let (cls_bow, used_exact_bow) =
+            loop_integral_for_classification(&flat_eval, &flat_chart, &bowtie, 0.2, 6.0)
+                .expect("cls");
+        assert!(used_exact_bow, "cancelling bowtie must fall back to exact");
+        assert_eq!(cls_bow.value.to_bits(), exact_bow.value.to_bits());
+        assert_eq!(
+            degenerate(cls_bow.value, 6.0),
+            degenerate(exact_bow.value, 6.0)
+        );
     }
 }

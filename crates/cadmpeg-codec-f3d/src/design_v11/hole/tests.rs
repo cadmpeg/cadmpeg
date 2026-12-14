@@ -1004,12 +1004,12 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
 
 fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
     let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "designation_offset": 100,
+        "form": "standard_extended", "class": "6H", "designation_offset": 100,
         "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
         "profile": "ISO Metric profile", "major_diameter": major,
         "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
         "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-        "extended": {"class": "6H", "external": false, "right_handed": true}
+        "extended": {"external": false, "right_handed": true}
     }))
     .unwrap();
     thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
@@ -1076,12 +1076,12 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
     use cadmpeg_ir::design::ops::dressup::ThreadLength;
     let mut thread: crate::records::feature::thread::DesignThreadConstruction =
         json::from_value(cadmpeg_core::json!({
-            "form": "standard_extended", "designation_offset": 100,
+            "form": "standard_extended", "class": "6H", "designation_offset": 100,
             "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
             "profile": "ISO Metric profile", "major_diameter": 0.41095,
             "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
             "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-            "extended": {"class": "6H", "external": false, "right_handed": true}
+            "extended": {"external": false, "right_handed": true}
         }))
         .unwrap();
     thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(

@@ -1,6 +1,6 @@
 # cadmpeg-registry
 
-Format catalog, content-based detection, container inspection, encoder construction, dialect support tables, composed validation, and reproduction bundle helpers for cadmpeg library consumers.
+`cadmpeg-registry` provides the format catalog, content-based detection, container inspection, encoder construction, dialect support tables, composed validation, and reproduction bundle helpers for cadmpeg library consumers.
 
 ## Install
 

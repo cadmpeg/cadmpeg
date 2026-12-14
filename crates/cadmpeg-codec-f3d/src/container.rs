@@ -1537,7 +1537,7 @@ pub(crate) fn summary_notes(scan: &ContainerScan<'_>, scope: SummaryScope) -> Ve
         )),
     }
     if scope == SummaryScope::ContainerOnly {
-        notes.push("container-level inspection only; run `decode` to resolve Design body bindings and build \
+        notes.push("container-level inspection only; run `cadmpeg dump` to resolve Design body bindings and build \
              each referenced BREP graph".to_string());
     }
 

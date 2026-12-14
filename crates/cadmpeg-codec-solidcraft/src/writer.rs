@@ -10,6 +10,7 @@
 //! edits and features are refused by name instead of written wrong.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions,
@@ -20,7 +21,10 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use cadmpeg_ir::report::export::{
+    CensusBasis, EntityCensus, FeatureLowering, FeatureOperationKind, LoweringOutcome,
+    LoweringReport,
+};
 
 use crate::dialect::FORMAT;
 
@@ -190,26 +194,55 @@ pub(crate) fn plan(
     builder::write(input, encoding, consumption, step_exporter)
 }
 
-/// Replay the image of an unedited design, or patch an edited one.
+/// Replay the image of an unedited design, or patch an edited one. Both
+/// write each feature of the retained document as it is.
 fn preserve(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     image: &[u8],
 ) -> Result<ExportBody, CodecError> {
     let baseline = recorded_digest(input)?;
-    if document_digest(ctx, input.ir)? != baseline {
-        return semantic::write(ctx, input, image, &baseline);
-    }
-    let mut body = ExportBody::new(
-        image.to_vec(),
-        EntityCensus {
-            basis: CensusBasis::IrArenas,
-            counts: input.ir.census(),
-        },
-        WritePath::VerbatimReplay,
-        ArenaCoverage::Complete,
-        NativeDispositions::written(),
-    );
-    body.notes = vec!["the retained SolidCraft source image was replayed unchanged".into()];
+    let mut body = if document_digest(ctx, input.ir)? == baseline {
+        let mut body = ExportBody::new(
+            image.to_vec(),
+            EntityCensus {
+                basis: CensusBasis::IrArenas,
+                counts: input.ir.census(),
+            },
+            WritePath::VerbatimReplay,
+            ArenaCoverage::Complete,
+            NativeDispositions::written(),
+        );
+        body.notes = vec!["the retained SolidCraft source image was replayed unchanged".into()];
+        body
+    } else {
+        semantic::write(ctx, input, image, &baseline)?
+    };
+    body.lowering = Some(retained_lowering(input.ir));
     Ok(body)
+}
+
+/// The lowering of a write that keeps the retained document's features:
+/// each feature stays editable under its own name.
+fn retained_lowering(ir: &CadIr) -> LoweringReport {
+    LoweringReport {
+        features: ir
+            .design
+            .features
+            .iter()
+            .map(|feature| {
+                let name = feature.name.as_deref().and_then(NonBlankString::new);
+                FeatureLowering {
+                    source_feature: feature.id.clone(),
+                    source_name: name.clone(),
+                    source_operation: FeatureOperationKind::from_operation(
+                        &feature.definition.operation,
+                    ),
+                    outcome: LoweringOutcome::Editable,
+                    target_features: name.into_iter().collect(),
+                }
+            })
+            .collect(),
+        freeze_boundaries: Vec::new(),
+    }
 }

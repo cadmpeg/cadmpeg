@@ -308,22 +308,33 @@ fn set_recomputes_the_driven_parameter_and_reports_the_impact() {
     assert_eq!(report["command"], "edit");
     assert_eq!(report["status"], "ok");
     let applied = entry(&report["edit"]["applied_edits"], "parameter", "#w");
+    assert_eq!(applied["name"], "w");
+    assert_eq!(applied["requested"], "30mm");
+    assert_eq!(applied["changed"], true);
     assert_eq!(number(&applied["old_value"]["value"]), 20.0);
+    assert_eq!(applied["old_value"]["unit"], "mm");
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    assert_eq!(applied["new_value"]["unit"][0]["symbol"], "mm");
-    assert_eq!(applied["new_value"]["unit"][0]["power"], 1);
-    let width = entry(&report["edit"]["recomputed_parameters"], "parameter", "#w");
+    assert_eq!(applied["new_value"]["unit"], "mm");
+    let recomputed = report["edit"]["recomputed_parameters"]
+        .as_array()
+        .expect("recomputed_parameters");
+    assert!(
+        !recomputed.iter().any(|change| change["parameter"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#w"))),
+        "the edited parameter is not recomputed: {recomputed:?}"
+    );
     let driven = entry(&report["edit"]["recomputed_parameters"], "parameter", "#d");
-    assert_eq!(number(&width["new_value"]["value"]), 30.0);
+    assert_eq!(driven["name"], "d");
     assert_eq!(number(&driven["old_value"]["value"]), 55.0);
     assert_eq!(number(&driven["new_value"]["value"]), 65.0);
     let features = report["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
     assert!(
-        features
-            .iter()
-            .any(|id| id.as_str().is_some_and(|id| id.ends_with("#width"))),
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
         "{features:?}"
     );
     let states = report["edit"]["invalidated_states"]
@@ -393,7 +404,9 @@ fn a_driven_parameter_refuses_the_whole_edit() {
         ],
     )
     .code(1)
-    .stderr(predicate::str::contains("driven"));
+    .stderr(predicate::str::contains(
+        "--set d=50mm: d is an expression of w; set w instead",
+    ));
     let report = report_on_stdout(&asserted);
     assert_eq!(report["refusal"]["code"], "edit_rejected");
     assert!(!output.exists());
@@ -417,7 +430,9 @@ fn a_bare_number_on_a_length_is_a_kind_mismatch() {
         ],
     )
     .code(1)
-    .stderr(predicate::str::contains("kind"));
+    .stderr(predicate::str::contains(
+        "--set w=30: w has the kind length; pass a number with a unit of that quantity, such as 30mm",
+    ));
     let report = report_on_stdout(&asserted);
     assert_eq!(report["refusal"]["code"], "edit_rejected");
     assert!(!output.exists());
@@ -524,7 +539,9 @@ fn step_refuses_a_parameter_edit() {
         ],
     )
     .code(1)
-    .stderr(predicate::str::contains("writes evaluated geometry only"));
+    .stderr(predicate::str::contains(
+        "step writes evaluated geometry only and cannot keep the edit of w",
+    ));
     let report = report_on_stdout(&asserted);
     assert_eq!(report["refusal"]["code"], "edit_requires_history");
     assert!(!output.exists());
@@ -597,7 +614,9 @@ fn f3d_refuses_a_parameter_edit() {
         ],
     )
     .code(1)
-    .stderr(predicate::str::contains("not yet verified"));
+    .stderr(predicate::str::contains(
+        "f3d output is not verified to rebuild the edit of w",
+    ));
     let report = report_on_stdout(&asserted);
     assert_eq!(report["refusal"]["code"], "edit_target_unverified");
     assert!(!output.exists());
@@ -622,7 +641,9 @@ fn f3d_refuses_a_configuration_edit() {
         ],
     )
     .code(1)
-    .stderr(predicate::str::contains("not yet verified"));
+    .stderr(predicate::str::contains(
+        "f3d output is not verified to rebuild the switch to configuration cfg2",
+    ));
     let report = report_on_stdout(&asserted);
     assert_eq!(report["refusal"]["code"], "edit_target_unverified");
     assert!(!output.exists());
@@ -883,9 +904,9 @@ fn a_configuration_override_reports_the_parameter_and_its_feature() {
         .as_array()
         .expect("affected_features");
     assert!(
-        features
-            .iter()
-            .any(|id| id.as_str().is_some_and(|id| id.ends_with("#width"))),
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
         "{features:?}"
     );
 }
@@ -967,9 +988,6 @@ fn set_reports_base_values_even_when_active_configuration_overrides_or_is_unstat
     let applied = entry(&report["edit"]["applied_edits"], "parameter", "#w");
     assert_eq!(number(&applied["old_value"]["value"]), 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let recomputed = entry(&report["edit"]["recomputed_parameters"], "parameter", "#w");
-    assert_eq!(number(&recomputed["old_value"]["value"]), 20.0);
-    assert_eq!(number(&recomputed["new_value"]["value"]), 30.0);
 
     let mut unstated = parametric_cube();
     unstated
@@ -1041,9 +1059,369 @@ fn config_from_none_reports_newly_suppressed_features_in_affected_features() {
         .as_array()
         .expect("affected_features");
     assert!(
-        features
-            .iter()
-            .any(|id| id.as_str().is_some_and(|id| id.ends_with("#width"))),
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
         "{features:?}"
     );
+}
+
+#[test]
+fn set_reports_the_configuration_override_it_removes() {
+    let dir = tempdir().expect("temporary directory");
+    fixture(dir.path(), "input.cadir.json", &parameter_override_cube());
+    let asserted = run(
+        dir.path(),
+        &[
+            "edit",
+            "input.cadir.json",
+            "--set",
+            "w=30mm",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success()
+    .stderr(predicate::str::contains(
+        "warning: edit: removed the override of w in configuration",
+    ));
+    let report = report_on_stdout(&asserted);
+    let removed = entry(&report["edit"]["removed_overrides"], "id", "#cfg2");
+    assert_eq!(removed["holder"], "configuration");
+    assert_eq!(removed["name"], "w");
+    assert_eq!(number(&removed["old_value"]["value"]), 99.0);
+    assert_eq!(removed["old_value"]["unit"], "mm");
+}
+
+#[test]
+fn an_operational_edit_failure_writes_a_failed_report() {
+    let dir = prepared();
+    let asserted = run(
+        dir.path(),
+        &[
+            "edit",
+            "input.cadir.json",
+            "--set",
+            "nope=1mm",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .code(2);
+    let report = report_on_stdout(&asserted);
+    assert_eq!(report["command"], "edit");
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["refusal"], serde_json::Value::Null);
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("no parameter matches \"nope\" (--set)")),
+        "{report}"
+    );
+    assert!(!dir.path().join("out.cadir.json").exists());
+}
+
+#[test]
+fn scope_with_set_is_rejected() {
+    let dir = prepared();
+    run(
+        dir.path(),
+        &[
+            "edit",
+            "input.cadir.json",
+            "--set",
+            "w=30mm",
+            "--scope",
+            "nonsense",
+            "-o",
+            "out.cadir.json",
+        ],
+    )
+    .code(2)
+    .stderr(predicate::str::contains("cannot be used with"));
+    assert!(!dir.path().join("out.cadir.json").exists());
+}
+
+#[test]
+fn an_expression_value_names_the_unit_it_does_not_know() {
+    let dir = prepared();
+    run(
+        dir.path(),
+        &[
+            "edit",
+            "input.cadir.json",
+            "--set",
+            "w=2*w",
+            "-o",
+            "out.cadir.json",
+        ],
+    )
+    .code(2)
+    .stderr(
+        predicate::str::contains("--set w=2*w: \"*w\" is not a unit")
+            .and(predicate::str::contains("--set takes no expression")),
+    );
+}
+
+#[test]
+fn edit_takes_the_write_policy_flags_of_convert() {
+    let dir = prepared();
+    let asserted = run(
+        dir.path(),
+        &[
+            "edit",
+            "input.cadir.json",
+            "--set",
+            "w=30mm",
+            "-o",
+            "out.cadir.json",
+            "--reject-errors",
+            "--reject-empty",
+            "--reject-lossy=decode",
+            "--missing-states",
+            "history-true",
+            "--geometry-findings",
+            "--dry-run",
+            "--report",
+            "-",
+        ],
+    )
+    .success();
+    let report = report_on_stdout(&asserted);
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["dry_run"], true);
+    assert!(!dir.path().join("out.cadir.json").exists());
+}
+
+#[cfg(feature = "f3d")]
+fn corpus(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/f3d")
+        .join(name)
+}
+
+/// `neg` is -6 mm in `extrude_sign_user_parameter.f3d`, and `d4` is the
+/// expression `neg`.
+#[cfg(feature = "f3d")]
+#[test]
+fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
+    let dir = tempdir().expect("temporary directory");
+    let input = corpus("extrude_sign_user_parameter.f3d");
+    let asserted = run(
+        dir.path(),
+        &[
+            "edit",
+            input.to_str().expect("corpus path is UTF-8"),
+            "--set",
+            "neg=-8mm",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success()
+    .stderr(predicate::str::contains("edit: neg -6 mm -> -8 mm"));
+    let report = report_on_stdout(&asserted);
+    let applied = &report["edit"]["applied_edits"][0];
+    assert_eq!(applied["name"], "neg");
+    assert_eq!(applied["changed"], true);
+    assert!((number(&applied["old_value"]["value"]) + 6.0).abs() < 1e-9);
+    assert_eq!(applied["old_value"]["unit"], "mm");
+    assert!((number(&applied["new_value"]["value"]) + 8.0).abs() < 1e-9);
+    assert_eq!(applied["new_value"]["unit"], "mm");
+    let recomputed = report["edit"]["recomputed_parameters"]
+        .as_array()
+        .expect("recomputed_parameters");
+    assert_eq!(recomputed.len(), 1, "{recomputed:?}");
+    assert_eq!(recomputed[0]["name"], "d4");
+    assert!((number(&recomputed[0]["new_value"]["value"]) + 8.0).abs() < 1e-9);
+    assert_eq!(
+        report["edit"]["cleared_parameters"],
+        cadmpeg_core::json!([])
+    );
+    assert!(
+        report["edit"]["affected_features"]
+            .as_array()
+            .is_some_and(|features| !features.is_empty()),
+        "{report}"
+    );
+}
+
+/// `d9` is 3 mm in `join_absorbs_new_body.f3d`.
+#[cfg(feature = "f3d")]
+#[test]
+fn set_to_the_current_value_changes_nothing() {
+    let dir = tempdir().expect("temporary directory");
+    let input = corpus("join_absorbs_new_body.f3d");
+    let asserted = run(
+        dir.path(),
+        &[
+            "edit",
+            input.to_str().expect("corpus path is UTF-8"),
+            "--set",
+            "d9=3mm",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success()
+    .stderr(predicate::str::contains(
+        "edit: d9 is already 3 mm; nothing changed",
+    ));
+    let report = report_on_stdout(&asserted);
+    let applied = &report["edit"]["applied_edits"][0];
+    assert_eq!(applied["changed"], false);
+    assert_eq!(report["edit"]["affected_features"], cadmpeg_core::json!([]));
+    assert_eq!(
+        report["edit"]["invalidated_states"],
+        cadmpeg_core::json!([])
+    );
+    let document = read_output(&dir.path().join("out.cadir.json"));
+    assert!(document
+        .design
+        .scopes
+        .iter()
+        .flat_map(|scope| &scope.current)
+        .all(|state| state.status == EvaluationStatus::Current));
+}
+
+/// A bare number on the length `d9` names the parameter, its kind, and a
+/// value with a unit.
+#[cfg(feature = "f3d")]
+#[test]
+fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
+    let dir = tempdir().expect("temporary directory");
+    let input = corpus("join_absorbs_new_body.f3d");
+    let asserted = run(
+        dir.path(),
+        &[
+            "edit",
+            input.to_str().expect("corpus path is UTF-8"),
+            "--set",
+            "d9=4",
+            "-o",
+            "out.cadir.json",
+        ],
+    )
+    .code(1)
+    .stderr(predicate::str::contains(
+        "--set d9=4: d9 has the kind length; pass a number with a unit of that quantity, such as 4mm",
+    ));
+    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
+    assert!(!stderr.contains("Quantity {"), "{stderr}");
+}
+
+/// The f3d writer is not verified for cache-free edit reopen, so a CADIR
+/// that `edit` wrote from an f3d does not reach f3d through `convert`.
+#[cfg(feature = "f3d")]
+#[test]
+fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
+    let dir = tempdir().expect("temporary directory");
+    let input = corpus("extrude_sign_user_parameter.f3d");
+    run(
+        dir.path(),
+        &[
+            "edit",
+            input.to_str().expect("corpus path is UTF-8"),
+            "--set",
+            "neg=-8mm",
+            "-o",
+            "edited.cadir.json",
+        ],
+    )
+    .success();
+    let asserted = run(
+        dir.path(),
+        &[
+            "convert",
+            "edited.cadir.json",
+            "-o",
+            "back.f3d",
+            "--report",
+            "-",
+        ],
+    )
+    .code(1)
+    .stderr(predicate::str::contains(
+        "f3d output is not verified to rebuild the edit the input holds since its decode",
+    ));
+    let report = report_on_stdout(&asserted);
+    assert_eq!(report["status"], "refused");
+    assert_eq!(report["refusal"]["code"], "edit_target_unverified");
+    assert!(!dir.path().join("back.f3d").exists());
+    run(
+        dir.path(),
+        &["convert", "edited.cadir.json", "-o", "back.cadir.json"],
+    )
+    .success();
+}
+
+/// An unedited dump of the same file still converts back to f3d.
+#[cfg(feature = "f3d")]
+#[test]
+fn convert_writes_an_unedited_cadir_to_f3d() {
+    let dir = tempdir().expect("temporary directory");
+    let input = corpus("extrude_sign_user_parameter.f3d");
+    run(
+        dir.path(),
+        &[
+            "convert",
+            input.to_str().expect("corpus path is UTF-8"),
+            "-o",
+            "plain.cadir.json",
+        ],
+    )
+    .success();
+    run(
+        dir.path(),
+        &["convert", "plain.cadir.json", "-o", "back.f3d"],
+    )
+    .success();
+    assert!(dir.path().join("back.f3d").exists());
+}
+
+#[cfg(all(feature = "f3d", feature = "step"))]
+#[test]
+fn step_refusal_names_the_target_and_the_parameter() {
+    let dir = tempdir().expect("temporary directory");
+    let input = corpus("join_absorbs_new_body.f3d");
+    run(
+        dir.path(),
+        &[
+            "edit",
+            input.to_str().expect("corpus path is UTF-8"),
+            "--set",
+            "d9=4mm",
+            "-o",
+            "out.step",
+        ],
+    )
+    .code(1)
+    .stderr(predicate::str::contains(
+        "step writes evaluated geometry only and cannot keep the edit of d9",
+    ));
+    assert!(!dir.path().join("out.step").exists());
+}
+
+#[test]
+fn edit_without_a_change_names_one_missing_choice() {
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["edit", "input.cadir.json", "--scope", "cfg2"])
+        .output()
+        .expect("cadmpeg runs");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--set <PARAM=VALUE>|--config <ID>"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("<FILE>"), "{stderr}");
 }

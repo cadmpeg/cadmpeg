@@ -591,7 +591,8 @@ fn decode_histories(
             workers,
             max_inflight_weight: Some(WINDOW),
         }
-        .with_heavy_weight(8 << 20),
+        .with_heavy_weight(8 << 20)
+        .with_concurrent_heavy(),
         &breps[..end],
         |brep| brep.uncompressed_len,
         |local, brep| {
@@ -1530,6 +1531,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         angular_tolerance: geometry.tolerances.angular.get(),
     };
     let mut bound_profiles = HashMap::new();
+    let mut bound_loft_sections = HashMap::new();
     for bound in [
         crate::design::profile_select::bind_loft_and_revolve_sketch_selections(
             ctx,
@@ -1546,9 +1548,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_face_source_groups,
             &sketch_resolution,
         )?,
+        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
+            ctx,
+            &profile_work,
+            &design.design_parameter_scopes,
+            &design.design_construction_operand_groups,
+            &sketch_resolution,
+        )?,
     ] {
         losses.extend(bound.losses);
         bound_profiles.extend(bound.profiles);
+        bound_loft_sections.extend(bound.loft_sections);
     }
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
@@ -1726,11 +1736,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             groups: &design.design_construction_operand_groups,
             faces: &design.design_face_source_groups,
             profiles: &bound_profiles,
+            loft_sections: &bound_loft_sections,
             placements: &design.design_sketch_placements,
             curves: &design.sketch_curve_identities,
             sketches: &sketches.planar,
+            spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
             arrangements: &arrangements,
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
     crate::history::input_states::bind_direct_hole_start_faces(
