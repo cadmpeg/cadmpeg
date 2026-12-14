@@ -11,7 +11,7 @@ mod resolved;
 mod tests;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
@@ -29,8 +29,8 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
-use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
+use cadmpeg_parasolid::deltas::replay::{MainLine, Replay, TransmitError};
+use cadmpeg_parasolid::records::deltas::{DeltasRecords, EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
@@ -559,38 +559,55 @@ impl Reader<'_, '_> {
                 return Ok(());
             }
         };
-        let scout = match line.replay(primary) {
-            Ok(scout) if self.workers > 1 => scout,
-            _ => {
-                return self.replay_from(
-                    end,
-                    line,
-                    replay,
-                    joined,
-                    &mut |_, replay, mark, prefix| {
-                        write_and_read(self.ctx, &read, replay, mark, prefix)
-                    },
-                    output,
-                )
+        if self.workers <= 1 {
+            return self.replay_from(
+                end,
+                line,
+                replay,
+                joined,
+                &mut |_, replay, mark, prefix| {
+                    write_and_read(self.ctx, &read, replay, mark, prefix)
+                },
+                output,
+            );
+        }
+        let mut targets = Vec::new();
+        let mut pending: BTreeSet<u32> = joined.states.keys().copied().collect();
+        let mut pred_changed = starts_changed(end, &replay);
+        for (delta_index, delta) in line.deltas().iter().enumerate() {
+            if pending.is_empty() {
+                break;
             }
-        };
-        let queue = Queue::default();
+            pred_changed |= !delta.is_empty();
+            let mark = delta.target().identifier();
+            if pending.remove(&mark) && pred_changed {
+                targets.push(TargetState { delta_index, mark });
+                pred_changed = false;
+            }
+        }
+        if targets.len() <= 1 {
+            return self.replay_from(
+                end,
+                line,
+                replay,
+                joined,
+                &mut |_, replay, mark, prefix| {
+                    write_and_read(self.ctx, &read, replay, mark, prefix)
+                },
+                output,
+            );
+        }
+        let worker_count = self.workers.min(MAX_STATE_WORKERS).min(targets.len());
+        let queue = Queue::new(targets, self.ctx.checkpoint());
         let prefix = joined.prefix.clone();
+        let deltas_bytes = line.source();
+        let partition_bytes = primary.source();
         std::thread::scope(|scope| {
-            for _ in 0..self.workers {
-                scope.spawn(|| queue.work(&read, &prefix));
+            for _ in 0..worker_count {
+                scope.spawn(|| queue.work(deltas_bytes, partition_bytes, &read, &prefix));
             }
             let _closing = Closing(&queue);
-            let mut ahead = Ahead {
-                queue: &queue,
-                scout: Some(scout),
-                deltas: line.deltas(),
-                next: 0,
-                pending: joined.states.keys().copied().collect(),
-                changed: starts_changed(end, &replay),
-                capacity: (self.workers * STATES_PER_WORKER).min(MAX_PENDING_STATES),
-                issued: BTreeSet::new(),
-            };
+            let mut ahead = Ahead { queue: &queue };
             self.replay_from(
                 end,
                 line,
@@ -863,99 +880,78 @@ fn write_and_read(
     Ok(read(ctx, written.records()?, mark, prefix))
 }
 
-/// States a second replay writes ahead of the replay loop for worker
-/// threads to read. The second replay predicts the states the loop reads by
-/// assuming that each read succeeds; the loop reads any other state itself.
-/// Each read starts from the decode budget when its state was written and
-/// records its operations. The loop accepts them in replay order, or reads
-/// the state again where they do not apply, so the output and each resource
-/// refusal are those of the serial replay.
-struct Ahead<'q, 'a, 'r> {
+/// Pre-scanned target states that need a full write-and-read decode. Workers
+/// build `Written` on demand inside a bounded sliding window using strided
+/// dispatch, drop `Written` before publishing `Read`, and keep at most
+/// [`MAX_PENDING_STATES`] completed reads buffered ahead of the consumer.
+struct Ahead<'q> {
     queue: &'q Queue,
-    scout: Option<Replay<'a, 'r>>,
-    deltas: &'a [Delta<'r>],
-    /// The index of the next delta the scout applies.
-    next: usize,
-    /// The marks the loop has yet to reach.
-    pending: BTreeSet<u32>,
-    changed: bool,
-    /// The states written and not yet taken that the workers may hold.
-    capacity: usize,
-    /// The delta indices of the states written and not yet taken.
-    issued: BTreeSet<usize>,
 }
 
-/// States each worker may hold, queued, read or waiting to be taken.
-const STATES_PER_WORKER: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
 const MAX_STATE_WORKERS: usize = 12;
-/// Count completed and queued states against the same memory bound.
+/// Completed reads buffered ahead of the replay consumer cursor.
 // resource-cap: MAX_PENDING_STATES = N
-const MAX_PENDING_STATES: usize = 16;
+const MAX_PENDING_STATES: usize = 8;
+/// Sliding window of active/pending states in front of the consumer cursor.
+// resource-cap: MAX_INFLIGHT_STATES = N
+const MAX_INFLIGHT_STATES: usize = 12;
 
-impl Ahead<'_, '_, '_> {
-    /// The read of the state after delta `index`, when the scout wrote it and
+/// Strided priority order within an active window so concurrent workers
+/// start at spread-out states while always keeping offset `0` (head) highest
+/// priority.
+const STRIDE_ORDER: [usize; MAX_INFLIGHT_STATES] = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
+
+impl Ahead<'_> {
+    /// The read of the state after delta `index`, when a worker built it and
     /// its operations apply to `ctx`.
     fn take(&mut self, ctx: &DecodeContext<'_>, index: usize) -> Option<ReadResult> {
-        self.issued = self.issued.split_off(&index);
+        let target_pos = {
+            let mut shared = lock(&self.queue.shared);
+            while shared.cursor < self.queue.targets.len()
+                && self.queue.targets[shared.cursor].delta_index < index
+            {
+                let skipped = shared.cursor;
+                shared.done.remove(&skipped);
+                shared.cursor += 1;
+            }
+            shared.checkpoint = ctx.checkpoint();
+            self.queue.signal.notify_all();
+            if shared.cursor < self.queue.targets.len()
+                && self.queue.targets[shared.cursor].delta_index == index
+            {
+                Some(shared.cursor)
+            } else {
+                None
+            }
+        }?;
+        let outcome = self.queue.wait(target_pos);
         {
             let mut shared = lock(&self.queue.shared);
-            shared.jobs.retain(|job| job.index >= index);
-            shared.done = shared.done.split_off(&index);
-        }
-        self.issue(ctx);
-        if !self.issued.remove(&index) {
-            return None;
-        }
-        let outcome = self.queue.wait(index);
-        self.issue(ctx);
-        let (result, trace) = outcome?;
-        ctx.accept_trace(&trace).then_some(result)
-    }
-
-    /// Write the states the loop is predicted to read until the workers hold
-    /// `capacity` of them.
-    fn issue(&mut self, ctx: &DecodeContext<'_>) {
-        let Some(scout) = &mut self.scout else {
-            return;
-        };
-        let mut jobs = Vec::new();
-        let mut stopped = false;
-        while self.issued.len() < self.capacity {
-            let Some(delta) = self.deltas.get(self.next) else {
-                stopped = true;
-                break;
-            };
-            if self.pending.is_empty() || scout.step().is_err() {
-                stopped = true;
-                break;
+            if shared.cursor <= target_pos {
+                shared.cursor = target_pos + 1;
             }
-            let index = self.next;
-            self.next += 1;
-            self.changed |= !delta.is_empty();
-            let mark = delta.target().identifier();
-            if !self.pending.remove(&mark) || !self.changed {
-                continue;
-            }
-            if let Ok(written) = scout.write() {
-                self.changed = false;
-                self.issued.insert(index);
-                jobs.push(Job {
-                    index,
-                    mark,
-                    written,
-                    checkpoint: ctx.checkpoint(),
-                });
-            }
-        }
-        if stopped {
-            self.scout = None;
-        }
-        if !jobs.is_empty() {
-            lock(&self.queue.shared).jobs.extend(jobs);
+            shared.done.remove(&target_pos);
+            shared.checkpoint = ctx.checkpoint();
             self.queue.signal.notify_all();
+        }
+        let (result, trace) = outcome?;
+        if ctx.accept_trace(&trace) {
+            Some(result)
+        } else {
+            let mut shared = lock(&self.queue.shared);
+            shared.checkpoint = ctx.checkpoint();
+            shared.done.clear();
+            let cursor = shared.cursor;
+            for status in shared.status.iter_mut().skip(cursor) {
+                if *status == TargetStatus::Done {
+                    *status = TargetStatus::Pending;
+                }
+            }
+            self.queue.signal.notify_all();
+            None
         }
     }
 }
@@ -965,28 +961,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A state written for a worker to read.
-struct Job {
-    index: usize,
+#[derive(Clone, Copy)]
+struct TargetState {
+    delta_index: usize,
     mark: u32,
-    written: Written,
-    checkpoint: DecodeCheckpoint,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetStatus {
+    Pending,
+    Running,
+    Done,
 }
 
 /// A read, and the decode operations it recorded; `None` when the written
 /// state does not frame back, which the loop reports itself.
 type Outcome = Option<(ReadResult, DecodeTrace)>;
 
-/// The states written for the workers and the reads they finished.
-#[derive(Default)]
+/// The target states for the workers and the reads they finished.
 struct Queue {
+    targets: Vec<TargetState>,
     shared: Mutex<Shared>,
     signal: Condvar,
 }
 
-#[derive(Default)]
 struct Shared {
-    jobs: VecDeque<Job>,
+    status: Vec<TargetStatus>,
+    cursor: usize,
+    checkpoint: DecodeCheckpoint,
     done: BTreeMap<usize, Outcome>,
     /// The loop has ended; the workers stop.
     closed: bool,
@@ -995,18 +997,77 @@ struct Shared {
 }
 
 impl Queue {
+    fn new(targets: Vec<TargetState>, checkpoint: DecodeCheckpoint) -> Self {
+        let status = targets.iter().map(|_| TargetStatus::Pending).collect();
+        Self {
+            targets,
+            shared: Mutex::new(Shared {
+                status,
+                cursor: 0,
+                checkpoint,
+                done: BTreeMap::new(),
+                closed: false,
+                failed: false,
+            }),
+            signal: Condvar::new(),
+        }
+    }
+
     fn work(
         &self,
+        deltas_bytes: &[u8],
+        partition_bytes: &[u8],
         read: &impl Fn(&DecodeContext<'_>, PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
         prefix: &Prefix,
     ) {
         let _failing = Failing(self);
+        let (Ok(deltas), Ok(Some(primary))) = (
+            DeltasRecords::read(deltas_bytes),
+            PrimaryRecords::read(partition_bytes),
+        ) else {
+            lock(&self.shared).failed = true;
+            self.signal.notify_all();
+            return;
+        };
+        let Ok(line) = MainLine::read(&deltas) else {
+            lock(&self.shared).failed = true;
+            self.signal.notify_all();
+            return;
+        };
+        let Ok(base_replay) = line.replay(&primary) else {
+            lock(&self.shared).failed = true;
+            self.signal.notify_all();
+            return;
+        };
+        base_replay.prepare_order();
+        let mut worker_replay = base_replay.clone();
+        let mut worker_at = 0_usize;
         loop {
-            let job = {
+            let next = {
                 let mut shared = lock(&self.shared);
                 loop {
-                    if let Some(job) = shared.jobs.pop_front() {
-                        break Some(job);
+                    let picked = if shared.cursor < self.targets.len() {
+                        let window_end =
+                            (shared.cursor + MAX_INFLIGHT_STATES).min(self.targets.len());
+                        if shared.status[shared.cursor] == TargetStatus::Pending {
+                            Some(shared.cursor)
+                        } else if shared.done.len() < MAX_PENDING_STATES {
+                            let window = window_end - shared.cursor;
+                            STRIDE_ORDER
+                                .iter()
+                                .copied()
+                                .filter(|&offset| offset < window)
+                                .map(|offset| shared.cursor + offset)
+                                .find(|&pos| shared.status[pos] == TargetStatus::Pending)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(pos) = picked {
+                        shared.status[pos] = TargetStatus::Running;
+                        break Some((pos, shared.checkpoint.clone()));
                     }
                     if shared.closed {
                         break None;
@@ -1017,26 +1078,46 @@ impl Queue {
                         .unwrap_or_else(PoisonError::into_inner);
                 }
             };
-            let Some(job) = job else {
+            let Some((pos, checkpoint)) = next else {
                 return;
             };
-            let outcome = job.written.records().ok().map(|transmit| {
+            let target = &self.targets[pos];
+            let outcome = (|| {
+                if worker_at > target.delta_index {
+                    worker_replay = base_replay.clone();
+                    worker_at = 0;
+                }
+                while worker_at <= target.delta_index {
+                    if worker_replay.step().is_err() {
+                        worker_at = usize::MAX;
+                        return None;
+                    }
+                    worker_at += 1;
+                }
+                let written = worker_replay.write().ok()?;
+                let transmit = written.records().ok()?;
                 let arena = DecodeArena::new();
-                let local = job.checkpoint.resume(&arena);
-                let result = read(&local, transmit, job.mark, prefix);
-                (result, local.take_trace())
-            });
-            lock(&self.shared).done.insert(job.index, outcome);
-            self.signal.notify_all();
+                let local = checkpoint.resume(&arena);
+                let result = read(&local, transmit, target.mark, prefix);
+                Some((result, local.take_trace()))
+            })();
+            {
+                let mut shared = lock(&self.shared);
+                if pos >= shared.cursor {
+                    shared.status[pos] = TargetStatus::Done;
+                    shared.done.insert(pos, outcome);
+                    self.signal.notify_all();
+                }
+            }
         }
     }
 
-    /// The outcome of the read of the state after delta `index`, once a
-    /// worker finishes it; `None` when a worker panicked.
-    fn wait(&self, index: usize) -> Outcome {
+    /// The outcome of the read at `target_pos`, once a worker finishes it;
+    /// `None` when a worker panicked.
+    fn wait(&self, target_pos: usize) -> Outcome {
         let mut shared = lock(&self.shared);
         loop {
-            if let Some(outcome) = shared.done.remove(&index) {
+            if let Some(outcome) = shared.done.remove(&target_pos) {
                 return outcome;
             }
             if shared.failed {

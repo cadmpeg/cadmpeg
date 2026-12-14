@@ -3931,7 +3931,7 @@ The member repeats within each selected region. Region and member counts and the
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `kind` | `u32` | little | spec | u32 kind `3` |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 kind `2` or `3` |
 | 4 | 4 | `curve_primary_id` | `u32` | little | spec | the nonzero u32 primary persistent Sketch-curve identity |
 | 8 | 4 | `zero_word_after_primary` | `u32` | little | spec | a zero u32 |
 | 12 | 4 | `curve_secondary_id` | `u32` | little | spec | the u32 secondary persistent Sketch-curve identity |
@@ -17765,6 +17765,25 @@ Unstated regions:
 
 - `0..216` (216 B): The scope prologue and matrix precede the section fields.
 - `220..231` (11 B): The section fields have eleven intervening bytes.
+
+## `offset_faces_typed_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 210 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 51 | `distance_reference` | `bytes[51]` | little | spec | The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue` |
+| 72 | 4 | `one` | `u32` | little | spec | The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue` |
+| 76 | 51 | `group_reference` | `bytes[51]` | little | spec | The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue` |
+| 206 | 4 | `reference_count` | `u32` | little | spec | The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue` |
+
+Unstated regions:
+
+- `0..21` (21 B): Indexed header and scope prefix.
+- `127..206` (79 B): Scope context and prefix fields.
 
 ## `pathless_attributed_external_placement_prefix`
 

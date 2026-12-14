@@ -385,18 +385,18 @@ pub(crate) struct Builder<'a> {
     emitter: Emitter,
     losses: Vec<LossNote>,
 
-    surface_refs: FastMap<String, WrittenSurface>,
-    curve_refs: FastMap<String, Ref>,
-    edge_refs: FastMap<String, Vec<Ref>>,
-    edge_midpoints: FastMap<String, Ref>,
+    surface_refs: FastMap<&'a str, WrittenSurface>,
+    curve_refs: FastMap<&'a str, Ref>,
+    edge_refs: FastMap<&'a str, Vec<Ref>>,
+    edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
-    vertex_refs: FastMap<String, Ref>,
-    point_refs: FastMap<String, Ref>,
-    active_surfaces: BTreeSet<String>,
-    pub(crate) active_curves: BTreeSet<String>,
+    vertex_refs: FastMap<&'a str, Ref>,
+    point_refs: FastMap<&'a str, Ref>,
+    active_surfaces: BTreeSet<&'a str>,
+    pub(crate) active_curves: BTreeSet<&'a str>,
     written_procedural_surfaces: BTreeSet<String>,
     written_procedural_curves: BTreeSet<String>,
     /// Helix constructions written as fitted B-splines because they carry no
@@ -456,7 +456,7 @@ pub(crate) struct Builder<'a> {
     topology_relation_losses: BTreeSet<String>,
     has_loop_omission_loss: bool,
 
-    face_step_refs: FastMap<String, Ref>,
+    face_step_refs: FastMap<&'a str, Ref>,
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
@@ -1453,19 +1453,19 @@ impl<'a> Builder<'a> {
         // the shape carrier for whole-body color.
         let mut style_refs: HashMap<String, Ref> = HashMap::new();
         let mut styled = Vec::new();
-        let mut faces: Vec<(String, Ref)> = self
+        let mut faces: Vec<(&str, Ref)> = self
             .face_step_refs
             .iter()
-            .map(|(id, r)| (id.clone(), *r))
+            .map(|(id, r)| (*id, *r))
             .collect();
-        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        faces.sort_by(|a, b| a.0.cmp(b.0));
         let mut styled_bodies: BTreeSet<&str> = BTreeSet::new();
         for (face_id, face) in &faces {
-            if conflicting_face_targets.contains(face_id) {
+            if conflicting_face_targets.contains(*face_id) {
                 continue;
             }
-            let own = face_colors.get(face_id.as_str()).copied();
-            let body = face_body.get(face_id.as_str()).copied();
+            let own = face_colors.get(*face_id).copied();
+            let body = face_body.get(*face_id).copied();
             let inherited = body.and_then(|b| body_colors.get(b).copied());
             let Some(spec) = own.or(inherited) else {
                 continue;
@@ -1478,7 +1478,7 @@ impl<'a> Builder<'a> {
                 }
             }
             if own.is_some() {
-                if let Some(binding_ids) = face_candidates.get(face_id.as_str()) {
+                if let Some(binding_ids) = face_candidates.get(*face_id) {
                     self.written_appearance_bindings
                         .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
                 }
@@ -1637,7 +1637,7 @@ impl<'a> Builder<'a> {
         // a face override whose face was skipped, or a body whose faces were all
         // skipped (hidden bodies or faces without an explicit STEP surface),
         // and no whole-body carrier was emitted.
-        let emitted: BTreeSet<&str> = self.face_step_refs.keys().map(String::as_str).collect();
+        let emitted: BTreeSet<&str> = self.face_step_refs.keys().copied().collect();
         let mut unstyled_targets = face_colors
             .keys()
             .filter(|id| !emitted.contains(*id))
@@ -2971,8 +2971,7 @@ impl<'a> Builder<'a> {
                 *reference
             } else {
                 let reference = geometry::point(&mut self.emitter, point.position().get());
-                self.point_refs
-                    .insert(point.id.as_str().to_owned(), reference);
+                self.point_refs.insert(point.id.as_str(), reference);
                 reference
             };
             if point_set.insert(reference) {
@@ -3019,16 +3018,12 @@ impl<'a> Builder<'a> {
             .push(item);
     }
 
-    /// A `GEOMETRIC_SET` of the surfaces of a region whose faces are whole
-    /// bounded surfaces: forward faces with no loops on a surface with no
+    /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
+    /// whole bounded surfaces: forward faces with no loops on a surface with no
     /// procedural construction whose solved geometry is NURBS, or on a
     /// rectangular parameter subset. An exact NURBS can be written wider than
     /// its face, and a sub-surface is written by its solved carrier, not a
     /// trim to its ranges, so neither qualifies.
-    pub(super) fn surface_set_qualifies(&self, shells: &[ShellId]) -> bool {
-        self.qualifying_surface_set_faces(shells).is_some()
-    }
-
     fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
         let children = &self.children;
         let faces = shells
@@ -3312,7 +3307,9 @@ impl<'a> Builder<'a> {
                 "BOUNDARY_CURVE"
             };
             let member = self.emit_composite(entity, &segments, self_intersect)?;
-            self.curve_refs.insert(boundary.as_str().to_owned(), member);
+            if let Some(curve) = self.tables.curves.get(boundary.as_str()).copied() {
+                self.curve_refs.insert(curve.id.as_str(), member);
+            }
             members.push(member);
         }
         let reference = self.emitter.emit(
@@ -3323,14 +3320,16 @@ impl<'a> Builder<'a> {
                 if implicit_outer { ".T." } else { ".F." }
             ),
         );
-        self.surface_refs.insert(
-            face.surface.as_str().to_owned(),
-            WrittenSurface {
-                reference,
-                chart: None,
-                reversed_normal: false,
-            },
-        );
+        if let Some(face_rec) = self.tables.faces.get(face.id.as_str()).copied() {
+            self.surface_refs.insert(
+                face_rec.surface.as_str(),
+                WrittenSurface {
+                    reference,
+                    chart: None,
+                    reversed_normal: false,
+                },
+            );
+        }
         let points: Vec<String> = face
             .loops
             .boundary()?
@@ -3782,15 +3781,15 @@ impl<'a> Builder<'a> {
                         &self.construction_supports,
                     )
             })
-            .map(|point| point.id.as_str().to_owned())
+            .map(|point| point.id.as_str())
             .collect::<Vec<_>>();
         for point_id in point_ids {
-            self.emitter.write_for(Some(&point_id));
-            let Some(point) = self.points.get(point_id.as_str()).copied() else {
+            self.emitter.write_for(Some(point_id));
+            let Some(point) = self.points.get(point_id).copied() else {
                 continue;
             };
             let reference = geometry::point(&mut self.emitter, point.position().get());
-            let reference = self.name_member(&point_id, reference);
+            let reference = self.name_member(point_id, reference);
             self.point_refs.insert(point_id, reference);
             members.push(reference);
         }
@@ -4218,7 +4217,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_surface(&mut self, id: &'a str, written: WrittenSurface) {
-        self.surface_refs.insert(id.to_owned(), written);
+        self.surface_refs.insert(id, written);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -4245,7 +4244,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
-        self.curve_refs.insert(id.to_owned(), r);
+        self.curve_refs.insert(id, r);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
@@ -4253,7 +4252,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_edge(&mut self, id: &'a str, refs: Vec<Ref>) {
-        self.edge_refs.insert(id.to_owned(), refs);
+        self.edge_refs.insert(id, refs);
     }
 
     fn get_edge_occ(&mut self, id: &'a str, occ: usize) -> Option<Vec<Ref>> {
@@ -4269,7 +4268,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_edge_midpoint(&mut self, id: &'a str, r: Ref) {
-        self.edge_midpoints.insert(id.to_owned(), r);
+        self.edge_midpoints.insert(id, r);
     }
 
     fn get_vertex(&mut self, id: &'a str) -> Option<Ref> {
@@ -4277,15 +4276,15 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_vertex(&mut self, id: &'a str, r: Ref) {
-        self.vertex_refs.insert(id.to_owned(), r);
+        self.vertex_refs.insert(id, r);
     }
 
     fn insert_point(&mut self, id: &'a str, r: Ref) {
-        self.point_refs.insert(id.to_owned(), r);
+        self.point_refs.insert(id, r);
     }
 
     fn insert_face(&mut self, id: &'a str, r: Ref) {
-        self.face_step_refs.insert(id.to_owned(), r);
+        self.face_step_refs.insert(id, r);
     }
 
     fn depth(&self) -> usize {
@@ -4297,7 +4296,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_active_surface(&mut self, id: &'a str) -> bool {
-        self.active_surfaces.insert(id.to_owned())
+        self.active_surfaces.insert(id)
     }
 
     fn remove_active_surface(&mut self, id: &str) {
@@ -4305,7 +4304,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_active_curve(&mut self, id: &'a str) -> bool {
-        self.active_curves.insert(id.to_owned())
+        self.active_curves.insert(id)
     }
 
     fn remove_active_curve(&mut self, id: &str) {

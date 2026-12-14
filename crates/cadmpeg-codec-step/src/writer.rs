@@ -15,7 +15,6 @@ use hashbrown::HashTable;
 
 use crate::options::StepSchema;
 
-pub(crate) mod local;
 pub(crate) mod target;
 
 /// A STEP instance name such as `#42`.
@@ -60,22 +59,13 @@ pub(super) struct CoordinateKey {
     pub(super) bits: [u64; 3],
 }
 
-/// Sink for Part 21 DATA instances, implemented by both the global [`Emitter`]
-/// and the thread-local symbolic [`local::LocalEmitter`].
+/// Sink for Part 21 DATA instances.
 pub(crate) trait StepEmit {
     fn operator_2d_entity(&self) -> &'static str;
     fn supports_operator_3d(&self) -> bool;
     fn non_finite_mark(&self) -> NonFiniteMark;
     fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool;
     fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref;
-    fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
-        self.emit_with(type_, |out| {
-            out.push_str(type_);
-            out.push('(');
-            out.push_str(params);
-            out.push(')');
-        })
-    }
     fn emit_entity(&mut self, type_: &'static str, params: impl FnOnce(&mut String)) -> Ref {
         self.emit_with(type_, |out| {
             out.push_str(type_);
