@@ -276,3 +276,58 @@ fn a_mate_list_without_a_mate_class_makes_an_assembly_without_a_mates_loss() {
             .to_string()
     ));
 }
+
+#[test]
+fn demand_keeps_the_joint_and_its_native_reference() {
+    use crate::test_support::container::{make_block, outer_header};
+    use crate::SldprtCodec;
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let mut bytes = outer_header();
+    bytes.extend(make_block(
+        0x43,
+        crate::assembly::TREE_SECTION,
+        tree().as_bytes(),
+    ));
+    bytes.extend(make_block(
+        0x43,
+        "Contents/Config-0-MatesList",
+        &mate_list(),
+    ));
+    let decode = |demand| {
+        SldprtCodec
+            .decode(
+                &mut std::io::Cursor::new(&bytes),
+                &DecodeOptions {
+                    demand,
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap()
+    };
+    let all = DecodeDemand::everything();
+    let full = decode(all);
+    assert!(matches!(
+        full.ir().design.features[0].definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+    ));
+    let no_history = all.without(Product::ModelingHistory);
+    for demand in [
+        all.without(Product::StoredStates),
+        no_history,
+        no_history.with_native(NativeDemand::None),
+    ] {
+        let result = decode(demand);
+        let ir = result.ir();
+        assert!(ir.omitted().is_empty());
+        assert_eq!(ir.geometry, full.ir().geometry);
+        assert_eq!(ir.model, full.ir().model);
+        assert_eq!(ir.design, full.ir().design);
+        assert_eq!(result.report().losses, full.report().losses);
+        let validation =
+            cadmpeg_ir::validate_neutral_with_source_fidelity(ir, result.source_fidelity())
+                .unwrap();
+        assert!(validation.is_ok(), "{:#?}", validation.findings);
+    }
+}

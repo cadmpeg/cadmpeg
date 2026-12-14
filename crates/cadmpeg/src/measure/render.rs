@@ -270,8 +270,21 @@ fn space_cells(placement: &RowPlacement) -> [String; 2] {
     match placement {
         RowPlacement::Model {} => ["model".to_owned(), String::new()],
         RowPlacement::Occurrence { occurrence } => ["occurrence".to_owned(), cell(occurrence)],
+        RowPlacement::Instance { chain } => ["instance".to_owned(), cell(&chain.join(" > "))],
         RowPlacement::Stored {} => ["stored".to_owned(), String::new()],
     }
+}
+
+fn chain_text(out: &mut impl Write, placement: &RowPlacement) -> io::Result<()> {
+    if let RowPlacement::Instance { chain } = placement {
+        let label = if chain.is_empty() {
+            "(root)".to_owned()
+        } else {
+            chain.join(" > ")
+        };
+        line(out, "chain", &label)?;
+    }
+    Ok(())
 }
 
 /// The `radius_mm`, `diameter_mm`, `half_angle_rad`, `major_radius_mm` and
@@ -841,6 +854,7 @@ fn face_text(out: &mut impl Write, face: &FaceMeasures) -> io::Result<()> {
         Some(face_name) => writeln!(out, "face {} \"{}\"", face.face(), cell(face_name))?,
         None => writeln!(out, "face {}", face.face())?,
     }
+    chain_text(out, face.placement())?;
     if let Some(body) = face.body() {
         line(out, "body", body)?;
     }
@@ -941,6 +955,7 @@ fn face_text(out: &mut impl Write, face: &FaceMeasures) -> io::Result<()> {
 
 fn edge_text(out: &mut impl Write, edge: &EdgeMeasures) -> io::Result<()> {
     writeln!(out, "edge {} {}", edge.edge(), name(edge.kind()))?;
+    chain_text(out, edge.placement())?;
     line(out, "length", &scalar_text(edge.length(), "mm"))?;
     if let EdgeParameters::Circle { radius, .. } = edge.parameters() {
         line(out, "radius", &scalar_text(radius, "mm"))?;
@@ -962,6 +977,7 @@ fn surface_text(out: &mut impl Write, surface: &SurfaceMeasures) -> io::Result<(
         carrier.surface(),
         name(carrier.kind())
     )?;
+    chain_text(out, surface.placement())?;
     line(out, "placement", &name(&carrier.placement().class()))?;
     parameters_text(out, carrier.parameters())?;
     if let Some(unresolved) = surface.unresolved() {
@@ -1019,6 +1035,7 @@ fn body_text(out: &mut impl Write, body: &BodyMeasures) -> io::Result<()> {
         )?,
         None => writeln!(out, "body {} {}", body.body(), name(body.kind()))?,
     }
+    chain_text(out, body.placement())?;
     let kinds: Vec<String> = body
         .surface_kinds()
         .iter()

@@ -94,7 +94,18 @@ pub(super) fn unstitch(
         );
     }
     match (stored, group) {
-        (Some(stored), Some(group)) if separates_group(stored, group, source) => {}
+        (Some(stored), Some(group)) if separates_group(stored, group, source) => {
+            if !stored.consumed_bodies.is_empty() {
+                source.assume(
+                    F3dLossCode::UnstitchPrologueControlsAssumed,
+                    format_args!(
+                        "the prologue names one consumed body, chain selection {}; the {} members are assumed to be every face of that body",
+                        stored.chain_selection.value,
+                        group.members().len(),
+                    ),
+                );
+            }
+        }
         (Some(stored), group) => {
             let held = group.map_or_else(
                 || "no single face group with members".to_owned(),
@@ -468,7 +479,7 @@ fn removed(targets: &SetSelection, source: &Source<'_>) -> Option<Kept<Dimension
                 .checked_sub(1)
                 .filter(|index| *index < count && pieces.insert(*index))?;
             Some(Picked {
-                domain: Some(PickDomain::Fragment(Fragment { index, count })),
+                domain: Some(PickDomain::Fragment(Fragment::of(index, count))),
                 ..read::named(target.clone(), entry.record_index)
             })
         })

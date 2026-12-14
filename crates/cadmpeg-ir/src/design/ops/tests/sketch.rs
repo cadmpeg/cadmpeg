@@ -26,13 +26,14 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, BlockInstance, BoundedCurve, Contact, DefiningRole, Derivation,
     DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
     Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
-    SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
-    SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation, SketchSlot, SketchSolve,
-    SketchSpace, SketchText, SlotKind, SolveState, Spatial, SpatialCurve, SpatialSketch,
-    SplineHandle, TextAlign, TextContent, TextHorizontalBox, TextLayout, TextVerticalBox,
+    SketchLoop, SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+    SketchPatternInstance, SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation,
+    SketchSlot, SketchSolve, SketchSpace, SketchText, SlotKind, SolveState, Spatial, SpatialCurve,
+    SpatialSketch, SplineHandle, TextAlign, TextContent, TextHorizontalBox, TextLayout,
+    TextVerticalBox,
 };
 use crate::design::options::{NativeOptions, ProjectionDirection};
-use crate::design::selection::PrincipalEntity;
+use crate::design::selection::{BoundaryUse, Fragment, PrincipalEntity};
 use crate::document::{CadIr, Design};
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
@@ -146,6 +147,28 @@ fn solves() -> Vec<SketchSolve> {
     ]
 }
 
+fn sketch_loops() -> Vec<SketchLoop> {
+    let piece = BoundaryUse {
+        fragment: Some(Fragment {
+            ends: Some([point2(1.0, 0.0), point2(0.0, 1.0)]),
+            ..Fragment::of(1, 3)
+        }),
+        reversed: Some(true),
+        ..BoundaryUse::whole(id("sketch-entity", 2))
+    };
+    vec![
+        SketchLoop::Boundary(vec![
+            BoundaryUse {
+                reversed: Some(false),
+                ..BoundaryUse::whole(id("sketch-entity", 1))
+            },
+            piece,
+        ]),
+        SketchLoop::Unread,
+        SketchLoop::Boundary(vec![BoundaryUse::whole(id("sketch-entity", 3))]),
+    ]
+}
+
 fn sketches() -> Vec<Sketch> {
     sketch_planes()
         .into_iter()
@@ -154,6 +177,7 @@ fn sketches() -> Vec<Sketch> {
         .map(|(key, (plane, solve))| {
             let named = key % 2 == 0;
             Sketch {
+                loops: if named { sketch_loops() } else { Vec::new() },
                 id: id("sketch", u32::try_from(key).unwrap()),
                 owner: id("feature", 1),
                 name: named.then(|| "Sketch1".to_owned()),
@@ -913,6 +937,7 @@ fn every_sketch_type_round_trips() {
     report.check("SpatialSketch", spatial_sketches());
     report.check("SketchSolve", solves());
     report.check("SolveState", solve_states());
+    report.check("SketchLoop", sketch_loops());
     report.check("DefiningRole", defining_roles());
     report.check("PlanarCurve", planar_curves());
     report.check("SpatialCurve", spatial_curves());

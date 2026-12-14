@@ -1056,7 +1056,11 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
             [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010];
         let kind = "CoilPrimitive";
         let kind_length = 4 + kind.encode_utf16().count() * 2;
-        let tail_length = if frame_length == 572 { 76 } else { 78 };
+        let tail_length = match frame_length {
+            572 => 76,
+            573 => 77,
+            _ => 78,
+        };
         let kind_at = frame_length - tail_length - kind_length;
         let reference_count_at = kind_at - 4 - 4 - reference_members.len() * 11;
         let mut bytes = vec![0; reference_count_at];
@@ -1069,7 +1073,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
             bytes[offset] = 1;
             bytes[offset + 1..offset + 5].copy_from_slice(&target.to_le_bytes());
         }
-        if matches!(frame_length, 572 | 578) {
+        if matches!(frame_length, 572 | 573 | 578) {
             let position_at = if frame_length == 572 { 220 } else { 216 };
             put_u32(&mut bytes, position_at, position);
             put_u32(&mut bytes, position_at + 15, shape);
@@ -1160,23 +1164,31 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         (2, DesignExtrudeOperation::Cut),
         (3, DesignExtrudeOperation::Intersect),
     ] {
-        let boolean = scope(572, operation, 1, 1);
-        assert_eq!(boolean.coil_operation(), Some(expected));
-        let transform = boolean.coil_transform().expect("572-byte Coil placement");
-        assert_eq!(transform.transform_offset, 77);
-        assert_eq!(
-            transform.transform,
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap()
-        );
+        for length in [572, 573] {
+            let boolean = scope(length, operation, 1, 1);
+            assert_eq!(boolean.coil_operation(), Some(expected));
+            let transform = boolean.coil_transform().expect("Boolean Coil placement");
+            assert_eq!(transform.transform_offset, 77);
+            assert_eq!(
+                transform.transform,
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+                .try_into()
+                .unwrap()
+            );
+        }
     }
-    for (length, operation, position_at) in [(572, 1, 220), (578, 2, 216)] {
+    // The 573-byte Boolean form places its section controls at the offsets
+    // of the 578-byte form and has no new-body operation.
+    let boolean = scope(573, 1, 2, 3);
+    assert_eq!(boolean.coil_section_placement_offset(), Some(216));
+    assert_eq!(boolean.coil_section_offset(), Some(231));
+    assert_eq!(scope(578, 1, 1, 1).coil_operation(), None);
+    for (length, operation, position_at) in [(572, 1, 220), (573, 3, 216), (578, 2, 216)] {
         for (position, shape, expected_position, expected_shape) in [
             (
                 2,
@@ -1254,7 +1266,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         assert_eq!(decoded.coil_section_placement(), None);
     }
 
-    for length in [572, 578] {
+    for length in [572, 573, 578] {
         let decoded = scope_with(length, 2, 2, 2, &|bytes| {
             bytes[77..85].copy_from_slice(&f64::NAN.to_le_bytes());
         });

@@ -10,7 +10,7 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::{
     analytic::ConeSurface,
-    nurbs::{NurbsCurve, NurbsSurface},
+    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface},
     pcurve::PcurveGeometry,
     placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
@@ -87,8 +87,12 @@ pub(crate) fn written_half_angle(cone: &ConeSurface) -> f64 {
 }
 
 fn valid_nurbs_surface(n: &NurbsSurface) -> bool {
-    n.pole_weights()
-        .is_none_or(|weights| weights.iter().all(|weight| weight.get() > 0.0))
+    match n.pole_grid() {
+        NurbsPoleGrid::Polynomial { .. } => true,
+        NurbsPoleGrid::Rational { rows } => {
+            rows.iter().flatten().all(|pole| pole.weight.get() > 0.0)
+        }
+    }
 }
 
 pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
@@ -183,31 +187,17 @@ fn similarity_transform(transform: &Transform) -> Option<SimilarityColumns> {
 
 /// Emit or reuse a `CARTESIAN_POINT`.
 pub(crate) fn point(e: &mut Emitter, p: Point3) -> Ref {
-    e.emit_interned("CARTESIAN_POINT", &coordinates(&[p.x, p.y, p.z]))
-}
-
-/// The parameters `'',(x,y,…)` of an unnamed point or direction.
-fn coordinates(values: &[f64]) -> String {
-    let mut params = String::with_capacity(8 + 24 * values.len());
-    params.push_str("'',(");
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            params.push(',');
-        }
-        Emitter::push_real(&mut params, *value);
-    }
-    params.push(')');
-    params
+    e.coordinates(false, &[p.x, p.y, p.z])
 }
 
 pub(crate) fn point2(e: &mut Emitter, p: Point2) -> Ref {
-    e.emit_interned("CARTESIAN_POINT", &coordinates(&[p.u, p.v]))
+    e.coordinates(false, &[p.u, p.v])
 }
 
 fn direction2(e: &mut Emitter, v: Point2) -> Option<Ref> {
     let unit =
         cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()?;
-    Some(e.emit_interned("DIRECTION", &coordinates(&[unit.x, unit.y])))
+    Some(e.coordinates(true, &[unit.x, unit.y]))
 }
 
 /// Emit an `AXIS2_PLACEMENT_2D`. With no x axis it states none.
@@ -509,7 +499,7 @@ pub(crate) fn pcurve_in_chart(
 pub(crate) fn direction(e: &mut Emitter, v: DirectionAboveEpsilon) -> Ref {
     let normalized = v.normalized();
     let u = normalized.as_raw();
-    e.emit_interned("DIRECTION", &coordinates(&[u.x, u.y, u.z]))
+    e.coordinates(true, &[u.x, u.y, u.z])
 }
 
 /// Emit an `AXIS2_PLACEMENT_3D` with the given origin, local +Z axis, and local
@@ -845,27 +835,37 @@ fn compress_knots(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
 }
 
 fn int_list(xs: &[usize]) -> String {
-    let mut out = String::from("(");
-    for (i, x) in xs.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str(&x.to_string());
-    }
-    out.push(')');
+    let mut out = String::new();
+    push_int_list(&mut out, xs);
     out
 }
 
-fn real_list(xs: &[f64]) -> String {
-    let mut out = String::from("(");
+fn push_int_list(out: &mut String, xs: &[usize]) {
+    out.push('(');
     for (i, x) in xs.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        Emitter::push_real(&mut out, *x);
+        out.push_str(itoa::Buffer::new().format(*x));
     }
     out.push(')');
+}
+
+fn real_list(xs: &[f64]) -> String {
+    let mut out = String::new();
+    push_real_list(&mut out, xs);
     out
+}
+
+fn push_real_list(out: &mut String, xs: &[f64]) {
+    out.push('(');
+    for (i, x) in xs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        Emitter::push_real(out, *x);
+    }
+    out.push(')');
 }
 
 fn closed_flag(periodic: bool) -> &'static str {
@@ -890,85 +890,105 @@ fn nurbs_curve(e: &mut Emitter, n: &NurbsCurve) -> Ref {
         n.degree(),
         n.periodic(),
     );
-    let ctrl = refs(&pts);
-    let base = format!(
-        "{},{ctrl},.UNSPECIFIED.,{},.U.",
-        n.degree(),
-        closed_flag(n.periodic())
-    );
-    let with_knots = format!("{},{},.UNSPECIFIED.", int_list(&mults), real_list(&knots));
-    match weights {
-        None => e.emit(
-            "B_SPLINE_CURVE_WITH_KNOTS",
-            &format!("'',{base},{with_knots}"),
-        ),
-        Some(w) => {
-            // Rational curves require the AND-combined complex instance form.
-            let body = format!(
-                "( BOUNDED_CURVE() B_SPLINE_CURVE({base}) \
-                 B_SPLINE_CURVE_WITH_KNOTS({with_knots}) CURVE() \
-                 GEOMETRIC_REPRESENTATION_ITEM() \
-                 RATIONAL_B_SPLINE_CURVE({}) REPRESENTATION_ITEM('') )",
-                real_list(&w)
-            );
-            e.emit_raw("B_SPLINE_CURVE_WITH_KNOTS", &body)
+    e.emit_with("B_SPLINE_CURVE_WITH_KNOTS", |out| {
+        out.push_str(if weights.is_some() {
+            "( BOUNDED_CURVE() B_SPLINE_CURVE("
+        } else {
+            "B_SPLINE_CURVE_WITH_KNOTS('',"
+        });
+        out.push_str(itoa::Buffer::new().format(n.degree()));
+        out.push(',');
+        crate::writer::push_refs(out, &pts);
+        out.push_str(",.UNSPECIFIED.,");
+        out.push_str(closed_flag(n.periodic()));
+        out.push_str(",.U.");
+        out.push_str(if weights.is_some() {
+            ") B_SPLINE_CURVE_WITH_KNOTS("
+        } else {
+            ","
+        });
+        push_int_list(out, &mults);
+        out.push(',');
+        push_real_list(out, &knots);
+        out.push_str(",.UNSPECIFIED.)");
+        if let Some(w) = weights {
+            out.push_str(" CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(");
+            push_real_list(out, &w);
+            out.push_str(") REPRESENTATION_ITEM('') )");
         }
-    }
+    })
 }
 
 fn nurbs_surface(e: &mut Emitter, n: &NurbsSurface) -> Option<Ref> {
     if !valid_nurbs_surface(n) {
         return None;
     }
-    // IR control points are u-major: index i*v_count + j is pole (i, j). STEP's
-    // control_points_list is LIST(u) OF LIST(v), so the outer list runs over u.
-    let mut rows: Vec<String> = Vec::new();
-    for grid_row in n.control_grid() {
-        let mut row: Vec<Ref> = Vec::new();
-        for p in grid_row {
-            row.push(point(e, p.get()));
+    let mut grid = Vec::new();
+    let weights = match n.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            grid.extend(rows.iter().flatten().map(|p| point(e, p.get())));
+            None
         }
-        rows.push(refs(&row));
-    }
-    let grid = format!("({})", rows.join(","));
-
+        NurbsPoleGrid::Rational { rows } => {
+            grid.extend(rows.iter().flatten().map(|p| point(e, p.point.get())));
+            Some(rows)
+        }
+    };
     let (u_knots, u_mults) = compress_knots(n.u_knots());
     let (v_knots, v_mults) = compress_knots(n.v_knots());
-    let base = format!(
-        "{},{},{grid},.UNSPECIFIED.,{},{},.U.",
-        n.u_degree(),
-        n.v_degree(),
-        closed_flag(n.u_periodic()),
-        closed_flag(n.v_periodic())
-    );
-    let with_knots = format!(
-        "{},{},{},{},.UNSPECIFIED.",
-        int_list(&u_mults),
-        int_list(&v_mults),
-        real_list(&u_knots),
-        real_list(&v_knots)
-    );
-    Some(match n.pole_grid().weights() {
-        None => e.emit(
-            "B_SPLINE_SURFACE_WITH_KNOTS",
-            &format!("'',{base},{with_knots}"),
-        ),
-        Some(w) => {
-            // Rational surface weights are LIST(u) OF LIST(v), matching the grid.
-            let mut wrows: Vec<String> = Vec::new();
-            for row in w {
-                wrows.push(real_list(&row));
-            }
-            let wgrid = format!("({})", wrows.join(","));
-            let body = format!(
-                "( BOUNDED_SURFACE() B_SPLINE_SURFACE({base}) \
-                 B_SPLINE_SURFACE_WITH_KNOTS({with_knots}) \
-                 GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE({wgrid}) \
-                 REPRESENTATION_ITEM('') SURFACE() )"
-            );
-            e.emit_raw("B_SPLINE_SURFACE_WITH_KNOTS", &body)
+    Some(e.emit_with("B_SPLINE_SURFACE_WITH_KNOTS", |out| {
+        out.push_str(if weights.is_some() {
+            "( BOUNDED_SURFACE() B_SPLINE_SURFACE("
+        } else {
+            "B_SPLINE_SURFACE_WITH_KNOTS('',"
+        });
+        for degree in [n.u_degree(), n.v_degree()] {
+            out.push_str(itoa::Buffer::new().format(degree));
+            out.push(',');
         }
-    })
+        out.push('(');
+        for (i, row) in grid.chunks(n.v_count()).enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            crate::writer::push_refs(out, row);
+        }
+        out.push_str("),.UNSPECIFIED.,");
+        out.push_str(closed_flag(n.u_periodic()));
+        out.push(',');
+        out.push_str(closed_flag(n.v_periodic()));
+        out.push_str(",.U.");
+        out.push_str(if weights.is_some() {
+            ") B_SPLINE_SURFACE_WITH_KNOTS("
+        } else {
+            ","
+        });
+        push_int_list(out, &u_mults);
+        out.push(',');
+        push_int_list(out, &v_mults);
+        out.push(',');
+        push_real_list(out, &u_knots);
+        out.push(',');
+        push_real_list(out, &v_knots);
+        out.push_str(",.UNSPECIFIED.)");
+        if let Some(w) = weights {
+            out.push_str(" GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE((");
+            for (i, row) in w.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('(');
+                for (j, pole) in row.iter().enumerate() {
+                    if j > 0 {
+                        out.push(',');
+                    }
+                    Emitter::push_real(out, pole.weight.get());
+                }
+                out.push(')');
+            }
+            out.push_str(")) REPRESENTATION_ITEM('') SURFACE() )");
+        }
+    }))
 }
 
 mod curve_knots;
