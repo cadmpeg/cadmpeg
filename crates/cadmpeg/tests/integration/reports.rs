@@ -645,7 +645,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
         (
             vec![
                 "repro",
-                "--from",
+                "--report",
                 &check_report,
                 "--finding",
                 "0",

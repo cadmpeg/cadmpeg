@@ -462,9 +462,9 @@ enum Command {
     /// anonymous.
     #[command(after_help = "Examples:\n  \
             cadmpeg check model.cadir.json --report report.json\n  \
-            cadmpeg repro --from report.json --finding 0 -o bundle.json\n  \
-            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink\n  \
-            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30")]
+            cadmpeg repro --report report.json --finding 0 -o bundle.json\n  \
+            cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink\n  \
+            cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink --shrink-budget 30")]
     Repro(repro::ReproArgs),
     /// Check a CAD file for errors.
     ///
@@ -572,15 +572,17 @@ enum Command {
         /// Treat the first file as this format.
         #[arg(
             long,
+            value_name = "FORMAT",
             value_parser = crate::input_format::input_format_parser()
         )]
-        input_format_a: Option<ForcedInput>,
+        from_a: Option<ForcedInput>,
         /// Treat the second file as this format.
         #[arg(
             long,
+            value_name = "FORMAT",
             value_parser = crate::input_format::input_format_parser()
         )]
-        input_format_b: Option<ForcedInput>,
+        from_b: Option<ForcedInput>,
         /// Write JSON to standard output.
         #[arg(long)]
         json: bool,
@@ -753,8 +755,8 @@ fn main() -> ExitCode {
         Command::Diff {
             a,
             b,
-            input_format_a,
-            input_format_b,
+            from_a,
+            from_b,
             json,
             geometry,
             design,
@@ -768,11 +770,11 @@ fn main() -> ExitCode {
                 &inputs,
                 commands::DiffInput {
                     path: &a,
-                    forced: input_format_a,
+                    forced: from_a,
                 },
                 commands::DiffInput {
                     path: &b,
-                    forced: input_format_b,
+                    forced: from_b,
                 },
                 &decode,
                 commands::DiffOutput {

@@ -38,6 +38,13 @@ pub(crate) struct FileDestination {
 }
 
 impl FileDestination {
+    /// A file output at `path` that replaces an existing file when
+    /// `overwrite` is set.
+    #[must_use]
+    pub(crate) const fn new(path: PathBuf, overwrite: bool) -> Self {
+        Self { path, overwrite }
+    }
+
     /// Checks the file output against its source and overwrite policy.
     pub(crate) fn check(&self, input: &Path) -> Result<()> {
         check_output_path(input, &self.path, self.overwrite)
